@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fixtureChatConnection, retireChat, startServer, type E2EServer } from '../../support/support'
+import { historySnapshot } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -21,8 +22,7 @@ test('unavailable selected Pi file is reported without launching by ID', async (
   expect(register.status).toBe(200)
   const connection = await register.json()
   await retireChat(server, connection)
-  const history = path.join(path.dirname(server.configPath), 'session-history.json')
-  const historyBefore = fs.readFileSync(history)
+  const historyBefore = historySnapshot(server)
   await page.goto(server.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -37,7 +37,7 @@ test('unavailable selected Pi file is reported without launching by ID', async (
   await expect(alert).toHaveText(`恢复失败，会话文件不存在：${missing}。`)
   expect(server.herdrTabs()).toHaveLength(0)
   expect(server.herdrCalls().slice(offset).filter(call => call.kind !== 'workspace_list')).toEqual([])
-  expect(fs.readFileSync(history)).toEqual(historyBefore)
+  expect(historySnapshot(server)).toEqual(historyBefore)
   expect(fs.existsSync(missing)).toBe(false)
   await page.screenshot({ path: test.info().outputPath('selected-native-file-missing.png'), fullPage: true })
 })

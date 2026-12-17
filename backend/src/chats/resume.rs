@@ -60,7 +60,40 @@ impl EnvironmentSelection<'_> {
     }
 }
 
-type EnvironmentPlan = Result<RestoreEnvironment, (&'static str, String)>;
+// Admission needs the fixed extensions before recovery has selected a directory.
+struct SelectedEnvironment {
+    agent: crate::tasks::Agent,
+    suite: Option<crate::suites::Suite>,
+    env: crate::tasks::catalog::ResolvedEnvConfig,
+}
+
+struct PlannedEnvironment {
+    selected: Option<SelectedEnvironment>,
+    connect_bot_entrypoint: String,
+    chief: bool,
+}
+
+impl PlannedEnvironment {
+    fn business(&self) -> bool {
+        self.selected.as_ref().is_some_and(|selection| selection.env.has_business_tools())
+    }
+
+    fn assemble(self, state: &AppState, options: Option<&LaunchOptions>, cwd: &Path) -> Result<RestoreEnvironment, TaskError> {
+        let business = self.business();
+        let args = match self.selected {
+            Some(SelectedEnvironment { agent, suite, mut env }) => {
+                env.suite_args = state.tasks.prepare_selected_environment(suite.as_ref(), agent, cwd)?;
+                let model = options.and_then(|options| options.provider_model.as_deref());
+                let thinking = options.map(|options| options.trigger.thinking.as_str()).filter(|value| *value != "default");
+                super::agent_args(&env, model, thinking)
+            }
+            None => vec!["--extension".into(), self.connect_bot_entrypoint.clone()],
+        };
+        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_bot_entrypoint: self.connect_bot_entrypoint })
+    }
+}
+
+type EnvironmentPlan = Result<PlannedEnvironment, (&'static str, String)>;
 
 pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Result<Value, Error> {
     let kind = match request.agent_type.as_str() {
@@ -68,7 +101,7 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
         "omp" => "omp",
         _ => return Err(Error::Invalid("unsupported-agent", "恢复失败，会话的 Agent 类型不受支持。".into())),
     };
-    let selected = match state.history.selection(&request) {
+    let selected = match state.history.selection(&request).await {
         Ok(Some(selected)) => selected,
         Ok(None) => return Err(Error::NotFound("unknown-chat", "恢复失败，找不到所选会话。".into())),
         Err(error) => return Err(Error::Internal("history-unreadable", format!("恢复失败，无法读取历史会话。{error}"))),
@@ -79,7 +112,7 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
     let source = selection.source(&state).await;
     let mut settings = degradation::Feedback::default();
     let mut environment = settings.environment_args(&state, selection, kind, &source).await;
-    let business = environment.as_ref().is_ok_and(|environment| environment.business);
+    let business = environment.as_ref().is_ok_and(PlannedEnvironment::business);
     let Some(permit) = state.resume_executions.try_qualify(request, business) else {
         return Err(Error::Conflict("resume-in-progress",
             "此会话或所属 Chat 正在恢复，请稍后再试。".into()));
@@ -131,7 +164,7 @@ pub(super) async fn retro_input(state: &AppState, selector: &RecordSelector, inp
     if !matches!(kind, "pi" | "omp") {
         return Err(Error::Invalid("unsupported-agent", "所选历史记录的 agent 类型不受支持。".into()));
     }
-    let selected = state.history.selection(selector)
+    let selected = state.history.selection(selector).await
         .map_err(|error| Error::Internal("history-unreadable", format!("读取历史会话失败：{error}")))?
         .ok_or_else(|| Error::NotFound("unknown-chat", "找不到所选历史 Chat 的原生记录。".into()))?;
     let Some(input) = input else { return Ok(None); };
@@ -153,14 +186,14 @@ fn usable(cwd: &str) -> bool {
 // A registered repository may still have the deleted linked checkout in its
 // worktree list. Neither a parent directory nor a host label proves ownership.
 fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, timeout: std::time::Duration) -> Option<String> {
-    use crate::zones::{display_path, git::run_git, same_path};
+    use crate::zones::{display_path, git::runner::GitRunner, same_path};
     let deadline = std::time::Instant::now() + timeout;
     let mut found: Option<String> = None;
     for zone in zones {
         let root = Path::new(&zone.path);
         if !root.is_absolute() || !root.join(".git/worktrees").is_dir() { continue; }
         let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
-        let output = run_git(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"], remaining).ok()?;
+        let output = GitRunner::run(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"], remaining).ok()?;
         if !output.status.success() { continue; }
         let mut records = std::str::from_utf8(&output.stdout).ok()?.split("\0\0");
         let main = records.next()?;
@@ -235,7 +268,10 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         Err((code, message)) => return feedback.failed("settings", code, &message),
     };
 
-    let mut environment = environment;
+    let mut environment = match environment.assemble(state, selected.launch_options.as_ref(), Path::new(cwd)) {
+        Ok(environment) => environment,
+        Err(error) => return feedback.failed("settings", error.code(), &error.message()),
+    };
     if kind == "omp" && header.as_deref().is_some_and(|path| !crate::zones::same_path(path, cwd) && usable(path)) {
         // OMP adopts an accessible header even past --cwd. Let the managed
         // entrypoint restore the selected runtime directory before Suite hooks.
@@ -246,7 +282,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         }
         args.push(format!("--cwd={cwd}"));
     }
-    let name = selected.display_title.as_deref().unwrap_or(if kind == "omp" { "Resume OMP Chat" } else { "Resume Pi Chat" });
+    let name = &selected.display_title;
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.chat_id, false).map_err(Error::Chief)?; }
     let restored_chat = match startup::restore(state.herdr.agent_host(), &state.launches,
@@ -318,14 +354,14 @@ mod degradation {
 
         pub(super) fn add_settings(&mut self, settings: Self) { self.items.extend(settings.items); }
 
-        fn fallback_environment(&mut self, notice: &'static str, reason: String, agent: Agent, associated_scope: Option<ExtensionScope>, entrypoint: &str) -> RestoreEnvironment {
+        fn fallback_environment(&mut self, notice: &'static str, reason: String, agent: Agent, associated_scope: Option<ExtensionScope>, entrypoint: &str) -> PlannedEnvironment {
             self.record("extensions", reason,
                 "保持 agent 原生默认扩展发现，并显式加载必需的 connect-bot；不装配来源 Task 的其他扩展或 Suite 资源。".into(),
                 Some(Notice::DefaultEnvironment(notice)));
             for id in associated_scope.into_iter().flat_map(|scope| scope.required_ids(agent)) {
                 self.record("extension", format!("当前恢复未装配角色扩展「{id}」。"), "使用默认环境，不装配此角色扩展。".into(), None);
             }
-            RestoreEnvironment { business: false, chief: false, args: vec!["--extension".into(), entrypoint.to_owned()], connect_bot_entrypoint: entrypoint.to_owned() }
+            PlannedEnvironment { selected: None, chief: false, connect_bot_entrypoint: entrypoint.to_owned() }
         }
 
         pub(super) async fn environment_args(&mut self, state: &AppState, selected: EnvironmentSelection<'_>, kind: &str, source: &SourceTask) -> EnvironmentPlan {
@@ -402,48 +438,36 @@ mod degradation {
             };
             let associated_scope = if report { Some(ExtensionScope::from(role.unwrap_or(ExecutionRole::Standalone)).with_chief_report()) }
                 else { role.map(ExtensionScope::from) };
-            if let Some(options) = selected.launch_options {
+            let (suite, role) = if let Some(options) = selected.launch_options {
                 let suite = state.tasks.resolve_environment_suite(options.suite.as_deref(), agent)
                     .map_err(|error| (error.code(), error.message()))?;
-                let suite_args = state.tasks.prepare_selected_environment(suite.as_ref(), agent)
-                    .map_err(|error| (error.code(), error.message()))?;
-                // The recorded role selects extensions, not execution permissions.
-                let scope = associated_scope.unwrap_or_else(|| options.role.into());
-                let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
-                let thinking = (options.trigger.thinking != "default").then_some(options.trigger.thinking.as_str());
-                return Ok(RestoreEnvironment {
-                    business: env.has_business_tools(), chief: false,
-                    args: crate::chats::agent_args(&env, options.provider_model.as_deref(), thinking),
-                    connect_bot_entrypoint: entrypoint.to_owned(),
-                });
-            }
-            let task = match (source_id, source) {
-                (_, Some(Ok(task))) => task,
-                (Some(id), Some(Err(TaskError::NotFound))) => return Ok(self.fallback_environment(
-                    "来源 Task 已删除", format!("来源 Task 已删除（ID {id}，成功读取存储确认不存在）。"), agent, associated_scope, entrypoint)),
-                (Some(id), Some(Err(error))) => return Ok(self.fallback_environment(
-                    "无法读取来源 Task", format!("无法读取来源 Task（ID {id}）的会话环境（env config）：{}", error.message()), agent, associated_scope, entrypoint)),
-                _ => return Ok(self.fallback_environment(
-                    "未记录会话环境配置", "历史记录缺少来源 Task 关联；不按名称、cwd 或当前 Task 推测来源。".into(), agent, associated_scope, entrypoint)),
+                (suite, options.role)
+            } else {
+                let task = match (source_id, source) {
+                    (_, Some(Ok(task))) => task,
+                    (Some(id), Some(Err(TaskError::NotFound))) => return Ok(self.fallback_environment(
+                        "来源 Task 已删除", format!("来源 Task 已删除（ID {id}，成功读取存储确认不存在）。"), agent, associated_scope, entrypoint)),
+                    (Some(id), Some(Err(error))) => return Ok(self.fallback_environment(
+                        "无法读取来源 Task", format!("无法读取来源 Task（ID {id}）的会话环境（env config）：{}", error.message()), agent, associated_scope, entrypoint)),
+                    _ => return Ok(self.fallback_environment(
+                        "未记录会话环境配置", "历史记录缺少来源 Task 关联；不按名称、cwd 或当前 Task 推测来源。".into(), agent, associated_scope, entrypoint)),
+                };
+                let suite = match state.tasks.resolve_environment_suite(task.env.suite.as_deref(), agent) {
+                    Ok(suite) => suite,
+                    Err(error) => return Ok(self.fallback_environment(
+                        "原 Suite 不可用", format!("来源 Task（ID {}）的 Suite 配置不可用：{}", task.id, error.message()), agent, associated_scope, entrypoint)),
+                };
+                (suite, ExecutionRole::from(task.task_type))
             };
-            let suite = match state.tasks.resolve_environment_suite(task.env.suite.as_deref(), agent) {
-                Ok(suite) => suite,
-                Err(error) => return Ok(self.fallback_environment(
-                    "原 Suite 不可用", format!("来源 Task（ID {}）的 Suite 配置不可用：{}", task.id, error.message()), agent, associated_scope, entrypoint)),
-            };
-            // A known selection must not turn an unavailable declared resource
-            // into an unrelated native environment. No Herdr start has run yet.
-            let suite_args = state.tasks.prepare_selected_environment(suite.as_ref(), agent)
-                .map_err(|error| (error.code(), error.message()))?;
-            let scope = associated_scope.unwrap_or_else(|| ExecutionRole::from(task.task_type).into());
-            let env = self.environment(&catalog, agent, scope, suite_args, &state.herdr);
-            Ok(RestoreEnvironment {
-                business: env.has_business_tools(), chief: false,
-                args: crate::chats::agent_launch_args(&env, None), connect_bot_entrypoint: entrypoint.to_owned(),
+            let scope = associated_scope.unwrap_or_else(|| role.into());
+            let env = self.environment(&catalog, agent, scope, &state.herdr);
+            Ok(PlannedEnvironment {
+                selected: Some(SelectedEnvironment { agent, suite, env }),
+                chief: false, connect_bot_entrypoint: entrypoint.to_owned(),
             })
         }
 
-        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, agent: Agent, scope: ExtensionScope, suite_args: Vec<String>, herdr: &crate::herdr::HerdrClient) -> crate::tasks::catalog::ResolvedEnvConfig {
+        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, agent: Agent, scope: ExtensionScope, herdr: &crate::herdr::HerdrClient) -> crate::tasks::catalog::ResolvedEnvConfig {
             use crate::tasks::catalog::{ExtensionKind, ResolvedEnvConfig};
             for id in scope.required_ids(agent) {
                 if !catalog.extensions.iter().any(|extension| extension.id == id) {
@@ -451,7 +475,7 @@ mod degradation {
                 }
             }
             let mut env = ResolvedEnvConfig {
-                suite_args,
+                suite_args: Vec::new(),
                 extensions: catalog.extensions.iter()
                     .filter(|extension| extension.applies_to(agent, scope) && extension.kind == ExtensionKind::Fixed)
                     .cloned().collect(),

@@ -81,8 +81,7 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
 
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, storage.path());
     config.zones.registry_file = storage.path().join("zones.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
@@ -227,7 +226,6 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
     let mut config = common::config(root.path().join("unused.bat").as_path(), root.path());
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.sessions.history_file = root.path().join("history.json");
     config.agent_host = crate::common::tui(herdr.executable());
     let selected_id = "01a18564-c4a1-700b-81b2-4ffb35f043ed";
     let selected = root.path().join(format!("2026-10-29T02-02-16-097Z_{selected_id}.jsonl"));
@@ -235,13 +233,13 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
     let header = |id: &str| format!("{}\n", json!({"type":"session","id":id,"cwd":root.path()}));
     fs::write(&selected, header(selected_id)).unwrap();
     fs::write(&decoy, header("later-decoy")).unwrap();
-    fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"retro-group","firstRecordedAt":1},{"chatId":"foreign-group","firstRecordedAt":3}],
         "sessions":[
             {"chatId":"retro-group","sessionId":selected_id,"agentType":"omp","sessionName":"same name","cwd":root.path(),"startupIdentityPath":selected,"firstRecordedAt":1},
             {"chatId":"retro-group","sessionId":"later-decoy","agentType":"omp","sessionName":"same name","cwd":root.path(),"sessionFile":decoy,"firstRecordedAt":2}
         ]
-    }).to_string()).unwrap();
+    }));
     let app = herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff));
     let local = common::TestServer::start_app(app.clone()).await;
     fs::write(herdr.path().join("launch_endpoint.txt"), local.addr().to_string()).unwrap();

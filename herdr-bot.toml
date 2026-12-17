@@ -7,7 +7,6 @@
 # 相对位置以本配置文件为基准；两份配置均在启动时加载，修改后重启。
 local_file = "config.local.toml"
 static_directory = "${core.roots.project}/backend/static"
-data_directory = "${core.roots.data}"
 
 [operations.start]
 # 启动批处理；执行工作目录为它所在的目录，脚本内的相对路径按原方式解析。
@@ -37,9 +36,6 @@ countdown_seconds = 10
 # [sessions]
 # online_timeout_seconds = 10
 # offline_retention_seconds = 30
-# 历史只保存会话元数据，与当前登记及关机意图独立。
-[sessions]
-history_file = "${core.roots.data}/session-history.json"
 
 # zone 设置。
 # 新增 zone 的创建父目录必须显式配置；缺省未配置时只禁用“新增”，不影响登记与浏览。
@@ -47,10 +43,6 @@ history_file = "${core.roots.data}/session-history.json"
 [zones]
 create_parent_directory = '${core.roots.zone_parent}'
 
-# 登记列表的持久文件（可选，缺省为本配置文件目录下的 .data/zones.json）。
-# 登记列表由后端保存，本机与局域网设备共享；取消登记不删除目录或文件。
-# 普通相对路径按本配置文件目录解析；拼错的字段／段名会让启动明确失败。
-registry_file = '${core.roots.data}/zones.json'
 # 单文件文本预览上限（可选，缺省 1048576 字节 = 1 MiB）。
 # 超限文件只显示大小与上限，不加载完整内容；HTML 阅读也沿用这个上限。
 # 零、负数、小数或字符串会让启动明确失败。
@@ -74,7 +66,6 @@ registry_file = '${core.roots.data}/zones.json'
 [scheduler]
 map_directory = '${core.roots.meta_data}/workflow-maps'
 bot_directory = '${core.roots.meta_data}/bots'
-run_directory = '${core.roots.data}/workflow-runs'
 # collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-bot 的短上报预算独立。
 # 角色调用方的公共 HTTP timeoutMs 必须大于此值 × 1000（默认建议 5460000ms）。
 # collect_wait_seconds = 5400
@@ -87,8 +78,6 @@ run_instructions = '${core.roots.meta_data}/docs/workflow-runtime.md'
 # 每个子目录是一份 Suite 定义，目录名是稳定 ID。
 [suites]
 directory = '${core.roots.meta_data}/suites'
-# 仅缓存宿主所需的不可变配置，不包含资源源码、认证或会话数据。
-generated_directory = '${core.roots.suite_resources}'
 
 # Task 设置（可选，缺省为本配置文件目录下的 meta-data/tasks.json）。
 # Task 由后端保存，本机与局域网设备共享；电脑与手机在“Task”tab 中管理。

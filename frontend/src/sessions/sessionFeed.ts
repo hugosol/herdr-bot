@@ -26,8 +26,9 @@ export type SessionView = {
   sessionId: string
   /** This registration carries business tools; ordinary presence does not grant Chat roles. */
   business?: boolean
-  /** 会话名；缺省或空白时由界面回退为 `<cwd 目录名> · <chatId 前 8 位>`。 */
-  sessionName?: string
+  /** 服务端已解析的会话显示名称，与对应历史记录一致。 */
+  displayName: string
+  sessionName?: string | null
   /** 原生 harness；缺省或未知 wire 类型显示「未知」，不从模型或名字猜测。 */
   agentType?: 'pi' | 'omp'
   cwd: string
@@ -65,6 +66,8 @@ export type ConnectionStatus = 'live' | 'interrupted'
  */
 export type SessionFeedSnapshot = {
   sessions: SessionView[]
+  /** 仅在登记成员或名称变化、断线后恢复完整快照时刷新历史。 */
+  historyRevision: number
   connection: ConnectionStatus
   /** 后端权威的关机状态：调用者据此展示提醒、取消与结果，而不是自己计时。 */
   shutdown: ShutdownView
@@ -85,6 +88,7 @@ export type SessionFeed = {
 /** 尚未接线时的空快照：无会话、连接正常、还没有任何后端关机状态。 */
 const EMPTY_SNAPSHOT: SessionFeedSnapshot = {
   sessions: [],
+  historyRevision: 0,
   connection: 'live',
   shutdown: NO_SHUTDOWN,
 }

@@ -21,8 +21,7 @@ use serde_json::{Value, json};
 fn config_with_watch(registry: &Path) -> herdr_bot::Config {
     let fixtures = repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, registry.parent().unwrap());
     config.zones.registry_file = registry.to_path_buf();
     config.zones.refresh_interval_seconds =
         herdr_bot::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
@@ -194,11 +193,7 @@ async fn default_config_reports_ten_second_interval_at_runtime() {
     let zone = TempDir::new("watch default interval");
     let registry = TempDir::new("watch default interval registry");
     let fixtures = repo_fixtures_dir();
-    let mut config = common::config(
-        &fixtures.join("operations").join("success.bat"),
-        &fixtures.join("operations"),
-    );
-    config.zones.registry_file = registry.path().join("zones.json");
+    let config = common::config(&fixtures.join("operations").join("success.bat"), registry.path());
     let server = TestServer::start(&config).await;
     register(&server, zone.path()).await;
 
@@ -329,11 +324,7 @@ async fn manual_read_inside_refresh_window_returns_current_facts_immediately() {
     let zone = TempDir::new("watch manual read");
     let registry = TempDir::new("watch manual read registry");
     let fixtures = repo_fixtures_dir();
-    let mut config = common::config(
-        &fixtures.join("operations").join("success.bat"),
-        &fixtures.join("operations"),
-    );
-    config.zones.registry_file = registry.path().join("zones.json");
+    let config = common::config(&fixtures.join("operations").join("success.bat"), registry.path());
     // 使用缺省 10 秒窗口：窗口内的第二个事件只记待刷新，手动读取仍应立即看到当前事实。
     let server = TestServer::start(&config).await;
     register(&server, zone.path()).await;

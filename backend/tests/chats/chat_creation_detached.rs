@@ -28,7 +28,7 @@ fn config_with(herdr: &HerdrFixture, storage: &TempDir) -> herdr_bot::Config {
         herdr,
         storage,
         &fixtures.join("operations").join("success.bat"),
-        &fixtures.join("operations"),
+        storage.path(),
     )
 }
 
@@ -42,7 +42,6 @@ fn config_with_operations(
     let mut config = common::config(script, operations);
     config.zones.registry_file = storage.path().join("zones.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
-    config.sessions.history_file = storage.path().join("history.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }

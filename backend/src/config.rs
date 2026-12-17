@@ -44,7 +44,8 @@ pub struct Config {
     pub base_directory: PathBuf,
     #[serde(default = "static_directory_by_default")]
     pub static_directory: PathBuf,
-    #[serde(default = "data_directory_by_default")]
+    /// 启动时解析的 core.roots.data，所有运行数据位置以此为准。
+    #[serde(skip)]
     pub data_directory: PathBuf,
     /// Axum 监听地址，例如 `0.0.0.0:8787`（非回环，局域网可达）。
     pub listen_addr: String,
@@ -62,8 +63,7 @@ pub struct Config {
     /// 会话登记的两个窗口；整个 `[sessions]` 段可缺省，缺省等于默认（在线 10 秒、离线保留 30 秒）。
     #[serde(default)]
     pub sessions: SessionsConfig,
-    /// zone 登记列表的存储位置；整个 `[zones]` 段可缺省，缺省为配置文件目录下的
-    /// `.data/zones.json`。
+    /// zone 设置；登记列表固定保存在运行数据根目录下。
     #[serde(default)]
     pub zones: ZonesConfig,
     /// Task 的存储位置；整个 `[tasks]` 段可缺省，缺省为配置文件目录下的
@@ -109,6 +109,7 @@ pub struct HostImplementation {
 pub struct PiDurableConfig {
     pub node: PathBuf,
     pub auth_file: PathBuf,
+    #[serde(skip)]
     pub data_directory: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_workflow: Option<NativeWorkflowConfig>,
@@ -237,15 +238,12 @@ fn static_directory_by_default() -> PathBuf {
     PathBuf::from("backend/static")
 }
 
-fn data_directory_by_default() -> PathBuf {
-    PathBuf::from(".data")
-}
-
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SchedulerConfig {
     pub map_directory: PathBuf,
     pub bot_directory: PathBuf,
+    #[serde(skip)]
     pub run_directory: PathBuf,
     pub run_instructions: PathBuf,
     pub collect_wait_seconds: CollectWaitSeconds,
@@ -393,8 +391,8 @@ impl TryFrom<u32> for CommandTimeoutSeconds {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ZonesConfig {
-    /// 登记文件路径；缺省 `.data/zones.json`。
-    #[serde(default = "registry_file_by_default")]
+    /// 运行数据根目录下的 zones.json。
+    #[serde(skip)]
     pub registry_file: PathBuf,
     /// 新 zone 的创建父目录；缺省未配置，只禁用“新增”而不猜测写入位置。
     #[serde(default)]
@@ -410,7 +408,7 @@ pub struct ZonesConfig {
 impl Default for ZonesConfig {
     fn default() -> Self {
         Self {
-            registry_file: registry_file_by_default(),
+            registry_file: PathBuf::from(DEFAULT_REGISTRY_FILE),
             create_parent_directory: None,
             preview_limit_bytes: preview_limit_bytes_by_default(),
             refresh_interval_seconds: refresh_interval_seconds_by_default(),
@@ -423,6 +421,7 @@ impl Default for ZonesConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct SuitesConfig {
     pub directory: PathBuf,
+    #[serde(skip)]
     pub generated_directory: PathBuf,
 }
 impl Default for SuitesConfig {
@@ -465,11 +464,6 @@ fn metadata_file_by_default() -> PathBuf {
 /// `[tasks] storage_file` 的缺省值：配置文件目录下的 `meta-data/tasks.json`。
 fn storage_file_by_default() -> PathBuf {
     PathBuf::from(crate::tasks::DEFAULT_STORAGE_FILE)
-}
-
-/// `[zones] registry_file` 的缺省值：配置文件目录下的 `.data/zones.json`。
-fn registry_file_by_default() -> PathBuf {
-    PathBuf::from(DEFAULT_REGISTRY_FILE)
 }
 
 /// 缺省的单文件文本预览上限：1 MiB。
@@ -635,9 +629,6 @@ impl<'de> Deserialize<'de> for CountdownSeconds {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionsConfig {
-    /// 持久历史元数据位置；不保存当前登记、监听或倒计时。
-    #[serde(default = "history_file_by_default")]
-    pub history_file: PathBuf,
     /// Last resort for native Resume, checked when the user chooses a record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_resume_directory: Option<PathBuf>,
@@ -652,7 +643,6 @@ pub struct SessionsConfig {
 impl Default for SessionsConfig {
     fn default() -> Self {
         Self {
-            history_file: history_file_by_default(),
             default_resume_directory: None,
             online_timeout_seconds: online_timeout_seconds_by_default(),
             offline_retention_seconds: offline_retention_seconds_by_default(),
@@ -671,10 +661,6 @@ impl SessionsConfig {
             self.offline_retention_seconds.get(),
         )
     }
-}
-
-fn history_file_by_default() -> PathBuf {
-    PathBuf::from(".data/session-history.json")
 }
 
 /// `[sessions] online_timeout_seconds` 的缺省值：缺字段（或整段）得到 10 秒。
@@ -809,7 +795,7 @@ impl Config {
         let source = Roots::default().resolve(source, &std::env::current_dir()?)?;
         source.to_str().context("配置文件路径必须是 UTF-8")?;
         let base = source.parent().context("配置文件没有父目录")?;
-        let merged: toml::Table = toml::from_str(raw)?;
+        let merged = keys::parse(raw)?;
         let local_file = merged.get("local_file").map(|value| -> anyhow::Result<PathBuf> {
             let path = value.as_str().context("local_file 必须是路径字符串")?;
             Roots::default().resolve(Path::new(path), base).context("解析 local_file 失败")
@@ -819,7 +805,7 @@ impl Config {
         let mut local = if let Some(path) = &local_file {
             local_raw = FileStore::default().read_to_string(path)
                 .with_context(|| format!("读取本机配置文件失败：{}", path.display()))?;
-            let local: toml::Table = toml::from_str(&local_raw)
+            let local = keys::parse(&local_raw)
                 .with_context(|| format!("解析本机配置文件失败：{}", path.display()))?;
             if local.contains_key("local_file") {
                 anyhow::bail!("本机配置文件 {} 不能声明 local_file", path.display());
@@ -852,23 +838,22 @@ impl Config {
         config.roots = Roots::from_definitions(roots, |name| base_for(&keys::source_key(name)))
             .context("解析配置路径根失败")?;
         let roots = &config.roots;
+        config.data_directory = roots.resolve(Path::new("${core.roots.data}"), base)?;
+        config.zones.registry_file = config.data_directory.join("zones.json");
+        config.scheduler.run_directory = config.data_directory.join("workflow-runs");
+        config.suites.generated_directory = config.data_directory.join("suites");
         for (name, path) in [
             ("operations.start.script", &mut config.operations.start.script),
             ("operations.start.working_directory", &mut config.operations.start.working_directory),
             ("operations.stop.script", &mut config.operations.stop.script),
             ("operations.stop.working_directory", &mut config.operations.stop.working_directory),
-            ("zones.registry_file", &mut config.zones.registry_file),
             ("tasks.storage_file", &mut config.tasks.storage_file),
             ("tasks.metadata_file", &mut config.tasks.metadata_file),
             ("suites.directory", &mut config.suites.directory),
-            ("suites.generated_directory", &mut config.suites.generated_directory),
-            ("sessions.history_file", &mut config.sessions.history_file),
             ("scheduler.map_directory", &mut config.scheduler.map_directory),
             ("scheduler.bot_directory", &mut config.scheduler.bot_directory),
-            ("scheduler.run_directory", &mut config.scheduler.run_directory),
             ("scheduler.run_instructions", &mut config.scheduler.run_instructions),
             ("static_directory", &mut config.static_directory),
-            ("data_directory", &mut config.data_directory),
         ] {
             *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
@@ -926,12 +911,10 @@ impl Config {
                 let key = "core.chat.pi-durable.native_workflow.module";
                 native.module = roots.resolve(&native.module, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
             }
-            for (key, path) in [
-                ("core.chat.pi-durable.data_directory", &mut durable.data_directory),
-                ("core.chat.pi-durable.auth_file", &mut durable.auth_file),
-            ] {
-                *path = roots.resolve(path, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?;
-            }
+            durable.data_directory = config.data_directory.join("pi-durable-native");
+            let key = "core.chat.pi-durable.auth_file";
+            durable.auth_file = roots.resolve(&durable.auth_file, base_for(key))
+                .with_context(|| format!("解析配置路径 {key} 失败"))?;
         }
         if config.node.is_none() && let Some(durable) = &config.pi_durable {
             config.node = Some(durable.node.clone());
@@ -946,33 +929,24 @@ impl Config {
     }
 
     fn validate(&self) -> anyhow::Result<()> {
-        if let Some(durable) = &self.pi_durable
-            && let Some(native) = &durable.native_workflow
-        {
-            if [&durable.data_directory, &native.module].iter().any(|path| path.as_os_str().is_empty()) {
-                anyhow::bail!("[core.chat.pi-durable] native_workflow 需要 module 和独立的 data_directory。");
-            }
+        let host = &self.agent_host;
+        if host.active.trim().is_empty() {
+            anyhow::bail!("core.agent_host.active 必须指定实现名称");
         }
-        {
-            let host = &self.agent_host;
-            if host.active.trim().is_empty() {
-                anyhow::bail!("core.agent_host.active 必须指定实现名称");
-            }
-            if !host.implementations.contains_key(&host.active) {
-                anyhow::bail!("未注册选中的实现：{}", view::field_key("core.agent_host.implementations", &host.active));
-            }
+        if !host.implementations.contains_key(&host.active) {
+            anyhow::bail!("未注册选中的实现：{}", view::field_key("core.agent_host.implementations", &host.active));
         }
         Ok(())
     }
 
     pub fn to_document(&self) -> Result<toml::Table, toml::ser::Error> {
         let table = toml::Table::try_from(self)?;
-        Ok(keys::from_runtime(table))
+        Ok(keys::from_runtime(table, toml::Value::try_from(&self.data_directory)?))
     }
 
     #[cfg(test)]
     fn from_toml(raw: &str) -> anyhow::Result<Config> {
-        let (table, _) = keys::into_runtime(toml::from_str(raw)?)?;
+        let (table, _) = keys::into_runtime(keys::parse(raw)?)?;
         let config: Config = toml::Value::Table(table).try_into()?;
         config.validate()?;
         Ok(config)
@@ -1000,7 +974,7 @@ working_directory = 'C:\work'
     #[test]
     fn native_workflow_is_explicit_exclusive_and_resolves_assets() {
         let source = std::env::current_dir().unwrap().join("owned/bot.toml");
-        let raw = format!("{LEGACY_CONFIG}\n[core.chat.pi-durable]\nnode = 'node'\nauth_file = 'auth.json'\ndata_directory = 'native-data'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[core.chat.pi-durable]\nnode = 'node'\nauth_file = 'auth.json'\n");
         let config = Config::from_toml_at(&raw, &source).unwrap().pi_durable.unwrap();
         assert!(config.native_workflow.is_none());
 
@@ -1011,8 +985,8 @@ working_directory = 'C:\work'
         assert_eq!(native.module, root.join("bundle.mjs"));
         let duplicate = candidate.replace("'bundle.mjs'", "'bundle.mjs', maps = 'maps.json'");
         assert!(Config::from_toml_at(&duplicate, &source).is_err());
-        assert_eq!(config.data_directory, root.join("native-data"));
-        assert!(Config::from_toml_at(&candidate.replace("'native-data'", "''"), &source).is_err());
+        assert_eq!(config.data_directory, root.join(".data/pi-durable-native"));
+        assert!(Config::from_toml_at(&candidate.replace("'bundle.mjs'", "''"), &source).is_err());
     }
 
     #[test]
@@ -1232,16 +1206,6 @@ working_directory = 'C:\work'
     }
 
     #[test]
-    fn zones_registry_file_is_read_when_present() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nregistry_file = 'E:\\data\\zones.json'\n");
-        let config = Config::from_toml(&raw).expect("带 [zones] 段的新配置必须可解析");
-        assert_eq!(
-            config.zones.registry_file,
-            PathBuf::from(r"E:\data\zones.json")
-        );
-    }
-
-    #[test]
     fn misspelled_zones_field_name_is_rejected() {
         let raw = format!("{LEGACY_CONFIG}\n[zones]\nregistry = 'x.json'\n");
         assert!(
@@ -1259,8 +1223,8 @@ working_directory = 'C:\work'
             "缺省 [zones] 段时预览上限取 1 MiB"
         );
 
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nregistry_file = 'x.json'\n");
-        let config = Config::from_toml(&raw).expect("只有 registry_file 的配置必须可解析");
+        let raw = format!("{LEGACY_CONFIG}\n[zones]\ncreate_parent_directory = 'work'\n");
+        let config = Config::from_toml(&raw).expect("只有创建父目录的配置必须可解析");
         assert_eq!(
             config.zones.preview_limit_bytes.get(),
             DEFAULT_PREVIEW_LIMIT_BYTES,
@@ -1313,8 +1277,8 @@ working_directory = 'C:\work'
             "缺省 [zones] 段时自动刷新最小间隔取 10 秒"
         );
 
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nregistry_file = 'x.json'\n");
-        let config = Config::from_toml(&raw).expect("只有 registry_file 的配置必须可解析");
+        let raw = format!("{LEGACY_CONFIG}\n[zones]\ncreate_parent_directory = 'work'\n");
+        let config = Config::from_toml(&raw).expect("只有创建父目录的配置必须可解析");
         assert_eq!(
             config.zones.refresh_interval_seconds.get(),
             DEFAULT_REFRESH_INTERVAL_SECONDS,

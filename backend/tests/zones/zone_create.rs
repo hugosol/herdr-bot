@@ -16,8 +16,7 @@ use serde_json::{Value, json};
 fn config_with_creation(registry: &Path, parent: Option<&Path>) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, registry.parent().unwrap());
     config.zones.registry_file = registry.to_path_buf();
     config.zones.create_parent_directory = parent.map(Path::to_path_buf);
     config
@@ -199,7 +198,7 @@ async fn registration_failure_keeps_created_directory_and_git_initialization() {
     let registry = dir.path().join("zones.json");
     fs::write(&registry, r#"{"zones":[]}"#).expect("提供可读登记供 ID 预检");
     let server = TestServer::start(&config_with_creation(&registry, Some(&parent))).await;
-    let _blocked = common::HistoryWriteBlock::new(&registry);
+    let _blocked = common::FileWriteBlock::new(&registry);
 
     let response = post_json_over_tcp(
         server.addr(),

@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { currentSnapshot } from '../history/zoneHistoryLaunch'
 import path from 'node:path'
-import { historyCatalog, historyChat, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { historyChat, historySnapshot, seedHistory } from '../../support/history'
 
 // S1/P20/P24: real page receives backend failures, not client-side fabricated
 // success. Each external fault remains on the production adapter path.
@@ -15,7 +16,7 @@ test('AH31 delivered mobile page reports the selected record mismatch without tr
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', id: 'other-native', cwd })}\n`)
   const record = historyChat({ sessionId: 'native-browser', cwd, agentType: 'pi', sessionName: 'Failure Chat', firstRecordedAt: 1, sessionFile: native })
   const later = { sessionId: 'later-native', cwd, agentType: 'pi' as const, sessionName: 'Another record', firstRecordedAt: 2 }
-  fs.writeFileSync(path.join(path.dirname(server.configPath), 'session-history.json'), JSON.stringify(historyCatalog([record, historyChat(later, { chatId: record.chatId })])))
+  seedHistory(server, [record, historyChat(later, { chatId: record.chatId })])
   await page.goto(server.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -40,12 +41,7 @@ test('retired Chat permits Resume after restart while unsupported records remain
   const cwd = server.cwd
   const connection = await registerChat(server, 'native-browser', { cwd, agentType: 'pi', sessionName: 'Connected Chat' })
   await retireChat(server, connection)
-  const historyFile = path.join(path.dirname(server.configPath), 'session-history.json')
-  const saved = JSON.parse(fs.readFileSync(historyFile, 'utf8'))
-  const unsupported = historyCatalog([historyChat({ sessionId: 'legacy-native', sessionName: 'Legacy Chat', agentType: 'unknown', cwd, firstRecordedAt: 1 })])
-  saved.chats.push(...unsupported.chats)
-  saved.sessions.push(...unsupported.sessions)
-  fs.writeFileSync(historyFile, JSON.stringify(saved))
+  seedHistory(server, [historyChat({ sessionId: 'legacy-native', sessionName: 'Legacy Chat', agentType: 'unknown', cwd, firstRecordedAt: 1 })])
   await server.restart()
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'id', value: 'native-browser' } })
   const missing = await fetch(`${server.baseURL}/api/chats/resume`, {
@@ -95,7 +91,7 @@ for (const configured of [false, true]) {
     if (configured) settings.push(`sessions.default_resume_directory = '${fallback}'`)
     fs.writeFileSync(server.localConfigPath, [...settings, fs.readFileSync(server.localConfigPath, 'utf8')].join('\n'))
     const record = historyChat({ sessionId: 'no-directory', agentType: 'pi', cwd, sessionName: 'Lost checkout', firstRecordedAt: 1 })
-    fs.writeFileSync(path.join(root, 'session-history.json'), JSON.stringify(historyCatalog([record])))
+    seedHistory(server, [record])
     await server.restart()
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'chat', exact: true }).click()
@@ -158,7 +154,7 @@ for (const [agent, tier, reason] of [
       git('worktree', 'add', '--detach', dirs.original)
       fs.rmSync(dirs.original, { recursive: true })
     }
-    fs.writeFileSync(path.join(root, 'zones.json'), JSON.stringify({ zones: [
+    fs.writeFileSync(path.join(server.dataDirectory, 'zones.json'), JSON.stringify({ zones: [
       { id: 'repo', path: dirs.main }, { id: 'original-zone', path: dirs.zone },
     ] }))
     fs.writeFileSync(server.localConfigPath, `sessions.default_resume_directory = '${dirs.global}'\n` + fs.readFileSync(server.localConfigPath, 'utf8'))
@@ -166,13 +162,12 @@ for (const [agent, tier, reason] of [
     const id = `${agent}-deleted-cwd-exact-native`
     const nativeBytes = `${JSON.stringify({ type: 'session', version: 3, id, cwd: dirs.header })}\n`
     fs.writeFileSync(native, nativeBytes)
-    const historyFile = path.join(root, 'session-history.json')
     const record = historyChat({ sessionId: id, sessionName: 'Deleted cwd history', agentType: agent, cwd: dirs.original,
-      sessionFile: native, firstRecordedAt: 123 }, { memo: 'Keep exact bytes' })
+      sessionFile: native, firstRecordedAt: 123 }, { memo: 'Keep exact memo' })
     const launchOptions = { agent, taskType: 'normal', role: 'standalone', zoneId: 'original-zone',
       trigger: { model: 'default', thinking: 'default', prompt: 'never replay' }, providerModel: null, suite: null }
-    const bytes = `  ${JSON.stringify(historyCatalog([{ ...record, launchOptions }]))}\n`
-    fs.writeFileSync(historyFile, bytes)
+    seedHistory(server, [{ ...record, launchOptions }])
+    const before = historySnapshot(server)
     await server.restart()
     server.setHerdrBehavior({ default_cwd: root, native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })
     await page.goto(server.baseURL)
@@ -199,7 +194,7 @@ for (const [agent, tier, reason] of [
     expect(args.slice(-2)).toEqual([agent === 'pi' ? '--session' : '--resume', native])
     expect(args).toContain(path.join(root, 'extensions', `${agent}-connect-bot.ts`))
     expect(calls.some(c => c.kind === 'agent_prompt')).toBe(false)
-    expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
+    expect(historySnapshot(server)).toEqual(before)
     expect(fs.readFileSync(native, 'utf8')).toBe(nativeBytes)
     await page.screenshot({ path: test.info().outputPath(`${agent}-deleted-cwd-degradation.png`), fullPage: true })
   })

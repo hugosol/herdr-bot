@@ -52,12 +52,11 @@
 
 ### 在 Orchestrate 中使用 pi-durable
 
-普通网页对话不需要 Herdr、外部 Agent 进程或 pi-pidgin。准备可用的 Pi `auth.json`。在 `config.toml` 中取消以下三行的注释，并确认 `core.chat.agents.pi` 指向存放认证文件的目录：
+普通网页对话不需要 Herdr、外部 Agent 进程或 pi-pidgin。准备可用的 Pi `auth.json`。在 `config.toml` 中取消以下两行的注释，并确认 `core.chat.agents.pi` 指向存放认证文件的目录：
 
 ```toml
 [core.chat.pi-durable]
 auth_file = '${core.chat.agents.pi}/auth.json'
-data_directory = '${core.roots.data}/pi-durable-native'
 ```
 
 也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[features.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
@@ -129,4 +128,6 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
 2. 将 `herdr-bot-<版本>-windows-x64-update.zip` 直接解压到原安装目录，允许覆盖同名文件。两个 ZIP 都没有外层目录。不要先清空目录，也不要选择删除多余文件的同步方式。
 3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和 `agent-host/` 下的内置目录及接口清单。旧版默认注册路径在加载时自动转换，不改写 `config.toml`。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
-4. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。
+4. 运行数据只配置 `[core.roots]` 的 `data`。从旧配置中删除 `data_directory`、`sessions.history_file`、`zones.registry_file`、`scheduler.run_directory`、`core.roots.suite_resources`、`suites.generated_directory` 和 `core.chat.pi-durable.data_directory`。如曾自定义路径，停服核对后将数据放到运行目录下的 `zones.json`、`workflow-runs/`、`suites/`、`pi-durable-native/` 及 `session-history.*` 等约定位置。不要覆盖已有数据。
+5. **保留旧普通 Chat 历史时**，在启动前从安装目录运行 `.\import-chat-history.exe --data-directory 'D:\Apps\herdr-bot\.data'`（使用实际运行目录）。只导入版本 1 的 `session-history.json`，核对跳过的记录及 `archive/` 下的时间戳备份。历史表非空会拒绝导入，提交后归档失败不要再次导入。服务启动只会在缺库时创建空库，不会主动导入或恢复旧历史。
+6. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。

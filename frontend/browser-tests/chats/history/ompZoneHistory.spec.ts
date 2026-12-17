@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { postChatAgent, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { beginZoneChat, currentSnapshot, keepControlSessionOnline, launchReporter, readCreation } from './zoneHistoryLaunch'
 
 // Parallel cases run in separate worker processes; each keeps its own server and cleanup hooks.
@@ -53,23 +54,36 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   await page.close()
   await report('launch_ready')
   expect(await readCreation(server, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
-  const connection = await report.register({ sessionName: 'Connect name must not override Chat' })
+  const connection = await report.register({ sessionName: 'OMP reported name' })
   await expect.poll(() => readCreation(server!, id)).toMatchObject({ chatId: connection.chatId, stage: 'succeeded', inputSubmitted: true })
-  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, records: [{ sessionId, sessionName: 'Connect name must not override Chat', launchTitle: name, cwd: zone.path }] }])
+  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, title: name, records: [{ sessionId, displayName: 'OMP reported name', sessionName: 'OMP reported name', launchTitle: name, cwd: zone.path }] }])
   expect((await currentSnapshot(server)).sessions).toMatchObject([{ chatId: connection.chatId, sessionId }])
   const fresh = await browser.newPage()
   try {
     await fresh.goto(server.baseURL)
     await fresh.getByRole('tab', { name: 'chat', exact: true }).click()
-    await expect(fresh.getByTestId('session-board')).toContainText('Connect name must not override Chat')
+    await expect(fresh.getByTestId('session-board')).toContainText('OMP reported name')
     await fresh.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText('Connect name must not override Chat')
+    const title = fresh.getByRole('cell', { name, exact: true })
+    const session = fresh.getByRole('listitem').locator('strong')
+    await expect(title).toBeVisible()
+    await expect(session).toHaveText('OMP reported name')
+    const rename = await postChatAgent(server, '/api/sessions/events', connection, {
+      kind: 'heartbeat', data: { sessionName: 'OMP auto title' },
+    })
+    expect(rename.status).toBe(200)
+    await expect(session).toHaveText('OMP auto title')
+    await expect(title).toBeVisible()
+    await fresh.getByRole('button', { name: '查看当前会话' }).click()
+    await expect(fresh.getByTestId('session-name')).toHaveText('OMP auto title')
+    await fresh.getByRole('button', { name: '查看历史会话' }).click()
     await expect(fresh.getByRole('button', { name: 'Resume' })).toBeDisabled()
     await retireChat(server, connection)
     await fresh.getByRole('button', { name: '查看当前会话' }).click()
-    await expect(fresh.getByTestId('session-board')).not.toContainText('Connect name must not override Chat')
+    await expect(fresh.getByTestId('session-board')).not.toContainText('OMP auto title')
     await fresh.getByRole('button', { name: '查看历史会话' }).click()
-    await expect(fresh.getByRole('region', { name: '历史会话' })).toContainText('Connect name must not override Chat')
+    await expect(title).toBeVisible()
+    await expect(session).toHaveText('OMP auto title')
     expect((await history()).sessions).toHaveLength(1)
     expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(1)
     expect(server.diagnostics()).not.toContain(`creation=${id}`)
@@ -181,18 +195,14 @@ test('OMP history save failure leaves current state intact and does not admit th
   expect(before.shutdown).toMatchObject({ phase: 'none', monitoredChatIds: [controlChat.chatId] })
   const saved = await history()
   expect(saved.sessions).toMatchObject([{ chatId: controlChat.chatId, records: [{ sessionId: control }] }])
-  const historyFile = path.join(path.dirname(server.configPath), 'session-history.json')
-  const original = fs.readFileSync(historyFile)
-  fs.rmSync(historyFile)
-  fs.mkdirSync(historyFile)
+  const original = historySnapshot(server)
+  const restoreWrites = blockHistoryWrites(server)
   try {
     await report('launch_ready')
     await report.expectHistoryWriteFailure()
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-  } finally {
-    fs.rmdirSync(historyFile)
-    fs.writeFileSync(historyFile, original)
-  }
+    expect(historySnapshot(server)).toEqual(original)
+  } finally { restoreWrites() }
   const calls = server.herdrCalls().filter(c => c.kind === 'agent_get').length
   await page.waitForTimeout(800)
   expect(server.herdrCalls().filter(c => c.kind === 'agent_get')).toHaveLength(calls)

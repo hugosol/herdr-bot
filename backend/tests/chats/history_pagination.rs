@@ -37,8 +37,7 @@ impl Clock for HistoryClock {
 }
 
 fn seed(root: &TempDir, count: usize, tied: bool) -> herdr_bot::Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
+    let config = common::config(Path::new("unused.bat"), root.path());
     let (chats, sessions): (Vec<_>, Vec<_>) = (1..=count).map(|number| {
         let time = if tied { 946684800000_u64 } else { 946684800000 + number as u64 * 1000 };
         let chat_id = format!("chat-{number:03}");
@@ -46,12 +45,16 @@ fn seed(root: &TempDir, count: usize, tied: bool) -> herdr_bot::Config {
             "sessionId":format!("native-{number:03}"),"sessionName":format!("Conversation {number}"),
             "agentType":"omp","cwd":root.path(),"firstRecordedAt":time}))
     }).unzip();
-    std::fs::write(&config.sessions.history_file, json!({"version":1,"chats":chats,"sessions":sessions}).to_string()).unwrap();
+    common::seed_history(&config.data_directory, json!({"version":1,"chats":chats,"sessions":sessions}));
     config
 }
 
 async fn page(server: &TestServer, number: usize) -> Value {
-    let response = get_over_tcp(server.addr(), &format!("/api/chats/history?page={number}")).await;
+    query(server, &format!("page={number}")).await
+}
+
+async fn query(server: &TestServer, params: &str) -> Value {
+    let response = get_over_tcp(server.addr(), &format!("/api/chats/history?{params}")).await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
@@ -101,6 +104,70 @@ async fn empty_full_and_multiple_pages_expose_every_record() {
         assert_eq!(page(&server, 0).await, page(&server, 1).await);
         assert_eq!(page(&server, 999).await, page(&server, expected_ranges.len()).await);
     }
+}
+
+#[tokio::test]
+async fn keyword_matches_the_whole_catalog_before_pagination() {
+    let root = TempDir::new("history-global-search");
+    let config = seed(&root, 153, false);
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let first = query(&server, "page=1&q=%20cONVERSATION%201%09").await;
+    assert_eq!(first["total"], 65);
+    assert_eq!(first["totalPages"], 2);
+    assert_eq!(ids(&first), (104..=153).rev().map(|n| format!("chat-{n:03}")).collect::<Vec<_>>());
+    let last = query(&server, "page=2&q=conversation+1").await;
+    assert_eq!(last["page"], 2);
+    assert_eq!(last["total"], 65);
+    assert_eq!(ids(&last), [
+        "chat-103", "chat-102", "chat-101", "chat-100", "chat-019", "chat-018", "chat-017", "chat-016",
+        "chat-015", "chat-014", "chat-013", "chat-012", "chat-011", "chat-010", "chat-001",
+    ]);
+    assert_eq!(query(&server, "q=%20%09&page=3").await, page(&server, 3).await);
+}
+
+#[tokio::test]
+async fn search_counts_complete_groups_and_individual_ungrouped_sessions_without_matching_ids() {
+    let root = TempDir::new("history-search-fields");
+    let config = common::config(Path::new("unused.bat"), root.path());
+    common::seed_history(&config.data_directory, json!({"version":1,
+        "chats":[
+            {"chatId":"topic","title":"Roadmap","memo":"100% complete","firstRecordedAt":1},
+            {"chatId":"id-only","firstRecordedAt":2},
+            {"chatId":"empty","title":"Shared_notes","firstRecordedAt":4}
+        ],
+        "sessions":[
+            {"chatId":"topic","agentType":"pi","sessionId":"first","sessionName":"Shared plan","firstRecordedAt":1},
+            {"chatId":"topic","agentType":"pi","sessionId":"fork","sessionName":"Renamed","launchTitle":"Shared kickoff","firstRecordedAt":8},
+            {"chatId":"topic","agentType":"pi","sessionId":"sibling","cwd":"C:/private","sourceTaskId":"private-task","firstRecordedAt":9},
+            {"agentType":"pi","sessionId":"native-only","firstRecordedAt":5},
+            {"agentType":"omp","sessionId":"native-only","sessionName":"Shared idea","firstRecordedAt":3}
+        ]
+    }));
+    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let shared = query(&server, "q=shared").await;
+    assert_eq!(shared["total"], 3);
+    let rows = shared["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["chatId"], "empty");
+    assert_eq!(rows[0]["records"], json!([]));
+    assert!(rows[0]["agentType"].is_null());
+    assert!(rows[1].get("chatId").is_none());
+    assert_eq!(rows[1]["agentType"], "omp");
+    assert_eq!(rows[1]["records"][0]["sessionId"], "native-only");
+    assert_eq!(rows[2]["chatId"], "topic");
+    assert_eq!(rows[2]["agentType"], "pi");
+    let members = rows[2]["records"].as_array().unwrap();
+    assert_eq!(members.iter().map(|r| r["sessionId"].as_str().unwrap()).collect::<Vec<_>>(), ["first", "fork", "sibling"]);
+    for keyword in ["q=road", "q=plan", "q=kickoff", "q=%25"] {
+        let result = query(&server, keyword).await;
+        assert_eq!(result["total"], 1, "{keyword}");
+        assert_eq!(result["sessions"][0], rows[2], "{keyword}");
+    }
+    assert_eq!(ids(&query(&server, "q=_").await), ["empty"]);
+    for keyword in ["q=id-only", "q=native-only", "q=sibling", "q=private"] {
+        assert_eq!(query(&server, keyword).await["total"], 0, "{keyword}");
+    }
+    assert_eq!(ids(&query(&server, "chatId=id-only").await), ["id-only"]);
 }
 
 // P12: all rows have the same independently supplied timestamp. Do not freeze

@@ -15,6 +15,8 @@ type Search = {
   placeholder: string
   value: string
   onChange: (value: string) => void
+  onCompositionStart?: () => void
+  onCompositionEnd?: (value: string) => void
 }
 
 export function HistoryToolbar({ search, count, pagination }: {
@@ -28,6 +30,8 @@ export function HistoryToolbar({ search, count, pagination }: {
       <label>
         {search.label}
         <input ref={input} type="search" value={search.value} placeholder={search.placeholder}
+          onCompositionStart={search.onCompositionStart}
+          onCompositionEnd={event => search.onCompositionEnd?.(event.currentTarget.value)}
           onChange={event => search.onChange(event.target.value)} />
       </label>
       {search.value && <NierButton variant="quiet" aria-label="清空搜索" onClick={() => {

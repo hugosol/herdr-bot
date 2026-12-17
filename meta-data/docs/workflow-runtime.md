@@ -93,7 +93,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 
 ### GitHub 仓库探索启动输入
 
-GitHub 快捷表单可提供 `githubExploration: {githubUrl, parentDirectory}` 生成克隆请求，选择该方式时两个字符串均须非空白。待启动阶段允许暂未填完，正式启动前校验。通用启动门禁不按来源 Map 文件名限制输入方式；用户可以不使用快捷表单，按最终 Map 声明提供已有文件，必需材料也可遵循通用管理者准备规则。探索方向及其他要求填写通用“本次要求”，请求使用 `userInput`，原样保存为 `mapInput.runInput` 并进入探索 Chat 的 Run 背景；结束节点也接收这段背景。管理者 Chat 后续补充的对话不会自动同步。移除专用探索方向字段和文件中转，不再接受旧 `explorationDirection` 参数或生成 `exploration_brief.txt`。预检不写文件。启动时由服务端在选定的管理者 zone 下分配 `.manager-zone/.workflow/<run_id>/`，用表单参数生成 UTF-8 `clone_request.json`，将实际绝对路径加入 `mapInput.files`；不修改 `mapInput.runInput`，不允许同一个 ID 同时绑定已有文件和生成材料。材料在正式启动接受后生成；写入失败保留启动错误和可能已写入的材料，不启动管理者 Chat，也不退回待启动。`inputsReady` 仍由管理者完成输入审阅后通过 `prepare_inputs` 声明，不自动派发。Run 状态和历史仍保存在 `scheduler.run_directory`。
+GitHub 快捷表单可提供 `githubExploration: {githubUrl, parentDirectory}` 生成克隆请求，选择该方式时两个字符串均须非空白。待启动阶段允许暂未填完，正式启动前校验。通用启动门禁不按来源 Map 文件名限制输入方式；用户可以不使用快捷表单，按最终 Map 声明提供已有文件，必需材料也可遵循通用管理者准备规则。探索方向及其他要求填写通用“本次要求”，请求使用 `userInput`，原样保存为 `mapInput.runInput` 并进入探索 Chat 的 Run 背景；结束节点也接收这段背景。管理者 Chat 后续补充的对话不会自动同步。移除专用探索方向字段和文件中转，不再接受旧 `explorationDirection` 参数或生成 `exploration_brief.txt`。预检不写文件。启动时由服务端在选定的管理者 zone 下分配 `.manager-zone/.workflow/<run_id>/`，用表单参数生成 UTF-8 `clone_request.json`，将实际绝对路径加入 `mapInput.files`；不修改 `mapInput.runInput`，不允许同一个 ID 同时绑定已有文件和生成材料。材料在正式启动接受后生成；写入失败保留启动错误和可能已写入的材料，不启动管理者 Chat，也不退回待启动。`inputsReady` 仍由管理者完成输入审阅后通过 `prepare_inputs` 声明，不自动派发。Run 状态和历史仍保存在 运行目录下的 `workflow-runs/`。
 
 ### 公共角色调用约束
 

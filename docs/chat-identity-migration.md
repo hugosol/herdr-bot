@@ -1,5 +1,7 @@
 # Session 身份、fork 分组与接入资格改造清单
 
+> 本页的 JSON 转换仅用于旧版身份格式。当前运行时只使用 SQLite；保留旧历史时，请按[普通 Chat 历史迁入 SQLite](usage.md#普通-chat-历史迁入-sqlite)单独导入。
+
 ## 当前目标与状态
 
 当前目标采用 [ADR 0022](adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现。session 承担原生身份和运行目标，Chat 承担持久分组及业务角色归属，本次接入凭据控制执行资格。重连复用记录，fork 按真实来源归组；统一在 `input` 入口等待初始化、接入和角色上下文就绪。
@@ -72,9 +74,9 @@ node scripts/migrate-chat-identity.mjs --history 'C:/deployment/data/history.jso
 
 ### 统一 Chat 信息
 
-同一迁移命令也整理已迁移的版本化历史，无需单独的元数据恢复命令。Chat 使用正式字段 `title`、`agentType`、`cwd`、`sourceTaskId`、`launchOptions` 和 `nameFromZone`。新建 Chat 直接保存这些字段，页面不区分新旧 Chat，也不显示旧记录标记。
+同一迁移命令也整理已迁移的版本化历史，无需单独的元数据恢复命令。Chat 单独保存首次发起时确认的标题。已有分组标题保持不变；缺少标题时，历史列表优先采用最早收录的有效发起名称，不把原生会话的自动标题保存为 Chat 名称。已有版本化目录无需为名称显示重新迁移。
 
-离线整理将先前保存的 `legacyMetadata` 展开到正式字段并删除该字段；旧 `sessionName` 转为 Chat 的 `title`。缺少的展示信息从同一条代表记录取得：优先选已有根对应的 session，否则选首次收录时间最早的成员，同时间按文件顺序选取。没有可信值就留空；不拼接不同分支，不补造根，不把 Chat 的名称或发起配置写入 session。
+离线整理将先前保存的 `legacyMetadata` 展开到正式字段并删除该字段；旧 `sessionName` 转为 Chat 的 `title`。离线整理不从成员补写分组标题。缺少的 agent 类型和工作目录从同一条代表记录取得：优先选已有根对应的 session，否则选首次收录时间最早的成员，同时间按文件顺序选取。没有可信值就留空；不拼接不同分支，不补造根，不把 Chat 的名称或发起配置写入 session。
 
 先用上面的预览命令检查计划，再在停服维护窗口使用 `--apply --confirm-stopped` 和一个新的备份目录执行。当前历史的原始字节会先备份；整理完成后重新运行返回 `unchanged`，文件字节不变。旧元数据与已存在的正式字段冲突时拒绝迁移，不静默覆盖。仍使用旧身份结构的历史必须先离线迁移。已使用统一结构的历史无需为展示位置单独运行命令：服务启动时会移除历史中的 Workspace 选择及旧展示位置，保留其他信息。
 

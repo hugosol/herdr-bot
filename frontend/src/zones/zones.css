@@ -2,16 +2,27 @@
 .zones--register .nier-toolbar { margin: 0; }
 .zones__intro { margin: 6px 0 0; font-size: 14px; line-height: 1.5; color: var(--nier-muted); }
 .zones__catalog { line-height: 1.5; }
-.zones__toolbar, .zone-item { padding: 16px var(--nier-panel-pad); }
+.zones__toolbar, .zone-item, .zones__skeleton > span { padding: 16px var(--nier-panel-pad); }
 .zones__toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .zones__heading { margin: 0; font-size: 18px; font-weight: 600; }
 .zones__count { margin-left: 8px; color: var(--nier-muted); font-size: 14px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .zones__search { display: flex; align-items: center; gap: 12px; width: min(100%, 340px); color: var(--nier-muted); font-size: 14px; }
 .zones__search span { flex: none; }
 .zones__catalog .zones__search input { flex: 1; }
-.zones__message, .zones__catalog > :is(.zones__loading, .zone-error) { margin: 0; padding: var(--nier-panel-pad); font-size: 14px; }
+.zones__message, .zones__catalog > .zone-error { margin: 0; padding: var(--nier-panel-pad); font-size: 14px; }
 .zones__message { border-top: var(--nier-panel-edge); color: var(--nier-muted); }
 .zones__message button { margin-left: 8px; }
+.zones__skeleton > span { display: grid; gap: 10px; border-top: var(--nier-panel-edge); }
+.zones__skeleton > span::before, .zones__skeleton > span::after,
+.zone-item__placeholder::before, .zone-item__placeholder::after {
+  content: '';
+  border-radius: var(--nier-control-radius);
+  background: var(--nier-control);
+}
+.zones__skeleton > span::before { width: min(42%, 200px); height: 18px; }
+.zones__skeleton > span::after { width: min(75%, 380px); height: 14px; }
+.zone-item__placeholder { display: flex; gap: 8px; }
+.zone-item__placeholder::before, .zone-item__placeholder::after { width: 32px; height: 22px; }
 .zone-list { padding: 0; margin: 0; list-style: none; }
 /* The name and path use the width left after the two row actions and one 16px gutter. */
 .zone-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; border-top: var(--nier-panel-edge); }
@@ -40,8 +51,36 @@
 .zone-item__status:empty { display: none; }
 .zone-item__status { justify-content: flex-end; max-width: 180px; font-variant-numeric: tabular-nums; }
 .zone-item__actions { justify-content: flex-end; }
+.zone-item:last-child { border-radius: 0 0 var(--nier-panel-radius) var(--nier-panel-radius); }
+.zone-item:has(.zone-item__placeholder) { position: relative; }
+.zone-item:has(.zone-item__placeholder)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  border-left: 4px solid var(--nier-info);
+  background: color-mix(in srgb, var(--nier-info) 6%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zones__skeleton > span::before, .zones__skeleton > span::after {
+    background: linear-gradient(105deg, var(--nier-control) 35%, var(--nier-surface) 50%, var(--nier-control) 65%) 100% 0 / 250% 100%;
+    animation: zone-shimmer 1.5s linear infinite;
+  }
+  .zone-item:has(.zone-item__placeholder)::before { animation: zone-pulse 1s ease-in-out infinite alternate; }
+  .zone-item { transition: background-color var(--nier-motion), box-shadow var(--nier-motion); }
+  .zone-item__identity { transition: transform var(--nier-motion); }
+}
+@keyframes zone-shimmer { to { background-position: 0 0; } }
+@keyframes zone-pulse { from { opacity: .25; } to { opacity: 1; } }
 @media (hover: hover) {
-  .zone-item__open:hover:enabled .zone-item__name { text-decoration: underline; text-underline-offset: 4px; }
+  .zone-item:hover {
+    background-color: var(--nier-ground);
+    box-shadow: inset 4px 0 var(--nier-muted), inset 0 0 0 1px var(--nier-border);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .zone-item:hover .zone-item__identity { transform: translateX(6px); }
+  }
 }
 .zones--register .zone-modal--native { width: min(560px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; overflow: auto; overscroll-behavior: contain; }
 .zones--register .zone-modal--native .nier-dialog { width: 100%; max-height: none; border: 0; box-shadow: none; }

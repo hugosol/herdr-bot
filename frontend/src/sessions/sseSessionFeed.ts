@@ -14,8 +14,8 @@
  * 同一段帧映射代码。
  */
 
-import { NO_SHUTDOWN, toShutdownView, type ShutdownView } from '../server/shutdown/shutdownView'
-import type { AgentState, SessionFeed, SessionFeedSnapshot, SessionView } from './sessionFeed'
+import { toShutdownView, type ShutdownView } from '../server/shutdown/shutdownView'
+import { EMPTY_SESSION_FEED, type AgentState, type SessionFeed, type SessionFeedSnapshot, type SessionView } from './sessionFeed'
 
 /** 一帧命名事件的载荷：SSE 的 `data:` 字段。 */
 export type SessionFrameEvent = { data: string }
@@ -44,13 +44,6 @@ export const SESSION_EVENTS_URL = '/api/sessions/events'
 
 const defaultEventSourceFactory: SessionEventSourceFactory = (url) => new EventSource(url)
 
-/** 尚未收到任何帧时的快照：无会话、连接正常、还没有后端关机状态。 */
-const EMPTY_SNAPSHOT: SessionFeedSnapshot = {
-  sessions: [],
-  connection: 'live',
-  shutdown: NO_SHUTDOWN,
-}
-
 /** agent 状态的封闭取值：未知取值都当作「尚未同步到状态」。 */
 const STATE_VALUES: Record<string, true> = {
   idle: true,
@@ -66,7 +59,7 @@ function toAgentState(value: unknown): AgentState | undefined {
 /**
  * 把 wire 上的一个会话视图映射成界面用的视图。
  *
- * `chatId`/`sessionId`/`cwd` 是必需字段，缺任一个就整帧丢弃（返回 `null`）——渲染半张卡比保留上一份快照更糟。
+ * `chatId`/`sessionId`/`cwd`/`displayName` 是必需字段，缺任一个就整帧丢弃（返回 `null`）——渲染半张卡比保留上一份快照更糟。
  * `state` 缺省即未知（界面显示中性占位），不发明 `unknown` 哨兵；`online` 只认 `true`。
  */
 function toSessionView(value: unknown): SessionView | null {
@@ -75,15 +68,18 @@ function toSessionView(value: unknown): SessionView | null {
   const chatId = record.chatId
   const sessionId = record.sessionId
   const cwd = record.cwd
-  if (typeof chatId !== 'string' || chatId === '' || typeof sessionId !== 'string' || sessionId === '' || typeof cwd !== 'string') return null
+  const displayName = record.displayName
+  if (typeof chatId !== 'string' || chatId === '' || typeof sessionId !== 'string' || sessionId === '' ||
+      typeof cwd !== 'string' || typeof displayName !== 'string' || displayName === '') return null
 
-  const sessionName = typeof record.sessionName === 'string' ? record.sessionName : undefined
+  const sessionName = typeof record.sessionName === 'string' || record.sessionName === null ? record.sessionName : undefined
   const model = typeof record.model === 'string' ? record.model : undefined
   const state = toAgentState(record.state)
 
   return {
     chatId,
     sessionId,
+    displayName,
     cwd,
     online: record.online === true,
     ...(typeof record.initialInputWarning === 'string' ? { initialInputWarning: record.initialInputWarning } : {}),
@@ -116,6 +112,12 @@ function toSessionViews(raw: unknown): SessionView[] | null {
   return sessions
 }
 
+function sameHistoryEntry(previous: SessionView | undefined, next: SessionView) {
+  return previous?.chatId === next.chatId && previous.agentType === next.agentType &&
+    previous.sessionId === next.sessionId && previous.displayName === next.displayName &&
+    (previous.sessionName ?? null) === (next.sessionName ?? null)
+}
+
 /** 解析一帧的 JSON 载荷；解析不了（或不是对象）即当这一帧没来过。 */
 function parsePayload(data: string): Record<string, unknown> | null {
   try {
@@ -144,7 +146,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
   const url = options.url ?? SESSION_EVENTS_URL
   const createEventSource = options.eventSourceFactory ?? defaultEventSourceFactory
 
-  let snapshot: SessionFeedSnapshot = EMPTY_SNAPSHOT
+  let snapshot = EMPTY_SESSION_FEED.getSnapshot()
   let source: SessionEventSource | null = null
   const subscribers = new Set<() => void>()
 
@@ -162,12 +164,12 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
    */
   function noteInterrupted() {
     if (snapshot.connection === 'interrupted') return
-    publish({ sessions: snapshot.sessions, connection: 'interrupted', shutdown: snapshot.shutdown })
+    publish({ ...snapshot, connection: 'interrupted' })
   }
 
   /** 只改关机状态：会话那一半照旧，因此同一条流上的两类变化互不覆盖。 */
   function publishShutdown(shutdown: ShutdownView) {
-    publish({ sessions: snapshot.sessions, connection: snapshot.connection, shutdown })
+    publish({ ...snapshot, shutdown })
   }
 
   function handleFrame(name: string, data: string) {
@@ -182,7 +184,9 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
       if (sessions === null) return
       const shutdown = toShutdownView(payload.shutdown, Date.now())
       if (shutdown === null) return
-      publish({ sessions, connection: 'live', shutdown })
+      const refresh = snapshot.connection === 'interrupted' || sessions.length !== snapshot.sessions.length ||
+        sessions.some((session, index) => !sameHistoryEntry(snapshot.sessions[index], session))
+      publish({ sessions, connection: 'live', shutdown, historyRevision: snapshot.historyRevision + Number(refresh) })
       return
     }
 
@@ -199,7 +203,8 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
         at === -1
           ? [...snapshot.sessions, session]
           : snapshot.sessions.map((known, index) => (index === at ? session : known))
-      publish({ sessions, connection: snapshot.connection, shutdown: snapshot.shutdown })
+      const refresh = !sameHistoryEntry(snapshot.sessions[at], session)
+      publish({ ...snapshot, sessions, historyRevision: snapshot.historyRevision + Number(refresh) })
       return
     }
 
@@ -209,7 +214,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
       const kind = agentType === 'pi' || agentType === 'omp' ? agentType : undefined
       const sessions = snapshot.sessions.filter((known) => !(known.chatId === chatId && known.agentType === kind && known.sessionId === sessionId))
       if (sessions.length === snapshot.sessions.length) return
-      publish({ sessions, connection: snapshot.connection, shutdown: snapshot.shutdown })
+      publish({ ...snapshot, sessions, historyRevision: snapshot.historyRevision + 1 })
       return
     }
 

@@ -1,6 +1,5 @@
 .entity-group { min-width: 0; margin-block: 12px; }
 .entity-group > summary { cursor: pointer; padding: 10px 4px; font-weight: 600; overflow-wrap: anywhere; }
-.entity-group > summary span { font-weight: 400; }
 .entity-group > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 :is(.tasks, .scheduler) button.entity-group-button[aria-haspopup="dialog"] {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px;

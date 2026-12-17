@@ -18,7 +18,7 @@ impl Roots {
         let path = absolute(path, &std::env::current_dir()?)?;
         let raw = FileStore::default().read_to_string(&path)
             .with_context(|| format!("读取路径根配置失败：{}", path.display()))?;
-        let mut source: toml::Table = toml::from_str(&raw)
+        let mut source = crate::config::keys::parse(&raw)
             .with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
         let roots = crate::config::keys::take_paths(&mut source)?;
         if !source.is_empty() { bail!("路径配置包含未知字段：{}", path.display()); }
@@ -28,9 +28,12 @@ impl Roots {
     }
 
     pub(crate) fn from_definitions<'a>(
-        source: BTreeMap<String, PathBuf>,
+        mut source: BTreeMap<String, PathBuf>,
         base_for: impl Fn(&str) -> &'a Path,
     ) -> Result<Self> {
+        if !source.contains_key("core.roots.data") {
+            source.insert("core.roots.data".into(), ".data".into());
+        }
         let mut resolved = BTreeMap::new();
         let mut visiting = BTreeSet::new();
         for name in source.keys() {
@@ -45,6 +48,7 @@ impl Roots {
         match expression(value)? {
             Some((name, suffix)) => {
                 let root = self.0.get(name).with_context(|| format!("未知路径根：{name}"))?;
+                if suffix.is_empty() { return Ok(root.clone()); }
                 absolute(Path::new(suffix), root)
             }
             None => absolute(value, base),
@@ -90,7 +94,7 @@ fn resolve_root<'a>(
 }
 
 /// Expressions occupy only the path prefix, followed by an optional `/relative` suffix.
-fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
+pub(crate) fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
     let text = value.to_str().context("路径必须是 UTF-8")?;
     if text.trim().is_empty() { bail!("路径不能为空或纯空白"); }
     if let Some(rest) = text.strip_prefix("${") {
@@ -108,7 +112,7 @@ fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
     Ok(None)
 }
 
-fn absolute(value: &Path, base: &Path) -> Result<PathBuf> {
+pub(crate) fn absolute(value: &Path, base: &Path) -> Result<PathBuf> {
     if !value.is_absolute()
         && matches!(value.components().next(), Some(Component::Prefix(_)))
     {

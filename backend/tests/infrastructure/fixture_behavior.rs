@@ -459,7 +459,9 @@ async fn unstartable_missing_working_directory_reports_not_started() {
         .join("unstartable")
         .join("missing-working-directory");
 
-    let app = herdr_bot::app(&config(&tree.script("success.bat"), &missing_directory));
+    let mut configuration = config(&tree.script("success.bat"), &tree.operations());
+    configuration.operations.start.working_directory = missing_directory;
+    let app = herdr_bot::app(&configuration);
     let (status, body) = post_start(app).await;
 
     assert_eq!(status, axum::http::StatusCode::OK, "body: {body}");

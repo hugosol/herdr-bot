@@ -118,6 +118,8 @@ npm --prefix pi-durable run build
 
 ### 配置源码环境
 
+旧部署先阅读[普通 Chat 历史迁入 SQLite](./docs/usage.md#普通-chat-历史迁入-sqlite)。服务启动不会自动导入 JSON。
+
 [herdr-bot.toml](./herdr-bot.toml) 会加载 `config.local.toml`。从[样例](./config.example.toml)创建本机配置，保留已有文件：
 
 ```powershell
@@ -129,7 +131,7 @@ notepad .\config.local.toml
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
-| 在 Orchestrate 里直接对话 | 取消 `[core.chat.pi-durable]` 及 `auth_file`、`data_directory` 的注释。沿用公共的 `core.node`。让 `auth_file` 指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
+| 在 Orchestrate 里直接对话 | 取消 `[core.chat.pi-durable]` 及 `auth_file` 的注释。沿用公共的 `core.node`。让 `auth_file` 指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Agent，在 `core.chat.agents` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.chat.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `native_workflow.module` 指向[构建出的模块](./docs/usage.md#orchestrate-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
@@ -154,6 +156,8 @@ notepad .\config.local.toml
 3. 点击 **发起 Chat**，选择 Zone，填入本次要求，点击 **创建**。Pi 和 OMP 会话在 **chat** 中查看，pi-durable 对话在 **Orchestrate** 中查看。
 
 ### 使用 Suite
+
+要用 Rust，在 pi-pidgin 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Chat 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
 
 要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.local.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-omp/dap.json) 的路径。样例中的 `codelldb` 默认注释。使用带 grilling 的版本还要准备 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。
 

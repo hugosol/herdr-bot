@@ -13,6 +13,7 @@ function wireSession(chatId: string, sessionName: string, overrides: Record<stri
     chatId,
     sessionId: `native-${chatId}`,
     sessionName,
+    displayName: sessionName,
     cwd: `E:\\Developer\\myhub\\${chatId}`,
     model: 'claude-sonnet-4-5',
     online: true,
@@ -55,8 +56,13 @@ describe('主界面接线（真实 SSE 数据源）', () => {
     expect(card('Fork session').getByTestId('session-state')).toHaveTextContent('等待用户输入')
     act(() => source.emit('shutdown', { shutdown: { phase: 'none', serverTime: 0, monitoredChatIds: ['shared-chat'] } }))
     expect(card('Fork session').getByTestId('monitor-note')).toHaveTextContent('正在等待其他被监听会话')
+    act(() => source.emit('upsert', { session: { ...fork, sessionName: 'Renamed', displayName: 'Renamed' } }))
+    expect(card('Renamed').getByTestId('session-native-id')).toHaveTextContent('fork-native')
+    act(() => source.emit('upsert', { session: { ...fork, sessionName: null, displayName: 'Launch name' } }))
+    expect(card('Launch name').getByTestId('session-native-id')).toHaveTextContent('fork-native')
+    expect(screen.queryByText('Renamed')).not.toBeInTheDocument()
     act(() => source.emit('remove', { chatId: 'shared-chat', sessionId: 'fork-native', agentType: 'omp' }))
-    expect(screen.queryByText('Fork session')).not.toBeInTheDocument()
+    expect(screen.queryByText('Launch name')).not.toBeInTheDocument()
     expect(card('Root session').getByTestId('session-state')).toHaveTextContent('工作中')
   })
 

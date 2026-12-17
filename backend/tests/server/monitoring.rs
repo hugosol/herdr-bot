@@ -64,6 +64,7 @@ struct MonitoringServer {
     sessions: Arc<SessionsState>,
     /// 受控时刻；`None` 表示这个装配走真实挂钟（用于「必须真的等窗口过去」的用例）。
     clock: Option<Arc<ManualClock>>,
+    _storage: common::TempDir,
 }
 
 impl MonitoringServer {
@@ -79,9 +80,10 @@ impl MonitoringServer {
 
     /// 用指定的倒计时秒数与（可选的）受控时刻装配应用。
     async fn start_with(countdown_seconds: u32, clock: Option<Arc<ManualClock>>) -> Self {
+        let storage = common::TempDir::new("monitoring");
         let config = common::config_with_countdown(
             Path::new("unused.bat"),
-            Path::new("."),
+            storage.path(),
             countdown_seconds,
         );
         let sessions = match &clock {
@@ -100,6 +102,7 @@ impl MonitoringServer {
             shutdown: state.shutdown,
             sessions,
             clock,
+            _storage: storage,
         }
     }
 
@@ -1276,7 +1279,8 @@ async fn a_non_loopback_source_may_monitor_and_clear_but_not_write_session_event
         panic!("本机没有可发布的局域网 IPv4，无法构造非回环来源的验证");
     };
 
-    let config = common::config(Path::new("unused.bat"), Path::new("."));
+    let storage = common::TempDir::new("shutdown routes");
+    let config = common::config(Path::new("unused.bat"), storage.path());
     let sessions = Arc::new(SessionsState::new());
     let double = RecordingPowerOff::new();
     let (app, _state) = herdr_bot::app_with_state(&config, double.clone(), Arc::clone(&sessions));

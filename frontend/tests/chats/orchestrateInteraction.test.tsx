@@ -29,7 +29,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
       taskId: 'preset', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Preset', zoneName: 'zone' })
     if (url === base && !init?.method) return Response.json({ chats: [] })
     if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
-    if (url.startsWith('/api/chats/history')) return Response.json({ chats: [], hasMore: false })
+    if (url.startsWith('/api/chats/history')) return Response.json({ sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
     return Response.json({}, { status: 404 })
   }))
   render(<App />)

@@ -54,13 +54,9 @@ impl PowerOff for RecordingPowerOff {
 }
 
 /// 隔离登记文件，并把自动刷新窗口压到 1 秒；其余配置取交付默认。
-fn config_with(registry: &Path) -> herdr_bot::Config {
-    let fixtures = common::repo_fixtures_dir();
-    let mut config = common::config(
-        &fixtures.join("operations").join("success.bat"),
-        &fixtures.join("operations"),
-    );
-    config.zones.registry_file = registry.to_path_buf();
+fn config_with(directory: &Path) -> herdr_bot::Config {
+    let script = common::repo_fixtures_dir().join("operations/success.bat");
+    let mut config = common::config(&script, directory);
     config.zones.refresh_interval_seconds =
         herdr_bot::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
     config
@@ -310,8 +306,7 @@ async fn local_file_and_git_metadata_events_never_fetch_the_remote() {
     let dir = TempDir::new("zone integration watch remote");
     let root = dir.path().join("repository");
     let remote = init_with_remote(&root, "upstream", "feature");
-    let registry = dir.path().join("zones.json");
-    let server = TestServer::start(&config_with(&registry)).await;
+    let server = TestServer::start(&config_with(dir.path())).await;
     register(&server, &root).await;
 
     // 页面先建立真实监听；首帧证明监听已经生效。
@@ -433,8 +428,7 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
     git_ok(&root, &["add", "--all"]);
     git_ok(&root, &["commit", "--quiet", "-m", "initial"]);
 
-    let registry = dir.path().join("zones.json");
-    let config = config_with(&registry);
+    let config = config_with(dir.path());
     let sessions = Arc::new(SessionsState::new());
     let power = RecordingPowerOff::new();
     let app = herdr_bot::app_with_sessions(
@@ -585,9 +579,7 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
 async fn zone_activity_does_not_change_fixed_operations_sessions_or_shutdown() {
     let fixtures = FixtureTree::new("zone integration fixed operations");
     let zone = TempDir::new("zone integration fixed operations zone");
-    let registry = TempDir::new("zone integration fixed operations registry");
-    let mut config = common::config(&fixtures.script("success.bat"), &fixtures.operations());
-    config.zones.registry_file = registry.path().join("zones.json");
+    let config = common::config(&fixtures.script("success.bat"), &fixtures.operations());
     let sessions = Arc::new(SessionsState::new());
     let power = RecordingPowerOff::new();
     let server = TestServer::start_app(herdr_bot::app_with_sessions(

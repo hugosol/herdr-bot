@@ -6,6 +6,9 @@
         "--ui=true",
         "--port=9749"
       ]
+    },
+    "actionbook": {
+      "command": "actionbook-mcp"
     }
   }
 }

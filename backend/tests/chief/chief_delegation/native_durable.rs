@@ -71,9 +71,8 @@ impl Chief {
             core.roots.project = {}
             core.node = {}
             core.chat.pi-durable.auth_file = {}
-            core.chat.pi-durable.data_directory = {}
             core.chat.pi-durable.native_workflow = {{ module = {} }}
-        "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")), quote(root.join("durable")), quote(cli))).unwrap();
+        "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")), quote(cli))).unwrap();
         fixture.config.local_file = Some(local);
         drop(fixture.server);
         fixture.server = TestServer::start(&fixture.config).await;
@@ -236,7 +235,7 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let sent = body(sent, 200);
     assert_eq!(sent["notification"]["status"], "submitted");
     assert_eq!(sent["report"], delivered);
-    let bytes = fs::read(f.config.sessions.history_file.with_extension("delegations.json")).unwrap();
+    let bytes = fs::read(f.config.data_directory.join("session-history.delegations.json")).unwrap();
     let ledger: Value = serde_json::from_slice(&bytes).unwrap();
     let creation = &ledger["records"][0]["creation"];
     assert_eq!(creation["chatId"], sender.chat_id);
@@ -270,7 +269,7 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
         assert_eq!(read_back["value"]["process"], false);
     }
     // A damaged notification log must not hide the report or manufacture a receipt.
-    fs::write(f.config.sessions.history_file.with_extension("chief-reports.notifications.jsonl"), "torn").unwrap();
+    fs::write(f.config.data_directory.join("session-history.chief-reports.notifications.jsonl"), "torn").unwrap();
     let saved = body(agent_post(chief.addr(), &sender, REPORTS, submit("refuse receipt")).await, 200);
     assert_eq!(saved["saved"], true);
     assert_eq!(saved["notification"]["status"], "failed");
@@ -365,7 +364,7 @@ async fn chief_report_requires_current_business_credentials_and_a_successful_sav
     assert_eq!(agent_post(chief.addr(), &original, REPORTS, report.clone()).await.status, 401);
     assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
 
-    let ledger = f.config.sessions.history_file.with_extension("chief-reports.jsonl");
+    let ledger = f.config.data_directory.join("session-history.chief-reports.jsonl");
     fs::create_dir(&ledger).unwrap();
     let failed = body(agent_post(chief.addr(), &current, REPORTS, report.clone()).await, 500);
     assert_eq!(failed["saved"], false);

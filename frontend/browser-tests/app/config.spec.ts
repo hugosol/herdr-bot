@@ -7,17 +7,17 @@ test('Config follows Scheduler and displays original per-file configuration read
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
-    const mainSource = fs.readFileSync(server.configPath, 'utf8')
-      .replace(/^data_directory = .*$/m, "data_directory = '${core.roots.project}/.data'") +
+    const mainSource = fs.readFileSync(server.configPath, 'utf8') +
       "\n[suites]\ndirectory = '${core.roots.meta_data}/suites'\n"
-    const localSource = fs.readFileSync(server.localConfigPath, 'utf8') +
+    const localSource = fs.readFileSync(server.localConfigPath, 'utf8')
+      .replace(/^data = .*$/m, "data = '${core.roots.project}/.data'") +
       `project = '${server.cwd}'\nmeta_data = '\${core.roots.project}/meta-data'\n` +
       `\n[core.values]\nworkspace_note = 'config-browser-workspace'\nbrowser_note = '${longNote}'\n` +
       `\n[features.suite.mcp]\ncodebase_memory_mcp = '\${core.roots.project}/tools'\n`
     fs.writeFileSync(server.configPath, mainSource)
     fs.writeFileSync(server.localConfigPath, localSource)
     await server.restart()
-    const changedMain = mainSource.replace('${core.roots.project}/.data', '${core.roots.project}/next-data')
+    const changedMain = mainSource.replace('${core.roots.meta_data}/suites', '${core.roots.meta_data}/next-suites')
     const changedLocal = localSource.replace('config-browser-workspace', 'only-on-disk')
     fs.writeFileSync(server.configPath, changedMain)
     fs.writeFileSync(server.localConfigPath, changedLocal)
@@ -48,9 +48,9 @@ test('Config follows Scheduler and displays original per-file configuration read
       nodes.map(node => ({ grouped: node.tagName === 'DETAILS', label: node.firstElementChild?.textContent })))
     const firstGroup = rootItems.findIndex(item => item.grouped)
     expect(firstGroup).toBeGreaterThan(0)
-    expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['data_directory', 'local_file']))
+    expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['static_directory', 'local_file']))
     expect(rootItems.slice(firstGroup).every(item => item.grouped)).toBe(true)
-    await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
+    await expect(value(localGroup, 'data')).toHaveText('${core.roots.project}/.data')
     await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await expect(value(mainGroup.getByText('mdns', { exact: true }).locator('..'), 'enabled')).toHaveText('false')
     const mainHerdr = mainGroup.getByText('agent_host', { exact: true }).locator('..')
@@ -87,7 +87,8 @@ test('Config follows Scheduler and displays original per-file configuration read
     await page.reload()
     await config.click()
     await expect(firstAgentLabel).toHaveText('config-browser-omp')
-    await expect(value(mainGroup, 'data_directory')).toHaveText('${core.roots.project}/.data')
+    await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
+    await expect(value(localGroup, 'data')).toHaveText('${core.roots.project}/.data')
     await expect(value(localGroup, 'workspace_note')).toHaveText('config-browser-workspace')
 
     await page.setViewportSize({ width: 320, height: 720 })

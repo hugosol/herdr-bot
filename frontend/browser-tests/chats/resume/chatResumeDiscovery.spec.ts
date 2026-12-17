@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { historyCatalog, historyChat, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { startServer, writeSuite, type E2EServer } from '../../support/support'
+import { historyChat, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -38,9 +39,8 @@ for (const agent of ['pi', 'omp'] as const) {
       const name = `${agent} ${scenario} history`
       const source = (await post('/api/tasks', preset(agent))).tasks[0].id
       server.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: file } })
-      const historyFile = path.join(root, 'session-history.json')
       if (scenario === 'legacy') {
-        fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123 })])))
+        seedHistory(server, [historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd: root, sessionFile: file, firstRecordedAt: 123 })])
       } else if (scenario === 'external') {
         const data = { sessionName: name, agentType: agent, cwd: root, sessionFile: file }
         const rejected = await fetch(`${server.baseURL}/api/sessions/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sessionId: id, kind: 'register', data: { ...data, sourceTaskId: source } }) })
@@ -55,7 +55,7 @@ for (const agent of ['pi', 'omp'] as const) {
         expect((await fetch(`${server.baseURL}/api/tasks/${source}`, { method: 'DELETE' })).status).toBe(200)
         await post('/api/tasks', preset(agent))
       }
-      const before = fs.readFileSync(historyFile)
+      const before = historySnapshot(server)
       const nativeBefore = fs.readFileSync(file)
       await server.restart()
       const offset = server.herdrCalls().length
@@ -80,7 +80,7 @@ for (const agent of ['pi', 'omp'] as const) {
       const calls = server.herdrCalls().slice(offset)
       expect(calls.find(call => call.kind === 'agent_start')!.args).toEqual([...args, '--extension', connect, agent === 'pi' ? '--session' : '--resume', file])
       expect(calls.some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-      expect(fs.readFileSync(historyFile)).toEqual(before)
+      expect(historySnapshot(server)).toEqual(before)
       expect(fs.readFileSync(file)).toEqual(nativeBefore)
       await page.screenshot({ path: test.info().outputPath(`${agent}-${scenario}-native-discovery.png`), fullPage: true })
     })
@@ -104,9 +104,9 @@ for (const agent of ['pi', 'omp'] as const) {
       const id = `${agent}-error-independent-001`
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd: root })}\n`)
-      const historyFile = path.join(root, 'session-history.json')
-      const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root, sessionFile: native, firstRecordedAt: 123 }, { sourceTaskId: source })]))
-      fs.writeFileSync(historyFile, bytes)
+      seedHistory(server, [historyChat({ sessionId: id, sessionName: 'Source read error', agentType: agent, cwd: root,
+        sessionFile: native, firstRecordedAt: 123, sourceTaskId: source })])
+      const before = historySnapshot(server)
       const affected = directory ? path.join(directory, 'suite.json') : mechanism.startsWith('tasks') ? server.storageFile : server.metadataFile
       const damaged = '{ independently invalid !!!'
       const authorityBefore = missingExtension ? fs.readFileSync(affected) : null
@@ -127,7 +127,7 @@ for (const agent of ['pi', 'omp'] as const) {
         await expect(row.getByRole('alert')).toContainText('恢复失败，connect-bot 不可用。')
         expect(server.herdrTabs()).toHaveLength(0)
         expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt'].includes(String(call.kind)))).toBe(false)
-        expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
+        expect(historySnapshot(server)).toEqual(before)
         expect(fs.readFileSync(native)).toEqual(nativeBefore)
         expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
@@ -145,7 +145,7 @@ for (const agent of ['pi', 'omp'] as const) {
         ])
         expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
         expect(fs.readFileSync(affected)).toEqual(authorityBefore)
-        expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
+        expect(historySnapshot(server)).toEqual(before)
         expect(fs.readFileSync(native)).toEqual(nativeBefore)
         await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
         return
@@ -158,22 +158,19 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(server.herdrTabs()).toHaveLength(1)
       expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--extension', path.join(root, 'extensions', `${agent}-connect-bot.ts`), agent === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
-      expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
+      expect(historySnapshot(server)).toEqual(before)
       expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)
       await page.screenshot({ path: test.info().outputPath(`${agent}-${mechanism}.png`), fullPage: true })
     })
   }
 }
 
-// P8: names are transient display data keyed by persisted ID, even after rename,
-// failed lookup and restart. A read-repair writer changes bytes or mtime.
+// P8: workspace changes, failed lookup and restart cannot enrich the persisted history.
 test('history reads and page ignore Workspace changes without persistent enrichment', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
-  const historyFile = path.join(root, 'session-history.json')
-  const bytes = JSON.stringify(historyCatalog([historyChat({ sessionId: 'read-only-native-001', sessionName: 'Read only legacy', agentType: 'pi', cwd: root, firstRecordedAt: 123 })]))
-  fs.writeFileSync(historyFile, bytes)
-  const modified = fs.statSync(historyFile).mtimeMs
+  seedHistory(server, [historyChat({ sessionId: 'read-only-native-001', sessionName: 'Read only legacy', agentType: 'pi', cwd: root, firstRecordedAt: 123 })])
+  const before = historySnapshot(server)
   for (const label of ['Original name', 'Renamed name', null]) {
     fs.writeFileSync(path.join(root, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-stable', label: label ?? 'Unavailable' }, { workspace_id: 'decoy', label: 'Original name' }]))
     server.setHerdrBehavior({ fail_workspace_list: label === null })
@@ -191,8 +188,7 @@ test('history reads and page ignore Workspace changes without persistent enrichm
     const entry = page.getByRole('row').filter({ hasText: 'Read only legacy' })
     await expect(entry.locator('[data-label="Workspace"]')).toHaveCount(0)
     await expect(entry).not.toContainText('w-stable')
-    expect(fs.readFileSync(historyFile, 'utf8')).toBe(bytes)
-    expect(fs.statSync(historyFile).mtimeMs).toBe(modified)
+    expect(historySnapshot(server)).toEqual(before)
     expect(fs.existsSync(server.storageFile)).toBe(false)
   }
   await page.screenshot({ path: test.info().outputPath('read-only-workspace-name-unavailable.png'), fullPage: true })

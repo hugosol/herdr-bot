@@ -12,7 +12,7 @@ function session(chatId: string, sessionName: string, rest: Partial<SessionView>
   return {
     chatId,
     sessionId: `native-${chatId}`,
-    sessionName,
+    displayName: sessionName,
     cwd: 'E:\\Developer\\myhub\\herdr-bot',
     online: true,
     state: 'idle',
@@ -22,7 +22,7 @@ function session(chatId: string, sessionName: string, rest: Partial<SessionView>
 
 /** 不可变数据源：一次渲染到底。 */
 function staticFeed(sessions: SessionView[]): SessionFeed {
-  const snapshot: SessionFeedSnapshot = { sessions, connection: 'live', shutdown: NO_SHUTDOWN }
+  const snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions, connection: 'live', shutdown: NO_SHUTDOWN }
   return { subscribe: () => () => {}, getSnapshot: () => snapshot }
 }
 
@@ -30,7 +30,7 @@ function staticFeed(sessions: SessionView[]): SessionFeed {
  * 可变数据源：可以在用例中途推送新快照，用来观察迁移（working → awaiting-input、会话转离线）引起的重排与分组变化。
  */
 function liveFeed(sessions: SessionView[]) {
-  let snapshot: SessionFeedSnapshot = { sessions, connection: 'live', shutdown: NO_SHUTDOWN }
+  let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions, connection: 'live', shutdown: NO_SHUTDOWN }
   const listeners = new Set<() => void>()
   const feed: SessionFeed = {
     subscribe: (onChange) => {
@@ -40,7 +40,7 @@ function liveFeed(sessions: SessionView[]) {
     getSnapshot: () => snapshot,
   }
   const push = async (next: SessionView[]) => {
-    snapshot = { sessions: next, connection: 'live', shutdown: NO_SHUTDOWN }
+    snapshot = { historyRevision: 0, sessions: next, connection: 'live', shutdown: NO_SHUTDOWN }
     await act(async () => listeners.forEach((notify) => notify()))
   }
   return { feed, push }

@@ -16,7 +16,7 @@
 | 视图 | 当前表现与需保留的能力 | 主要维护入口 |
 | --- | --- | --- |
 | 运行时 | Orchestrate 对话、Chat 当前会话、Zone 列表、Trigger 和发起 Chat 共用圆角面板、表单和主次按钮。面板、内层信息区、控件圆角分别为 16、10、8px。区分等待输入、工作中、离线与最后上报；保留 Zone 路径、ID、Git 状态。发起弹窗的字段区独立滚动。修复空规则列表新增首条 Trigger 时未加载 Bot 目录的问题。 | `app/nier.css`、`chats/ChatCreationDialog.tsx`、`sessions/SessionsPanel.tsx`、`zones/ZonesPanel.tsx`、`triggers/TriggerPanel.tsx` |
-| 历史记录 | 桌面表格按字段对齐，窄屏转为带字段名的纵向记录。Chat 只筛选服务端返回的当前页，筛选期间保留备忘草稿，翻页清空筛选；保留 Rerun、Resume、Retro。Orchestrate 搜索完整目录，再按 50 条分页，可展开只读正文或 Resume。多页列表首尾均可翻页。 | `chats/HistoryToolbar.tsx`、`chats/history.css`、`chats/ChatPanel.tsx`、`chats/OrchestrateChatHistory.tsx` |
+| 历史记录 | 桌面表格按字段对齐，窄屏转为带字段名的纵向记录。Chat 跨页搜索，翻页保留搜索条件，切换结果集不保留未保存备忘；保留 Rerun、Resume、Retro。Orchestrate 搜索完整目录，再按 50 条分页，可展开只读正文或 Resume。多页列表首尾均可翻页。 | `chats/HistoryToolbar.tsx`、`chats/history.css`、`chats/ChatPanel.tsx`、`chats/OrchestrateChatHistory.tsx` |
 | 任务 | Task、Suite、Bot、Scheduler 采用直角面板、目录选项横向扫入、上下双线和选中反色。保留 Task 三步编辑；其余页面保留原有目录、预览和编辑流程，不强加向导。Bot 和节点编辑时，键盘焦点滚入可见区域。 | `app/Workbench.tsx`、`app/workbench.css`、`tasks/`、`suites/`、`scheduler/` |
 | 静态展示 | Config 保留只读配置树，支持文件定位、键值对齐和长路径换行。Zone 文件树、文件预览和 Git 差异共用分栏与选中样式；手机逐层进入并恢复列表位置，差异置于提交表单之前。保留 HTML 阅读、刷新恢复和退出时的其他 URL 参数。 | `app/InspectorHeading.tsx`、`app/inspector.css`、`config/`、`zones/browser/`、`zones/reader/` |
 
@@ -41,7 +41,7 @@
 
 - [x] 两种历史的多页列表均可从顶部、末尾翻页，翻页后焦点回到列表开头。已验证 0、1、50、51 条和多页、无匹配、末页搜索及清空、备忘、深链、正文和 Resume 目标。
 - **原问题**：Chat 原本在表格下方的分页移至顶部；Orchestrate 原本连续展示全部匹配项，现在第 51 条起需翻页。手机读完长列表必须回到顶部。入口：`chats/HistoryToolbar.tsx`、`chats/ChatPanel.tsx`、`chats/OrchestrateChatHistory.tsx`。
-- **决定**：Chat 保留服务端分页与“筛选本页”；Orchestrate 搜索完整目录，再按每页 50 条展示。
+- **决定**：Chat 由服务端先搜索再分页；Orchestrate 搜索完整目录，再按每页 50 条展示。
 - **验收**：覆盖 0、1、50、51 条及多页、无匹配、末页搜索和清空搜索。核对页码、焦点、备忘草稿、历史深链、展开正文与 Resume 目标。参考 `tests/chats/historyRecords.test.tsx`、`tests/chats/orchestrateInteraction.test.tsx`、`browser-tests/chats/history/historyPagination.spec.ts`。
 
 ### UI-04 · P2 · 发起 Chat 弹窗的键盘行为不统一

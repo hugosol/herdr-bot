@@ -12,7 +12,7 @@ function wireSession(chatId: string, sessionName: string, overrides: Record<stri
   return {
     chatId,
     sessionId: `native-${chatId}`,
-    sessionName,
+    displayName: sessionName,
     cwd: `E:\\Developer\\myhub\\${chatId}`,
     model: 'claude-sonnet-4-5',
     online: true,

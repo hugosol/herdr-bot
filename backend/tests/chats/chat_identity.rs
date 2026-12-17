@@ -23,8 +23,7 @@ const STAGE_DEADLINE: Duration = Duration::from_secs(15);
 fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, storage_dir.path());
     config.zones.registry_file = storage_dir.path().join("zones.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
@@ -159,21 +158,20 @@ async fn create_succeeded(
 async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_creates_a_separate_chat() {
     let storage = TempDir::new("retro identity");
     let herdr = HerdrFixture::new("retro identity");
-    let mut config = config_with(&herdr, &storage);
-    config.sessions.history_file = storage.path().join("history.json");
+    let config = config_with(&herdr, &storage);
     let selected = storage.path().join("selected.jsonl");
     let decoy = storage.path().join("other.jsonl");
     for (file, native_id) in [(&selected, "selected-native"), (&decoy, "other-native")] {
         let header = json!({"type":"session","id":native_id,"cwd":storage.path()});
         fs::write(file, format!("{header}\n")).unwrap();
     }
-    fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"historical-chat","firstRecordedAt":1}],
         "sessions":[
             {"chatId":"historical-chat","sessionId":"selected-native","agentType":"pi","sessionFile":selected,"firstRecordedAt":1},
             {"chatId":"historical-chat","sessionId":"other-native","agentType":"pi","sessionFile":decoy,"firstRecordedAt":2}
         ]
-    }).to_string()).unwrap();
+    }));
     let server = TestServer::start(&config).await;
     let zone = register(&server, storage.path()).await;
     let task = save_task(&server, task("pi", "Analyze history", "Analysis Chat")).await;
@@ -205,7 +203,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     let history: Value = serde_json::from_str(&public_history.body).unwrap();
     assert_eq!(history["total"], 2);
     assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["chatId"] == created["chatId"]));
-    let stored: Value = serde_json::from_slice(&fs::read(&config.sessions.history_file).unwrap()).unwrap();
+    let stored = common::history_snapshot(&config.data_directory);
     let row = stored["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == created["chatId"]).unwrap();
     assert_eq!(row["launchOptions"]["input"], "Look for recovery decisions");
     assert_eq!(row["launchOptions"]["retro"], common::chat_selection("historical-chat", "selected-native", "pi"));
@@ -229,8 +227,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
 async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts() {
     let storage = TempDir::new("group launch facts");
     let herdr = HerdrFixture::new("group launch facts");
-    let mut config = config_with(&herdr, &storage);
-    config.sessions.history_file = storage.path().join("history.json");
+    let config = config_with(&herdr, &storage);
     let server = TestServer::start(&config).await;
     let mut samples = Vec::new();
     let mut group = None;
@@ -267,8 +264,10 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
     let response = get_over_tcp(server.addr(), &format!("/api/chats/history?chatId={}", manual.chat_id)).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let public: Value = serde_json::from_str(&response.body).unwrap();
-    let bytes = fs::read_to_string(&config.sessions.history_file).unwrap();
-    let stored: Value = serde_json::from_str(&bytes).unwrap();
+    let stored = common::history_snapshot(&config.data_directory);
+    let bytes = stored.to_string();
+    assert_eq!(public["sessions"][0]["title"], "Root title");
+    assert_eq!(stored["chats"][0]["title"], "Root title");
     assert_eq!(public["sessions"][0]["records"].as_array().unwrap().len(), 3);
     assert_eq!(stored["chats"].as_array().unwrap().len(), 1);
     assert_eq!(stored["sessions"].as_array().unwrap().len(), 3);
@@ -301,8 +300,7 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
 async fn session_identity_fork_groups_duplicate_registration_cannot_overwrite_the_winner() {
     let root = TempDir::new("duplicate admission");
     let herdr = HerdrFixture::new("duplicate admission");
-    let mut config = config_with(&herdr, &root);
-    config.sessions.history_file = root.path().join("history.json");
+    let config = config_with(&herdr, &root);
     let server = TestServer::start(&config).await;
     let addr = server.addr();
     let request = |name: &str| json!({"kind":"register","sessionId":"same-native","data":{
@@ -349,8 +347,7 @@ async fn session_identity_fork_groups_duplicate_registration_cannot_overwrite_th
 async fn session_identity_fork_groups_only_one_business_sibling_can_admit_to_the_group() {
     let root = TempDir::new("sibling admission");
     let herdr = HerdrFixture::new("sibling admission");
-    let mut config = config_with(&herdr, &root);
-    config.sessions.history_file = root.path().join("history.json");
+    let config = config_with(&herdr, &root);
     let server = TestServer::start(&config).await;
     let addr = server.addr();
     let root_chat = common::ChatCredentials::register(addr, "seed", json!({

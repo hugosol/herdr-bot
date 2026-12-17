@@ -15,9 +15,7 @@ use tokio::net::TcpStream;
 
 /// 在字节串里找子串。
 pub fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+    haystack.windows(needle.len()).position(|window| window == needle)
 }
 
 /// 一帧已解析的 SSE 帧。
@@ -36,12 +34,7 @@ pub struct SseFrame {
 impl SseFrame {
     pub fn parse(raw: &[u8]) -> Self {
         let text = String::from_utf8_lossy(raw).into_owned();
-        let mut frame = SseFrame {
-            raw: text.clone(),
-            event: None,
-            data: None,
-            retry: None,
-        };
+        let mut frame = SseFrame { raw: text.clone(), event: None, data: None, retry: None };
         let mut data: Vec<&str> = Vec::new();
         for line in text.lines() {
             // 注释帧（keep-alive）以冒号开头，没有字段名。
@@ -67,10 +60,7 @@ impl SseFrame {
 
     /// 帧的 `data` 必须是 JSON（所有命名事件的内容都是 JSON）。
     pub fn json(&self) -> Value {
-        let data = self
-            .data
-            .as_deref()
-            .unwrap_or_else(|| panic!("该帧必须带 data：{self:?}"));
+        let data = self.data.as_deref().unwrap_or_else(|| panic!("该帧必须带 data：{self:?}"));
         serde_json::from_str(data).unwrap_or_else(|e| panic!("帧 data 必须是 JSON（{e}）：{data}"))
     }
 
@@ -79,11 +69,7 @@ impl SseFrame {
     /// 帧上的未知 SSE 字段（例如游标用的 `id`）在 [`SseFrame::parse`] 里直接让用例失败，
     /// 因此「不引入 `Last-Event-ID`/游标」这条由解析本身覆盖。
     pub fn named(&self, expected: &str) {
-        assert_eq!(
-            self.event.as_deref(),
-            Some(expected),
-            "帧的命名事件不符：{self:?}"
-        );
+        assert_eq!(self.event.as_deref(), Some(expected), "帧的命名事件不符：{self:?}");
     }
 }
 
@@ -112,28 +98,16 @@ impl SseConnection {
             request.push_str(&format!("{name}: {value}\r\n"));
         }
         request.push_str("\r\n");
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .expect("发送 SSE 请求");
+        stream.write_all(request.as_bytes()).await.expect("发送 SSE 请求");
         stream.flush().await.expect("发送 SSE 请求");
 
-        let mut connection = Self {
-            stream,
-            raw: Vec::new(),
-            decoded: Vec::new(),
-            status: 0,
-            headers: Vec::new(),
-        };
+        let mut connection = Self { stream, raw: Vec::new(), decoded: Vec::new(), status: 0, headers: Vec::new() };
         connection.read_head().await;
         connection
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(field, _)| field == name)
-            .map(|(_, value)| value.as_str())
+        self.headers.iter().find(|(field, _)| field == name).map(|(_, value)| value.as_str())
     }
 
     async fn read_head(&mut self) {
@@ -151,9 +125,7 @@ impl SseConnection {
                     .expect("状态码必须是数字");
                 self.headers = lines
                     .filter_map(|line| {
-                        line.split_once(':').map(|(name, value)| {
-                            (name.trim().to_lowercase(), value.trim().to_string())
-                        })
+                        line.split_once(':').map(|(name, value)| (name.trim().to_lowercase(), value.trim().to_string()))
                     })
                     .collect();
                 return;
@@ -183,8 +155,8 @@ impl SseConnection {
             };
             let field = String::from_utf8_lossy(&self.raw[..line_end]).into_owned();
             let size_field = field.split(';').next().unwrap_or_default().trim();
-            let size: usize = usize::from_str_radix(size_field, 16)
-                .unwrap_or_else(|_| panic!("chunk 长度必须是十六进制：{field:?}"));
+            let size: usize =
+                usize::from_str_radix(size_field, 16).unwrap_or_else(|_| panic!("chunk 长度必须是十六进制：{field:?}"));
             let body_start = line_end + 2;
             if size == 0 {
                 self.raw.clear();
@@ -194,8 +166,7 @@ impl SseConnection {
             if self.raw.len() < body_start + size + 2 {
                 return false;
             }
-            self.decoded
-                .extend_from_slice(&self.raw[body_start..body_start + size]);
+            self.decoded.extend_from_slice(&self.raw[body_start..body_start + size]);
             self.raw.drain(..body_start + size + 2);
         }
     }
@@ -269,10 +240,7 @@ impl SseConnection {
             let Some(frame) = self.next_frame_within(remaining).await else {
                 return;
             };
-            assert_eq!(
-                frame.event, None,
-                "本次写入不应产生任何帧，却收到：{frame:?}"
-            );
+            assert_eq!(frame.event, None, "本次写入不应产生任何帧，却收到：{frame:?}");
         }
     }
 }

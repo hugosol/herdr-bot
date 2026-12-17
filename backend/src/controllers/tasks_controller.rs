@@ -49,7 +49,7 @@ pub(crate) async fn delete_task(
 }
 
 fn task_list_response(state: &AppState, result: Result<Vec<tasks::Task>, tasks::TaskError>) -> Response {
-    catalog_response(state.tasks.catalog_result(result))
+    catalog_response(state.tasks.catalog_result(result.map(std::sync::Arc::new)))
 }
 
 fn catalog_response(result: Result<tasks::TaskListResponse, tasks::CatalogError>) -> Response {

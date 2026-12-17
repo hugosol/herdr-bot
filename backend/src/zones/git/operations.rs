@@ -1,8 +1,9 @@
 //! Zone Git operations own repository observation and command lifetimes.
 use std::sync::Arc;
+use futures_util::{StreamExt, TryStreamExt, stream};
 use tokio::sync::oneshot;
 use crate::{AppState, zones};
-use super::{self as git, commit, sync};
+use super::{self as git, WorktreeKey, commit, scheduler::READ_PARALLELISM, sync};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Operation { Overview, Status, Diff, Commit, Check, Sync }
@@ -23,16 +24,27 @@ pub(crate) async fn overview(state: &AppState) -> Result<Vec<git::ZoneSummary>, 
     let zones = state.zones.list().await.map_err(Error::Registry)?;
     state.zone_watch.reconcile(&zones).await;
     let timeout = state.git_timeout;
-    let sync_state = Arc::clone(&state.sync_state);
-    tokio::task::spawn_blocking(move || git::overview(&zones, timeout, &sync_state))
-        .await.map_err(|_| Error::TaskFailed(Operation::Overview))
+    // 慢仓库不阻止后续条目开始读取；响应仍按登记顺序返回。
+    let mut summaries = stream::iter(zones.into_iter().enumerate())
+        .map(|(index, zone)| {
+            let sync_state = Arc::clone(&state.sync_state);
+            state.git_scheduler.read(move || {
+                (index, git::summarize(zone.path, timeout, &sync_state))
+            })
+        })
+        .buffer_unordered(READ_PARALLELISM)
+        .try_collect::<Vec<_>>()
+        .await
+        .map_err(|_| Error::TaskFailed(Operation::Overview))?;
+    summaries.sort_unstable_by_key(|(index, _)| *index);
+    Ok(summaries.into_iter().map(|(_, summary)| summary).collect())
 }
 
 pub(crate) async fn status(state: &AppState, zone: &str, refresh: bool) -> Result<git::GitStatus, Error> {
     let registered = zones::registered_zone(state, zone).await.map_err(Error::Lookup)?;
     let timeout = state.git_timeout;
     let sync_state = Arc::clone(&state.sync_state);
-    tokio::task::spawn_blocking(move || sync_state.cached_status(&registered, timeout, refresh))
+    state.git_scheduler.read(move || sync_state.cached_status(&registered, timeout, refresh))
         .await.map_err(|_| Error::TaskFailed(Operation::Status))?.map_err(Error::Git)
 }
 
@@ -40,7 +52,7 @@ pub(crate) async fn diff(state: &AppState, zone: &str, path: String, old_path: O
     let registered = zones::registered_zone(state, zone).await.map_err(Error::Lookup)?;
     let limit = state.preview_limit_bytes;
     let timeout = state.git_timeout;
-    tokio::task::spawn_blocking(move || git::change_diff(&registered, &path, old_path.as_deref(), limit, timeout))
+    state.git_scheduler.read(move || git::change_diff(&registered, &path, old_path.as_deref(), limit, timeout))
         .await.map_err(|_| Error::TaskFailed(Operation::Diff))?.map_err(Error::Diff)
 }
 
@@ -49,7 +61,7 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
     if review_token.trim().is_empty() { return Err(Error::ReviewRequired); }
     let registered = zones::registered_zone(&state, zone).await.map_err(Error::Lookup)?;
     let timeout = state.git_timeout;
-    let locks = Arc::clone(&state.repository_locks);
+    let scheduler = Arc::clone(&state.git_scheduler);
     let sync_state = Arc::clone(&state.sync_state);
     let response_zone = registered.clone();
     let (sender, receiver) = oneshot::channel();
@@ -61,20 +73,21 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
                 &message,
                 &review_token,
                 timeout,
-                &locks,
+                &scheduler,
                 &sync_state,
             )
         })
         .await;
-        state.zone_watch.notify(&operation_zone).await;
+        let key = WorktreeKey::registered(&operation_zone);
+        state.zone_watch.notify(&key);
         if matches!(&outcome, Ok(commit::CommitOutcome::Committed { .. })) {
             let background_state = state.clone();
             tokio::spawn(async move {
-                let check_zone = operation_zone.clone();
+                let check_zone = operation_zone;
                 let sync_state = Arc::clone(&background_state.sync_state);
-                let locks = Arc::clone(&background_state.repository_locks);
+                let scheduler = Arc::clone(&background_state.git_scheduler);
                 let result = tokio::task::spawn_blocking(move || {
-                    sync::check_background(&check_zone, timeout, &locks, &sync_state)
+                    sync::check_background(&check_zone, timeout, &scheduler, &sync_state)
                 })
                 .await;
                 let error = match result {
@@ -87,12 +100,12 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
                     Err(_) => Some("提交后的远端检查任务异常结束，无法确认远端状态。".to_string()),
                 };
                 if error.is_some() {
-                    background_state.sync_state.invalidate(&operation_zone);
+                    background_state.sync_state.invalidate(&key);
                 }
                 background_state
                     .sync_state
-                    .finish_remote_check(&operation_zone, error);
-                background_state.zone_watch.notify(&operation_zone).await;
+                    .finish_remote_check(&key, error);
+                background_state.zone_watch.notify(&key);
             });
         }
         let response = outcome.map(|outcome| (response_zone, outcome)).map_err(|_| Error::TaskFailed(Operation::Commit));
@@ -106,27 +119,27 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
 pub(crate) async fn check(state: &AppState, zone: &str) -> Result<sync::CheckOutcome, Error> {
     let registered = zones::registered_zone(state, zone).await.map_err(Error::Lookup)?;
     let timeout = state.git_timeout;
-    let locks = Arc::clone(&state.repository_locks);
+    let scheduler = Arc::clone(&state.git_scheduler);
     let sync_state = Arc::clone(&state.sync_state);
-    let refresh_zone = registered.clone();
-    let outcome = tokio::task::spawn_blocking(move || sync::check(&registered, timeout, &locks, &sync_state)).await;
-    state.zone_watch.notify(&refresh_zone).await;
+    let key = WorktreeKey::registered(&registered);
+    let outcome = tokio::task::spawn_blocking(move || sync::check(&registered, timeout, &scheduler, &sync_state)).await;
+    state.zone_watch.notify(&key);
     outcome.map_err(|_| Error::TaskFailed(Operation::Check))
 }
 
 pub(crate) async fn sync(state: AppState, zone: &str) -> Result<(String, sync::SyncOutcome), Error> {
     let registered = zones::registered_zone(&state, zone).await.map_err(Error::Lookup)?;
     let timeout = state.git_timeout;
-    let locks = Arc::clone(&state.repository_locks);
+    let scheduler = Arc::clone(&state.git_scheduler);
     let sync_state = Arc::clone(&state.sync_state);
     let response_zone = registered.clone();
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
         let outcome = tokio::task::spawn_blocking(move || {
-            sync::execute(&registered, timeout, &locks, &sync_state)
+            sync::execute(&registered, timeout, &scheduler, &sync_state)
         })
         .await;
-        state.zone_watch.notify(&response_zone).await;
+        state.zone_watch.notify(&WorktreeKey::registered(&response_zone));
         let response = outcome.map(|outcome| (response_zone, outcome)).map_err(|_| Error::TaskFailed(Operation::Sync));
         let _ = sender.send(response);
     });

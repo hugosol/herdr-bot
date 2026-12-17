@@ -63,7 +63,7 @@ impl Topology {
     pub(crate) fn new(config: &Config, clock: Arc<dyn Clock>) -> Self {
         let file = match &config.pi_durable {
             Some(durable) => durable.data_directory.join("chat-topology.json"),
-            None => config.sessions.history_file.with_extension("topology.json"),
+            None => config.data_directory.join("session-history.topology.json"),
         };
         Self { file, clock }
     }

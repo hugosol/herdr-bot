@@ -12,12 +12,11 @@ impl PowerOff for NeverPowerOff {
 fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
-    config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"timeout-chat","firstRecordedAt":1}],
         "sessions":[{"chatId":"timeout-chat","sessionId":"timeout-native","agentType":kind,"cwd":root.path(),"firstRecordedAt":1}]
-    }).to_string()).unwrap();
+    }));
     config
 }
 async fn resume(addr: SocketAddr, kind: &str) -> common::HttpResponse {

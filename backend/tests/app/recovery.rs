@@ -40,14 +40,16 @@ impl PowerOff for RecordingPowerOff {
 struct Panel {
     server: TestServer,
     double: Arc<RecordingPowerOff>,
+    _storage: common::TempDir,
 }
 
 impl Panel {
     /// 用指定的倒计时秒数装配应用（其余取测试缺省配置）。
     async fn start(countdown_seconds: u32) -> Self {
+        let storage = common::TempDir::new("recovery");
         let config = common::config_with_countdown(
             Path::new("unused.bat"),
-            Path::new("."),
+            storage.path(),
             countdown_seconds,
         );
         let sessions = Arc::new(SessionsState::new());
@@ -58,6 +60,7 @@ impl Panel {
         Self {
             server: TestServer::start_app(app).await,
             double,
+            _storage: storage,
         }
     }
 

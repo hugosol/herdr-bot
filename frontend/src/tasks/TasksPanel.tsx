@@ -470,7 +470,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           <div data-testid="task-list">
             {visibleOnly && bots === null && botFailure === null && <p role="status">正在读取关联 Bot……</p>}
             {visibleTasks.length === 0 && (!visibleOnly || bots !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
-            {<EntityGroups items={visibleTasks} groupOf={task => task.group} listClass="task-list">{(task) => {
+            {<EntityGroups items={visibleTasks} groupOf={task => task.group} summaryClass="work-option" listClass="task-list">{(task) => {
               const { issue } = suiteCompatibility(task, data.options)
               return <li
                 key={task.id}
@@ -514,7 +514,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 </div>
                 {issue && <p className="zone-error" role="alert">{issue}</p>}
                 <details className="task-item__details" ref={detailId === task.id ? targetDetail : undefined}>
-                  <summary className="work-option">查看配置与提示词<span aria-hidden="true" /></summary>
+                  <summary>查看配置与提示词<span aria-hidden="true" /></summary>
                 <dl className="task-item__fields">
                   <div><dt>Task 类型</dt><dd>{task.taskType}</dd></div>
                   <div><dt>Suite</dt><dd className="task-item__reference">{suiteLabel(task, data.options)}</dd></div>

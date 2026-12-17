@@ -48,6 +48,7 @@ mod chief_reports;
 mod chief_topology;
 pub mod clock;
 pub mod config;
+pub mod database;
 pub mod paths;
 pub mod mdns;
 pub mod operations;
@@ -89,7 +90,7 @@ pub use config::{
 };
 use chats::{history, resume};
 use zones::watch;
-use zones::git::{commit, sync};
+use zones::git::{scheduler::GitScheduler, sync};
 
 pub use shutdown::{CancelOutcome, MonitorRefusal, ShutdownPhase, ShutdownState, ShutdownView};
 pub use operations::{ScriptOperation, console_available};
@@ -166,8 +167,8 @@ pub struct AppState {
     pub preview_limit_bytes: u64,
     /// 每条 Git 命令的执行时限（启动期配置，缺省 300 秒）。
     pub git_timeout: Duration,
-    /// 同一实际仓库的 Git 写操作资格；与固定操作的执行资格完全独立。
-    pub repository_locks: Arc<commit::RepositoryLocks>,
+    /// Git 读取额度和工作树写资格；与固定操作的执行资格完全独立。
+    pub git_scheduler: Arc<GitScheduler>,
     /// 本地状态缓存与远端检查事实；只有显式检查、Sync 与应用成功提交后的后台检查访问远端。
     pub sync_state: Arc<sync::SyncState>,
     /// zone 文件事件监听与按 zone 合并的自动刷新通知。
@@ -279,7 +280,7 @@ pub fn app_with_state(
     power_off: Arc<dyn PowerOff>,
     sessions: Arc<sessions::SessionsState>,
 ) -> (Router, AppState) {
-    try_app_with_state(config, power_off, sessions).expect("initialize configured agent host")
+    try_app_with_state(config, power_off, sessions).expect("initialize application state")
 }
 
 /// Initialize the selected host before the service binds or announces a listener.
@@ -301,7 +302,7 @@ pub fn try_app_with_state(
         config.suites.directory.clone(),
         config.suites.generated_directory.clone(),
     ));
-    let chief = Arc::new(chief::Authority::new(config.sessions.history_file.with_extension("chief.json")));
+    let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
     let (start, stop) = config.operations.selected(&config.agent_host);
     let (config_view, prompt_values) = config::StartupView::capture(config);
@@ -315,11 +316,11 @@ pub fn try_app_with_state(
         start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
         stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
         execution: Arc::new(Mutex::new(())),
-        history: Arc::new(history::History::new(config.sessions.history_file.clone(), sessions.clock())),
+        history: Arc::new(history::History::new(database::open(&config.data_directory)?.into(), sessions.clock())),
         chief,
-        delegations: Arc::new(chief_delegation::Delegations::new(config.sessions.history_file.with_extension("delegations.json"))),
+        delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
         topology,
-        chief_reports: Arc::new(chief_reports::Reports::new(config.sessions.history_file.with_extension("chief-reports.jsonl"))),
+        chief_reports: Arc::new(chief_reports::Reports::new(&config.data_directory)),
         launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
@@ -350,7 +351,7 @@ pub fn try_app_with_state(
         create_parent_directory: config.zones.create_parent_directory.clone(),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
-        repository_locks: Arc::new(commit::RepositoryLocks::new()),
+        git_scheduler: Arc::new(GitScheduler::default()),
         sync_state: Arc::clone(&sync_state),
         zone_watch: Arc::new(watch::ZoneWatchManager::with_sync_state(
             config.zones.refresh_interval_seconds.duration(),

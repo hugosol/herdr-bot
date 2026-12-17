@@ -300,7 +300,7 @@ Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × P
 core.node = 'node'
 core.server.listen_addr = '127.0.0.1:51987'
 static_directory = 'C:/absolute/bot-worktree/backend/static'
-data_directory = '.data'
+core.roots.data = '.data'
 local_file = 'h7-config.toml'
 
 [mdns]
@@ -321,14 +321,9 @@ implementations.tui.config = { workspace_name = 'h7-owned', executable = 'C:/abs
 [tasks]
 storage_file = 'meta-data/tasks.json'
 metadata_file = 'C:/absolute/bot-worktree/meta-data/task-options.toml'
-[zones]
-registry_file = '.data/zones.json'
-[sessions]
-history_file = '.data/session-history.json'
 [scheduler]
 bot_directory = 'meta-data/bots'
 map_directory = 'meta-data/workflow-maps'
-run_directory = '.data/workflow-runs'
 ```
 
 `h7-paths.toml` 声明 `[core.roots]` 下的 `toolkit`、`omp_agent`、`pi_agent` 三个绝对路径。`toolkit` 指向本格带冻结依赖的独占 Toolkit 副本；在该副本的 `extensions/connect-bot/config.yaml` 将 `endpoint` 设为本格 `http://127.0.0.1:<端口>`，保留 `requestTimeoutMs`，不改用户副本。后两个根指向本格的 agent 目录，TUI 对应目录包含 H1 所述的官方状态扩展，App 不借用它。保留本格版本、配置和端口，不保存接入凭据。
@@ -785,7 +780,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 ## 修改测试或夹具
 
 - **所有权**：每个用例独占可变临时数据与动态回环端口；同一竞争／重启场景保留必要共享。临时夹具目录须原子创建并跳过已有目录，不能因 Windows 重用 PID 而接管旧运行残留的数据。浏览器夹具探测端口后到子进程绑定前仍存在竞争；仅动态端口的已确认地址占用错误可重新分配（最多 32 次），固定地址及其他启动失败直接报错，不重试业务操作。自动发现目标不等于自动消除资源冲突。
-- **路径**：真实子进程使用测试拥有的临时目录。普通相对路径按声明配置文件的父目录解析；固定扩展入口相对元数据文件，Suite 扩展入口相对 Suite 文件解析；cwd 可以与配置目录不同。需要根引用时生成隔离根文件，不读取开发者的 `paths.local.toml`。启动期 `data_directory` 与迁移标记也要归测试所有。
+- **路径**：真实子进程使用测试拥有的临时目录。普通相对路径按声明配置文件的父目录解析；固定扩展入口相对元数据文件，Suite 扩展入口相对 Suite 文件解析；cwd 可以与配置目录不同。需要根引用时生成隔离根文件，不读取开发者的 `paths.local.toml`。启动期 `core.roots.data` 与迁移标记也要归测试所有。
 - **环境**：`HERDR_FIXTURE_DIR`、`HERDR_BOT_FIXTURE_RECORD_DIR` 会覆盖默认夹具位置；继承环境时保证它们不把不同用例导向同一可变目录。
 - **进程**：取得真实子进程端口后持续消费 stdout／stderr，直到进程退出。初始化失败与正常结束都执行所属资源清理；同时保留原始错误和清理错误。
 - **并发持久化**：保留完整回执及所属后端诊断，区分事件接受与历史保存。文件原子替换前的身份观察可能已过期，不能用它证明最终文件授权。定向重跑不抹去首次失败。

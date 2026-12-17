@@ -5,25 +5,13 @@
       "args": [],
       "connectMode": "stdio",
       "languages": [
-        "c",
-        "cpp",
-        "rust",
-        "zig"
+        "rust"
       ],
       "fileTypes": [
-        ".c",
-        ".cc",
-        ".cpp",
-        ".cxx",
-        ".rs",
-        ".zig"
+        ".rs"
       ],
       "rootMarkers": [
-        "Cargo.toml",
-        "CMakeLists.txt",
-        "Makefile",
-        "compile_commands.json",
-        "build.zig"
+        "Cargo.toml"
       ],
       "launchDefaults": {
         "request": "launch",

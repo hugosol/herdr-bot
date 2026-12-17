@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startServer, type E2EServer } from '../../support/support'
+import { blockHistoryWrites, historySnapshot } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -41,13 +42,8 @@ for (const width of [1280, 390]) {
 
     const memo = '  exact leading spaces\n第二行 <not HTML>\ntrailing spaces  '
     await editor.fill(memo)
-    const historyFile = path.join(root, 'session-history.json')
-    const historyBytes = fs.readFileSync(historyFile)
-    // Windows rejects replacing a read-only destination; POSIX checks its parent.
-    // Neither denial prevents the backend from reading the previously saved row.
-    const protectedPath = process.platform === 'win32' ? historyFile : root
-    const originalMode = fs.statSync(protectedPath).mode
-    fs.chmodSync(protectedPath, process.platform === 'win32' ? 0o444 : 0o555)
+    const before = historySnapshot(server)
+    const restoreWrites = blockHistoryWrites(server)
     try {
       const { promise: gate, resolve: release } = Promise.withResolvers<void>()
       await page.route('**/api/chats/history/memo', async (route) => {
@@ -65,8 +61,8 @@ for (const width of [1280, 390]) {
       await expect(row.getByRole('alert')).toBeVisible()
       await expect(editor).toHaveValue(memo)
       expect(await readMemo()).toBeUndefined()
-      expect(fs.readFileSync(historyFile)).toEqual(historyBytes)
-    } finally { fs.chmodSync(protectedPath, originalMode) }
+      expect(historySnapshot(server)).toEqual(before)
+    } finally { restoreWrites() }
 
     const saved = page.waitForResponse(response => response.url().endsWith('/api/chats/history/memo') && response.request().method() === 'PUT')
     await row.getByRole('button', { name: '保存', exact: true }).click()

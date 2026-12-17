@@ -8,8 +8,6 @@ use std::fs;
 fn config(root: &TempDir) -> herdr_bot::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
-    config.sessions.history_file = root.path().join("history.json");
     let shared = common::write_suite(&config.suites.directory, "shared-omp", json!({"name":"Shared tools","harness":"omp"}));
     fs::write(shared.join("mcp.json"), r#"{"mcpServers":{"search":{"command":"controlled-search"}}}"#).unwrap();
     common::write_suite(&config.suites.directory, "pi-only-pi", json!({"name":"Pi tools","harness":"pi","codemode":"on"}));

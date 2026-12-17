@@ -76,7 +76,10 @@ pub(crate) async fn inspect(
     state: &AppState, map: &str, copy: Option<String>, options: &RunPreflightRequest,
     scope: Scope, named: Option<DurableInput>, output: &[OutputRule],
 ) -> Result<Checked, PreflightFailure> {
-    let task = state.tasks.get(&options.manager_task_id).await.map_err(|e| issue(e.code(), "manager", e.message()))?;
+    let manager_error = |e: crate::tasks::TaskError| issue(e.code(), "manager", e.message());
+    let tasks = state.tasks.list().await.map_err(manager_error)?;
+    let task = tasks.iter().find(|task| task.id == options.manager_task_id)
+        .ok_or_else(|| manager_error(crate::tasks::TaskError::NotFound))?;
     let durable = task.agent == Agent::PiDurable;
     if !durable {
         return Err(issue("manager-runtime-incompatible", "manager", format!("Map 启动只支持 pi-durable manager Task；{} 已退役。", task.agent.label())));
@@ -87,7 +90,7 @@ pub(crate) async fn inspect(
     };
     let native_invocation = durable && matches!(scope, Scope::Scheduler | Scope::ChiefDurable) && crate::pi_durable::native_map_runtime(state);
     let native_scheduler = native_invocation && matches!(scope, Scope::Scheduler);
-    let run = preflight::check_source(state, root, source, options, durable).await?;
+    let run = preflight::check_source(state, root, source, options, &tasks, durable).await?;
     if native_invocation && !native_scheduler { native_named_parameters(&run.map, named.as_ref())?; }
     validate_output(&run.map, output)?;
     let parameters = if let Some(input) = &named {
@@ -125,9 +128,9 @@ pub(crate) async fn inspect(
             return Err(issue("run-parameter-invalid", "run-input", format!("参数 {} 无效：{}", file.id, detail)));
         }
     }
-    let config = durable_manager(state, &task, run.zone_bindings[&options.zone].clone())?;
+    let config = durable_manager(state, task, run.zone_bindings[&options.zone].clone())?;
     let manager = Manager::Durable { config, input };
-    Ok(Checked { run, task, manager, parameters })
+    Ok(Checked { run, task: task.clone(), manager, parameters })
 }
 
 pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {

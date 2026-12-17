@@ -270,6 +270,46 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
 }
 
 #[tokio::test]
+async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_preview() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Shared manager and node zone").to_string()).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let request = options(REQUEST).to_string();
+    let tasks = setup.fixture.path("meta-data/tasks.json");
+    let catalog = setup.fixture.path("meta-data/task-options.toml");
+    for (path, old, new) in [(&tasks, "Manager", "Updated"), (&catalog, "fixture/mechanical", "fixture/substitute")] {
+        let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &request).await);
+        let original = fs::read_to_string(path).unwrap();
+        fs::write(path, original.replace(old, new)).unwrap();
+        let rejected = body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409);
+        assert_eq!(rejected["code"], "launch-preview-stale");
+        fs::write(path, original).unwrap();
+    }
+
+    let original = fs::read_to_string(&tasks).unwrap();
+    let mut duplicate: Value = serde_json::from_str(&original).unwrap();
+    duplicate["tasks"][1]["id"] = "manager".into();
+    fs::write(&tasks, duplicate.to_string()).unwrap();
+    let rejected = body(post_json_over_tcp(addr, PREVIEW, &request).await, 400);
+    assert_eq!(rejected["issues"][0]["code"], "tasks-corrupt");
+    fs::write(&tasks, original).unwrap();
+
+    let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &request).await);
+    fs::rename(setup.fixture.path("zone"), setup.fixture.path("moved")).unwrap();
+    let rejected = body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 400);
+    let issues = rejected["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 2);
+    assert!(issues.iter().all(|issue| issue["code"] == "zone-unavailable"));
+    assert_eq!(issues[0]["target"], "manager");
+    assert_eq!(issues[1]["target"], "node");
+    assert_eq!(issues[1]["nodeId"], "work");
+    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
 async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zones() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Resolve this Bot only when dispatched");

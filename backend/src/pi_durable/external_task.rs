@@ -68,7 +68,7 @@ pub(super) struct StartFailure {
 }
 
 impl PreparedTask {
-    pub(super) async fn resolve(state: &AppState, id: &str, title: String, skill_args: Option<String>, purpose: Purpose) -> Result<Self, String> {
+    pub(super) async fn resolve(state: &AppState, id: &str, cwd: &str, title: String, skill_args: Option<String>, purpose: Purpose) -> Result<Self, String> {
         let task = state.tasks.get(id).await.map_err(|e| e.message())?;
         if task.task_type != TaskType::Normal { return Err("Task role does not match the Bot target".into()); }
         task.agent.require_herdr().map_err(|e| e.message())?;
@@ -81,7 +81,7 @@ impl PreparedTask {
         let mut preset = catalog.resolve_for_scope(&task, scope).map_err(|e| e.message())?;
         crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
         preset.env.check_entrypoints()?;
-        preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(|e| e.message())?;
+        preset.env.suite_args = state.tasks.prepare_environment(&task, cwd.as_ref()).map_err(|e| e.message())?;
         if skill_args.is_some() && preset.trigger.native_skill.is_none() {
             return Err("skill_args requires an initial Skill on the node Task".into());
         }

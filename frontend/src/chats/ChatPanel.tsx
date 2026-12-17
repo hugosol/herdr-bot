@@ -9,12 +9,12 @@ import type { SessionFeed } from '../sessions/sessionFeed'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
 import { fetchChatHistory, saveChatMemo, type HistoryChat, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/chatController'
 
-type HistoryState = { kind: 'loading' } | ({ kind: 'loaded' } & HistoryPage) | { kind: 'error' }
+type HistoryState = { kind: 'loading' } | ({ kind: 'loaded'; editing: HistoryChat[]; refreshFailed?: boolean } & HistoryPage) | { kind: 'error' }
 
-function HistoryMemo({ chatId, title, initialMemo }: { chatId: string; title: string; initialMemo?: string }) {
-  const [memo, setMemo] = useState(initialMemo)
+function MemoEditor({ chatId, title, initialMemo, onClose }: {
+  chatId: string; title: string; initialMemo?: string; onClose: (savedMemo?: string) => void
+}) {
   const [draft, setDraft] = useState(initialMemo ?? '')
-  const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
 
@@ -23,31 +23,23 @@ function HistoryMemo({ chatId, title, initialMemo }: { chatId: string; title: st
     setPending(true)
     setError(false)
     try {
-      const savedMemo = await saveChatMemo(chatId, draft)
-      setMemo(savedMemo)
-      setDraft(savedMemo)
-      setEditing(false)
+      onClose(await saveChatMemo(chatId, draft))
     } catch {
       setError(true)
     } finally { setPending(false) }
   }
 
-  return <div className="history-memo">
-    {editing ? <>
-      <label>
-        <span>备忘内容</span>
-        <textarea aria-label={`${title}的备忘`} value={draft} disabled={pending} onChange={(event) => setDraft(event.target.value)} rows={4} />
-      </label>
-      <div className="history-memo__controls">
-        <NierButton variant="primary" disabled={pending} onClick={() => void save()}>{pending ? '保存中…' : '保存'}</NierButton>
-        <NierButton disabled={pending} onClick={() => { setEditing(false); setDraft(memo ?? ''); setError(false) }}>取消</NierButton>
-      </div>
-      {error ? <p role="alert">保存备忘失败，草稿已保留。请重试。</p> : null}
-    </> : <>
-      {memo !== undefined ? <p className="history-memo__text">{memo}</p> : null}
-      <NierButton variant="quiet" onClick={() => { setDraft(memo ?? ''); setError(false); setEditing(true) }}>{memo === undefined ? '新增备忘' : '编辑备忘'}</NierButton>
-    </>}
-  </div>
+  return <>
+    <label>
+      <span>备忘内容</span>
+      <textarea aria-label={`${title}的备忘`} value={draft} disabled={pending} onChange={(event) => setDraft(event.target.value)} rows={4} />
+    </label>
+    <div className="history-memo__controls">
+      <NierButton variant="primary" disabled={pending} onClick={() => void save()}>{pending ? '保存中…' : '保存'}</NierButton>
+      <NierButton disabled={pending} onClick={() => onClose()}>取消</NierButton>
+    </div>
+    {error && <p role="alert">保存备忘失败，草稿已保留。请重试。</p>}
+  </>
 }
 
 function RecordedAt({ at }: { at: number }) {
@@ -59,43 +51,70 @@ type HistoryLaunch =
   | { rerun: NativeSessionRecord; retro?: never }
   | { rerun?: never; initialTaskId: 'task-retro'; retro: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string } }
 
-function matchesHistory(chat: HistoryChat, search: string) {
-  const includes = (text?: string | null) => text?.toLocaleLowerCase().includes(search)
-  return includes(chat.title) || includes(chat.chatId) ||
-    chat.records.some(record => includes(record.sessionName) || includes(record.launchTitle) ||
-      includes(record.sessionId))
-}
-
 function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) {
   const panel = useRef<HTMLElement>(null)
   const [launch, setLaunch] = useState<HistoryLaunch | null>(null)
-  const [page, setPage] = useState(1)
   const [query, setQuery] = useState('')
+  const [composing, setComposing] = useState(false)
+  const [selection, setSelection] = useState({ page: 1, q: '' })
+  const [memoRevision, setMemoRevision] = useState(0)
   const [state, setState] = useState<HistoryState>({ kind: 'loading' })
   const snapshot = useSessionFeedSnapshot(feed)
   const registered = snapshot.connection === 'live' ? snapshot.sessions : []
-  const navigate = (target: number) => {
+  const keyword = query.trim()
+  const waiting = composing || keyword !== selection.q
+  const historyRevision = snapshot.historyRevision
+  const settled = useRef<{ selection: typeof selection; historyRevision: number; memoRevision: number } | null>(null)
+
+  function navigate(page: number, q: string) {
     setState({ kind: 'loading' })
-    setQuery('')
-    setPage(target)
+    setSelection({ page, q })
   }
+
   useEffect(() => {
+    if (composing || keyword === selection.q) return
+    const timer = window.setTimeout(() => navigate(1, keyword), 300)
+    return () => window.clearTimeout(timer)
+  }, [composing, keyword, selection.q])
+
+  useEffect(() => {
+    // Defer feed refreshes during composition/debounce. Cancelled input alone needs no new read.
+    const last = settled.current
+    if (waiting || (last?.selection === selection && last.historyRevision === historyRevision && last.memoRevision === memoRevision)) return
     const controller = new AbortController()
-    void fetchChatHistory(page, controller.signal, chatId)
+    void fetchChatHistory(chatId === undefined ? selection : { chatId }, controller.signal)
       .then((body) => {
-        if (!controller.signal.aborted) setState({ kind: 'loaded', ...body })
+        if (controller.signal.aborted) return
+        setState(previous => ({ kind: 'loaded', ...body, editing: previous.kind === 'loaded' ? previous.editing : [] }))
       })
-      .catch(() => { if (!controller.signal.aborted) setState({ kind: 'error' }) })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setState(previous => previous.kind === 'loaded' ? { ...previous, refreshFailed: true } : { kind: 'error' })
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) settled.current = { selection, historyRevision, memoRevision }
+      })
     return () => controller.abort()
-  }, [page, chatId])
+  }, [selection, chatId, historyRevision, memoRevision, waiting])
 
-  // Filter only the loaded page. Keep hidden rows mounted so memo drafts and Resume results survive a search.
-  const search = query.trim().toLocaleLowerCase()
-  const matches = search && state.kind === 'loaded'
-    ? new Set(state.sessions.filter(chat => matchesHistory(chat, search))) : null
+  function closeEditor(editor: HistoryChat, savedMemo?: string) {
+    setState(previous => {
+      if (previous.kind !== 'loaded' || !previous.editing.includes(editor)) return previous
+      const editing = previous.editing.filter(chat => chat !== editor)
+      const sessions = savedMemo === undefined ? previous.sessions : previous.sessions.map(chat =>
+        chat.chatId === editor.chatId ? { ...chat, memo: savedMemo } : chat)
+      return { ...previous, sessions, editing }
+    })
+    if (savedMemo !== undefined && selection.q) setMemoRevision(revision => revision + 1)
+  }
 
-  const pagination = state.kind === 'loaded' && chatId === undefined
-    ? { panel, page: state.page, totalPages: state.totalPages, total: state.total, navigate } : undefined
+  const pagination = state.kind === 'loaded' && chatId === undefined && !waiting
+    ? { panel, page: state.page, totalPages: state.totalPages, total: state.total, navigate: (page: number) => navigate(page, selection.q) } : undefined
+  // A refresh can move a Chat off this page. Keep its editor mounted until the user finishes or navigates.
+  const editing = state.kind === 'loaded' ? state.editing : []
+  const sessions = state.kind === 'loaded' ? state.sessions : []
+  const displaced = editing.length ? editing.filter(edit => !sessions.some(chat => chat.chatId === edit.chatId)) : editing
+  const rows = displaced.length ? sessions.concat(displaced) : sessions
 
   return <section ref={panel} tabIndex={-1} aria-label="历史会话" className="history-panel">
     {launch !== null && <ChatCreationDialog
@@ -105,37 +124,46 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
     />}
     {state.kind === 'loading' ? <p role="status">正在读取历史会话…</p> : null}
     {state.kind === 'error' ? <p role="alert">读取历史会话失败，未确认历史数据。请退出后重新进入历史视图。</p> : null}
-    {state.kind === 'loaded' && pagination && <HistoryToolbar
-      search={state.sessions.length ? { label: '筛选本页', placeholder: '名称、工作区或 ID', value: query, onChange: setQuery } : undefined}
-      count={matches ? '本页匹配 ' + matches.size + ' 条' : undefined}
+    {state.kind === 'loaded' && state.refreshFailed && <p role="alert">刷新历史会话失败，当前显示的是上次读取的结果。</p>}
+    {chatId === undefined && <HistoryToolbar
+      search={{
+        label: '搜索历史', placeholder: '名称或备忘', value: query, onChange: setQuery,
+        onCompositionStart: () => setComposing(true),
+        onCompositionEnd: value => { setQuery(value); setComposing(false) },
+      }}
       pagination={pagination}
     />}
-    {matches?.size === 0 && <p>本页没有匹配的历史。请更换关键词或翻页。</p>}
-    {state.kind === 'loaded' && state.sessions.length === 0 ? <p>{chatId === undefined ? '尚无历史会话。已登记的会话会收录在这里。' : '此 Chat 没有历史记录。'}</p> : null}
-    {state.kind === 'loaded' && state.sessions.length > 0 ? <table className="history-table history-table--chat" aria-label="历史会话目录" hidden={matches?.size === 0}>
+    {state.kind === 'loaded' && sessions.length === 0 && <p role="status">{chatId !== undefined ? '此 Chat 没有历史记录。'
+      : selection.q ? '没有匹配的历史。请更换关键词。' : '尚无历史会话。已登记的会话会收录在这里。'}</p>}
+    {rows.length > 0 ? <table className="history-table history-table--chat" aria-label="历史会话目录">
       <thead><tr><th scope="col">名称</th><th scope="col">agent 类型</th><th scope="col">首次收录时间</th><th scope="col">备忘</th><th scope="col">原生会话记录</th></tr></thead>
-      <tbody>{state.sessions.map((chat) => {
-        const { chatId } = chat
+      <tbody>{rows.map((chat, index) => {
+        const { chatId, title: name, memo } = chat
+        const editor = editing.find(edit => edit.chatId === chatId)
         const ungrouped = chatId === undefined ? chat.records[0] : undefined
-        const name = chatId === undefined
-          ? ungrouped?.sessionName || ungrouped?.launchTitle || '未分组'
-          : chat.title || chatId
-        const agent = chat.agentType ?? ungrouped?.agentType
+        const agent = ungrouped?.agentType ?? chat.agentType
         const agentLabel = agent === 'omp' || agent === 'pi' ? agent : '—'
-        return <tr hidden={matches !== null && !matches.has(chat)} key={chatId ?? JSON.stringify([ungrouped?.agentType, ungrouped?.sessionId])}>
+        return <tr key={chatId ?? JSON.stringify([ungrouped?.agentType, ungrouped?.sessionId])}>
           <td className="history-name" data-label="名称"><strong>{name}</strong></td>
           <td data-label="agent 类型"><span className="history-agent">{agentLabel}</span></td>
           <td data-label="首次收录时间"><RecordedAt at={chat.firstRecordedAt} /></td>
-          <td data-label="备忘">{chatId === undefined ? '—' : <HistoryMemo chatId={chatId} title={name} initialMemo={chat.memo} />}</td>
+          <td data-label="备忘">{chatId === undefined ? '—' : <div className="history-memo">
+            {editor ? <MemoEditor chatId={chatId} title={name} initialMemo={memo} onClose={saved => closeEditor(editor, saved)} /> : <>
+              {memo !== undefined && <p className="history-memo__text">{memo}</p>}
+              <NierButton variant="quiet" onClick={() => setState(previous => previous.kind === 'loaded'
+                ? { ...previous, editing: [...previous.editing, chat] } : previous)}>{memo === undefined ? '新增备忘' : '编辑备忘'}</NierButton>
+            </>}
+          </div>}</td>
           <td className="history-native" data-label="原生会话记录"><div>
-            {chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
-              const { sessionId, agentType, sessionName, launchTitle, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions } = record
+            {index >= sessions.length ? '此 Chat 已不在当前页，仍可完成备忘编辑。'
+              : chat.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{chat.records.map((record) => {
+              const { sessionId, agentType, displayName, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions } = record
               const sameSession = registered.find(current => current.agentType === agentType && current.sessionId === sessionId)
               const selector: NativeRecordSelector | null = chatId !== undefined && (agentType === 'omp' || agentType === 'pi')
                 ? { chatId, sessionId, agentType } : null
               return <li key={JSON.stringify([agentType, sessionId])}>
                 <div className="history-record__heading">
-                  {(sessionName ?? launchTitle) && <strong>{sessionName ?? launchTitle}</strong>}
+                  <strong>{displayName}</strong>
                   <div className="history-record__time">{agentType} · <RecordedAt at={firstRecordedAt} /></div>
                 </div>
                 {cwd && <div className="history-record__path">{cwd}</div>}
@@ -168,7 +196,7 @@ function HistoryPanel({ feed, chatId }: { feed: SessionFeed; chatId?: string }) 
         </tr>
       })}</tbody>
     </table> : null}
-    {pagination && matches?.size !== 0 && <HistoryPagination {...pagination} position="bottom" />}
+    {pagination && <HistoryPagination {...pagination} position="bottom" />}
   </section>
 }
 

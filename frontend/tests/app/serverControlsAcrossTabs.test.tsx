@@ -36,7 +36,7 @@ function countingDown(seconds: number, receivedAt: number): ShutdownView {
 
 /** 只驱动观察流的假数据源：会话与关机来自同一份快照。 */
 function sessionFeed(sessions: SessionView[], shutdown: ShutdownView) {
-  let snapshot: SessionFeedSnapshot = { sessions, connection: 'live', shutdown }
+  let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions, connection: 'live', shutdown }
   const listeners = new Set<() => void>()
   const feed: SessionFeed = {
     subscribe: (onChange) => {
@@ -88,7 +88,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
       {
         chatId: 'chat-one-id',
         sessionId: 'session-one-id',
-        sessionName: 'session-one',
+        displayName: 'session-one',
         cwd: 'C:\\work',
         online: true,
         state: 'working',

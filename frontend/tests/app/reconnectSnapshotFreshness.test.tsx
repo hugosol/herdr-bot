@@ -26,7 +26,7 @@ function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
     chatId,
     sessionId: `native-${chatId}`,
     agentType: 'omp',
-    sessionName: `会话 ${chatId}`,
+    displayName: `会话 ${chatId}`,
     cwd: `E:\\work\\${chatId}`,
     online: true,
     state: 'working',

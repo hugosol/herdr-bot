@@ -118,6 +118,8 @@ npm --prefix pi-durable run build
 
 ### Configure the source checkout
 
+Upgrading? [Import ordinary Chat history offline](./docs/usage.md#普通-chat-历史迁入-sqlite) before starting the new server. Startup never imports JSON.
+
 [herdr-bot.toml](./herdr-bot.toml) loads `config.local.toml`. Create it from the [example](./config.example.toml) without overwriting an existing file:
 
 ```powershell
@@ -129,7 +131,7 @@ Change `listen_addr` under `[core.server]` to `'127.0.0.1:18787'` before startin
 
 | To use | Set up |
 | --- | --- |
-| Browser chat in Orchestrate | Uncomment `[core.chat.pi-durable]`, `auth_file` and `data_directory`. Use the shared `core.node`. Point `auth_file` at your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
+| Browser chat in Orchestrate | Uncomment `[core.chat.pi-durable]` and `auth_file`. Use the shared `core.node`. Point `auth_file` at your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
 | Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
 | Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
@@ -154,6 +156,8 @@ From the herdr-bot repository root, run:
 3. Choose **发起 Chat**, select the Zone, enter your request and click **创建**. Open **chat** for Pi or OMP, or **Orchestrate** for pi-durable.
 
 ### Use a Suite
+
+For Rust, run `bun run rust:build` in pi-pidgin and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 
 For pstack, run `bun run pstack:build` in pi-pidgin. In `config.local.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). The `codelldb` setting is commented out in the example. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
 

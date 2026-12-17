@@ -107,7 +107,7 @@ else process.exit(97);
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-g2"\nlabel = "G2 fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.chat.pi-durable]' +
-      '\nauth_file = "auth.json"\ndata_directory = "native-durable"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
     await server.restart()
     const endpoint = server.baseURL
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'default/bot-playground', path: zone } })
@@ -178,7 +178,7 @@ else process.exit(97);
     const gitCalls: string[][] = fs.readFileSync(trace, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line))
     expect(gitCalls.filter(args => args.includes('clone'))).toEqual([expect.arrayContaining(['--depth=1', remote])])
     expect(gitCalls.filter(args => args.includes('--no-includes'))).toEqual([expect.arrayContaining(['--get-all', 'remote.origin.url'])])
-    expect(fs.existsSync(path.join(directory, 'native-durable', 'workflow-ledger.json'))).toBe(false)
+    expect(fs.existsSync(path.join(server.dataDirectory, 'pi-durable-native', 'workflow-ledger.json'))).toBe(false)
     await info.attach('workflow-snapshot', { body: JSON.stringify(state.workflow, null, 2), contentType: 'application/json' })
     await page.screenshot({ path: info.outputPath('g3-native-end-handoff.png'), fullPage: true })
   } finally {

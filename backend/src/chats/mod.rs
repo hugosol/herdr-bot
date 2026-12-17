@@ -37,6 +37,11 @@ pub(crate) fn default_send_initial_message() -> bool { true }
 
 pub(crate) mod placement_migration;
 
+/// The offline importer must reject snapshots the running service cannot decode.
+pub fn validate_launch_options(json: &str) -> serde_json::Result<()> {
+    serde_json::from_str::<history::LaunchOptions>(json).map(drop)
+}
+
 /// 创建 Chat 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -403,7 +408,7 @@ async fn prepare_creation(
 
 async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<AcceptedChatCreation, ChatPreparationError> {
     let PreparedCreation { zone, task, name, mut preset, selection } = prepared;
-    preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(task_preparation_error)?;
+    preset.env.suite_args = state.tasks.prepare_environment(&task, Path::new(&zone)).map_err(task_preparation_error)?;
     let creation_id = new_creation_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {

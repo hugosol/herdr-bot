@@ -30,7 +30,6 @@ fn configuration(herdr: &HerdrFixture, root: &TempDir) -> herdr_bot::Config {
     config.agent_host = crate::common::tui(herdr.executable());
     config.zones.registry_file = root.path().join("zones.json");
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.sessions.history_file = root.path().join("history.json");
     config
 }
 async fn setup(herdr: &HerdrFixture, root: &TempDir) -> (TestServer, String, String) {
@@ -262,7 +261,7 @@ async fn pi_save_failure_does_not_retry_or_change_current_intent() {
     let control = common::register_working_monitor(server.addr(), "current-save-control", "pi").await;
     let mut before = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let before = before.next_frame().await.json();
-    let blocked = common::HistoryWriteBlock::new(&root.path().join("history.json"));
+    let blocked = common::HistoryWriteBlock::new(&root.path().join(".data"));
     let id = begin(&server, &zone, &task).await;
     common::report_history_write_failure(server.addr(), &herdr, "pi", &zone, "pi-save-once").await;
     assert_eq!(get(&server, "/api/chats/history").await["total"], 1);
@@ -307,7 +306,7 @@ async fn pi_history_outcomes_never_cancel_or_reschedule_an_existing_countdown() 
         let before = before.next_frame().await.json();
         assert_eq!(before["shutdown"]["phase"], "counting-down");
         let blocked = (outcome == "save-failed")
-            .then(|| common::HistoryWriteBlock::new(&root.path().join("history.json")));
+            .then(|| common::HistoryWriteBlock::new(&root.path().join(".data")));
         let id = begin(&server, &zone, &task).await;
         if outcome == "timeout" {
             fs::write(&release, b"allow foreground proof, withhold admission").unwrap();
@@ -394,8 +393,9 @@ async fn pi_launch_title_survives_reconnect_and_restart_without_overwriting_nati
     assert_eq!(record["sessionId"], native);
     assert_eq!(record["sessionName"], "Connect after restart");
     assert_eq!(record["launchTitle"], "Pi Zone Name");
-    assert_eq!(row["title"], "Connect after restart");
-    assert_eq!(row["sourceTaskId"], task);
-    assert_eq!(row["launchOptions"]["chatNameRule"], "Pi Zone Name");
+    assert_eq!(row["title"], "Pi Zone Name");
+    assert_eq!(record["displayName"], "Connect after restart");
+    assert_eq!(record["sourceTaskId"], task);
+    assert_eq!(record["launchOptions"]["chatNameRule"], "Pi Zone Name");
 }
 

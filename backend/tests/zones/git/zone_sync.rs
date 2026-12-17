@@ -21,8 +21,7 @@ use serde_json::{Value, json};
 fn config_with_registry(registry: &Path) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, registry.parent().unwrap());
     config.zones.registry_file = registry.to_path_buf();
     config
 }
@@ -286,6 +285,11 @@ async fn check_remote_updates_real_references_while_status_reads_never_fetch() {
         "检查必须更新实际的远端跟踪引用"
     );
     assert_eq!(head_oid(&root), checked_at_before, "检查不改变本地 HEAD");
+    assert_eq!(
+        checked["reviewToken"].as_str().expect("检查后仍有本地审查标识"),
+        status["reviewToken"].as_str().expect("检查前有本地审查标识"),
+        "只更新远端跟踪引用不能使本地审查失效"
+    );
     assert_eq!(
         git_stdout(&root, &["status", "--porcelain=v1"]),
         "",

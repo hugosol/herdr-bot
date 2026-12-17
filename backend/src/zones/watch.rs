@@ -19,11 +19,12 @@ use notify::{
 };
 use serde::Serialize;
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, interval_at};
 
 use crate::zones::RegisteredZone;
+use crate::zones::git::{WorktreeKey, sync::SyncState};
 
 /// 一个 zone 的自动刷新节流状态。
 ///
@@ -160,21 +161,24 @@ pub async fn observe(
     let receiver = state.zone_watch.subscribe();
     state.zone_watch.reconcile(&zones).await;
     let manager = Arc::clone(&state.zone_watch);
-    let first = manager.snapshot().await;
-    Ok(futures_util::stream::unfold((receiver, Some(first)), move |(mut receiver, pending)| {
-        let manager = Arc::clone(&manager);
-        async move {
-            let snapshot = match pending {
-                Some(snapshot) => snapshot,
-                None => match receiver.recv().await {
-                    Ok(frame) => return Some((Observation::Change(frame), (receiver, None))),
-                    Err(broadcast::error::RecvError::Lagged(_)) => manager.snapshot().await,
-                    Err(broadcast::error::RecvError::Closed) => return None,
-                },
-            };
-            Some((Observation::Snapshot(snapshot), (receiver, None)))
-        }
-    }))
+    let first = manager.snapshot();
+    Ok(futures_util::stream::unfold(
+        (receiver, Some(first)),
+        move |(mut receiver, pending)| {
+            let manager = Arc::clone(&manager);
+            async move {
+                let snapshot = match pending {
+                    Some(snapshot) => snapshot,
+                    None => match receiver.recv().await {
+                        Ok(frame) => return Some((Observation::Change(frame), (receiver, None))),
+                        Err(broadcast::error::RecvError::Lagged(_)) => manager.snapshot(),
+                        Err(broadcast::error::RecvError::Closed) => return None,
+                    },
+                };
+                Some((Observation::Snapshot(snapshot), (receiver, None)))
+            }
+        },
+    ))
 }
 
 fn now_millis() -> u64 {
@@ -186,6 +190,7 @@ fn now_millis() -> u64 {
 
 /// 一个 zone 的共享状态：监听任务写，所有读连接读。
 struct Shared {
+    key: WorktreeKey,
     zone: String,
     inner: Mutex<SharedInner>,
     hub: broadcast::Sender<ZoneWatchFrame>,
@@ -200,6 +205,7 @@ struct SharedInner {
 impl Shared {
     fn new(zone: String, hub: broadcast::Sender<ZoneWatchFrame>) -> Self {
         Self {
+            key: WorktreeKey::registered(&zone),
             zone,
             inner: Mutex::new(SharedInner {
                 health: Health::Live,
@@ -212,6 +218,7 @@ impl Shared {
 
     fn error(zone: String, message: String, hub: broadcast::Sender<ZoneWatchFrame>) -> Self {
         Self {
+            key: WorktreeKey::registered(&zone),
             zone,
             inner: Mutex::new(SharedInner {
                 health: Health::Error(message),
@@ -291,8 +298,10 @@ struct WatchEntry {
 pub struct ZoneWatchManager {
     interval: Duration,
     hub: broadcast::Sender<ZoneWatchFrame>,
-    watches: AsyncMutex<BTreeMap<String, WatchEntry>>,
-    sync_state: Option<Arc<crate::zones::git::sync::SyncState>>,
+    // 仅登记变更互斥；慢目录建立监听时，已有监听仍可通知和提供快照。
+    reconciling: AsyncMutex<()>,
+    watches: Mutex<BTreeMap<String, WatchEntry>>,
+    sync_state: Option<Arc<SyncState>>,
 }
 
 impl ZoneWatchManager {
@@ -301,26 +310,30 @@ impl ZoneWatchManager {
         Self {
             interval,
             hub,
-            watches: AsyncMutex::new(BTreeMap::new()),
+            reconciling: AsyncMutex::new(()),
+            watches: Mutex::new(BTreeMap::new()),
             sync_state: None,
         }
     }
 
-    pub fn with_sync_state(interval: Duration, sync_state: Arc<crate::zones::git::sync::SyncState>) -> Self {
+    pub fn with_sync_state(interval: Duration, sync_state: Arc<SyncState>) -> Self {
         let mut manager = Self::new(interval);
         manager.sync_state = Some(sync_state);
         manager
     }
 
     /// Application-initiated refreshes do not depend on filesystem events or the local event throttle.
-    pub async fn notify(&self, zone: &str) {
-        // Writers have already invalidated or refreshed their cache before broadcasting.
-        let watches = self.watches.lock().await;
-        let key = crate::zones::git::status_cache::key(zone);
-        for entry in watches.values() {
-            if crate::zones::git::status_cache::key(&entry.shared.zone) == key {
-                entry.shared.refresh();
-            }
+    pub(crate) fn notify(&self, key: &WorktreeKey) {
+        let targets: Vec<_> = self
+            .watches
+            .lock()
+            .expect("监听表锁不会被毒化")
+            .values()
+            .filter(|entry| &entry.shared.key == key)
+            .map(|entry| Arc::clone(&entry.shared))
+            .collect();
+        for target in targets {
+            target.refresh();
         }
     }
 
@@ -332,8 +345,8 @@ impl ZoneWatchManager {
         self.hub.subscribe()
     }
 
-    pub async fn snapshot(&self) -> ZoneWatchSnapshot {
-        let watches = self.watches.lock().await;
+    pub fn snapshot(&self) -> ZoneWatchSnapshot {
+        let watches = self.watches.lock().expect("监听表锁不会被毒化");
         ZoneWatchSnapshot {
             interval_seconds: self.interval_seconds(),
             zones: watches.values().map(|entry| entry.shared.view()).collect(),
@@ -345,97 +358,69 @@ impl ZoneWatchManager {
     /// 每个 zone 只建一条监听，多个观察者共享它；监听失败后不会自动重启，新的订阅或登记
     /// 才可能重新尝试建立监听。
     pub async fn reconcile(&self, zones: &[RegisteredZone]) {
-        let mut watches = self.watches.lock().await;
-        let registered: BTreeSet<&str> = zones.iter().map(|zone| zone.path.as_str()).collect();
-        let stale: Vec<String> = watches
-            .keys()
-            .filter(|path| !registered.contains(path.as_str()))
-            .cloned()
-            .collect();
-        for path in stale {
-            if let Some(entry) = watches.remove(&path) {
-                if let Some(task) = entry.task {
-                    task.abort();
+        let _updating = self.reconciling.lock().await;
+        let mut pending: BTreeSet<_> = zones.iter().map(|zone| zone.path.as_str()).collect();
+        {
+            let mut watches = self.watches.lock().expect("监听表锁不会被毒化");
+            watches.retain(|path, entry| {
+                if !pending.contains(path.as_str()) {
+                    if let Some(task) = &entry.task {
+                        task.abort();
+                    }
+                    return false;
                 }
-            }
+                if entry.task.is_some() {
+                    pending.remove(path.as_str());
+                }
+                true
+            });
         }
-
-        for zone in zones {
-            let already_watching = watches
-                .get(&zone.path)
-                .is_some_and(|entry| entry.task.is_some());
-            if already_watching {
-                continue;
-            }
-            match setup_watch(
-                zone.path.clone(),
-                self.interval,
-                self.hub.clone(),
-                self.sync_state.clone(),
-            )
-            .await
-            {
-                Ok((shared, task)) => {
-                    watches.insert(
-                        zone.path.clone(),
-                        WatchEntry {
-                            shared: shared.clone(),
-                            task: Some(task),
-                        },
-                    );
-                    shared.publish_health();
+        for path in pending {
+            let root = PathBuf::from(path);
+            let prepared = tokio::task::spawn_blocking(move || prepare_watcher(&root))
+                .await
+                .unwrap_or_else(|_| Err("建立文件系统监听的任务异常结束。".to_string()));
+            let (shared, task) = match prepared {
+                Ok(prepared) => {
+                    let shared = Arc::new(Shared::new(path.to_owned(), self.hub.clone()));
+                    let task = tokio::spawn(run_watch(
+                        Arc::clone(&shared),
+                        prepared,
+                        self.interval,
+                        self.sync_state.clone(),
+                    ));
+                    (shared, Some(task))
                 }
-                Err(message) => {
-                    let shared =
-                        Arc::new(Shared::error(zone.path.clone(), message, self.hub.clone()));
-                    watches.insert(
-                        zone.path.clone(),
-                        WatchEntry {
-                            shared: shared.clone(),
-                            task: None,
-                        },
-                    );
-                    shared.publish_health();
-                }
-            }
+                Err(message) => (
+                    Arc::new(Shared::error(path.to_owned(), message, self.hub.clone())),
+                    None,
+                ),
+            };
+            self.watches.lock().expect("监听表锁不会被毒化").insert(
+                path.to_owned(),
+                WatchEntry {
+                    shared: Arc::clone(&shared),
+                    task,
+                },
+            );
+            shared.publish_health();
         }
     }
 }
 
 struct PreparedWatcher {
-    watcher: RecommendedWatcher,
+    _watcher: RecommendedWatcher,
     identities: Vec<WatchedIdentity>,
+    changed: Arc<Notify>,
+    failure: oneshot::Receiver<notify::Error>,
 }
 
-/// 建立真实监听：zone 根递归监听，Git 工作树的外部元数据目录另外递归监听。
-async fn setup_watch(
-    zone: String,
-    interval: Duration,
-    hub: broadcast::Sender<ZoneWatchFrame>,
-    sync_state: Option<Arc<crate::zones::git::sync::SyncState>>,
-) -> Result<(Arc<Shared>, JoinHandle<()>), String> {
-    let root = PathBuf::from(&zone);
-    let watch_root = root.clone();
-    let (sender, receiver) = mpsc::unbounded_channel();
-    let prepared = tokio::task::spawn_blocking(move || prepare_watcher(&watch_root, sender))
-        .await
-        .map_err(|_| "建立文件系统监听的任务异常结束。".to_string())??;
-    let shared = Arc::new(Shared::new(zone, hub));
-    let task = tokio::spawn(run_watch(
-        Arc::clone(&shared),
-        receiver,
-        prepared.watcher,
-        prepared.identities,
-        interval,
-        sync_state,
-    ));
-    Ok((shared, task))
-}
-
-fn prepare_watcher(
-    root: &Path,
-    sender: mpsc::UnboundedSender<WatchSignal>,
-) -> Result<PreparedWatcher, String> {
+fn prepare_watcher(root: &Path) -> Result<PreparedWatcher, String> {
+    // 变化只需保留一次唤醒；首个错误单独交付，不会被大量文件事件淹没。
+    let changed = Arc::new(Notify::new());
+    let signal = Arc::clone(&changed);
+    let (sender, failure) = oneshot::channel();
+    let mut sender = Some(sender);
     let mut watcher = recommended_watcher(move |result: Result<NotifyEvent, notify::Error>| {
         match result {
             Ok(event) => {
@@ -443,10 +428,12 @@ fn prepare_watcher(
                 if matches!(event.kind, EventKind::Access(_)) {
                     return;
                 }
-                let _ = sender.send(WatchSignal::Changed);
+                signal.notify_one();
             }
             Err(error) => {
-                let _ = sender.send(WatchSignal::Error(format!("文件系统监听失败：{error}")));
+                if let Some(sender) = sender.take() {
+                    let _ = sender.send(error);
+                }
             }
         }
     })
@@ -465,8 +452,10 @@ fn prepare_watcher(
     }
 
     Ok(PreparedWatcher {
-        watcher,
+        _watcher: watcher,
         identities,
+        changed,
+        failure,
     })
 }
 
@@ -534,66 +523,56 @@ fn watched_identity(path: &Path, label: &'static str) -> Result<WatchedIdentity,
     }
 }
 
-#[derive(Debug)]
-enum WatchSignal {
-    Changed,
-    Error(String),
-}
-
 async fn run_watch(
     shared: Arc<Shared>,
-    mut signals: mpsc::UnboundedReceiver<WatchSignal>,
-    _watcher: RecommendedWatcher,
-    identities: Vec<WatchedIdentity>,
+    mut watch: PreparedWatcher,
     interval: Duration,
-    sync_state: Option<Arc<crate::zones::git::sync::SyncState>>,
+    sync_state: Option<Arc<SyncState>>,
 ) {
+    let invalidate = || {
+        if let Some(state) = &sync_state {
+            state.invalidate(&shared.key);
+        }
+    };
     let mut gate = RefreshGate::new(interval);
     let health_interval = interval.min(Duration::from_secs(5));
     let mut health = interval_at(Instant::now() + health_interval, health_interval);
 
-    loop {
+    let failure = 'watch: loop {
         let deadline = gate.deadline();
-        let wake = deadline.unwrap_or_else(|| Instant::now() + health_interval);
         tokio::select! {
-            signal = signals.recv() => match signal {
-                Some(WatchSignal::Changed) => {
-                    if let Some(state) = &sync_state { state.invalidate(&shared.zone); }
-                    if gate.on_event(Instant::now()) {
-                        shared.refresh();
+            biased;
+            result = &mut watch.failure => {
+                break match result {
+                    Ok(error) => format!("文件系统监听失败：{error}"),
+                    Err(_) => "文件系统监听意外结束。".to_string(),
+                };
+            }
+            _ = health.tick() => {
+                for expected in &watch.identities {
+                    match watched_identity(&expected.path, expected.label) {
+                        Ok(current) if current == *expected => {}
+                        Ok(_) => break 'watch format!("{}已被替换，自动更新已停止；请手动刷新确认当前内容。", expected.label),
+                        Err(message) => break 'watch message,
                     }
                 }
-                Some(WatchSignal::Error(message)) => {
-                    shared.fail(message);
-                    return;
+            }
+            _ = watch.changed.notified() => {
+                // 节流只限制 SSE，窗口内新写入仍使手动查询读到最新事实。
+                invalidate();
+                if gate.on_event(Instant::now()) {
+                    shared.refresh();
                 }
-                None => return,
-            },
-            _ = tokio::time::sleep_until(wake), if deadline.is_some() => {
+            }
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                 if gate.on_deadline(Instant::now()) {
                     shared.refresh();
                 }
             }
-            _ = health.tick() => {
-                for expected in &identities {
-                    match watched_identity(&expected.path, expected.label) {
-                        Ok(current) if current == *expected => {}
-                        Ok(_) => {
-                            shared.fail(format!(
-                                "{}已被替换，自动更新已停止；请手动刷新确认当前内容。",
-                                expected.label
-                            ));
-                            return;
-                        }
-                        Err(message) => {
-                            shared.fail(message);
-                            return;
-                        }
-                    }
-                }
-            }
         }
-    }
+    };
+    invalidate();
+    shared.fail(failure);
 }
 
 #[cfg(test)]
@@ -680,12 +659,13 @@ mod gate_tests {
         manager
             .watches
             .lock()
-            .await
+            .unwrap()
             .insert(zone.clone(), WatchEntry { shared, task: None });
         let mut first = manager.subscribe();
         let mut second = manager.subscribe();
-        manager.notify(&zone).await;
-        manager.notify(&zone).await;
+        let key = WorktreeKey::registered(&zone);
+        manager.notify(&key);
+        manager.notify(&key);
         for receiver in [&mut first, &mut second] {
             for expected in [1, 2] {
                 assert!(

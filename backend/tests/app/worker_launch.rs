@@ -606,7 +606,7 @@ fn p54_shared_node_only_warns_below_recommended_version() {
         let root = dir.path();
         fs::write(root.join("one.mts"), HOST).unwrap();
         configure_host(root, "active='one'\nimplementations.one.entry='one.mts'\n\
-            [core.chat.pi-durable]\nauth_file='owned.json'\ndata_directory='durable'");
+            [core.chat.pi-durable]\nauth_file='owned.json'");
         let options = format!("--import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%22{version}%22%7D)");
         let panel = Panel::spawn(command(root).env("NODE_OPTIONS", options));
         let log = stop(panel, loaded(root, "one.mts").1);
@@ -620,7 +620,7 @@ async fn p54_public_node_allows_durable_and_worker_together() {
     let root = dir.path();
     fs::write(root.join("one.mts"), HOST).unwrap();
     configure_host(root, "active = 'one'\nimplementations.one = {entry='one.mts', config={mode='shared'}}\n\
-        [core.chat.pi-durable]\nauth_file = 'owned.json'\ndata_directory = 'durable'");
+        [core.chat.pi-durable]\nauth_file = 'owned.json'");
     let panel = Panel::start_backend(root);
     let (pid, worker) = loaded(root, "one.mts");
     let task = prepare(&panel, root).await;

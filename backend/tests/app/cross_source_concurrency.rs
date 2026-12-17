@@ -80,9 +80,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let fixture = HerdrFixture::new("cross-source-herdr");
         let mut config = common::config(Path::new("unused.bat"), root.path());
         config.agent_host = crate::common::tui(fixture.executable());
-        config.zones.registry_file = root.path().join("zones.json");
         config.tasks.storage_file = root.path().join("tasks.json");
-        config.sessions.history_file = root.path().join("history.json");
         config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(3600).unwrap();
         let clock = Arc::new(ManualClock::new());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
@@ -109,7 +107,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
             clock.advance(Duration::from_secs(9));
             event(&server, &chat, "heartbeat", None).await;
             let intent_before_failure = snapshot(&server).await;
-            let blocked = common::HistoryWriteBlock::new(&config.sessions.history_file);
+            let blocked = common::HistoryWriteBlock::new(&config.data_directory);
             let failed_native = format!("{id}-failed-{round}");
             let receipt = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({
                 "kind":"register", "sessionId":failed_native, "data":{"cwd":"C:/current","sessionName":"Failed connect admission","agentType":agent,
@@ -119,6 +117,9 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
             let failed: Value = serde_json::from_str(&receipt.body).unwrap();
             assert_eq!(failed["code"], "history-save-failed");
             assert!(failed.get("token").is_none());
+            let readable = history(&server).await;
+            assert_eq!(readable["total"], round);
+            assert_eq!(*by_chat(&readable, &chat.chat_id), original);
             clock.advance(Duration::from_secs(2));
             let current = snapshot(&server).await;
             for field in ["phase", "monitoredChatIds", "arrangementId", "deadline"] {

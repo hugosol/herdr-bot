@@ -375,6 +375,28 @@ async fn check_reports_only_saved_declared_paths_and_never_generates_or_rewrites
 }
 
 #[tokio::test]
+async fn cwd_skills_are_unbound_during_checks_and_do_not_define_a_machine_root() {
+    let root = TempDir::new("Suite cwd scope");
+    let config = config(&root);
+    let entry = "${cwd}/project";
+    let package = write_suite(&config.suites.directory, "checked", json!({
+        "name":"Checks", "harness":"pi", "codemode":"on", "skills":[entry, "${cwd}", "${cwd}bad"],
+        "extensions":[entry], "prompts":[entry]
+    }));
+    fs::write(package.join("mcp.json"), json!({"mcpServers":{"tool":{"cwd":entry,"args":[entry]}}}).to_string()).unwrap();
+    let roots = root.path().join("roots.toml");
+    fs::write(&roots, format!("[core.roots]\nproject = '{entry}'\n")).unwrap();
+    assert!(herdr_bot::paths::Roots::load(&roots).is_err());
+    let server = TestServer::start(&config).await;
+    let result = api(&server, "POST", "/api/suites/checked/check", None, 200).await;
+    let warnings = result["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 4, "{result}");
+    for field in ["skills「${cwd}bad」", "extensions", "prompts", "tool.cwd"] {
+        assert!(warnings.iter().any(|warning| warning.as_str().unwrap().contains(field)), "{result}");
+    }
+}
+
+#[tokio::test]
 async fn check_reports_native_commands_unresolved_roots_and_malformed_files_without_executing() {
     let root = TempDir::new("native configuration diagnostics");
     let config = config(&root);

@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
-use crate::chats::history::{ForkSource, History, RecordedGroup, RecordSelector, Registration, TaskLaunch};
+use crate::chats::history::{Entry, ForkSource, History, RecordedGroup, RecordSelector, Registration, TaskLaunch};
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -81,7 +81,7 @@ struct Registered { owner: Owner, chat_id: String, stamp: crate::sessions::Agent
 pub(crate) enum LaunchRole { Standalone, Chief, Business }
 
 enum Origin {
-    Task { facts: TaskLaunch, role: LaunchRole },
+    Task { facts: Arc<TaskLaunch>, role: LaunchRole },
     Restore(ExpectedSession),
 }
 
@@ -173,7 +173,7 @@ impl Launches {
     }
 
     pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, facts: TaskLaunch, role: LaunchRole, business: bool) -> Result<Launch, HerdrError> {
-        self.track(kind, cwd, Origin::Task { facts, role }, business)
+        self.track(kind, cwd, Origin::Task { facts: Arc::new(facts), role }, business)
     }
 
     pub(crate) fn begin_restore(self: &Arc<Self>, chat_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>, business: bool, chief: bool) -> Result<Launch, HerdrError> {
@@ -315,18 +315,25 @@ impl Admission {
         }
     }
 
-    pub(crate) fn save_history(&self, history: &History, registration: Registration<'_>, sources: &[ForkSource]) -> std::io::Result<Option<RecordedGroup>> {
+
+    pub(crate) async fn save_history(&self, history: &History, mut registration: Registration, sources: Vec<ForkSource>) -> anyhow::Result<Option<RecordedGroup>> {
         match &self.pending.origin {
-            Origin::Task { facts, .. } => history.record_zone(&self.native, self.pending.kind, registration.session_name, facts, sources),
+            Origin::Task { facts, .. } => {
+                registration.cwd.clone_from(&self.native.cwd);
+                registration.session_file.clone_from(&self.native.session_file);
+                history.record(registration, sources, Entry::Launch {
+                    facts: Arc::clone(facts), startup_path: self.native.startup_identity_path.clone(),
+                }).await
+            }
             Origin::Restore(expected) => {
                 let selected = RecordSelector { chat_id: expected.chat_id.clone(),
                     agent_type: self.pending.kind.into(), session_id: expected.id.clone() };
                 if self.native.session_id == expected.id {
-                    history.selection(&selected).map(|selected| selected.map(|selected| RecordedGroup { chat_id: selected.chat_id, is_new: false }))
+                    history.refresh_name(selected, registration.session_name).await
                 } else {
-                    history.record_restore(registration, &selected)
+                    history.record(registration, Vec::new(), Entry::Continuation(selected)).await
                 }
-            },
+            }
         }
     }
 

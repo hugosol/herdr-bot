@@ -11,8 +11,7 @@ use std::{fs, path::Path};
 async fn omp_chat_delivers_lsp_declarations_as_incremental_native_plugin() {
     let root = TempDir::new("native LSP plugin");
     let herdr = HerdrFixture::new("native LSP Herdr");
-    let mut config = config(&root, &herdr);
-    config.suites.generated_directory = root.path().join("generated resources with spaces");
+    let config = config(&root, &herdr);
     let package = write_suite(&config.suites.directory, "native-lsp", json!({"name":"Native LSP","harness":"omp"}));
     fs::write(package.join("lsp.json"), r#"{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}"#).unwrap();
     let server = start(&config, &root).await;
@@ -31,7 +30,7 @@ async fn omp_chat_delivers_lsp_declarations_as_incremental_native_plugin() {
     let args = call["argv"].as_array().unwrap();
     let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap();
     let directory = Path::new(plugin[1].as_str().unwrap());
-    assert!(directory.starts_with(config.suites.generated_directory.join("native-lsp")));
+    assert!(directory.starts_with(root.path().join(".data/suites/native-lsp")));
     let delivered: Value = serde_json::from_slice(&fs::read(directory.join("lsp.json")).unwrap()).unwrap();
     assert_eq!(delivered, json!({"servers":{"rust-analyzer":{
         "command":package.join("rust-service.exe"), "args":["./literal"], "fileTypes":[".rs"],

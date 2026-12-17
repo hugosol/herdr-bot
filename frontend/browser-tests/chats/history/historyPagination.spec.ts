@@ -1,22 +1,19 @@
 import { expect, test, type Page } from '@playwright/test'
-import fs from 'node:fs'
-import path from 'node:path'
-import { historyCatalog, historyChat, registerChat, startServer, type E2EServer } from '../../support/support'
+import { postChatAgent, registerChat, startServer, type E2EServer } from '../../support/support'
+import { blockHistoryReads, historyChat } from '../../support/history'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-function seed(count: number) {
-  const file = path.join(path.dirname(server!.configPath), 'session-history.json')
-  fs.writeFileSync(file, JSON.stringify(historyCatalog(Array.from({ length: count }, (_, i) => historyChat({
+function conversations(count: number) {
+  return Array.from({ length: count }, (_, i) => historyChat({
     sessionId: `native-${String(i + 1).padStart(3, '0')}`,
     sessionName: `Conversation ${i + 1}`,
     agentType: 'omp', cwd: 'C:/project/' + 'long-directory-'.repeat(18),
-    firstRecordedAt: 946684800000 + (i + 1) * 1000, sessionFile: null,
-  })))))
-  return file
+    firstRecordedAt: 946684800000 + (i + 1) * 1000,
+  }, { title: `Conversation ${i + 1}` }))
 }
 
 async function register(sessionId: string, sessionName: string) {
@@ -37,8 +34,7 @@ const range = (high: number, low: number) => Array.from({ length: high - low + 1
 // decorative navigation fails exact row contents on a real delivered page.
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
   test(`history navigates exact pages with long content at ${viewport.width}px`, async ({ browser }) => {
-    server = await startServer()
-    seed(123)
+    server = await startServer({ history: conversations(123) })
     const context = await browser.newContext({ viewport, isMobile: viewport.width < 600, hasTouch: viewport.width < 600 })
     try {
       const page = await context.newPage()
@@ -85,6 +81,55 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     } finally { await context.close() }
   })
 }
+
+// A match outside the first page must bring its entire Chat into the filtered pages.
+test('Chat search waits for composition and pages whole groups across the catalog', { tag: '@time-contract' }, async ({ page }) => {
+  const history = conversations(123)
+  for (const record of history.slice(1, 51)) record.memo = 'Check %_ reference'
+  history[51].memo = 'Check AX reference'
+  history.push(historyChat({
+    sessionId: 'matching-fork', agentType: 'omp', sessionName: 'Edited branch',
+    launchTitle: 'Check %_ reference', firstRecordedAt: history[0].firstRecordedAt + 1,
+  }, { chatId: history[0].chatId }))
+  server = await startServer({ history })
+  const reads: URL[] = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/chats/history') reads.push(url)
+  })
+  await page.goto(server.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  await names(page, range(123, 74))
+  await pager(page).getByRole('button', { name: '下一页' }).click()
+  await names(page, range(73, 24))
+  const search = page.getByRole('searchbox', { name: '搜索历史' })
+  const before = reads.length
+  await search.dispatchEvent('compositionstart')
+  await search.fill('check')
+  await page.waitForTimeout(500)
+  expect(reads).toHaveLength(before)
+  await search.fill('  cHeCk %_  ')
+  await search.dispatchEvent('compositionend')
+  await names(page, range(51, 2))
+  await expect(pager(page)).toContainText('第 1 / 2 页 · 共 51 条')
+  await pager(page).getByRole('button', { name: '下一页' }).click()
+  await names(page, ['Conversation 1'])
+  await expect(pager(page)).toContainText('第 2 / 2 页 · 共 51 条')
+  const branches = page.getByRole('table', { name: '历史会话目录' }).getByRole('listitem')
+  await expect(branches).toHaveCount(2)
+  for (const name of ['Conversation 1', 'Edited branch']) await expect(branches.filter({ hasText: name })).toBeVisible()
+  expect(reads.slice(before).map(url => [url.searchParams.get('page'), url.searchParams.get('q')])).toEqual([
+    ['1', 'cHeCk %_'], ['2', 'cHeCk %_'],
+  ])
+  await search.fill('native-001')
+  await expect(page.getByText('没有匹配的历史。请更换关键词。', { exact: true })).toBeVisible()
+  await expect(page.getByRole('table', { name: '历史会话目录' })).toHaveCount(0)
+  await page.getByRole('button', { name: '清空搜索' }).click()
+  await expect(search).toHaveValue('')
+  await names(page, range(123, 74))
+  await expect(pager(page)).toContainText('第 1 / 3 页 · 共 123 条')
+})
 
 // S1 view fixture, as in orchestrateKeyboardResponsive: exercise the delivered
 // list without starting 101 durable hosts. This is not a persistence check.
@@ -133,12 +178,9 @@ for (const width of [1280, 390]) {
   })
 }
 
-// P16: the independent HTTP client changes durable data while the browser stays
-// open. Exact old values + no read during a bounded observation window catch SSE
-// coupling/polling; navigation then requires fresh data, not a frozen snapshot.
-test('history stays still until navigation and always reopens with fresh durable results', { tag: '@time-contract' }, async ({ page }) => {
-  server = await startServer()
-  seed(123)
+// P16: a registration refreshes the current page once. Status changes and maintenance must not poll history.
+test('history follows membership changes without polling and reopens with fresh durable results', { tag: '@time-contract' }, async ({ page }) => {
+  server = await startServer({ history: conversations(123) })
   const reads: string[] = []
   page.on('request', (request) => { if (new URL(request.url()).pathname === '/api/chats/history') reads.push(request.url()) })
   await page.goto(server.baseURL)
@@ -148,15 +190,18 @@ test('history stays still until navigation and always reopens with fresh durable
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(123, 74))
   expect(reads).toHaveLength(1)
-  await register('new-independent-arrival', 'New independent arrival')
-  // Deliberate bounded no-refresh observation, longer than the 5s maintenance
-  // cadence; not a scheduling sleep used to make an async operation succeed.
+  const arrival = await register('new-independent-arrival', 'New independent arrival')
+  await names(page, ['New independent arrival', ...range(123, 75)])
+  expect(reads).toHaveLength(2)
+  const status = await postChatAgent(server, '/api/sessions/events', arrival, { kind: 'state', data: { value: 'working' } })
+  expect(status.status).toBe(200)
+  // Observe beyond the 5s maintenance cadence to catch unintended polling.
   await page.waitForTimeout(6100)
-  await names(page, range(123, 74))
-  expect(reads).toHaveLength(1)
+  await names(page, ['New independent arrival', ...range(123, 75)])
+  expect(reads).toHaveLength(2)
   await pager(page).getByRole('button', { name: '下一页', exact: true }).click()
   await names(page, range(74, 25))
-  expect(reads).toHaveLength(2)
+  expect(reads).toHaveLength(3)
   await pager(page).getByRole('button', { name: '上一页', exact: true }).click()
   await names(page, ['New independent arrival', ...range(123, 75)])
   await pager(page).getByRole('button', { name: '末页', exact: true }).click()
@@ -176,8 +221,7 @@ test('history stays still until navigation and always reopens with fresh durable
 // and precisely one row on the 51st-record page.
 for (const count of [0, 1, 50, 51]) {
   test(`history boundary ${count} has truthful navigation`, async ({ page }) => {
-    server = await startServer()
-    seed(count)
+    server = await startServer({ history: conversations(count) })
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'chat', exact: true }).click()
     await page.getByRole('button', { name: '查看历史会话' }).click()
@@ -204,35 +248,32 @@ for (const count of [0, 1, 50, 51]) {
 }
 
 test('a history deep link bypasses paging and can reopen the full catalog', async ({ page }) => {
-  server = await startServer()
-  seed(51)
+  server = await startServer({ history: conversations(51) })
   await page.goto(server.baseURL + '/#chat/history/chat-native-001')
   await names(page, ['Conversation 1'])
   await expect(page.getByRole('navigation', { name: '历史分页' })).toHaveCount(0)
-  await expect(page.getByRole('searchbox', { name: '筛选本页' })).toHaveCount(0)
+  await expect(page.getByRole('searchbox', { name: '搜索历史' })).toHaveCount(0)
   await page.getByRole('button', { name: '查看当前会话' }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(51, 2))
   await expect(pager(page, '底部')).toContainText('第 1 / 2 页 · 共 51 条')
 })
 
-// A real unreadable document encountered on next page must not look empty or
+// An unavailable SQLite table on the next page must not look empty or
 // leave stale rows labelled as the new page. Recovery uses the existing toggle.
 test('page read failure is explicit and never a fabricated empty page', async ({ page }) => {
-  server = await startServer()
-  const file = seed(51)
-  const saved = fs.readFileSync(file)
+  server = await startServer({ history: conversations(51) })
   await page.goto(server.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(51, 2))
-  fs.writeFileSync(file, 'not valid JSON')
+  const restoreReads = blockHistoryReads(server)
   await pager(page, '底部').getByRole('button', { name: '下一页', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('读取历史会话失败')
   await expect(page.getByText('尚无历史会话。已登记的会话会收录在这里。', { exact: true })).toHaveCount(0)
   await expect(page.locator('.history-table')).toHaveCount(0)
   await expect(page.getByRole('navigation', { name: '历史分页' })).toHaveCount(0)
-  fs.writeFileSync(file, saved)
+  restoreReads()
   await page.getByRole('button', { name: '查看当前会话' }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   await names(page, range(51, 2))

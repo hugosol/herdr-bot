@@ -21,11 +21,13 @@ use std::sync::Mutex as StdMutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tokio::sync::OwnedMutexGuard;
 
-use crate::zones::git::commit::RepositoryLocks;
-use crate::zones::git::{self, GitError, GitStatus, command_failed};
+use super::WorktreeKey;
+use super::runner::GitRunner;
+use super::scheduler::{GitScheduler, WriteOutcome};
+use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones;
+use crate::zones::git::{self, GitError, GitStatus, command_failed};
 
 /// 当前分支已有的 upstream；`short` 是 Git 的简短写法（如 `upstream/feature`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -65,7 +67,7 @@ struct CheckRecord {
 /// 本实例成功检查远端的记录；按实际仓库、upstream 与观察到的远端引用区分。
 pub struct SyncState {
     checks: StdMutex<HashMap<String, CheckRecord>>,
-    remote: StdMutex<HashMap<String, (bool, Option<String>)>>,
+    remote: StdMutex<HashMap<WorktreeKey, (bool, Option<String>)>>,
     pub(crate) cache: crate::zones::git::status_cache::StatusCache,
     pub(crate) summary_cache: crate::zones::git::status_cache::SummaryCache,
 }
@@ -90,36 +92,35 @@ impl SyncState {
         }
     }
 
-    pub(crate) fn remote_checking(&self, path: &str) -> bool {
+    pub(crate) fn remote_checking(&self, key: &WorktreeKey) -> bool {
         self.remote
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .get(&crate::zones::git::status_cache::key(path))
+            .get(key)
             .is_some_and(|value| value.0)
     }
 
-    pub(crate) fn begin_remote_check(&self, path: &str) {
+    pub(crate) fn begin_remote_check(&self, key: &WorktreeKey) {
         self.remote
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(crate::zones::git::status_cache::key(path), (true, None));
-        self.invalidate(path);
+            .insert(key.clone(), (true, None));
     }
 
-    pub(crate) fn finish_remote_check(&self, path: &str, error: Option<String>) {
+    pub(crate) fn finish_remote_check(&self, key: &WorktreeKey, error: Option<String>) {
         self.remote
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(crate::zones::git::status_cache::key(path), (false, error));
+            .insert(key.clone(), (false, error));
         // Transient feedback is overlaid at read time; do not discard successful local facts.
     }
 
-    pub(crate) fn overlay(&self, path: &str, facts: &mut SyncFacts) {
+    pub(crate) fn overlay(&self, key: &WorktreeKey, facts: &mut SyncFacts) {
         if let Some((checking, error)) = self
             .remote
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .get(&crate::zones::git::status_cache::key(path))
+            .get(key)
         {
             facts.remote_checking = *checking;
             facts.remote_check_error = error.clone();
@@ -132,51 +133,62 @@ impl SyncState {
         timeout: Duration,
         force: bool,
     ) -> Result<GitStatus, GitError> {
+        self.status_for_key(&WorktreeKey::resolve(path), path, timeout, force)
+    }
+
+    fn status_for_key(
+        &self,
+        key: &WorktreeKey,
+        path: &str,
+        timeout: Duration,
+        force: bool,
+    ) -> Result<GitStatus, GitError> {
         let mut status = self
             .cache
-            .read(path, force, || git::status(path, timeout, self))?;
-        self.overlay(path, &mut status.sync);
+            .read(key, path, force, || git::status(path, timeout, self))?;
+        self.overlay(key, &mut status.sync);
         Ok(status)
     }
 
-    /// 清空同一 zone 的完整状态与首页摘要缓存。
-    pub(crate) fn invalidate(&self, path: &str) {
-        self.cache.invalidate(path);
-        self.summary_cache.invalidate(path);
+    /// 同一份身份同时失效详情和首页摘要，避免在缓存锁内访问文件系统。
+    pub(crate) fn invalidate(&self, key: &WorktreeKey) {
+        self.cache.invalidate(key);
+        self.summary_cache.invalidate(key);
     }
 
-    /// 读取首页摘要；不计算审查标识与提交流程原因，缓存同样按实际工作树根区分。
     pub(crate) fn cached_summary(
         &self,
         path: &str,
         timeout: Duration,
     ) -> Result<crate::zones::git::GitSummary, GitError> {
+        let key = WorktreeKey::resolve(path);
         let mut summary = self
             .summary_cache
-            .read(path, false, || git::summary(path, timeout, self))?;
-        self.overlay(path, &mut summary.sync);
+            .read(&key, false, || git::summary(path, timeout, self))?;
+        self.overlay(&key, &mut summary.sync);
         Ok(summary)
     }
 
-    fn record(&self, root: &Path, upstream: &UpstreamRef, tracking_oid: &str) {
-        let mut checks = self
-            .checks
+    fn record(&self, root: &Path, upstream: &UpstreamRef, tracking_oid: String) -> u64 {
+        let key = check_key(root, upstream);
+        let checked_at = now_millis();
+        let record = CheckRecord {
+            checked_at,
+            tracking_oid,
+        };
+        self.checks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        checks.insert(
-            check_key(root, upstream),
-            CheckRecord {
-                checked_at: now_millis(),
-                tracking_oid: tracking_oid.to_string(),
-            },
-        );
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key, record);
+        checked_at
     }
 
     fn checked_at(&self, root: &Path, upstream: &UpstreamRef, tracking_oid: &str) -> Option<u64> {
+        let key = check_key(root, upstream);
         self.checks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&check_key(root, upstream))
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&key)
             .filter(|record| record.tracking_oid == tracking_oid)
             .map(|record| record.checked_at)
     }
@@ -195,46 +207,6 @@ fn now_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
-}
-
-/// 读取一个已核对工作树根的同步事实。
-///
-/// 只读取本地状态，不访问网络：upstream 来自 `for-each-ref`，ahead/behind 来自 HEAD 与远端跟踪引用。
-/// 没有 upstream、远端跟踪引用缺失或仓库尚无首次提交时，未知项保持 `None`，而不是编造 0。
-pub(crate) fn facts(
-    root: &Path,
-    branch: Option<&str>,
-    detached: bool,
-    timeout: Duration,
-    state: &SyncState,
-) -> Result<SyncFacts, GitError> {
-    if detached {
-        return Ok(SyncFacts::default());
-    }
-    let Some(branch) = branch else {
-        return Ok(SyncFacts::default());
-    };
-    let Some(upstream) = resolve_upstream(root, branch, timeout)? else {
-        return Ok(SyncFacts::default());
-    };
-
-    let tracking_oid = remote_tracking_oid(root, &upstream, timeout)?;
-    let (ahead, behind) = match &tracking_oid {
-        Some(_) if git::head_exists(root, timeout)? => {
-            let counts = ahead_behind(root, &upstream, timeout)?;
-            (Some(counts.0), Some(counts.1))
-        }
-        _ => (None, None),
-    };
-
-    Ok(facts_from_parts(
-        root,
-        Some(upstream),
-        tracking_oid,
-        ahead,
-        behind,
-        state,
-    ))
 }
 
 /// 用已经读到的事实组装同步状态；首页摘要与完整状态共用这份判定。
@@ -266,7 +238,7 @@ fn resolve_upstream(
     branch: &str,
     timeout: Duration,
 ) -> Result<Option<UpstreamRef>, GitError> {
-    let output = git::run_git(
+    let output = GitRunner::run(
         root,
         &[
             "for-each-ref",
@@ -305,7 +277,7 @@ pub(crate) fn remote_tracking_oid(
     timeout: Duration,
 ) -> Result<Option<String>, GitError> {
     let reference = format!("refs/remotes/{}", upstream.short);
-    let output = git::run_git(
+    let output = GitRunner::run(
         root,
         &["rev-parse", "--verify", "--quiet", &reference],
         timeout,
@@ -325,30 +297,92 @@ pub(crate) fn remote_tracking_oid(
     Err(command_failed("git rev-parse --verify upstream", &output))
 }
 
-fn ahead_behind(
-    root: &Path,
-    upstream: &UpstreamRef,
-    timeout: Duration,
-) -> Result<(u64, u64), GitError> {
-    let range = format!("HEAD...refs/remotes/{}", upstream.short);
-    let output = git::run_git(
-        root,
-        &["rev-list", "--left-right", "--count", &range],
-        timeout,
-    )?;
-    if !output.status.success() {
-        return Err(command_failed("git rev-list --left-right --count", &output));
+/// 一次写操作结束后重新核对同步目标。计数和检查时间都绑定到这一对提交，
+/// 不在 rev-list 中再次解析可能已被外部进程推进的引用。
+struct SyncRefs {
+    head: String,
+    tracking: String,
+}
+
+impl SyncRefs {
+    fn read(
+        root: &Path,
+        branch: &str,
+        upstream: &UpstreamRef,
+        timeout: Duration,
+    ) -> Result<Self, GitError> {
+        let local = format!("refs/heads/{branch}");
+        let remote = format!("refs/remotes/{}", upstream.short);
+        let output = GitRunner::run(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(refname)%09%(objectname)%09%(HEAD)%09%(upstream)",
+                &local,
+                &remote,
+            ],
+            timeout,
+        )?;
+        if !output.status.success() {
+            return Err(command_failed("git for-each-ref", &output));
+        }
+
+        // for-each-ref 的路径模式也能匹配子路径，只接收完整引用名。
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut head = None;
+        let mut tracking = None;
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(name), Some(oid), Some(current), Some(target)) =
+                (fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                return Err(GitError::Failed(
+                    "无法解析 Git 的同步引用记录。".to_string(),
+                ));
+            };
+            if name == local && current == "*" && target == remote {
+                head = Some(oid);
+            } else if name == remote {
+                tracking = Some(oid);
+            }
+        }
+        let head = head.ok_or_else(|| {
+            GitError::Failed("同步期间当前分支或 upstream 已改变，已停止同步。".to_string())
+        })?;
+        Ok(Self {
+            head: head.to_owned(),
+            tracking: tracking.ok_or_else(missing_tracking_ref)?.to_owned(),
+        })
     }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut fields = text.split_whitespace();
-    let ahead = fields.next().and_then(|field| field.parse::<u64>().ok());
-    let behind = fields.next().and_then(|field| field.parse::<u64>().ok());
-    match (ahead, behind) {
-        (Some(ahead), Some(behind)) if fields.next().is_none() => Ok((ahead, behind)),
-        _ => Err(GitError::Failed(
-            "无法解析 Git 给出的 ahead/behind 数量。".to_string(),
-        )),
+
+    fn ahead_behind(&self, root: &Path, timeout: Duration) -> Result<(u64, u64), GitError> {
+        if self.head == self.tracking {
+            return Ok((0, 0));
+        }
+        let range = format!("{}...{}", self.head, self.tracking);
+        let output = GitRunner::run(
+            root,
+            &["rev-list", "--left-right", "--count", &range],
+            timeout,
+        )?;
+        if !output.status.success() {
+            return Err(command_failed("git rev-list --left-right --count", &output));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut fields = text.split_whitespace();
+        let ahead = fields.next().and_then(|field| field.parse::<u64>().ok());
+        let behind = fields.next().and_then(|field| field.parse::<u64>().ok());
+        match (ahead, behind) {
+            (Some(ahead), Some(behind)) if fields.next().is_none() => Ok((ahead, behind)),
+            _ => Err(GitError::Failed(
+                "无法解析 Git 给出的 ahead/behind 数量。".to_string(),
+            )),
+        }
     }
+}
+
+fn missing_tracking_ref() -> GitError {
+    GitError::Failed("远端检查没有留下可确认的跟踪引用，无法确认远端状态。".to_string())
 }
 
 /// 一次远端检查的归宿。
@@ -368,43 +402,44 @@ pub enum CheckOutcome {
 pub fn check(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
 ) -> CheckOutcome {
-    check_impl(registered_root, timeout, locks, state, false)
+    check_impl(registered_root, timeout, scheduler, state, false)
 }
 
 pub(crate) fn check_background(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
 ) -> CheckOutcome {
-    check_impl(registered_root, timeout, locks, state, true)
+    check_impl(registered_root, timeout, scheduler, state, true)
 }
 
 fn check_impl(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
     background: bool,
 ) -> CheckOutcome {
-    state.invalidate(registered_root);
+    let key = WorktreeKey::registered(registered_root);
+    state.invalidate(&key);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return CheckOutcome::NotRepository,
         Err(error) => return CheckOutcome::Failed(error),
     };
-    let Some(permit) = locks.try_qualify(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&key) else {
         return CheckOutcome::Busy;
     };
 
-    if !background && state.remote_checking(registered_root) {
+    if !background && state.remote_checking(&key) {
         return CheckOutcome::Busy;
     }
-    state.invalidate(registered_root);
-    let mut outcome = check_locked(registered_root, &root, timeout, state);
+    state.invalidate(&key);
+    let mut outcome = check_locked(registered_root, &key, &root, timeout, state);
     if !background {
         let error = match &outcome {
             CheckOutcome::Checked(_) => None,
@@ -416,19 +451,20 @@ fn check_impl(
             ),
             CheckOutcome::NotRepository | CheckOutcome::Busy => None,
         };
-        state.finish_remote_check(registered_root, error);
+        state.finish_remote_check(&key, error);
         if let CheckOutcome::Checked(status) = &mut outcome {
-            state.overlay(registered_root, &mut status.sync);
+            state.overlay(&key, &mut status.sync);
         }
     }
     if !matches!(&outcome, CheckOutcome::Checked(_)) {
-        state.invalidate(registered_root);
+        state.invalidate(&key);
     }
-    retain_qualification_if_unconfirmed(permit, outcome)
+    permit.finish(outcome)
 }
 
 fn check_locked(
     registered_root: &str,
+    key: &WorktreeKey,
     root: &Path,
     timeout: Duration,
     state: &SyncState,
@@ -457,12 +493,14 @@ fn check_locked(
     if let Err(error) = fetch(root, &upstream, timeout) {
         return CheckOutcome::Failed(error);
     }
-    if let Err(error) = record_check(root, &upstream, timeout, state) {
-        return CheckOutcome::Failed(error);
-    }
+    match remote_tracking_oid(root, &upstream, timeout) {
+        Ok(Some(oid)) => state.record(root, &upstream, oid),
+        Ok(None) => return CheckOutcome::Failed(missing_tracking_ref()),
+        Err(error) => return CheckOutcome::Failed(error),
+    };
 
-    state.invalidate(registered_root);
-    match state.cached_status(registered_root, timeout, true) {
+    state.invalidate(key);
+    match state.status_for_key(key, registered_root, timeout, true) {
         Ok(status) => CheckOutcome::Checked(status),
         Err(error) => CheckOutcome::Failed(error),
     }
@@ -523,10 +561,11 @@ pub struct StepReport {
 pub fn execute(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
 ) -> SyncOutcome {
-    state.invalidate(registered_root);
+    let key = WorktreeKey::registered(registered_root);
+    state.invalidate(&key);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return SyncOutcome::NotRepository,
@@ -538,17 +577,17 @@ pub fn execute(
             };
         }
     };
-    let Some(permit) = locks.try_qualify(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&key) else {
         return SyncOutcome::Busy;
     };
 
-    if state.remote_checking(registered_root) {
+    if state.remote_checking(&key) {
         return SyncOutcome::Busy;
     }
-    state.invalidate(registered_root);
+    state.invalidate(&key);
     let outcome = execute_locked(registered_root, &root, timeout, state);
-    state.invalidate(registered_root);
-    retain_qualification_if_unconfirmed(permit, outcome)
+    state.invalidate(&key);
+    permit.finish(outcome)
 }
 
 fn execute_locked(
@@ -558,52 +597,36 @@ fn execute_locked(
     state: &SyncState,
 ) -> SyncOutcome {
     // 执行时重新核对当前分支、工作树与阻塞状态；页面展示的内容不能替代这次检查。
-    let status = match git::status(registered_root, timeout, state) {
-        Ok(status) => status,
-        Err(error) => {
-            return SyncOutcome::Failed {
-                step: "status",
-                error,
-                completed: Vec::new(),
-            };
-        }
-    };
-    if let Some(reason) = status.blocked_reason.clone() {
-        return SyncOutcome::Blocked(reason);
-    }
-    if !status.changes.is_empty() {
+    let snapshot =
+        match GitSnapshot::for_write(registered_root, root, timeout, Inspection::SyncPreflight) {
+            Ok((_, Some(reason))) => return SyncOutcome::Blocked(reason),
+            Ok((snapshot, None)) => snapshot,
+            Err(error) => {
+                return SyncOutcome::Failed {
+                    step: "status",
+                    error,
+                    completed: Vec::new(),
+                };
+            }
+        };
+    if snapshot.pending_count != 0 {
         return SyncOutcome::Dirty;
     }
-    let Some(branch) = status.branch.clone() else {
+    let Some(branch) = snapshot.head.into_branch() else {
         return SyncOutcome::Blocked(
             "当前处于 detached HEAD：Sync 不可用；请在外部工具检出分支后再试。".to_string(),
         );
     };
-    let Some(upstream) = status.sync.upstream.clone() else {
+    let Some(upstream) = snapshot.tracking.upstream else {
         return SyncOutcome::NoUpstream;
     };
 
-    let mut completed: Vec<&'static str> = Vec::new();
+    let read_refs = || SyncRefs::read(root, &branch, &upstream, timeout);
+    let mut completed = Vec::with_capacity(3);
 
-    // 1. 同步前必定重新检查远端；检查成功才记录最近检查时间。
-    if let Err(error) = fetch(root, &upstream, timeout) {
-        return SyncOutcome::Failed {
-            step: "fetch",
-            error,
-            completed,
-        };
-    }
-    if let Err(error) = record_check(root, &upstream, timeout, state) {
-        return SyncOutcome::Failed {
-            step: "fetch",
-            error,
-            completed,
-        };
-    }
-    completed.push("fetch");
-
-    let after_fetch = match facts(root, Some(&branch), false, timeout, state) {
-        Ok(facts) => facts,
+    // 1. fetch 成功且跟踪引用可读就记录检查，即使后续 pull 失败也保留该事实。
+    let after_fetch = match fetch(root, &upstream, timeout).and_then(|()| read_refs()) {
+        Ok(refs) => refs,
         Err(error) => {
             return SyncOutcome::Failed {
                 step: "fetch",
@@ -612,7 +635,19 @@ fn execute_locked(
             };
         }
     };
-    let pulled = after_fetch.behind.unwrap_or(0);
+    completed.push("fetch");
+    let counts = after_fetch.ahead_behind(root, timeout);
+    state.record(root, &upstream, after_fetch.tracking);
+    let pulled = match counts {
+        Ok((_, behind)) => behind,
+        Err(error) => {
+            return SyncOutcome::Failed {
+                step: "fetch",
+                error,
+                completed,
+            };
+        }
+    };
 
     // 2. 遵守仓库已有 pull 配置；不附加 strategy、不 stash、不隐式提交。
     if let Err(error) = run_command(root, &["pull"], timeout) {
@@ -623,9 +658,13 @@ fn execute_locked(
         };
     }
     completed.push("pull");
-
-    let after_pull = match facts(root, Some(&branch), false, timeout, state) {
-        Ok(facts) => facts,
+    let observe = || {
+        let refs = read_refs()?;
+        let (ahead, behind) = refs.ahead_behind(root, timeout)?;
+        Ok((ahead, behind, refs.tracking))
+    };
+    let after_pull = match observe() {
+        Ok(observation) => observation,
         Err(error) => {
             return SyncOutcome::Failed {
                 step: "pull",
@@ -634,10 +673,10 @@ fn execute_locked(
             };
         }
     };
-    let ahead = after_pull.ahead.unwrap_or(0);
 
-    // 3. 只有同步后仍有本地提交才 push；没有待推送提交时不产生无意义副作用。
-    let pushed = if ahead > 0 {
+    // 3. 跳过 push 时没有新的写入，pull 后的观察就是最终状态。
+    let (pushed, _, _) = after_pull;
+    let (ahead, behind, tracking) = if pushed > 0 {
         if let Err(error) = run_command(root, &["push"], timeout) {
             return SyncOutcome::Failed {
                 step: "push",
@@ -646,30 +685,20 @@ fn execute_locked(
             };
         }
         completed.push("push");
-        ahead
-    } else {
-        0
-    };
-
-    // push 成功会推进远端跟踪引用；用新的引用重新记录，避免把刚完成的同步显示成“未检查”。
-    if let Err(error) = record_check(root, &upstream, timeout, state) {
-        return SyncOutcome::Failed {
-            step: "push",
-            error,
-            completed,
-        };
-    }
-    let final_facts = match facts(root, Some(&branch), false, timeout, state) {
-        Ok(facts) => facts,
-        Err(error) => {
-            return SyncOutcome::Failed {
-                step: "push",
-                error,
-                completed,
-            };
+        match observe() {
+            Ok(observation) => observation,
+            Err(error) => {
+                return SyncOutcome::Failed {
+                    step: "push",
+                    error,
+                    completed,
+                };
+            }
         }
+    } else {
+        after_pull
     };
-    let remote_checked_at = final_facts.remote_checked_at.unwrap_or_else(now_millis);
+    let remote_checked_at = state.record(root, &upstream, tracking);
 
     let mut steps: Vec<StepReport> = completed
         .iter()
@@ -690,8 +719,8 @@ fn execute_locked(
         outcome: "synced",
         branch,
         upstream,
-        ahead: final_facts.ahead.unwrap_or(0),
-        behind: final_facts.behind.unwrap_or(0),
+        ahead,
+        behind,
         remote_checked_at,
         pulled,
         pushed,
@@ -703,25 +732,9 @@ fn fetch(root: &Path, upstream: &UpstreamRef, timeout: Duration) -> Result<(), G
     run_command(root, &["fetch", &upstream.remote], timeout)
 }
 
-/// 记录一次成功的远端检查；只有当前远端跟踪引用可读时才记录。
-fn record_check(
-    root: &Path,
-    upstream: &UpstreamRef,
-    timeout: Duration,
-    state: &SyncState,
-) -> Result<(), GitError> {
-    let Some(oid) = remote_tracking_oid(root, upstream, timeout)? else {
-        return Err(GitError::Failed(
-            "远端检查没有留下可确认的跟踪引用，无法确认远端状态。".to_string(),
-        ));
-    };
-    state.record(root, upstream, &oid);
-    Ok(())
-}
-
 /// 运行一条同步命令；输出只在失败时保留，避免把成功输出伪装成页面事实。
 fn run_command(root: &Path, args: &[&str], timeout: Duration) -> Result<(), GitError> {
-    let output = git::run_git(root, args, timeout)?;
+    let output = GitRunner::run(root, args, timeout)?;
     if output.status.success() {
         Ok(())
     } else {
@@ -729,29 +742,13 @@ fn run_command(root: &Path, args: &[&str], timeout: Duration) -> Result<(), GitE
     }
 }
 
-/// 命令超时且终止未确认时继续保持仓库资格，绝不让后续写操作与可能仍在运行的进程重叠。
-fn retain_qualification_if_unconfirmed<T: QualificationOutcome>(
-    permit: OwnedMutexGuard<()>,
-    outcome: T,
-) -> T {
-    if outcome.termination_unconfirmed() {
-        std::mem::forget(permit);
-    }
-    outcome
-}
-
-/// 两种同步结果都能说明“终止是否尚未确认”。
-trait QualificationOutcome {
-    fn termination_unconfirmed(&self) -> bool;
-}
-
-impl QualificationOutcome for CheckOutcome {
+impl WriteOutcome for CheckOutcome {
     fn termination_unconfirmed(&self) -> bool {
         matches!(self, Self::Failed(error) if error.termination_unconfirmed())
     }
 }
 
-impl QualificationOutcome for SyncOutcome {
+impl WriteOutcome for SyncOutcome {
     fn termination_unconfirmed(&self) -> bool {
         matches!(self, Self::Failed { error, .. } if error.termination_unconfirmed())
     }
@@ -760,8 +757,6 @@ impl QualificationOutcome for SyncOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use tokio::sync::Mutex as AsyncMutex;
 
     fn timed_out(confirmed: bool) -> SyncOutcome {
         SyncOutcome::Failed {
@@ -778,17 +773,19 @@ mod tests {
 
     #[test]
     fn unconfirmed_termination_keeps_the_repository_qualification() {
-        let repository = Arc::new(AsyncMutex::new(()));
-        let permit = Arc::clone(&repository)
-            .try_lock_owned()
+        let scheduler = GitScheduler::default();
+        let permit = scheduler
+            .try_write(&WorktreeKey::registered("repo"))
             .expect("初始资格必须可用");
 
-        let outcome = retain_qualification_if_unconfirmed(permit, timed_out(false));
+        let outcome = permit.finish(timed_out(false));
         assert!(
             matches!(&outcome, SyncOutcome::Failed { error, .. } if error.termination_unconfirmed())
         );
         assert!(
-            repository.try_lock_owned().is_err(),
+            scheduler
+                .try_write(&WorktreeKey::registered("repo"))
+                .is_none(),
             "终止未确认时，后续写操作不能取得仓库资格"
         );
     }
@@ -809,13 +806,15 @@ mod tests {
             SyncOutcome::NotRepository,
         ];
         for outcome in outcomes {
-            let repository = Arc::new(AsyncMutex::new(()));
-            let permit = Arc::clone(&repository)
-                .try_lock_owned()
+            let scheduler = GitScheduler::default();
+            let permit = scheduler
+                .try_write(&WorktreeKey::registered("repo"))
                 .expect("初始资格必须可用");
-            let _ = retain_qualification_if_unconfirmed(permit, outcome);
+            let _ = permit.finish(outcome);
             assert!(
-                repository.try_lock_owned().is_ok(),
+                scheduler
+                    .try_write(&WorktreeKey::registered("repo"))
+                    .is_some(),
                 "已确认终止或普通结果必须释放仓库资格"
             );
         }

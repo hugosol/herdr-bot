@@ -1,10 +1,54 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { postChatAgent, registerChat, retireChat, startServer, type ChatConnection, type E2EServer } from '../../support/support'
+import { historyChat, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
+
+test('heartbeat renames and clears a fork in current and open history without renaming its sibling', async ({ page }) => {
+  const host = server = await startServer()
+  const rootId = 'live-name-root'
+  const forkId = 'live-name-fork'
+  const data = { agentType: 'omp', business: false, cwd: host.cwd }
+  const root = await registerChat(host, rootId, { ...data, sessionName: 'Original name' })
+  const rename = async (connection: ChatConnection, sessionName: string | null) => {
+    const reply = await postChatAgent(host, '/api/sessions/events', connection, { kind: 'heartbeat', data: { sessionName } })
+    expect(reply.status).toBe(200)
+  }
+  await page.goto(host.baseURL)
+  await page.getByRole('tab', { name: 'chat', exact: true }).click()
+  const cards = page.getByTestId('session-name')
+  await expect(cards).toHaveText(['Original name'])
+  const fork = await registerChat(host, forkId, {
+    ...data, sessionName: 'New branch', forkSources: [{ kind: 'fork', sessionId: forkId, parentSessionId: rootId }],
+  })
+  expect(fork.chatId).toBe(root.chatId)
+  await expect(cards).toHaveText(['Original name', 'New branch'])
+  await rename(fork, 'Current name')
+  await expect(cards).toHaveText(['Original name', 'Current name'])
+  await page.getByRole('button', { name: '查看历史会话' }).click()
+  const row = page.getByRole('table', { name: '历史会话目录' }).locator('tbody tr')
+  const title = row.getByRole('cell').first()
+  const records = row.getByRole('listitem').locator('strong')
+  await expect(title).toHaveText('Current name')
+  await expect(records).toHaveCount(2)
+  await row.getByRole('button', { name: '新增备忘' }).click()
+  await row.getByRole('textbox').fill('Unsent memo')
+  await rename(root, 'Older renamed')
+  await expect(records.filter({ hasText: 'Older renamed' })).toBeVisible()
+  await expect(title).toHaveText('Current name')
+  await rename(fork, null)
+  await expect(title).toHaveText(forkId)
+  await expect(records.filter({ hasText: forkId })).toBeVisible()
+  await rename(fork, 'Renamed again')
+  await expect(title).toHaveText('Renamed again')
+  await expect(records.filter({ hasText: 'Renamed again' })).toBeVisible()
+  await expect(row.getByRole('textbox')).toHaveValue('Unsent memo')
+  await page.getByRole('button', { name: '查看当前会话' }).click()
+  await expect(cards).toHaveText(['Older renamed', 'Renamed again'])
+})
 
 test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped rows and shared memo after reload', async ({ page }, info) => {
   const host = server = await startServer({ herdr: {} })
@@ -56,7 +100,7 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const table = page.getByRole('table', { name: '历史会话目录' })
-  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Main branch', exact: true }) })
+  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Edited branch', exact: true }) })
   await expect(table.getByRole('row')).toHaveCount(5)
   for (const record of [main, fork]) {
     const item = row.getByRole('listitem').filter({ hasText: record.sessionName })
@@ -91,48 +135,43 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
   await page.screenshot({ path: info.outputPath('grouped-history-memo-reloaded.png'), fullPage: true })
 })
 
-test('normal Chat metadata persists independently of native branch facts', async ({ page }, info) => {
+test('the saved Chat title survives different native names and memo edits', async ({ page }, info) => {
   const host = server = await startServer({ herdr: {} })
-  const file = path.join(path.dirname(host.configPath), 'session-history.json')
-  const chat = {
-    chatId: 'recovered-chat', firstRecordedAt: 100,
-    title: 'Chat display title', agentType: 'omp',
-    cwd: 'C:/group', sourceTaskId: 'group-task',
-  }
-  const records = [
-    { chatId: 'recovered-chat', sessionId: 'native-a', agentType: 'omp', sessionName: 'Native A', firstRecordedAt: 100, cwd: 'C:/branch/a' },
-    { chatId: 'recovered-chat', sessionId: 'native-b', agentType: 'pi', sessionName: 'Native B', firstRecordedAt: 101, cwd: 'C:/branch/b' },
-  ]
-  fs.writeFileSync(file, JSON.stringify({
-    version: 1, chats: [chat], sessions: records,
-  }))
+  const chat = { chatId: 'recovered-chat', title: 'Chat display title', rootless: true }
+  seedHistory(host, [
+    historyChat({ sessionId: 'native-a', agentType: 'omp', sessionName: 'Native A', firstRecordedAt: 100, cwd: 'C:/branch/a', sourceTaskId: 'first-task' }, chat),
+    historyChat({ sessionId: 'native-b', agentType: 'pi', sessionName: 'Native B', firstRecordedAt: 101, cwd: 'C:/branch/b' }, chat),
+  ])
+  const before = historySnapshot(host)
   await page.goto(host.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
   const table = page.getByRole('table', { name: '历史会话目录' })
-  const row = table.getByRole('row').filter({ has: page.getByText('Chat display title', { exact: true }) })
-  await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
-  await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
-  await expect(row.locator('[data-label="agent 类型"]')).toHaveText('omp')
+  const row = table.getByRole('row').filter({ has: page.getByRole('cell', { name: chat.title, exact: true }) })
+  await expect(row.locator('[data-label="名称"]')).toHaveText(chat.title)
   await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
   await expect(row.getByRole('listitem')).toHaveCount(2)
-  await expect(row.getByRole('listitem').getByText('group-task', { exact: true })).toHaveCount(0)
-  await expect(row).not.toContainText('group-workspace')
+  const group = (await (await page.request.get(host.baseURL + '/api/chats/history')).json()).sessions[0]
+  expect(['omp', 'pi']).toContain(group.agentType)
+  await expect(row.locator('[data-label="agent 类型"]')).toHaveText(group.agentType)
+  for (const key of ['cwd', 'sourceTaskId', 'launchOptions', 'nameFromZone']) expect(group).not.toHaveProperty(key)
+  expect(group.records).toEqual(expect.arrayContaining([
+    expect.objectContaining({ sessionId: 'native-a', agentType: 'omp', sourceTaskId: 'first-task', cwd: 'C:/branch/a' }),
+    expect.objectContaining({ sessionId: 'native-b', agentType: 'pi', cwd: 'C:/branch/b' }),
+  ]))
   await row.getByRole('button', { name: '新增备忘' }).click()
   await row.getByRole('textbox').fill('Memo after recovery')
   await row.getByRole('button', { name: '保存', exact: true }).click()
   await expect(row.locator('.history-memo__text')).toHaveText('Memo after recovery')
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
-  expect(saved.chats[0]).toEqual({ ...chat, memo: 'Memo after recovery' })
-  expect(saved.chats[0].root).toBeUndefined()
-  expect(saved.sessions).toEqual(records)
+  const saved = historySnapshot(host)
+  expect(saved.chats).toEqual([{ ...before.chats[0], memo: 'Memo after recovery', root_agent_type: null, root_session_id: null }])
+  expect(saved.sessions).toEqual(before.sessions)
   await page.reload()
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
-  await expect(row.locator('[data-label="名称"]')).toContainText('Chat display title')
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(row.locator('[data-label="名称"]')).toHaveText('Chat display title')
+    await expect(row.locator('[data-label="名称"]')).toHaveText(chat.title)
     await expect(row.locator('[data-label="Workspace"]')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath(`unified-chat-metadata-${width}.png`), fullPage: true })
   }

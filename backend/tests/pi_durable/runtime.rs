@@ -45,6 +45,8 @@ impl Fixture {
 
     fn path(&self, path: &str) -> PathBuf { self.root.path().join(path) }
 
+    fn durable_root(&self) -> PathBuf { self.path("local/sqlite-root/pi-durable-native") }
+
     fn config_source(&self, executable: &Path) -> PathBuf {
         self.config_source_in(executable, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
     }
@@ -57,7 +59,7 @@ impl Fixture {
             core.roots.project = {}
             core.roots.runtime = {}
             core.chat.pi-durable.node = '${{core.roots.runtime}}/node.exe'
-            core.chat.pi-durable.data_directory = 'sqlite-root'
+            core.roots.data = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
         let entries = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host");
@@ -73,13 +75,12 @@ impl Fixture {
             core.agent_host.implementations.tui.entry = '{}'
             core.agent_host.implementations.tui.config.workspace_name = 'absent'
             core.chat.pi-durable.node = './wrong-node.exe'
-            core.chat.pi-durable.data_directory = 'wrong-storage'
+            core.roots.data = 'wrong-storage'
             core.chat.pi-durable.auth_file = 'auth.json'
             core.chat.agents.omp = 'owned-omp'
             core.chat.agents.pi = 'owned-pi'
             core.chat.toolkit = 'owned-toolkit'
             mdns.enabled = false
-            zones.registry_file = 'zones.json'
             operations.start.script = './unused.bat'
             operations.start.working_directory = '.'
             operations.stop.script = './unused.bat'
@@ -194,7 +195,7 @@ async fn initializes_real_conversation_without_herdr_or_session_registration() {
     assert_eq!(chat["status"], "ready");
     assert_eq!(view(&server, chat_id).await, chat);
     assert!(!fixture.path("wrong-storage").exists());
-    let storage = fixture.path("local/sqlite-root").join(chat_id);
+    let storage = fixture.durable_root().join(chat_id);
     let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
     assert_eq!(metadata["chatId"], chat_id);
     assert_eq!(metadata["conversationId"], conversation);
@@ -284,7 +285,7 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
         .map(|m| (m["role"].as_str().unwrap(), m["text"].as_str().unwrap())).collect();
     assert_eq!(history, [("user", text), ("assistant", "受控答复")]);
     assert_eq!(view(&server, chat_id).await["messages"], observed["messages"]);
-    let storage = fixture.path("local/sqlite-root").join(chat_id);
+    let storage = fixture.durable_root().join(chat_id);
     let raw = Command::new(node()).args(["--input-type=module", "-e", r#"
         import { DatabaseSync } from 'node:sqlite';
         const db = new DatabaseSync(process.argv[1], { readOnly: true });
@@ -333,7 +334,7 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
         "runId": chat["runId"], "requestId":"after-exit", "text":"Do not submit"
     }).to_string()).await;
     assert_eq!(reply.status, 409, "{}", reply.body);
-    assert!(fixture.path("local/sqlite-root").join(id).join("conversation.sqlite").is_file());
+    assert!(fixture.durable_root().join(id).join("conversation.sqlite").is_file());
     drop((events, server, provider));
     fixture.close().await;
 }
@@ -368,19 +369,20 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
         else { panic!("missing configured Node must prevent startup"); };
     assert!(error.to_string().contains("core.node"), "{error:#}");
     assert!(!fixture.path("workers").exists());
-    assert!(!fixture.path("local/sqlite-root").exists());
+    assert!(!fixture.durable_root().exists());
     fixture.close().await;
 }
 
 #[tokio::test]
 async fn auth_errors_unusable_data_root_does_not_publish_initialized_chat() {
-    // P33/P43: the local override names a file, not a directory. Neither
-    // the main-config location nor an in-memory database may stand in for it.
+    // P33/P43: block only pi-durable storage, not the server's own database.
+    // Neither the main-config location nor an in-memory database may stand in for it.
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let obstruction = fixture.path("local/sqlite-root");
+    let obstruction = fixture.durable_root();
+    fs::create_dir_all(obstruction.parent().unwrap()).unwrap();
     fs::write(&obstruction, b"owned obstruction").unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     expect_launch_failure(&fixture, &server, "storage-initialization").await;
@@ -486,7 +488,7 @@ mod launch {
         let reply = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"incompatible","zoneId":"zone"}"#).await;
         assert_eq!(reply.status, 400, "{}", reply.body);
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "durable-options-unsupported");
-        assert!(!fixture.path("local/sqlite-root").exists());
+        assert!(!fixture.durable_root().exists());
         drop(server);
         fixture.close().await;
     }
@@ -542,7 +544,7 @@ mod launch {
         assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
         assert!(host.calls().is_empty(), "{:?}", host.calls());
         assert!(host.tabs().is_empty());
-        assert!(!fixture.path("local/sqlite-root").exists());
+        assert!(!fixture.durable_root().exists());
         drop(server);
         drop(host);
         fixture.close().await;
@@ -620,7 +622,7 @@ mod launch {
             let user_messages: Vec<_> = request["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").collect();
             assert_eq!(user_messages.len(), 1);
             assert_eq!(user_messages[0]["content"], text);
-            let storage = fixture.path("local/sqlite-root").join(&id);
+            let storage = fixture.durable_root().join(&id);
             let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
             assert_eq!(metadata["launchOptions"], actual["launchOptions"]);
             assert_eq!(metadata["sourceTaskId"], "pi-durable-test");
@@ -655,7 +657,7 @@ mod launch {
         assert_eq!(failed["failure"]["code"], "model-configuration");
         assert!(failed.get("conversationId").is_none());
         assert!(failed.get("pid").is_none());
-        assert!(!fixture.path("local/sqlite-root").join(failed["chatId"].as_str().unwrap()).join("chat.json").exists());
+        assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).join("chat.json").exists());
         assert!(requests.try_recv().is_err());
         drop((server, provider));
         for (_, process) in owned { process.assert_exited().await; }

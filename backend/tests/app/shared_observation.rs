@@ -63,14 +63,16 @@ struct ObservationServer {
     shutdown: Arc<ShutdownState>,
     sessions: Arc<SessionsState>,
     clock: Arc<ManualClock>,
+    _storage: common::TempDir,
 }
 
 impl ObservationServer {
     /// 用指定的倒计时秒数装配应用；会话窗口取缺省策略（在线 10 秒、离线保留 30 秒）。
     async fn start(countdown_seconds: u32) -> Self {
+        let storage = common::TempDir::new("shared observation");
         let config = common::config_with_countdown(
             Path::new("unused.bat"),
-            Path::new("."),
+            storage.path(),
             countdown_seconds,
         );
         let clock = Arc::new(ManualClock::new());
@@ -87,6 +89,7 @@ impl ObservationServer {
             shutdown: state.shutdown,
             sessions,
             clock,
+            _storage: storage,
         }
     }
 

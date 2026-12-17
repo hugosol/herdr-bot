@@ -47,13 +47,9 @@ impl Fixture {
         let herdr = HerdrFixture::new("chief delegation CLI");
         let mut config = common::config(&root.path().join("unused.bat"), root.path());
         config.base_directory = root.path().to_owned();
-        config.data_directory = root.path().join("data");
         config.tasks.storage_file = root.path().join("tasks.json");
-        config.zones.registry_file = root.path().join("zones.json");
-        config.sessions.history_file = root.path().join("history.json");
         config.scheduler.bot_directory = root.path().join("bots");
         config.scheduler.map_directory = root.path().join("maps");
-        config.scheduler.run_directory = root.path().join("runs");
         config.agent_host = crate::common::tui(herdr.executable());
         for dir in ["bots", "work", "materials"] { fs::create_dir(root.path().join(dir)).unwrap(); }
         fs::write(root.path().join("materials/brief.txt"), "Independent source material 731").unwrap();

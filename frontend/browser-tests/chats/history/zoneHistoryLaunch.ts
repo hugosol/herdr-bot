@@ -68,8 +68,7 @@ export async function readCreation(server: E2EServer, id: string) {
 export async function keepControlSessionOnline(server: E2EServer) {
   // A control session should outlast the real launch deadline without heartbeats
   // so either guard can regress independently of the other.
-  const config = fs.readFileSync(server.configPath, 'utf8')
-  fs.writeFileSync(server.configPath, config.replace('[sessions]', '[sessions]\nonline_timeout_seconds = 60'))
+  fs.appendFileSync(server.configPath, '\n[sessions]\nonline_timeout_seconds = 60\n')
   await server.restart()
 }
 

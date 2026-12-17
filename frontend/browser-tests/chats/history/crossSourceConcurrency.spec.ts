@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fixtureChatConnection, postChatAgent, registerChat, retireChat, startServer, type E2EServer } from '../../support/support'
+import { blockHistoryWrites, historySnapshot } from '../../support/history'
 import { launchReporter } from './zoneHistoryLaunch'
 
 // Approved seams S1/S2: delivered browser, independent HTTP clients and an
@@ -159,10 +160,7 @@ for (const agent of ['pi', 'omp'] as const) {
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${creation}`)).json()).stage).toBe('initializing')
         const reporter = launchReporter(server, agent, zone.path, rejected)
         const saved = await history()
-        const historyFile = path.join(path.dirname(server.configPath), 'session-history.json')
-        const bytes = fs.readFileSync(historyFile)
-        const protectedPath = process.platform === 'win32' ? historyFile : path.dirname(historyFile)
-        const mode = fs.statSync(protectedPath).mode
+        const stored = historySnapshot(server)
         const failedConnect = async () => {
           const response = await fetch(`${server!.baseURL}/api/sessions/events`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
@@ -174,16 +172,16 @@ for (const agent of ['pi', 'omp'] as const) {
           expect(body.code).toBe('history-save-failed')
           expect(body).not.toHaveProperty('token')
         }
-        fs.chmodSync(protectedPath, process.platform === 'win32' ? 0o444 : 0o555)
+        const restoreWrites = blockHistoryWrites(server)
         try {
           if (order === 'connect-zone') await failedConnect()
           await reporter('launch_identity')
           await reporter('launch_ready')
           await reporter.expectHistoryWriteFailure()
           if (order === 'zone-connect') await failedConnect()
-          expect(fs.readFileSync(historyFile)).toEqual(bytes)
+          expect(historySnapshot(server)).toEqual(stored)
           expect(await history()).toEqual(saved)
-        } finally { fs.chmodSync(protectedPath, mode) }
+        } finally { restoreWrites() }
         expect(server.herdrCalls().filter(call => call.kind === 'connect_input')).toHaveLength(1)
         const current = await currentSnapshot()
         expect(current.sessions).toEqual(before.sessions)
@@ -249,7 +247,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(byId(otherHost.chatId).records).toMatchObject([{ sessionId: id, agentType: otherAgent, sessionName: 'Other host title' }])
       await server.restart()
       expect(await history()).toEqual(saved)
-      await displayedNames(page, ['Native title', 'Other host title'])
+      await displayedNames(page, ['Zone original literal', 'Other host title'])
       await evidence(info, 'durable-history', saved)
     })
   }

@@ -29,6 +29,11 @@ import {
   type ZoneWatchFeed,
 } from './zoneWatch'
 
+type Overview =
+  | { kind: 'loading'; summaries: Map<string, ZoneSummary> | null }
+  | { kind: 'ready'; summaries: Map<string, ZoneSummary> }
+  | { kind: 'failed'; summaries: null; message: string }
+
 type Feedback = {
   kind: 'success' | 'error'
   text: string
@@ -103,27 +108,31 @@ export function ZonesPanel({
   useEffect(() => {
     window.scrollTo({ top: openZone === null ? listScroll.current : 0 })
   }, [openZone])
-  // 每个 zone 的待提交项数；只有后端确认过的事实才进入这里。
-  const [summaries, setSummaries] = useState<Map<string, ZoneSummary> | null>(null)
-  const [overviewFailure, setOverviewFailure] = useState<string | null>(null)
+  const [overview, setOverview] = useState<Overview>({ kind: 'loading', summaries: null })
   const overviewSequence = useRef(0)
 
   const loadOverview = useCallback(async () => {
     const sequence = overviewSequence.current + 1
     overviewSequence.current = sequence
+    setOverview(current => current.kind === 'loading' ? current : {
+      kind: 'loading', summaries: current.summaries,
+    })
     const result = await fetchZoneOverview()
     if (overviewSequence.current !== sequence) return
     if (result.kind === 'ok') {
-      setSummaries(new Map(result.value.map((summary) => [summary.path, summary])))
-      setOverviewFailure(null)
+      setOverview({
+        kind: 'ready',
+        summaries: new Map(result.value.map((summary) => [summary.path, summary])),
+      })
     } else {
       // 读取失败时清除旧角标：不能继续把上一次的计数显示成当前事实。
-      setSummaries(null)
-      setOverviewFailure(
-        result.kind === 'rejected'
+      setOverview({
+        kind: 'failed',
+        summaries: null,
+        message: result.kind === 'rejected'
           ? result.message
           : '无法确认待提交数量：请求没有得到可用响应。',
-      )
+      })
     }
   }, [])
 
@@ -265,8 +274,12 @@ export function ZonesPanel({
   }
 
   function badgeFor(path: string) {
-    const summary = summaries?.get(path)
-    if (summary === undefined) return null
+    const summary = overview.summaries?.get(path)
+    if (summary === undefined) {
+      return overview.kind === 'loading'
+        ? <span className="zone-item__placeholder" role="img" aria-label="正在读取 Git 状态" />
+        : null
+    }
     if (summary.error !== undefined) {
       return (
         <span
@@ -280,23 +293,22 @@ export function ZonesPanel({
         </span>
       )
     }
-    if (
-      !summary.repository ||
-      summary.pendingCount === undefined ||
-      summary.pendingCount === 0
-    ) {
-      return null
-    }
+    if (!summary.repository) return null
     return (
-      <span
-        className="zone-badge"
-        data-testid="zone-badge"
-        data-conflict={summary.conflict ? 'true' : undefined}
-        aria-label={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
-        title={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
-      >
-        {summary.pendingCount}
-      </span>
+      <>
+        <GitAheadIndicator sync={summary.sync} />
+        {summary.pendingCount !== undefined && summary.pendingCount > 0 && (
+          <span
+            className="zone-badge"
+            data-testid="zone-badge"
+            data-conflict={summary.conflict ? 'true' : undefined}
+            aria-label={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
+            title={`${summary.pendingCount} 项待提交${summary.conflict ? '，存在冲突' : ''}`}
+          >
+            {summary.pendingCount}
+          </span>
+        )}
+      </>
     )
   }
 
@@ -429,9 +441,11 @@ export function ZonesPanel({
         </div>
 
         {loading && zones === null && (
-          <p className="zones__loading" data-testid="zone-loading" role="status">
-            正在读取 zone 登记列表……
-          </p>
+          <div className="zones__skeleton" data-testid="zone-loading" role="status" aria-label="正在读取 zone 登记列表……">
+            <span />
+            <span />
+            <span />
+          </div>
         )}
 
         {listFailure !== null && (
@@ -440,9 +454,9 @@ export function ZonesPanel({
           </p>
         )}
 
-        {overviewFailure !== null && zones !== null && zones.length > 0 && (
+        {overview.kind === 'failed' && zones !== null && zones.length > 0 && (
           <p className="zone-error" data-testid="zone-overview-error" role="alert">
-            {overviewFailure}
+            {overview.message}
           </p>
         )}
 
@@ -478,11 +492,7 @@ export function ZonesPanel({
                       <span className="zone-item__path">{registration.path}</span>
                     </span>
                     <span className="zone-item__status">
-                    {summaries?.get(registration.path)?.repository &&
-                      summaries.get(registration.path)?.error === undefined && (
-                        <GitAheadIndicator sync={summaries.get(registration.path)?.sync} />
-                      )}
-                    {badgeFor(registration.path)}
+                      {badgeFor(registration.path)}
                     </span>
                   </button>
                   <div className="zone-item__actions">

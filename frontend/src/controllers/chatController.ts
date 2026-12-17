@@ -621,7 +621,8 @@ export type NativeSessionRecord = {
   sessionId: string
   agentType: string
   cwd: string | null
-  sessionName: string | null
+  displayName: string
+  sessionName?: string | null
   launchTitle?: string
   firstRecordedAt: number
   sessionFile?: string
@@ -649,12 +650,8 @@ export type HistoryLaunchOptions = {
 export type HistoryChat = {
   chatId?: string
   root?: Pick<NativeSessionRecord, 'agentType' | 'sessionId'>
-  title?: string | null
+  title: string
   agentType?: string | null
-  cwd?: string | null
-  sourceTaskId?: string | null
-  launchOptions?: HistoryLaunchOptions | null
-  nameFromZone?: boolean | null
   memo?: string
   firstRecordedAt: number
   records: NativeSessionRecord[]
@@ -662,9 +659,14 @@ export type HistoryChat = {
 
 export type HistoryPage = { sessions: HistoryChat[]; page: number; pageSize: number; total: number; totalPages: number }
 
-export async function fetchChatHistory(page: number, signal: AbortSignal, chatId?: string): Promise<HistoryPage> {
-  const query = new URLSearchParams({ page: String(page) })
-  if (chatId !== undefined) query.set('chatId', chatId)
+export async function fetchChatHistory(selection: { page: number; q: string } | { chatId: string }, signal: AbortSignal): Promise<HistoryPage> {
+  const query = new URLSearchParams()
+  if ('chatId' in selection) {
+    query.set('chatId', selection.chatId)
+  } else {
+    query.set('page', String(selection.page))
+    if (selection.q) query.set('q', selection.q)
+  }
   const response = await fetch(`/api/chats/history?${query}`, { signal, cache: 'no-store' })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json() as HistoryPage

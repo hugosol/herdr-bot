@@ -79,7 +79,7 @@ it('places root values before groups without reordering mixed array members', as
   mockConfig(Promise.resolve(Response.json({ files: [{
     path: 'herdr-bot.toml', error: null, entries: [
       { key: 'core.agent_host.active', value: 'app' },
-      { key: 'data_directory', value: 'state' },
+      { key: 'core.roots.data', value: 'state' },
       { key: 'core.values.mixed[0].id', value: 'first' },
       { key: 'local_file', value: 'config.local.toml' },
       { key: 'core.values.mixed[1]', value: 'second' },
@@ -90,8 +90,9 @@ it('places root values before groups without reordering mixed array members', as
   const file = await screen.findByRole('region', { name: 'herdr-bot.toml' })
   const root = file.querySelector(':scope > .config-panel__tree')!
   expect(Array.from(root.children, child => child.firstElementChild?.textContent)).toEqual([
-    'data_directory', 'local_file', 'core',
+    'local_file', 'core',
   ])
+  expect(within(file).getByText('data', { exact: true }).nextElementSibling).toHaveTextContent('state')
   const mixed = within(file).getByText('mixed', { exact: true }).closest('details')!
   expect(within(mixed).getAllByRole('definition').map(item => item.textContent)).toEqual(['first', 'second'])
 })

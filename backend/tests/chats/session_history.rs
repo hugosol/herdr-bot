@@ -15,9 +15,7 @@ impl PowerOff for NeverPowerOff {
 }
 
 fn config(root: &TempDir) -> Config {
-    let mut config = common::config(Path::new("unused.bat"), root.path());
-    config.sessions.history_file = root.path().join("history.json");
-    config
+    common::config(Path::new("unused.bat"), root.path())
 }
 
 async fn start(config: &Config) -> TestServer {
@@ -68,11 +66,85 @@ async fn session_identity_fork_groups_saves_unresolved_identity_without_qualific
     let entry = &body["sessions"][0];
     let time = entry["firstRecordedAt"].as_u64().unwrap();
     assert!(time > 0);
-    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","cwd":"C:/known/project","records":[{"sessionId":"native-full-id-001",
+    assert_eq!(*entry, json!({"firstRecordedAt":time,"agentType":"omp","title":"native-full-id-001",
+        "records":[{"sessionId":"native-full-id-001","displayName":"native-full-id-001",
         "cwd":"C:/known/project","agentType":"omp","sessionName":null,"firstRecordedAt":time}]}));
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let snapshot = feed.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"], json!([]));
+}
+
+#[tokio::test]
+async fn missing_chat_title_uses_the_first_launch_not_the_latest_fork_or_native_name() {
+    let root = TempDir::new("prior-launch-titles");
+    let config = config(&root);
+    common::seed_history(&config.data_directory, json!({
+        "version":1, "chats":[{"chatId":"group","firstRecordedAt":1}],
+        "sessions":[
+            {"chatId":"group","sessionId":"fork","agentType":"omp","firstRecordedAt":3,"launchTitle":"Branch launch"},
+            {"chatId":"group","sessionId":"origin","agentType":"omp","firstRecordedAt":1,"launchTitle":"Original launch","sessionName":"Auto title"}
+        ]
+    }));
+    let before = common::history_snapshot(&config.data_directory);
+    let server = start(&config).await;
+    let catalog = history(&server).await;
+    let row = row_for(&catalog, "origin", "omp");
+    assert_eq!(row["title"], "Original launch");
+    assert_eq!(row["records"][1]["displayName"], "Auto title");
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
+    let fork = ChatCredentials::register(server.addr(), "fork", json!({"agentType":"omp","cwd":"C:/fork","sessionName":"Fork renamed"})).await;
+    let saved = common::history_snapshot(&config.data_directory);
+    assert_eq!(saved["chats"][0]["title"], "Original launch");
+    assert_eq!(fork.event(server.addr(), "heartbeat", Some(json!({"sessionName":"New auto title"}))).await.status, 200);
+    let catalog = history(&server).await;
+    let row = row_for(&catalog, "fork", "omp");
+    assert_eq!(row["title"], "Original launch");
+    assert_eq!(row["records"][0]["displayName"], "New auto title");
+}
+
+#[tokio::test]
+async fn latest_recorded_name_follows_its_own_updates_even_when_initially_unnamed() {
+    let root = TempDir::new("session-display-names");
+    let config = config(&root);
+    common::seed_history(&config.data_directory, json!({
+        "version":1,
+        "chats":[{"chatId":"group","firstRecordedAt":1},
+                 {"chatId":"empty","firstRecordedAt":2,"title":"Kept"}],
+        "sessions":[
+            {"chatId":"group","sessionId":"earlier-tie","agentType":"pi","firstRecordedAt":5,"sessionName":"Earlier tie"},
+            {"chatId":"group","sessionId":"latest","agentType":"pi","firstRecordedAt":5},
+            {"chatId":"group","sessionId":"older","agentType":"pi","firstRecordedAt":3,"sessionName":"Older"}
+        ]
+    }));
+    let server = start(&config).await;
+    let addr = server.addr();
+    let initial = history(&server).await;
+    assert_eq!(initial["sessions"][0]["title"], "Kept");
+    assert_eq!(row_for(&initial, "latest", "pi")["title"], "latest");
+    let chat = ChatCredentials::register(addr, "latest", json!({"agentType":"pi","cwd":"C:/work"})).await;
+    let older = ChatCredentials::register(addr, "older", json!({"agentType":"pi","cwd":"C:/work","sessionName":"Reopened"})).await;
+    assert_eq!(older.chat_id, chat.chat_id);
+    for (data, expected) in [
+        (json!({"sessionName":"Named later"}), "Named later"),
+        (json!({"value":"working"}), "Named later"),
+        (json!({"sessionName":null}), "latest"),
+        (json!({"sessionName":"Named again"}), "Named again"),
+    ] {
+        assert_eq!(chat.event(addr, "heartbeat", Some(data)).await.status, 200);
+        let catalog = history(&server).await;
+        let group = row_for(&catalog, "latest", "pi");
+        assert_eq!(group["title"], expected);
+        assert_eq!(group["records"][1]["displayName"], expected);
+        assert_eq!(group["records"][2]["displayName"], "Reopened");
+    }
+    assert_eq!(chat.event(addr, "unregister", None).await.status, 200);
+    let data = json!({"agentType":"pi","cwd":"C:/work"});
+    let reconnected = ChatCredentials::register(addr, "latest", data).await;
+    let mut feed = common::sse::SseConnection::open(addr, "/api/sessions/events", &[]).await;
+    let snapshot = feed.next_event("snapshot").await.json();
+    assert_eq!(snapshot["sessions"][1]["displayName"], "Named again");
+    assert_eq!(reconnected.event(addr, "session", Some(json!({"sessionId":"latest","agentType":"pi","cwd":"C:/work","sessionName":null}))).await.status, 200);
+    assert_eq!(row_for(&history(&server).await, "latest", "pi")["title"], "latest");
 }
 
 // P01/P02/P47: duplicate-ID/reconnect and latest-source-wins bugs would leave
@@ -109,8 +181,8 @@ async fn session_identity_fork_groups_keeps_composite_identity_and_known_members
         assert_eq!(row["records"][0]["sessionName"], "Same title");
         assert_eq!(row["records"][0]["cwd"], "C:/known/project");
     }
-    let bytes = std::fs::read_to_string(&config.sessions.history_file).unwrap();
-    let saved: Value = serde_json::from_str(&bytes).unwrap();
+    let saved = common::history_snapshot(&config.data_directory);
+    let bytes = saved.to_string();
     assert_eq!(saved["chats"].as_array().unwrap().len(), 3);
     assert_eq!(saved["sessions"].as_array().unwrap().len(), 3);
     for chat in [one, two, pi, returned, after_restart] { assert!(!bytes.contains(&chat.token)); }
@@ -303,9 +375,9 @@ async fn session_identity_fork_groups_bounds_unavailable_sources_then_allows_exp
     assert_eq!(row["records"].as_array().unwrap().len(), 1);
     assert_eq!(row["records"][0]["firstRecordedAt"], original_time);
     assert_eq!(row["root"], json!({"agentType":"omp","sessionId":"unknown"}));
-    let file: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-    assert_eq!(file["chats"].as_array().unwrap().len(), 1);
-    assert_eq!(file["sessions"].as_array().unwrap().len(), 5);
+    let saved = common::history_snapshot(&config.data_directory);
+    assert_eq!(saved["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["sessions"].as_array().unwrap().len(), 5);
 }
 
 // Rejected write sources and status-only reports must still leave history empty.
@@ -383,7 +455,9 @@ async fn session_identity_fork_groups_restores_history_but_not_registration_or_s
 async fn session_identity_fork_groups_reads_offline_migration_through_history_http() {
     let root = TempDir::new("history-offline-migration");
     let config = config(&root);
-    std::fs::write(&config.sessions.history_file, br#"[
+    std::fs::create_dir_all(&config.data_directory).unwrap();
+    let source = config.data_directory.join("session-history.json");
+    std::fs::write(&source, br#"[
         {"chatId":"older-chat","firstRecordedAt":10,"memo":"keep older Chat",
          "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":10,"cwd":"C:/discard"},
                     {"sessionId":"same-id","agentType":"pi","firstRecordedAt":12,"cwd":"C:/pi"}]},
@@ -395,9 +469,13 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     ]"#).unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
     let result = std::process::Command::new("node").arg(script)
-        .arg("--history").arg(&config.sessions.history_file)
+        .arg("--history").arg(&source)
         .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(root.path().join("backup"))
         .output().expect("run offline migration with Node");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_import-chat-history"))
+        .arg("--data-directory").arg(&config.data_directory)
+        .current_dir(root.path()).output().expect("run offline history import");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let server = start(&config).await;
     let catalog = history(&server).await;
@@ -415,20 +493,17 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     }
     assert!(omp.get("root").is_none());
     assert_eq!(omp["title"], "old group title");
-    assert_eq!(omp["sourceTaskId"], "group-only");
-    assert_eq!(omp["agentType"], "pi");
-    assert!(omp.get("cwd").is_none());
-    assert!(omp.get("originalWorkspaceId").is_none());
-    assert_eq!(omp["nameFromZone"], false);
-    assert!(omp["launchOptions"].get("workspaceName").is_none());
-    assert_eq!(omp["launchOptions"]["trigger"]["model"], "old-model");
-    assert!(omp.get("legacyMetadata").is_none());
+    assert_eq!(native["displayName"], "winning native");
+    assert_eq!(omp["agentType"], "omp");
+    for obsolete in ["cwd", "sourceTaskId", "launchOptions", "nameFromZone", "originalWorkspaceId", "legacyMetadata"] {
+        assert!(omp.get(obsolete).is_none(), "unexpected {obsolete} in {omp}");
+    }
     let pi = row_for(&catalog, "same-id", "pi");
     assert_eq!(pi["chatId"], "older-chat");
     assert_eq!(pi["memo"], "keep older Chat");
     assert_eq!(pi["records"].as_array().unwrap().len(), 1);
     assert_eq!(pi["records"][0]["cwd"], "C:/pi");
-    assert!(pi.get("title").is_none());
+    assert_eq!(pi["title"], "same-id");
 
     let memo = json!({"chatId":"newer-chat","memo":"new memo after migration"});
     let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
@@ -440,27 +515,33 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     let mut expected = omp.clone();
     expected["memo"] = json!("new memo after migration");
     assert_eq!(saved, &expected);
+    assert!(!source.exists(), "neither startup nor memo writes recreate the imported JSON");
 }
 
 #[tokio::test]
-async fn session_identity_fork_groups_rejects_runtime_legacy_metadata() {
-    let root = TempDir::new("history-runtime-schema");
+async fn session_identity_fork_groups_runtime_never_imports_or_updates_pending_json() {
+    let root = TempDir::new("history-pending-import");
     let config = config(&root);
-    let bytes = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1,"legacyMetadata":{"sessionName":"Old title"}}],"sessions":[]}"#;
-    std::fs::write(&config.sessions.history_file, bytes).unwrap();
+    std::fs::create_dir_all(&config.data_directory).unwrap();
+    let source = config.data_directory.join("session-history.json");
+    let bytes = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1,"title":"Old title"}],"sessions":[]}"#;
+    std::fs::write(&source, bytes).unwrap();
     let server = start(&config).await;
-    let response = get_over_tcp(server.addr(), "/api/chats/history").await;
-    assert_eq!(response.status, 500, "{}", response.body);
-    let error: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(error["code"], "history-unreadable");
+    assert_eq!(history(&server).await["total"], 0);
     let memo = json!({"chatId":"old","memo":"must not be written"});
     let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
-    assert_eq!(response.status, 500, "{}", response.body);
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap().as_slice(), bytes);
+    assert_eq!(response.status, 404, "{}", response.body);
+    let chat = ChatCredentials::from_registration(&register(&server, "new", "pi", owns_root("new")).await);
+    drop(server);
+    let restarted = start(&config).await;
+    let catalog = history(&restarted).await;
+    assert_eq!(catalog["total"], 1);
+    assert_eq!(catalog["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(std::fs::read(&source).unwrap().as_slice(), bytes);
 }
 
 #[tokio::test]
-async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata() {
+async fn session_identity_fork_groups_refreshes_only_the_selected_session_metadata() {
     let root = TempDir::new("history-root-metadata");
     let config = config(&root);
     let server = start(&config).await;
@@ -476,7 +557,8 @@ async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata
     let initial = history(&server).await;
     let row = row_for(&initial, "first-fork", "omp");
     assert_eq!(row["title"], "First fork");
-    assert_eq!(row["cwd"], "C:/first");
+    assert!(row.get("cwd").is_none());
+    assert_eq!(row["records"][0]["cwd"], "C:/first");
     assert_eq!(row["records"].as_array().unwrap().len(), 1);
     assert_eq!(row["records"][0]["sessionId"], "first-fork");
     assert_eq!(first.event(server.addr(), "unregister", None).await.status, 200);
@@ -489,8 +571,10 @@ async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata
     assert_eq!(second.chat_id, owner.chat_id);
     let current = history(&server).await;
     let row = row_for(&current, "second-fork", "omp");
-    assert_eq!(row["title"], "Root title");
-    assert_eq!(row["cwd"], "C:/root");
+    assert_eq!(row["title"], "Second fork");
+    assert!(row.get("cwd").is_none());
+    assert_eq!(row["records"][1]["cwd"], "C:/root");
+    assert_eq!(row["records"][2]["cwd"], "C:/second");
     let fork = &row["records"][2];
     assert_eq!(fork["sessionName"], "Second fork");
     assert_eq!(second.event(server.addr(), "unregister", None).await.status, 200);
@@ -501,8 +585,11 @@ async fn session_identity_fork_groups_only_root_refreshes_existing_chat_metadata
     let restarted = start(&config).await;
     let durable = history(&restarted).await;
     let row = row_for(&durable, "root", "omp");
-    assert_eq!(row["title"], "Root renamed");
-    assert_eq!(row["cwd"], "C:/renamed");
+    assert_eq!(row["title"], "Second fork");
+    assert_eq!(row["records"][1]["displayName"], "Root renamed");
+    assert!(row.get("cwd").is_none());
+    assert_eq!(row["records"][0]["cwd"], "C:/first");
+    assert_eq!(row["records"][1]["cwd"], "C:/renamed");
     assert!(row.get("originalWorkspaceId").is_none());
     assert_eq!(row["records"][2], *fork);
 }

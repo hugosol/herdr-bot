@@ -1,5 +1,5 @@
 {
-  "name": "pstack-grilling-suite",
+  "name": "pstack",
   "harness": "omp",
   "skills": [
     "${core.chat.toolkit}/pstack-suite/generated/skills",

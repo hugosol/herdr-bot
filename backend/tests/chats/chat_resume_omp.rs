@@ -11,16 +11,15 @@ impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFail
 fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
-    config.sessions.history_file = root.path().join("history.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.tasks.metadata_file = root.path().join("options.toml");
     let integration = root.path().join("required-omp-integration.ts");
     std::fs::write(&integration,"throw new Error('validation must not execute extensions')").unwrap();
     std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[agents]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-connect-bot'\nlabel = 'Required connection'\nagent = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"omp-history-chat","firstRecordedAt":1}],
         "sessions":[{"chatId":"omp-history-chat","sessionId":"omp-old-3b9f-exact","sessionName":"Old OMP","agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
-    }).to_string()).unwrap();
+    }));
     config
 }
 async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
@@ -93,15 +92,11 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
                 json!({"type":"session","id":id,"cwd":root.path(),"parentSession":parent,"continuationOf":parent}))).unwrap();
             parent = id;
         }
-        if existing || !saved_file {
-            let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
-            if !saved_file { history["sessions"][0].as_object_mut().unwrap().remove("sessionFile"); }
-            if existing {
-                history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":parent,"chatId":"omp-history-chat","firstRecordedAt":7}));
-            }
-            std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+        let mut before = common::history_snapshot(&config.data_directory);
+        if existing {
+            before["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":parent,"chatId":"omp-history-chat","firstRecordedAt":7}));
+            common::seed_history(&config.data_directory, before.clone());
         }
-        let before: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
         let original_bytes = std::fs::read(&original).unwrap();
         herdr.set_behavior(json!({"session_name":"Actual continued session",
             "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":actual_file}}));
@@ -114,7 +109,7 @@ async fn omp_continuation_resume_registers_actual_identity_and_preserves_selecte
         assert_eq!(body["requestedSessionId"], "omp-old-3b9f-exact");
         assert_eq!(body["message"], "未记录会话环境配置，已使用默认环境恢复。");
         assert_eq!(herdr.chat_registration(&parent).chat_id, "omp-history-chat");
-        let after: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+        let after = common::history_snapshot(&config.data_directory);
         assert_eq!(after["chats"], before["chats"]);
         assert_eq!(after["sessions"][0], before["sessions"][0]);
         let records = after["sessions"].as_array().unwrap();
@@ -178,11 +173,11 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
             },
             // P18 (S2): a fork can establish ownership before its root has ever connected.
             "conflicting-root" => {
-                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                let mut history = common::history_snapshot(&config.data_directory);
                 history["chats"].as_array_mut().unwrap().push(json!({"chatId":"fork-group","firstRecordedAt":1,
                     "root":{"agentType":"omp","sessionId":"continued"}}));
                 history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"leaf","chatId":"fork-group","firstRecordedAt":1}));
-                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+                common::seed_history(&config.data_directory, history);
             },
             // AH20 P10: a valid chain is not permission to replace a known
             // native file in the same Chat with another path bearing that ID.
@@ -191,28 +186,28 @@ async fn omp_continuation_resume_rejects_unproven_chains_without_focus_or_histor
                 std::fs::create_dir(&directory).unwrap();
                 let previous = directory.join("continued.jsonl");
                 std::fs::write(&previous, format!("{actual}\n")).unwrap();
-                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                let mut history = common::history_snapshot(&config.data_directory);
                 history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"continued",
                     "chatId":"omp-history-chat","firstRecordedAt":1,"sessionFile":previous}));
-                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+                common::seed_history(&config.data_directory, history);
             },
             "conflicting-chat" => {
-                let mut history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+                let mut history = common::history_snapshot(&config.data_directory);
                 history["chats"].as_array_mut().unwrap().push(json!({"chatId":"other-chat","firstRecordedAt":1}));
                 history["sessions"].as_array_mut().unwrap().push(json!({"agentType":"omp","sessionId":"continued","chatId":"other-chat","firstRecordedAt":1}));
-                std::fs::write(&config.sessions.history_file, history.to_string()).unwrap();
+                common::seed_history(&config.data_directory, history);
             },
             _ => unreachable!(),
         }
         std::fs::write(&actual_file, format!("{actual}\n")).unwrap();
-        let before = std::fs::read(&config.sessions.history_file).unwrap();
+        let before = common::history_snapshot(&config.data_directory);
         herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":actual_file}}));
         let reply = resume(&config).await;
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["stage"], "confirm", "{fault}: {body}");
         assert_eq!(body["code"], if matches!(fault, "conflicting-chat" | "conflicting-root" | "conflicting-file") { "history-save-failed" } else { "native-session-mismatch" }, "{fault}: {body}");
-        assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before, "{fault}");
+        assert_eq!(common::history_snapshot(&config.data_directory), before, "{fault}");
         assert_eq!(herdr.tabs().len(), 1);
         assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
     }
@@ -273,13 +268,13 @@ async fn omp_continuation_resume_cannot_duplicate_an_admitted_actual_session() {
         "forkSources":[{"kind":"fork","sessionId":"continued","parentSessionId":"omp-old-3b9f-exact"}]
     }}).to_string()).await;
     assert_eq!(registered.status, 200, "{}", registered.body);
-    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    let before = common::history_snapshot(&config.data_directory);
     herdr.set_behavior(json!({"native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":continued}}));
     let selected = common::chat_selection("omp-history-chat", "omp-old-3b9f-exact", "omp");
     let reply = post_json_over_tcp(server.addr(), "/api/chats/resume", &selected.to_string()).await;
     assert_eq!(reply.status, 502, "{}", reply.body);
     assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "session-occupied");
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
     assert!(!herdr.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("agent_focus" | "agent_prompt"))));
 }
 
@@ -319,9 +314,14 @@ async fn selected_history_errors_cannot_be_hidden_by_a_live_native_id_match() {
         match fault {
             "conflicting-header" => std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"different-native","cwd":root.path()}))).unwrap(),
             "bad-header" => std::fs::write(&file, "{ malformed\n").unwrap(),
-            _ => std::fs::write(&config.sessions.history_file, "{ malformed history").unwrap(),
+            "history-storage" => {
+                let mut history = common::history_snapshot(&config.data_directory);
+                history["sessions"][0]["launchOptions"] = json!({"agent":"unrecognized"});
+                common::seed_history(&config.data_directory, history);
+            }
+            _ => unreachable!(),
         }
-        let before = std::fs::read(&config.sessions.history_file).unwrap();
+        let before = common::history_snapshot(&config.data_directory);
         let reply = resume(&config).await;
         let result: Value = serde_json::from_str(&reply.body).unwrap();
         if fault == "history-storage" {
@@ -339,7 +339,7 @@ async fn selected_history_errors_cannot_be_hidden_by_a_live_native_id_match() {
             }
             assert!(herdr.calls().is_empty());
         }
-        assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+        assert_eq!(common::history_snapshot(&config.data_directory), before);
     }
 }
 
@@ -449,9 +449,9 @@ fn startup_history(root: &TempDir, herdr: &HerdrFixture, file: &Path, with_prove
     let mut record = json!({"chatId":"omp-history-chat","sessionId":STARTUP_UUID,"sessionName":"New OMP before first write",
         "agentType":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1});
     if with_provenance { record["startupIdentityPath"] = json!(file); }
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"omp-history-chat","firstRecordedAt":1}],"sessions":[record]
-    }).to_string()).unwrap();
+    }));
     config
 }
 
@@ -473,7 +473,7 @@ async fn session_identity_fork_groups_omp_saved_startup_path_still_requires_a_wr
     assert!(file.is_absolute());
     assert!(!file.exists());
     let config = startup_history(&root, &herdr, &file, true);
-    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    let before = common::history_snapshot(&config.data_directory);
     herdr.set_behavior(json!({"agents":[startup_candidate(&file)],
         "native_session":{"agent":"omp","source":"herdr:omp","kind":"id","value":STARTUP_UUID}}));
 
@@ -484,7 +484,7 @@ async fn session_identity_fork_groups_omp_saved_startup_path_still_requires_a_wr
     assert_eq!(body["code"], "native-session-file-missing");
     assert!(herdr.calls().is_empty());
     assert!(!file.exists());
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
 }
 
 // Neither a forged external path nor a plausible UUID filename grants an
@@ -506,7 +506,7 @@ async fn session_identity_fork_groups_omp_unmanaged_startup_path_variants_do_not
             assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "invalid-native-session");
             let external = common::ChatCredentials::register(server.addr(), "external-without-startup-proof", data).await;
             assert_ne!(external.chat_id, "omp-history-chat");
-            let history: Value = serde_json::from_slice(&std::fs::read(&config.sessions.history_file).unwrap()).unwrap();
+            let history = common::history_snapshot(&config.data_directory);
             let external_record = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == external.chat_id).unwrap();
             assert!(external_record.get("startupIdentityPath").is_none());
         }
@@ -554,14 +554,14 @@ async fn session_identity_fork_groups_omp_startup_path_cannot_confirm_a_new_rest
     let herdr = HerdrFixture::new("omp-startup-strict-restore");
     let file = root.path().join(STARTUP_FILENAME);
     let config = setup(&root, &herdr, None);
-    std::fs::write(&config.sessions.history_file, json!({"version":1,
+    common::seed_history(&config.data_directory, json!({"version":1,
         "chats":[{"chatId":"omp-history-chat","firstRecordedAt":1}],
         "sessions":[{"chatId":"omp-history-chat","sessionId":STARTUP_UUID,"agentType":"omp","cwd":root.path(),"firstRecordedAt":1}]
-    }).to_string()).unwrap();
+    }));
     herdr.set_behavior(json!({"manual_launch_events":true,"native_cwd":root.path(),
         "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}
     }));
-    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    let before = common::history_snapshot(&config.data_directory);
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let address = server.addr();
     let request = common::chat_selection("omp-history-chat", STARTUP_UUID, "omp").to_string();
@@ -584,7 +584,7 @@ async fn session_identity_fork_groups_omp_startup_path_cannot_confirm_a_new_rest
     assert!(!calls.iter().any(|call| call["kind"] == "agent_focus"));
     assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt" || call["kind"] == "agent_input"));
     assert!(!file.exists());
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
 }
 
 // Once the first write exists, its header wins over the filename and startup
@@ -595,7 +595,7 @@ async fn session_identity_fork_groups_omp_rejects_a_conflicting_native_header_wi
     let herdr = HerdrFixture::new("omp-startup-header-conflict");
     let file = root.path().join(STARTUP_FILENAME);
     let config = startup_history(&root, &herdr, &file, true);
-    let before = std::fs::read(&config.sessions.history_file).unwrap();
+    let before = common::history_snapshot(&config.data_directory);
     std::fs::write(&file, format!("{}\n", json!({
         "type":"session","version":3,"id":"01a18564-c4a1-700b-81b2-4ffb35f043ee","cwd":root.path()
     }))).unwrap();
@@ -609,5 +609,5 @@ async fn session_identity_fork_groups_omp_rejects_a_conflicting_native_header_wi
     assert_eq!(body["code"], "native-session-mismatch");
     assert!(herdr.calls().is_empty());
     assert!(herdr.tabs().is_empty());
-    assert_eq!(std::fs::read(&config.sessions.history_file).unwrap(), before);
+    assert_eq!(common::history_snapshot(&config.data_directory), before);
 }

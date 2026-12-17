@@ -24,9 +24,12 @@ export function groupItems<T>(items: readonly T[], groupOf: (item: T) => string 
 export function GroupOptions<T>({ items, groupOf, children }: { items: readonly T[]; groupOf: (item: T) => string | null | undefined; children: (item: T) => ReactNode }) {
   return groupItems(items, groupOf).map(({ name, items: entries }) => <optgroup key={name === null ? 'ungrouped' : `group:${name}`} label={name === null ? '未分组' : `组：${name}`}>{entries.map(children)}</optgroup>)
 }
-export function EntityGroups<T>({ items, groupOf, children, listClass, testId }: { items: readonly T[]; groupOf: (item: T) => string | null | undefined; children: (item: T) => ReactNode; listClass: string; testId?: string }) {
+export function EntityGroups<T>({ items, groupOf, children, listClass, summaryClass, testId }: { items: readonly T[]; groupOf: (item: T) => string | null | undefined; children: (item: T) => ReactNode; listClass: string; summaryClass?: string; testId?: string }) {
   return groupItems(items, groupOf).map(({ name, items: entries }) => <details className="entity-group" key={name === null ? 'ungrouped' : `group:${name}`} open>
-    <summary>{name === null ? '未分组' : `组：${name}`} <span>（{entries.length}）</span></summary>
+    <summary className={summaryClass}>
+      <span aria-hidden="true" />{name === null ? '未分组' : `组：${name}`}
+      <span className="entity-group__count">（{entries.length}）</span>
+    </summary>
     <ul className={listClass} data-testid={testId}>{entries.map(children)}</ul>
   </details>)
 }

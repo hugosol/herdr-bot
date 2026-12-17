@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::zones::browse;
-use crate::zones::git;
+use crate::zones::git::{self, runner::GitRunner};
 
 /// 创建 zone 时的明确失败类别。
 #[derive(Debug)]
@@ -112,7 +112,7 @@ pub fn create_and_init(
         error,
     })??;
 
-    let initialized = git::run_git(&target, &["init"], git_timeout).map_err(|error| {
+    let initialized = GitRunner::run(&target, &["init"], git_timeout).map_err(|error| {
         CreateZoneError::GitInitFailed {
             path: target.clone(),
             reason: error.message(),

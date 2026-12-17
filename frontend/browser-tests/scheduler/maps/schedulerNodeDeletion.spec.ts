@@ -28,7 +28,7 @@ async function setup(page: Page, source: unknown = original) {
 // record. The real request shape and workflow graph catch hidden cascades.
 test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ page }) => {
   const root = await setup(page)
-  const directory = path.join(server!.cwd, '.data/workflow-runs/retained-run')
+  const directory = path.join(server!.dataDirectory, 'workflow-runs/retained-run')
   fs.mkdirSync(directory, { recursive: true })
   const map = { ...original, nodes: { A: original.nodes.A } }
   fs.writeFileSync(path.join(directory, 'map.json'), JSON.stringify(map))

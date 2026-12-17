@@ -48,9 +48,16 @@ struct NotificationRecord {
     notification: serde_json::Value,
 }
 
-pub(crate) struct Reports { file: PathBuf, files: FileStore }
+pub(crate) struct Reports { file: PathBuf, receipts: PathBuf, notifications: PathBuf, files: FileStore }
 impl Reports {
-    pub(crate) fn new(file: PathBuf) -> Self { Self { file, files: FileStore } }
+    pub(crate) fn new(directory: &std::path::Path) -> Self {
+        Self {
+            file: directory.join("session-history.chief-reports.jsonl"),
+            receipts: directory.join("session-history.chief-reports.receipts.jsonl"),
+            notifications: directory.join("session-history.chief-reports.notifications.jsonl"),
+            files: FileStore,
+        }
+    }
     fn read(&self) -> io::Result<Vec<Report>> {
         self.files.with(std::slice::from_ref(&self.file), |access| {
             if !access.try_exists(&self.file)? { return Ok(Vec::new()); }
@@ -58,46 +65,46 @@ impl Reports {
         })?
     }
     pub(crate) fn receipt(&self, id: &str) -> io::Result<Option<Receipt>> {
-        let file = self.file.with_extension("receipts.jsonl");
-        self.files.with(std::slice::from_ref(&file), |access| {
-            if !access.try_exists(&file)? { return Ok(None); }
-            let receipts: Vec<Receipt> = access.read_jsonl(&file).map_err(io::Error::other)?;
+        let file = &self.receipts;
+        self.files.with(std::slice::from_ref(file), |access| {
+            if !access.try_exists(file)? { return Ok(None); }
+            let receipts: Vec<Receipt> = access.read_jsonl(file).map_err(io::Error::other)?;
             Ok(receipts.into_iter().find(|receipt| receipt.report_id == id))
         })?
     }
     pub(crate) fn receive(&self, id: &str, claim: &crate::chief::Claim) -> io::Result<(Receipt, bool)> {
-        let file = self.file.with_extension("receipts.jsonl");
-        self.files.with(std::slice::from_ref(&file), |access| {
-            if access.try_exists(&file)? {
-                let receipts: Vec<Receipt> = access.read_jsonl(&file).map_err(io::Error::other)?;
+        let file = &self.receipts;
+        self.files.with(std::slice::from_ref(file), |access| {
+            if access.try_exists(file)? {
+                let receipts: Vec<Receipt> = access.read_jsonl(file).map_err(io::Error::other)?;
                 if let Some(receipt) = receipts.into_iter().find(|receipt| receipt.report_id == id) {
                     return Ok((receipt, false));
                 }
             } else {
                 if let Some(parent) = file.parent() { access.create_dir_all(parent)?; }
-                access.create(&file, b"")?;
+                access.create(file, b"")?;
             }
             let receipt = Receipt {
                 report_id: id.into(), chat_id: claim.chat_id.clone().expect("qualified chief"),
                 claim_id: claim.claim_id.clone(), at: now(),
             };
-            access.append_jsonl::<Receipt>(&file, &receipt).map_err(io::Error::other)?;
+            access.append_jsonl::<Receipt>(file, &receipt).map_err(io::Error::other)?;
             Ok((receipt, true))
         })?
     }
     fn record_notification(&self, id: &str, notification: &Notification) -> io::Result<()> {
-        let file = self.file.with_extension("notifications.jsonl");
-        self.files.with(std::slice::from_ref(&file), |access| {
-            if !access.try_exists(&file)? { access.create(&file, b"")?; }
+        let file = &self.notifications;
+        self.files.with(std::slice::from_ref(file), |access| {
+            if !access.try_exists(file)? { access.create(file, b"")?; }
             let record = json!({"reportId":id,"notification":notification});
-            access.append_jsonl::<NotificationRecord>(&file, &record).map_err(io::Error::other)
+            access.append_jsonl::<NotificationRecord>(file, &record).map_err(io::Error::other)
         })?
     }
     fn last_notification(&self, id: &str) -> io::Result<Option<serde_json::Value>> {
-        let file = self.file.with_extension("notifications.jsonl");
-        self.files.with(std::slice::from_ref(&file), |access| {
-            if !access.try_exists(&file)? { return Ok(None); }
-            let records: Vec<NotificationRecord> = access.read_jsonl(&file).map_err(io::Error::other)?;
+        let file = &self.notifications;
+        self.files.with(std::slice::from_ref(file), |access| {
+            if !access.try_exists(file)? { return Ok(None); }
+            let records: Vec<NotificationRecord> = access.read_jsonl(file).map_err(io::Error::other)?;
             Ok(records.into_iter().rev().find(|record| record.report_id == id).map(|record| record.notification))
         })?
     }

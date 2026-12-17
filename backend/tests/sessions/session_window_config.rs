@@ -8,7 +8,7 @@
 //! 变成精确时刻，不改变阈值本身。
 //!
 //! 本票只用真实 TCP／SSE 与真实进程观察行为：不读私有字段、不断言源文本，也不新增测试端点。
-//! 每个服务实例使用测试临时目录内的独立历史文件；真实进程退出后再由目录所有者清理，不写仓库运行数据。
+//! 每个服务实例使用测试临时目录内的独立运行数据目录；真实进程退出后再由目录所有者清理，不写仓库运行数据。
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -66,9 +66,8 @@ impl WindowServer {
     /// 从启动输入文本装配实例：策略只来自这次解析出来的配置。
     async fn start(sessions: &str) -> Self {
         let storage = TempDir::new("session window history");
-        let mut config =
+        let config =
             herdr_bot::Config::from_toml_at(&config_text(sessions), &storage.path().join("panel.toml")).expect("启动输入必须可解析");
-        config.sessions.history_file = storage.path().join("history.json");
         let clock = Arc::new(ManualClock::new());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             config.sessions.policy(),
@@ -477,29 +476,27 @@ async fn the_configured_online_window_blocks_and_then_allows_the_automatic_arran
 ///
 /// 本票的进程用例**从不**提交任何关机意图（不手动开始、不设置监听），因此关机动作用永不可达；
 /// 长倒计时只是把「万一」也压到一个小时之后。
-fn process_config_text(sessions: &str, history_file: &Path) -> String {
+fn process_config_text(sessions: &str, instance: &str) -> String {
     // 元数据与扩展均为测试所有；相对运行数据归配置文件所在临时目录。
     let metadata_file = common::test_metadata_file();
     let metadata_file = toml::Value::String(metadata_file.to_string_lossy().into_owned());
-    let history_file = toml::Value::String(history_file.to_string_lossy().into_owned());
     format!(
         "core.server.listen_addr = \"127.0.0.1:0\"\n\n\
          [operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
          [shutdown]\ncountdown_seconds = 3600\n\n\
          [mdns]\nenabled = false\n\n\
-         [core.roots]\nproject = '{project}'\n\n\
+         [core.roots]\nproject = '{project}'\ndata = '{instance}'\n\n\
          [tasks]\nmetadata_file = {metadata_file}\n\n\
-         {sessions}\nhistory_file = {history_file}\n", project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display()
+         {sessions}\n", project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display()
     )
 }
 
-/// 改写同一配置文件，但每个实例的历史文件独占临时目录内的不同路径。
+/// 改写同一配置文件，但每个实例独占一个运行数据目录。
 fn write_process_config(dir: &TempDir, instance: &str, sessions: &str) -> PathBuf {
     let directory = std::path::absolute(dir.path()).expect("解析临时目录的绝对路径");
     let config_path = directory.join("herdr-bot.toml");
-    let history_file = directory.join(format!("{instance}-history.json"));
-    std::fs::write(&config_path, process_config_text(sessions, &history_file)).expect("写临时配置");
+    std::fs::write(&config_path, process_config_text(sessions, instance)).expect("写临时配置");
     config_path
 }
 

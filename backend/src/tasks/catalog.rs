@@ -171,7 +171,7 @@ impl Catalog {
             .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：TOML：{error}", path.display())))
     }
 
-    fn read(path: &Path) -> Result<String, TaskError> {
+    pub(super) fn read(path: &Path) -> Result<String, TaskError> {
         crate::files::FileStore::default().read_to_string(path)
             .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：读取失败：{error}", path.display())))
     }
@@ -180,7 +180,7 @@ impl Catalog {
         Self::parse_paths(path, roots, preserve_roots, &Self::read(path)?)
     }
 
-    fn parse_paths(path: &Path, roots: &crate::paths::Roots, preserve_roots: bool, raw: &str) -> Result<Self, TaskError> {
+    pub(super) fn parse_paths(path: &Path, roots: &crate::paths::Roots, preserve_roots: bool, raw: &str) -> Result<Self, TaskError> {
         let result = (|| -> Result<Self, String> {
             let mut catalog: Self = toml::from_str(raw).map_err(|e| format!("TOML：{e}"))?;
             catalog.validate()?;

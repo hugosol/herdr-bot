@@ -6,22 +6,20 @@ use herdr_bot::Config;
 use herdr_bot::files::{FileAccess, FileStore, PublishMode};
 
 pub fn prepare(config: &Config) -> anyhow::Result<()> {
-    let mut paths = vec![config.data_directory.clone(), config.base_directory.join(".data"), config.base_directory.join("zones.json"), config.base_directory.join("meta-data")];
-    for file in [&config.zones.registry_file, &config.tasks.storage_file] {
-        paths.push(file.clone());
-        if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
-            paths.push(parent.to_path_buf());
-        }
-    }
+    // The old definition sources stay beside the main config even when runtime data moves.
+    let task_parent = config.tasks.storage_file.parent().context("Task 存储文件没有父目录")?;
+    let paths = [
+        config.data_directory.clone(),
+        config.base_directory.join(".data"),
+        config.base_directory.join("zones.json"),
+        config.base_directory.join("meta-data"),
+        task_parent.to_path_buf(),
+    ];
     FileStore::default().with(&paths, |files| -> anyhow::Result<()> {
         migrate_definitions(files, config)?;
         files.create_dir_all(&config.data_directory).with_context(|| format!("创建运行数据目录失败：{}", config.data_directory.display()))?;
-        for file in [&config.zones.registry_file, &config.tasks.storage_file] {
-            if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
-                files.create_dir_all(parent)
-                    .with_context(|| format!("创建持久文件目录失败：{}", parent.display()))?;
-            }
-        }
+        files.create_dir_all(task_parent)
+            .with_context(|| format!("创建持久文件目录失败：{}", task_parent.display()))?;
         let marker = config.data_directory.join(".runtime-layout-v1");
         if !files.try_exists(&marker).context("读取运行数据切换标记失败")? {
             migrate_zones(files, &config.base_directory.join("zones.json"), &config.zones.registry_file)?;

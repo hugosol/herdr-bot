@@ -11,48 +11,14 @@
 //!   连接断开不影响已接受的执行，资格保留到执行确认结束。命令超时且终止未确认时，资格继续保持，
 //!   不允许后续写操作重叠。
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::path::Path;
 use std::time::Duration;
 
-use tokio::sync::Mutex as AsyncMutex;
-
-use crate::zones::git::{self, GitError, GitStatus, command_failed};
-use crate::zones;
-
-/// 一个仓库的写操作资格。不同的实际仓库互不影响；同一仓库的不同路径别名共用同一把锁。
-#[derive(Default)]
-pub struct RepositoryLocks {
-    repositories: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
-}
-
-impl RepositoryLocks {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 取得一个仓库身份对应的锁；仓库身份使用规范化绝对路径，不区分大小写与分隔符写法。
-    fn for_repository(&self, root: &str) -> Arc<AsyncMutex<()>> {
-        let key = zones::path_key(root);
-        let mut repositories = self
-            .repositories
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        Arc::clone(
-            repositories
-                .entry(key)
-                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-        )
-    }
-
-    /// 立即尝试取得一个实际仓库的写操作资格；拿不到时返回 `None`，不等待、不排队。
-    ///
-    /// Commit 与 Sync 都经这里取得同一份资格，因此同一仓库的混合并发不会重叠。
-    pub(crate) fn try_qualify(&self, root: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        self.for_repository(root).try_lock_owned().ok()
-    }
-}
+use super::WorktreeKey;
+use super::runner::GitRunner;
+use super::scheduler::{GitScheduler, WriteOutcome};
+use super::snapshot::{GitSnapshot, Inspection};
+use crate::zones::git::{self, GitError, command_failed};
 
 /// 一次提交请求的归宿；页面根据它区分“已提交”“审查失效”“被阻塞”和“执行失败/超时”。
 #[derive(Debug)]
@@ -85,85 +51,67 @@ pub fn execute(
     message: &str,
     review_token: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     sync_state: &crate::zones::git::sync::SyncState,
 ) -> CommitOutcome {
-    sync_state.invalidate(registered_root);
+    let key = WorktreeKey::registered(registered_root);
+    sync_state.invalidate(&key);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return CommitOutcome::NotRepository,
         Err(error) => return CommitOutcome::Failed(error),
     };
-    let Some(permit) = locks.try_qualify(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&key) else {
         return CommitOutcome::Busy;
     };
 
-    if sync_state.remote_checking(registered_root) {
+    if sync_state.remote_checking(&key) {
         return CommitOutcome::Busy;
     }
-    sync_state.invalidate(registered_root);
-    let outcome = execute_locked(
-        &root,
-        registered_root,
-        message,
-        review_token,
-        timeout,
-        sync_state,
-    );
-    sync_state.invalidate(registered_root);
+    sync_state.invalidate(&key);
+    let outcome = execute_locked(&root, registered_root, message, review_token, timeout);
     if matches!(&outcome, CommitOutcome::Committed { .. }) {
-        sync_state.begin_remote_check(registered_root);
+        sync_state.begin_remote_check(&key);
     }
-    retain_qualification_if_unconfirmed(permit, outcome)
+    sync_state.invalidate(&key);
+    permit.finish(outcome)
 }
 
-/// 命令超时且终止未确认时继续保持仓库资格，绝不让后续写操作与可能仍在运行的进程重叠。
-///
-/// 这是保守选择：无法确认进程已经停止时，本实例宁可让该仓库保持忙碌，也不允许第二个写操作。
-fn retain_qualification_if_unconfirmed(
-    permit: tokio::sync::OwnedMutexGuard<()>,
-    outcome: CommitOutcome,
-) -> CommitOutcome {
-    if matches!(&outcome, CommitOutcome::Failed(error) if error.termination_unconfirmed()) {
-        std::mem::forget(permit);
+impl WriteOutcome for CommitOutcome {
+    fn termination_unconfirmed(&self) -> bool {
+        matches!(self, Self::Failed(error) if error.termination_unconfirmed())
     }
-    outcome
 }
 
 fn execute_locked(
-    root: &PathBuf,
+    root: &Path,
     registered_root: &str,
     message: &str,
     review_token: &str,
     timeout: Duration,
-    sync_state: &crate::zones::git::sync::SyncState,
 ) -> CommitOutcome {
-    let status: GitStatus = match git::status(registered_root, timeout, sync_state) {
-        Ok(status) => status,
-        Err(error) => return CommitOutcome::Failed(error),
-    };
-    if let Some(reason) = status.blocked_reason {
-        return CommitOutcome::Blocked(reason);
-    }
-    match status.review_token.as_deref() {
-        Some(current) if current == review_token => {}
-        Some(_) => {
+    let snapshot =
+        match GitSnapshot::for_write(registered_root, root, timeout, Inspection::CommitReview) {
+            Ok((_, Some(reason))) => return CommitOutcome::Blocked(reason),
+            Ok((snapshot, None)) => snapshot,
+            Err(error) => return CommitOutcome::Failed(error),
+        };
+    match snapshot.review_token(root, timeout) {
+        Ok(current) if current == review_token => {}
+        Ok(_) => {
             return CommitOutcome::ReviewInvalid(
                 "审查版本已失效：分支、HEAD、索引、待提交集合或内容已变化；本次没有提交，请重新审查。"
                     .to_string(),
             );
         }
-        None => {
-            return CommitOutcome::Failed(GitError::Failed(
-                "无法取得当前审查版本，本次没有提交。".to_string(),
-            ));
-        }
+        Err(error) => return CommitOutcome::Failed(error),
     }
-    if status.changes.is_empty() {
+    if snapshot.changes.is_empty() {
         return CommitOutcome::NothingToCommit;
     }
+    let branch = snapshot.head.into_branch();
 
-    let staged = match git::run_git(root, &["add", "--all"], timeout) {
+    let staged = match GitRunner::run(root, &["add", "--all"], timeout) {
         Ok(output) => output,
         Err(error) => return CommitOutcome::Failed(error),
     };
@@ -171,7 +119,7 @@ fn execute_locked(
         return CommitOutcome::Failed(command_failed("git add --all", &staged));
     }
 
-    let committed = match git::run_git(root, &["commit", "-m", message], timeout) {
+    let committed = match GitRunner::run(root, &["commit", "-m", message], timeout) {
         Ok(output) => output,
         Err(error) => return CommitOutcome::Failed(error),
     };
@@ -182,7 +130,7 @@ fn execute_locked(
     match git::head_oid(root, timeout) {
         Ok(Some(commit)) => CommitOutcome::Committed {
             commit,
-            branch: status.branch,
+            branch,
             message: message.to_string(),
         },
         Ok(None) => CommitOutcome::Failed(GitError::Failed(
@@ -207,17 +155,19 @@ mod tests {
 
     #[tokio::test]
     async fn unconfirmed_termination_keeps_the_repository_qualification() {
-        let repository = Arc::new(AsyncMutex::new(()));
-        let permit = Arc::clone(&repository)
-            .try_lock_owned()
+        let scheduler = GitScheduler::default();
+        let permit = scheduler
+            .try_write(&WorktreeKey::registered("repo"))
             .expect("初始资格必须可用");
 
-        let outcome = retain_qualification_if_unconfirmed(permit, timed_out(false));
+        let outcome = permit.finish(timed_out(false));
         assert!(
             matches!(&outcome, CommitOutcome::Failed(error) if error.termination_unconfirmed())
         );
         assert!(
-            repository.try_lock_owned().is_err(),
+            scheduler
+                .try_write(&WorktreeKey::registered("repo"))
+                .is_none(),
             "终止未确认时，后续写操作不能取得仓库资格"
         );
     }
@@ -231,13 +181,15 @@ mod tests {
             CommitOutcome::ReviewInvalid("stale".to_string()),
             CommitOutcome::NothingToCommit,
         ] {
-            let repository = Arc::new(AsyncMutex::new(()));
-            let permit = Arc::clone(&repository)
-                .try_lock_owned()
+            let scheduler = GitScheduler::default();
+            let permit = scheduler
+                .try_write(&WorktreeKey::registered("repo"))
                 .expect("初始资格必须可用");
-            let _ = retain_qualification_if_unconfirmed(permit, outcome);
+            let _ = permit.finish(outcome);
             assert!(
-                repository.try_lock_owned().is_ok(),
+                scheduler
+                    .try_write(&WorktreeKey::registered("repo"))
+                    .is_some(),
                 "已确认终止或普通结果必须释放仓库资格"
             );
         }

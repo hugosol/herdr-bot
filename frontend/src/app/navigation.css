@@ -315,38 +315,73 @@
   .layout-shell {
     min-height: calc(100dvh - 63px);
   }
-
-  .app-layout[data-layout="compact"] .layout-nav {
-    padding: 0 10px;
-  }
-
-  .app-layout[data-layout="compact"] .layout-nav-item {
-    font-size: 13px;
-  }
-
-  .app-layout[data-layout="compact"] .layout-nav-group {
-    grid-auto-columns: minmax(min-content, 1fr);
-  }
-
-  .app-layout[data-layout="compact"] .layout-nav-group:last-child {
-    gap: 0;
-  }
-
-  .app-layout[data-layout="compact"] .layout-nav-group:last-child .layout-nav-item {
-    padding-inline: 2px;
-    white-space: nowrap;
-    text-align: center;
-  }
 }
 
+/* From Uiverse.io by cf2-exe - https://uiverse.io/cf2-exe/silly-panda-87
+   MIT License, Copyright (c) 3bdel3ziz-T (3bdel3zizT), cf2-exe */
 @media (max-width: 700px) {
   .layout-header button { min-height: 44px; }
+  .layout-shell { grid-template-rows: 56px 1fr; }
+
+  .app-layout[data-layout="compact"] .layout-nav {
+    padding: 3px 10px;
+    border-bottom: 0;
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-viewport {
+    height: 100%;
+    border: 1px solid var(--layout-line);
+    border-radius: var(--nier-panel-radius);
+    box-shadow: 0 3px 8px color-mix(in srgb, var(--layout-ink) 15%, transparent);
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-track { height: 100%; }
+  .app-layout[data-layout="compact"] .layout-nav-group { gap: 0; padding: 2px; }
+
+  .app-layout[data-layout="compact"] .layout-nav-item {
+    min-height: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    transition: background-color 300ms ease-in-out, color 300ms ease-in-out,
+      border-color 300ms ease-in-out, box-shadow 300ms ease-in-out;
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-item[aria-selected="true"] {
+    border-color: var(--layout-ink);
+    box-shadow: 0 3px 6px color-mix(in srgb, var(--layout-ink) 30%, transparent);
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-item span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-icon {
+    display: block;
+    width: 24px;
+    height: 24px;
+    flex-basis: 24px;
+    border: 0;
+    transition: transform 300ms ease-in-out;
+  }
+
+  .app-layout[data-layout="compact"] .layout-nav-item[aria-selected="true"] .layout-nav-icon {
+    transform: scale(1.25);
+  }
+
+  @media (hover: hover) {
+    .app-layout[data-layout="compact"] .layout-nav-item:hover .layout-nav-icon { transform: scale(1.25); }
+  }
 
   /* Opening the menu on a phone leaves the page width and scroll position intact. */
   html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--orchestrate) { overflow: hidden; }
   .app-layout[data-drawer] .layout-header { position: relative; z-index: 32; }
   .app-layout[data-drawer] .layout-nav-item:focus-visible { outline-offset: -3px; outline-color: currentColor; }
-  .app-layout[data-drawer] .layout-shell { position: relative; grid-template-rows: 51px 1fr; }
+  .app-layout[data-drawer] .layout-shell { position: relative; }
   .app-layout[data-drawer] .layout-content { grid-row: 2; }
   .layout-nav-backdrop { position: fixed; inset: 0; z-index: 30; background: rgb(63 61 54 / 44%); }
   .app-layout[data-drawer] .layout-nav {
@@ -374,7 +409,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-layout[data-layout="compact"] .layout-nav-track {
+  .app-layout[data-layout="compact"] .layout-nav-track,
+  .app-layout[data-layout="compact"] .layout-nav-item,
+  .app-layout[data-layout="compact"] .layout-nav-icon {
     transition: none;
   }
   .navigation-fade .layout-nav {

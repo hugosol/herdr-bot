@@ -1,14 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo, type Locator } from '@playwright/test'
-import { fixtureChatId, historyCatalog, historyChat, startServer, type E2EServer } from '../../support/support'
+import { fixtureChatId, startServer, type E2EServer } from '../../support/support'
+import { historyChat, historySnapshot, seedHistory } from '../../support/history'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 type Policy = 'filtered' | 'discovery'
 type Scenario = {
   agent: 'omp' | 'pi'; policy: Policy; root: string; cwd: string; fixed: string; connect: string
-  optional: string; id: string; chatId: string; native: string; historyFile: string; name: string
+  optional: string; id: string; chatId: string; native: string; name: string
   identity: { native_session: { agent: string; source: string; kind: string; value: string }; native_cwd: string }
 }
 
@@ -38,7 +39,6 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
   const native = path.join(cwd, 'original.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
   const identity = { native_session: { agent, source: `herdr:${agent}`, kind: 'id', value: id }, native_cwd: cwd }
-  const historyFile = path.join(root, 'session-history.json')
   const name = `Integrity ${agent}`
   if (policy === 'filtered') {
     server.setHerdrBehavior({ native_session: { agent, source: `herdr:${agent}`, kind: 'path', value: native } })
@@ -51,13 +51,13 @@ async function prepare(agent: 'omp' | 'pi', policy: Policy): Promise<Scenario> {
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/history`)).json()).total).toBe(1)
     fs.unlinkSync(optional)
   } else {
-    // Independently prewritten legacy history; no source is invented by reads.
-    fs.writeFileSync(historyFile, JSON.stringify(historyCatalog([historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 })])))
+    // Independently seeded history; no source is invented by reads.
+    seedHistory(server, [historyChat({ sessionId: id, sessionName: name, agentType: agent, cwd, sessionFile: native, firstRecordedAt: 123 })])
   }
   await server.restart()
   server.setHerdrBehavior(identity)
   const chatId = policy === 'filtered' ? fixtureChatId(server, id) : `chat-${id}`
-  return { agent, policy, root, cwd, fixed, connect, optional, id, chatId, native, identity, historyFile, name }
+  return { agent, policy, root, cwd, fixed, connect, optional, id, chatId, native, identity, name }
 }
 async function openHistory(page: Page, scenario: Scenario) {
   await page.goto(server!.baseURL)
@@ -86,7 +86,7 @@ for (const agent of ['pi', 'omp'] as const) {
       const nativeBefore = fs.readFileSync(s.native)
       server!.setHerdrBehavior({ ...s.identity, native_session: { ...s.identity.native_session, kind: 'path', value: s.native } })
       fs.writeFileSync(path.join(s.root, 'herdr', 'workspaces.json'), JSON.stringify([{ workspace_id: 'w-fallback', label: 'bot-playground', focused: true }]))
-      const historyBefore = fs.readFileSync(s.historyFile)
+      const historyBefore = historySnapshot(server!)
       const row = await openHistory(page, s)
       const offset = server!.herdrCalls().length
       const response = await clickResume(page, row)
@@ -108,7 +108,7 @@ for (const agent of ['pi', 'omp'] as const) {
       expect(effects.slice(2, -1).map(c => c.kind)).toEqual(expect.arrayContaining(['agent_get']))
       expect(effects.slice(2, -1).every(c => c.kind === 'agent_get')).toBe(true)
       expect(effects.at(-1)?.kind).toBe('agent_focus')
-      expect(fs.readFileSync(s.historyFile)).toEqual(historyBefore)
+      expect(historySnapshot(server!)).toEqual(historyBefore)
       expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
       await saveEvidence(page, info, `${agent}-${policy}-combined`, { result, calls, historyUnchanged: true, nativeUnchanged: true })
     })
@@ -128,7 +128,7 @@ for (const agent of ['pi', 'omp'] as const) {
         ...(fault === 'confirm' ? { manual_launch_events: true } : {}),
         ...(fault === 'focus' ? { fail_agent_focus: true, native_session: { ...s.identity.native_session, kind: 'path', value: s.native } } : {}),
       })
-      const historyBefore = fs.readFileSync(s.historyFile)
+      const historyBefore = historySnapshot(server!)
       const nativeBefore = fs.readFileSync(s.native)
       const row = await openHistory(page, s)
       const offset = server!.herdrCalls().length
@@ -156,7 +156,7 @@ for (const agent of ['pi', 'omp'] as const) {
         expect(result.progress).toEqual({ startSubmitted: true, conversationConfirmed: false, focused: false })
         expect(calls.some(c => c.kind === 'agent_focus')).toBe(false)
       }
-      expect(fs.readFileSync(s.historyFile)).toEqual(historyBefore)
+      expect(historySnapshot(server!)).toEqual(historyBefore)
       expect(fs.readFileSync(s.native)).toEqual(nativeBefore)
       await saveEvidence(page, info, `${agent}-filtered-${fault}`, { result, calls, retainedTabs: server!.herdrTabs(), historyUnchanged: true, nativeUnchanged: true })
     })

@@ -15,8 +15,7 @@ use serde_json::{Value, json};
 fn config_with_tasks(storage: &Path) -> herdr_bot::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
-    let operations = fixtures.join("operations");
-    let mut config = common::config(&script, &operations);
+    let mut config = common::config(&script, storage.parent().unwrap());
     config.tasks.storage_file = storage.to_path_buf();
     config
 }
@@ -77,8 +76,7 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
 #[tokio::test]
 async fn task_default_zone_survives_reload_and_can_be_updated_and_cleared() {
     let dir = TempDir::new("task default zone HTTP");
-    let mut config = config_with_tasks(&dir.path().join("tasks.json"));
-    config.zones.registry_file = dir.path().join("zones.json");
+    let config = config_with_tasks(&dir.path().join("tasks.json"));
     let mut input = json!({
         "name": "Review", "chatName": "{task.name}", "agent": "pi",
         "defaultZone": "unregistered/review"

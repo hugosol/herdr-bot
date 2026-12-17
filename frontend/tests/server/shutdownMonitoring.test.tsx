@@ -22,7 +22,7 @@ function shutdownWith(monitored: string[], phase: ShutdownView['phase'] = 'none'
 
 /** 可以推送新帧的假数据源：会话列表与关机状态同一条观察流。 */
 function feedOf(sessions: SessionView[], shutdown: ShutdownView = NO_SHUTDOWN) {
-  let snapshot: SessionFeedSnapshot = { sessions, connection: 'live', shutdown }
+  let snapshot: SessionFeedSnapshot = { historyRevision: 0, sessions, connection: 'live', shutdown }
   const listeners = new Set<() => void>()
   const feed: SessionFeed = {
     subscribe: (onChange) => {
@@ -79,28 +79,28 @@ function deferredReply() {
 const WORKING: SessionView = {
   chatId: 'sess-1',
   sessionId: 'native-first',
-  sessionName: '工作中会话',
+  displayName: '工作中会话',
   cwd: 'E:\\Developer\\myhub\\herdr-bot',
   online: true,
   state: 'working',
 }
 
 /** 在线、等待用户输入的会话。 */
-const WAITING: SessionView = { ...WORKING, chatId: 'sess-2', sessionName: '等待会话', state: 'awaiting-input' }
+const WAITING: SessionView = { ...WORKING, chatId: 'sess-2', sessionId: 'native-2', displayName: '等待会话', state: 'awaiting-input' }
 
 /** 离线（上报过期但登记仍在）、最后上报为工作中的会话。 */
 const OFFLINE: SessionView = {
   ...WORKING,
-  chatId: 'sess-offline',
-  sessionName: '离线会话',
+  chatId: 'sess-offline', sessionId: 'native-offline',
+  displayName: '离线会话',
   online: false,
 }
 
 /** 离线、未被监听的会话：用作「离线不能新增」的对照。 */
 const OFFLINE_UNMONITORED: SessionView = {
   ...OFFLINE,
-  chatId: 'sess-offline-plain',
-  sessionName: '离线未监听',
+  chatId: 'sess-offline-plain', sessionId: 'native-offline-plain',
+  displayName: '离线未监听',
 }
 
 /** 打开页面并切到「会话列表」tab。 */
@@ -113,11 +113,11 @@ async function showSessions(sessions: SessionView[], shutdown: ShutdownView = NO
 }
 
 /** 某个会话卡片上的监听按钮。 */
-function monitorButton(sessionName: string) {
+function monitorButton(displayName: string) {
   const card = screen
     .getAllByTestId('session-card')
-    .find((node) => within(node).getByTestId('session-name').textContent === sessionName)
-  if (card === undefined) throw new Error(`没有名为 ${sessionName} 的卡片`)
+    .find((node) => within(node).getByTestId('session-name').textContent === displayName)
+  if (card === undefined) throw new Error(`没有名为 ${displayName} 的卡片`)
   return within(card)
 }
 
@@ -254,9 +254,9 @@ describe('完成后关机监听的选择与撤销', () => {
     await showSessions([
       WORKING,
       WAITING,
-      { ...WORKING, chatId: 'sess-3', sessionName: '空闲会话', state: 'idle' },
-      { ...WORKING, chatId: 'sess-4', sessionName: '离线会话', online: false },
-      { ...WORKING, chatId: 'sess-5', sessionName: '状态未知会话', state: undefined },
+      { ...WORKING, chatId: 'sess-3', sessionId: 'native-3', displayName: '空闲会话', state: 'idle' },
+      { ...WORKING, chatId: 'sess-4', sessionId: 'native-4', displayName: '离线会话', online: false },
+      { ...WORKING, chatId: 'sess-5', sessionId: 'native-5', displayName: '状态未知会话', state: undefined },
     ])
 
     expect(monitorButton('工作中会话').queryByTestId('monitor-button')).not.toBeNull()
