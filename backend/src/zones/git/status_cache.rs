@@ -1,10 +1,9 @@
 //! Completion-based, single-flight local Git status cache, keyed by actual worktree root.
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::zones;
+use super::WorktreeKey;
 use crate::zones::git::{GitError, GitStatus, GitSummary};
 
 type SharedResult<T> = Result<Arc<T>, GitError>;
@@ -41,12 +40,7 @@ impl<T> Default for Flight<T> {
 
 struct SharedCache<T> {
     ttl: Duration,
-    entries: Mutex<HashMap<String, Entry<T>>>,
-}
-
-pub(crate) fn key(path: &str) -> String {
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
-    zones::path_key(&zones::display_path(&canonical))
+    entries: Mutex<HashMap<WorktreeKey, Entry<T>>>,
 }
 
 impl<T: Clone> SharedCache<T> {
@@ -57,22 +51,25 @@ impl<T: Clone> SharedCache<T> {
         }
     }
 
-    fn invalidate(&self, path: &str) {
+    fn invalidate(&self, key: &WorktreeKey) {
         let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        let entry = entries.entry(key(path)).or_default();
+        let Some(entry) = entries.get_mut(key) else {
+            return;
+        };
         entry.generation = entry.generation.wrapping_add(1);
-        entry.value = None;
-        // Existing callers wait for their flight, reject its generation, then join the replacement.
+        // Existing callers reject this generation and join the replacement load.
         entry.flight = None;
+        let stale = entry.value.take();
+        drop(entries);
+        drop(stale);
     }
 
     fn read(
         &self,
-        path: &str,
+        key: &WorktreeKey,
         force: bool,
         mut load: impl FnMut() -> Result<T, GitError>,
     ) -> Result<T, GitError> {
-        let key = key(path);
         let mut force = force;
         loop {
             let (flight, generation, owner) = {
@@ -86,7 +83,9 @@ impl<T: Clone> SharedCache<T> {
                         .as_ref()
                         .is_some_and(|(at, _)| at.elapsed() < self.ttl)
                 {
-                    return Ok((*entry.value.as_ref().unwrap().1).clone());
+                    let value = Arc::clone(&entry.value.as_ref().unwrap().1);
+                    drop(entries);
+                    return Ok((*value).clone());
                 } else {
                     let flight = Arc::new(Flight::default());
                     entry.flight = Some(Arc::clone(&flight));
@@ -95,19 +94,23 @@ impl<T: Clone> SharedCache<T> {
             };
             let result = if owner {
                 let result = load().map(Arc::new);
-                {
+                let value = result
+                    .as_ref()
+                    .ok()
+                    .map(|value| (Instant::now(), Arc::clone(value)));
+                let previous = {
                     let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-                    let entry = entries.get_mut(&key).unwrap();
+                    let entry = entries.get_mut(key).unwrap();
                     if entry.generation == generation {
-                        entry.value = result
-                            .as_ref()
-                            .ok()
-                            .map(|value| (Instant::now(), Arc::clone(value)));
                         entry.flight = None;
+                        std::mem::replace(&mut entry.value, value)
+                    } else {
+                        None
                     }
-                    *flight.result.lock().unwrap_or_else(|p| p.into_inner()) = Some(result.clone());
-                }
+                };
+                *flight.result.lock().unwrap_or_else(|p| p.into_inner()) = Some(result.clone());
                 flight.completed.notify_all();
+                drop(previous);
                 result
             } else {
                 let mut result = flight.result.lock().unwrap_or_else(|p| p.into_inner());
@@ -119,8 +122,8 @@ impl<T: Clone> SharedCache<T> {
                 }
                 result.as_ref().unwrap().clone()
             };
-            let entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-            if entries.get(&key).unwrap().generation != generation {
+            let current = self.entries.lock().unwrap_or_else(|p| p.into_inner())[key].generation;
+            if current != generation {
                 force = false;
                 continue;
             }
@@ -141,18 +144,21 @@ impl StatusCache {
         }
     }
 
-    pub fn invalidate(&self, path: &str) {
-        self.inner.invalidate(path);
+    pub fn invalidate(&self, key: &WorktreeKey) {
+        self.inner.invalidate(key);
     }
 
     pub fn read(
         &self,
+        key: &WorktreeKey,
         path: &str,
         force: bool,
         load: impl FnMut() -> Result<GitStatus, GitError>,
     ) -> Result<GitStatus, GitError> {
-        self.inner.read(path, force, load).map(|mut status| {
-            path.clone_into(&mut status.zone);
+        self.inner.read(key, force, load).map(|mut status| {
+            if status.zone != path {
+                path.clone_into(&mut status.zone);
+            }
             status
         })
     }
@@ -170,17 +176,17 @@ impl SummaryCache {
         }
     }
 
-    pub fn invalidate(&self, path: &str) {
-        self.inner.invalidate(path);
+    pub fn invalidate(&self, key: &WorktreeKey) {
+        self.inner.invalidate(key);
     }
 
     pub fn read(
         &self,
-        path: &str,
+        key: &WorktreeKey,
         force: bool,
         load: impl FnMut() -> Result<GitSummary, GitError>,
     ) -> Result<GitSummary, GitError> {
-        self.inner.read(path, force, load)
+        self.inner.read(key, force, load)
     }
 }
 
@@ -214,38 +220,67 @@ mod tests {
             Ok(status("main"))
         };
         assert_eq!(
-            cache.read("cache-zone", false, load).unwrap().zone,
+            cache
+                .read(
+                    &WorktreeKey::registered("cache-zone"),
+                    "cache-zone",
+                    false,
+                    load
+                )
+                .unwrap()
+                .zone,
             "cache-zone"
         );
-        let completed = cache.inner.entries.lock().unwrap()[&key("cache-zone")]
+        let completed = cache.inner.entries.lock().unwrap()[&WorktreeKey::registered("cache-zone")]
             .value
             .as_ref()
             .unwrap()
             .0;
-        cache.read("cache-zone", false, load).unwrap();
+        cache
+            .read(
+                &WorktreeKey::registered("cache-zone"),
+                "cache-zone",
+                false,
+                load,
+            )
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(
-            cache.inner.entries.lock().unwrap()[&key("cache-zone")]
+            cache.inner.entries.lock().unwrap()[&WorktreeKey::registered("cache-zone")]
                 .value
                 .as_ref()
                 .unwrap()
                 .0,
             completed
         );
-        cache.read("cache-zone", true, load).unwrap();
+        cache
+            .read(
+                &WorktreeKey::registered("cache-zone"),
+                "cache-zone",
+                true,
+                load,
+            )
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         cache
             .inner
             .entries
             .lock()
             .unwrap()
-            .get_mut(&key("cache-zone"))
+            .get_mut(&WorktreeKey::registered("cache-zone"))
             .unwrap()
             .value
             .as_mut()
             .unwrap()
             .0 = Instant::now() - Duration::from_secs(11);
-        cache.read("cache-zone", false, load).unwrap();
+        cache
+            .read(
+                &WorktreeKey::registered("cache-zone"),
+                "cache-zone",
+                false,
+                load,
+            )
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 3);
     }
 
@@ -254,14 +289,22 @@ mod tests {
         let cache = StatusCache::new(Duration::from_secs(10));
         assert!(
             cache
-                .read("error-zone", false, || Err(GitError::Failed(
-                    "unavailable".into()
-                )))
+                .read(
+                    &WorktreeKey::registered("error-zone"),
+                    "error-zone",
+                    false,
+                    || Err(GitError::Failed("unavailable".into()))
+                )
                 .is_err()
         );
         assert_eq!(
             cache
-                .read("error-zone", false, || Ok(status("recovered")))
+                .read(
+                    &WorktreeKey::registered("error-zone"),
+                    "error-zone",
+                    false,
+                    || Ok(status("recovered"))
+                )
                 .unwrap()
                 .branch
                 .as_deref(),
@@ -277,18 +320,28 @@ mod tests {
         let worker_cache = Arc::clone(&cache);
         let worker = std::thread::spawn(move || {
             worker_cache
-                .read("race-zone", false, || {
-                    started_tx.send(()).unwrap();
-                    finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                    Ok(status("stale"))
-                })
+                .read(
+                    &WorktreeKey::registered("race-zone"),
+                    "race-zone",
+                    false,
+                    || {
+                        started_tx.send(()).unwrap();
+                        finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                        Ok(status("stale"))
+                    },
+                )
                 .unwrap()
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        cache.invalidate("race-zone");
+        cache.invalidate(&WorktreeKey::registered("race-zone"));
         assert_eq!(
             cache
-                .read("race-zone", false, || Ok(status("fresh")))
+                .read(
+                    &WorktreeKey::registered("race-zone"),
+                    "race-zone",
+                    false,
+                    || Ok(status("fresh"))
+                )
                 .unwrap()
                 .branch
                 .as_deref(),
@@ -305,25 +358,38 @@ mod tests {
         let (finish_tx, finish_rx) = mpsc::channel();
         let owner_cache = Arc::clone(&cache);
         let owner = std::thread::spawn(move || {
-            owner_cache.read("failure-flight", false, || {
-                started_tx.send(()).unwrap();
-                finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                Err(GitError::Failed("shared failure".into()))
-            })
+            owner_cache.read(
+                &WorktreeKey::registered("failure-flight"),
+                "failure-flight",
+                false,
+                || {
+                    started_tx.send(()).unwrap();
+                    finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    Err(GitError::Failed("shared failure".into()))
+                },
+            )
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let follower_cache = Arc::clone(&cache);
         let follower = std::thread::spawn(move || {
-            follower_cache.read("failure-flight", true, || {
-                panic!("failure must also be shared")
-            })
+            follower_cache.read(
+                &WorktreeKey::registered("failure-flight"),
+                "failure-flight",
+                true,
+                || panic!("failure must also be shared"),
+            )
         });
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             assert!(Instant::now() < deadline, "follower did not join");
             let joined = {
                 let entries = cache.inner.entries.lock().unwrap();
-                Arc::strong_count(entries[&key("failure-flight")].flight.as_ref().unwrap()) >= 3
+                Arc::strong_count(
+                    entries[&WorktreeKey::registered("failure-flight")]
+                        .flight
+                        .as_ref()
+                        .unwrap(),
+                ) >= 3
             };
             if joined {
                 break;
@@ -341,7 +407,12 @@ mod tests {
         );
         assert_eq!(
             cache
-                .read("failure-flight", false, || Ok(status("retry")))
+                .read(
+                    &WorktreeKey::registered("failure-flight"),
+                    "failure-flight",
+                    false,
+                    || Ok(status("retry"))
+                )
                 .unwrap()
                 .branch
                 .as_deref(),
@@ -357,28 +428,39 @@ mod tests {
         let owner_cache = Arc::clone(&cache);
         let owner = std::thread::spawn(move || {
             owner_cache
-                .read("flight-zone", true, || {
-                    started_tx.send(()).unwrap();
-                    finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                    Ok(status("shared"))
-                })
+                .read(
+                    &WorktreeKey::registered("flight-zone"),
+                    "flight-zone",
+                    true,
+                    || {
+                        started_tx.send(()).unwrap();
+                        finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                        Ok(status("shared"))
+                    },
+                )
                 .unwrap()
         });
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let follower_cache = Arc::clone(&cache);
         let follower = std::thread::spawn(move || {
             follower_cache
-                .read("flight-zone", true, || {
-                    panic!("overlapping force must share the flight")
-                })
+                .read(
+                    &WorktreeKey::registered("flight-zone"),
+                    "flight-zone",
+                    true,
+                    || panic!("overlapping force must share the flight"),
+                )
                 .unwrap()
         });
         let ordinary_cache = Arc::clone(&cache);
         let ordinary = std::thread::spawn(move || {
             ordinary_cache
-                .read("flight-zone", false, || {
-                    panic!("ordinary reads must share the flight")
-                })
+                .read(
+                    &WorktreeKey::registered("flight-zone"),
+                    "flight-zone",
+                    false,
+                    || panic!("ordinary reads must share the flight"),
+                )
                 .unwrap()
         });
         // The flight itself is reference counted; wait for both followers, not for a timing guess.
@@ -390,7 +472,12 @@ mod tests {
             );
             let joined = {
                 let entries = cache.inner.entries.lock().unwrap();
-                Arc::strong_count(entries[&key("flight-zone")].flight.as_ref().unwrap()) >= 4
+                Arc::strong_count(
+                    entries[&WorktreeKey::registered("flight-zone")]
+                        .flight
+                        .as_ref()
+                        .unwrap(),
+                ) >= 4
             };
             if joined {
                 break;
@@ -420,16 +507,20 @@ mod tests {
         };
         assert_eq!(
             cache
-                .read("summary-zone", false, load)
+                .read(&WorktreeKey::registered("summary-zone"), false, load)
                 .unwrap()
                 .branch
                 .as_deref(),
             Some("main")
         );
-        cache.read("summary-zone", false, load).unwrap();
+        cache
+            .read(&WorktreeKey::registered("summary-zone"), false, load)
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        cache.invalidate("summary-zone");
-        cache.read("summary-zone", false, load).unwrap();
+        cache.invalidate(&WorktreeKey::registered("summary-zone"));
+        cache
+            .read(&WorktreeKey::registered("summary-zone"), false, load)
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }

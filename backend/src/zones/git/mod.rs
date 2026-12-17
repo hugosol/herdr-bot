@@ -40,6 +40,24 @@ use crate::zones::git::runner::GitRunner;
 use crate::zones::git::snapshot::{GitSnapshot, Inspection};
 use crate::zones::git::sync::{SyncFacts, SyncState};
 
+/// 本机工作树身份，不是 zone ID。登记和写入校验都要求路径与真实根一致。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WorktreeKey(Arc<str>);
+
+impl WorktreeKey {
+    pub(crate) fn registered(path: &str) -> Self {
+        Self(zones::path_key(path).into())
+    }
+
+    /// 在读取边界重新解析路径，不把别名解析结果永久绑定到登记项。
+    fn resolve(path: &str) -> Self {
+        match fs::canonicalize(path) {
+            Ok(root) => Self::registered(&zones::display_path(&root)),
+            Err(_) => Self::registered(path),
+        }
+    }
+}
+
 /// 一个待提交变更的类别；只用于页面着色，不是 Git 的 A/M/D 字母。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -503,16 +521,10 @@ pub fn change_diff(
     if new_relative.is_empty() {
         return Err(browse::BrowseError::NotAFile.into());
     }
-    let old_relative = match old_path {
-        Some(old) => {
-            let normalized = browse::normalize_relative(old)?;
-            if normalized.is_empty() {
-                return Err(browse::BrowseError::NotAFile.into());
-            }
-            normalized
-        }
-        None => new_relative.clone(),
-    };
+    let old_relative = old_path.map(browse::normalize_relative).transpose()?;
+    if old_relative.as_deref() == Some("") {
+        return Err(browse::BrowseError::NotAFile.into());
+    }
 
     let Some(root) = worktree_root(registered_root, timeout)? else {
         return Err(DiffError::Git(GitError::Failed(
@@ -520,7 +532,12 @@ pub fn change_diff(
         )));
     };
 
-    let old = head_side(&root, &old_relative, preview_limit, timeout)?;
+    let old = head_side(
+        &root,
+        old_relative.as_deref().unwrap_or(&new_relative),
+        preview_limit,
+        timeout,
+    )?;
     let new = worktree_side(registered_root, &new_relative, preview_limit)?;
 
     if matches!((&old, &new), (DiffSide::Absent, DiffSide::Absent)) {
@@ -534,7 +551,7 @@ pub fn change_diff(
     Ok(ChangeDiff {
         zone: registered_root.to_string(),
         path: new_relative,
-        old_path: old_path.map(|_| old_relative),
+        old_path: old_relative,
         old,
         new,
         complete,
@@ -548,26 +565,24 @@ fn head_side(
     preview_limit: u64,
     timeout: Duration,
 ) -> Result<DiffSide, DiffError> {
-    if !head_exists(root, timeout)? {
+    let Some(head) = head_oid(root, timeout)? else {
         return Ok(DiffSide::Absent);
-    }
+    };
 
-    let listing = GitRunner::run(root, &["ls-tree", "-z", "HEAD", "--", path], timeout)?;
+    let listing = GitRunner::run(root, &["ls-tree", "-l", "-z", &head, "--", path], timeout)?;
     if !listing.status.success() {
         return Err(command_failed("git ls-tree HEAD", &listing).into());
     }
-    let Some((kind, oid)) = ls_tree_entry(&listing.stdout, path)? else {
-        return Ok(DiffSide::Absent);
+    let (oid, size) = match ls_tree_entry(&listing.stdout, path)? {
+        None => return Ok(DiffSide::Absent),
+        Some(TreeEntry::Other(kind)) => {
+            return Ok(DiffSide::Binary {
+                reason: format!("该路径在 Git 中不是普通文件内容（{kind}），无法进行文本 diff。"),
+                size: 0,
+            });
+        }
+        Some(TreeEntry::Blob { oid, size }) => (oid, size),
     };
-    if kind != "blob" {
-        // 子模块引用（commit）或目录（tree）没有可比较的普通文件内容。
-        return Ok(DiffSide::Binary {
-            reason: format!("该路径在 Git 中不是普通文件内容（{kind}），无法进行文本 diff。"),
-            size: 0,
-        });
-    }
-
-    let size = blob_size(root, &oid, timeout)?;
     if size > preview_limit {
         return Ok(DiffSide::TooLarge {
             reason: format!(
@@ -578,7 +593,7 @@ fn head_side(
         });
     }
 
-    let blob = GitRunner::run(root, &["cat-file", "blob", &oid], timeout)?;
+    let blob = GitRunner::run(root, &["cat-file", "blob", oid], timeout)?;
     if !blob.status.success() {
         return Err(command_failed("git cat-file blob", &blob).into());
     }
@@ -636,60 +651,49 @@ fn worktree_side(
     }
 }
 
-/// 当前分支是否已有首次提交；`rev-parse --verify --quiet` 在无 HEAD 时以 1 结束。
-pub(crate) fn head_exists(root: &Path, timeout: Duration) -> Result<bool, GitError> {
-    let output = GitRunner::run(root, &["rev-parse", "--verify", "--quiet", "HEAD"], timeout)?;
-    if output.status.success() {
-        return Ok(true);
-    }
-    if output.status.code() == Some(1) {
-        return Ok(false);
-    }
-    Err(command_failed("git rev-parse --verify HEAD", &output))
+enum TreeEntry<'a> {
+    Blob { oid: &'a str, size: u64 },
+    Other(&'a str),
 }
 
-/// 解析 `git ls-tree -z` 中精确匹配的路径；没有该路径时返回 `None`。
-fn ls_tree_entry(output: &[u8], expected: &str) -> Result<Option<(String, String)>, GitError> {
-    for record in output.split(|byte| *byte == 0) {
-        if record.is_empty() {
+/// ls-tree -l -z 的大小字段右对齐；仅解析制表符之前的头部，保留路径中的空白。
+fn ls_tree_entry<'a>(output: &'a [u8], expected: &str) -> Result<Option<TreeEntry<'a>>, GitError> {
+    let invalid =
+        || GitError::Failed("无法解析 Git 的树对象记录：头部形状不符合 ls-tree。".to_string());
+    for record in output
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+    {
+        let tab = record
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .ok_or_else(invalid)?;
+        if &record[tab + 1..] != expected.as_bytes() {
             continue;
         }
-        let Some(tab) = record.iter().position(|byte| *byte == b'\t') else {
-            return Err(GitError::Failed(
-                "无法解析 Git 的树对象记录：缺少路径分隔符。".to_string(),
-            ));
+        let header = std::str::from_utf8(&record[..tab]).map_err(|_| invalid())?;
+        let mut parts = header.split_ascii_whitespace();
+        let (Some(_mode), Some(kind), Some(oid), Some(size), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return Err(invalid());
         };
-        let path = String::from_utf8_lossy(&record[tab + 1..]);
-        if path != expected {
-            continue;
-        }
-        let header = String::from_utf8_lossy(&record[..tab]);
-        let mut parts = header.split(' ');
-        let (Some(_mode), Some(kind), Some(oid)) = (parts.next(), parts.next(), parts.next())
-        else {
-            return Err(GitError::Failed(
-                "无法解析 Git 的树对象记录：头部形状不符合 ls-tree。".to_string(),
-            ));
+        return match (kind, size) {
+            ("blob", size) => {
+                let size = size.parse().map_err(|_| {
+                    GitError::Failed("无法解析 Git 对象大小：返回内容不是整数。".to_string())
+                })?;
+                Ok(Some(TreeEntry::Blob { oid, size }))
+            }
+            ("tree" | "commit", "-") => Ok(Some(TreeEntry::Other(kind))),
+            _ => Err(invalid()),
         };
-        if oid.is_empty() {
-            return Err(GitError::Failed(
-                "无法解析 Git 的树对象记录：缺少对象标识。".to_string(),
-            ));
-        }
-        return Ok(Some((kind.to_string(), oid.to_string())));
     }
     Ok(None)
-}
-
-fn blob_size(root: &Path, oid: &str, timeout: Duration) -> Result<u64, GitError> {
-    let output = GitRunner::run(root, &["cat-file", "-s", oid], timeout)?;
-    if !output.status.success() {
-        return Err(command_failed("git cat-file -s", &output));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u64>()
-        .map_err(|_| GitError::Failed("无法解析 Git 对象大小：返回内容不是整数。".to_string()))
 }
 
 /// 当前 HEAD 提交标识；仓库尚无首次提交时为 `None`。

@@ -5,13 +5,13 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::{self, JoinError};
 
-use crate::zones;
+use super::WorktreeKey;
 
 pub(super) const READ_PARALLELISM: usize = 8;
 
 pub struct GitScheduler {
     read_slots: Arc<Semaphore>,
-    repositories: Mutex<HashMap<String, Arc<Semaphore>>>,
+    repositories: Mutex<HashMap<WorktreeKey, Arc<Semaphore>>>,
 }
 
 impl Default for GitScheduler {
@@ -41,11 +41,10 @@ impl GitScheduler {
     }
 
     /// root 已通过 worktree_root 核对，路径别名不能绕过同一份写资格。
-    pub(super) fn try_write(&self, root: &str) -> Option<WritePermit> {
-        let key = zones::path_key(root);
+    pub(super) fn try_write(&self, key: &WorktreeKey) -> Option<WritePermit> {
         let mut repositories = self.repositories.lock().unwrap_or_else(|p| p.into_inner());
         let slot = repositories
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| Arc::new(Semaphore::new(1)));
         Arc::clone(slot).try_acquire_owned().ok().map(WritePermit)
     }
@@ -95,8 +94,14 @@ mod tests {
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
         assert_eq!(scheduler.read_slots.available_permits(), 0);
-        let _write = scheduler.try_write("repo").expect("读取额度耗尽不阻塞写入");
-        assert!(scheduler.try_write("other").is_some());
+        let _write = scheduler
+            .try_write(&WorktreeKey::registered("repo"))
+            .expect("读取额度耗尽不阻塞写入");
+        assert!(
+            scheduler
+                .try_write(&WorktreeKey::registered("other"))
+                .is_some()
+        );
         release.send(()).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), scheduler.read(|| ()))
             .await

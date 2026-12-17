@@ -14,10 +14,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use super::WorktreeKey;
 use super::runner::GitRunner;
 use super::scheduler::{GitScheduler, WriteOutcome};
 use super::snapshot::{GitSnapshot, Inspection};
-use crate::zones;
 use crate::zones::git::{self, GitError, command_failed};
 
 /// 一次提交请求的归宿；页面根据它区分“已提交”“审查失效”“被阻塞”和“执行失败/超时”。
@@ -54,25 +54,26 @@ pub fn execute(
     scheduler: &GitScheduler,
     sync_state: &crate::zones::git::sync::SyncState,
 ) -> CommitOutcome {
-    sync_state.invalidate(registered_root);
+    let key = WorktreeKey::registered(registered_root);
+    sync_state.invalidate(&key);
     let root = match git::worktree_root(registered_root, timeout) {
         Ok(Some(root)) => root,
         Ok(None) => return CommitOutcome::NotRepository,
         Err(error) => return CommitOutcome::Failed(error),
     };
-    let Some(permit) = scheduler.try_write(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&key) else {
         return CommitOutcome::Busy;
     };
 
-    if sync_state.remote_checking(registered_root) {
+    if sync_state.remote_checking(&key) {
         return CommitOutcome::Busy;
     }
-    sync_state.invalidate(registered_root);
+    sync_state.invalidate(&key);
     let outcome = execute_locked(&root, registered_root, message, review_token, timeout);
-    sync_state.invalidate(registered_root);
     if matches!(&outcome, CommitOutcome::Committed { .. }) {
-        sync_state.begin_remote_check(registered_root);
+        sync_state.begin_remote_check(&key);
     }
+    sync_state.invalidate(&key);
     permit.finish(outcome)
 }
 
@@ -155,14 +156,18 @@ mod tests {
     #[tokio::test]
     async fn unconfirmed_termination_keeps_the_repository_qualification() {
         let scheduler = GitScheduler::default();
-        let permit = scheduler.try_write("repo").expect("初始资格必须可用");
+        let permit = scheduler
+            .try_write(&WorktreeKey::registered("repo"))
+            .expect("初始资格必须可用");
 
         let outcome = permit.finish(timed_out(false));
         assert!(
             matches!(&outcome, CommitOutcome::Failed(error) if error.termination_unconfirmed())
         );
         assert!(
-            scheduler.try_write("repo").is_none(),
+            scheduler
+                .try_write(&WorktreeKey::registered("repo"))
+                .is_none(),
             "终止未确认时，后续写操作不能取得仓库资格"
         );
     }
@@ -177,10 +182,14 @@ mod tests {
             CommitOutcome::NothingToCommit,
         ] {
             let scheduler = GitScheduler::default();
-            let permit = scheduler.try_write("repo").expect("初始资格必须可用");
+            let permit = scheduler
+                .try_write(&WorktreeKey::registered("repo"))
+                .expect("初始资格必须可用");
             let _ = permit.finish(outcome);
             assert!(
-                scheduler.try_write("repo").is_some(),
+                scheduler
+                    .try_write(&WorktreeKey::registered("repo"))
+                    .is_some(),
                 "已确认终止或普通结果必须释放仓库资格"
             );
         }

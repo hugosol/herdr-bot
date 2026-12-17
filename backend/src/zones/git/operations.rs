@@ -3,7 +3,7 @@ use std::sync::Arc;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use tokio::sync::oneshot;
 use crate::{AppState, zones};
-use super::{self as git, commit, scheduler::READ_PARALLELISM, sync};
+use super::{self as git, WorktreeKey, commit, scheduler::READ_PARALLELISM, sync};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Operation { Overview, Status, Diff, Commit, Check, Sync }
@@ -78,11 +78,12 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
             )
         })
         .await;
-        state.zone_watch.notify(&operation_zone).await;
+        let key = WorktreeKey::registered(&operation_zone);
+        state.zone_watch.notify(&key);
         if matches!(&outcome, Ok(commit::CommitOutcome::Committed { .. })) {
             let background_state = state.clone();
             tokio::spawn(async move {
-                let check_zone = operation_zone.clone();
+                let check_zone = operation_zone;
                 let sync_state = Arc::clone(&background_state.sync_state);
                 let scheduler = Arc::clone(&background_state.git_scheduler);
                 let result = tokio::task::spawn_blocking(move || {
@@ -99,12 +100,12 @@ pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_
                     Err(_) => Some("提交后的远端检查任务异常结束，无法确认远端状态。".to_string()),
                 };
                 if error.is_some() {
-                    background_state.sync_state.invalidate(&operation_zone);
+                    background_state.sync_state.invalidate(&key);
                 }
                 background_state
                     .sync_state
-                    .finish_remote_check(&operation_zone, error);
-                background_state.zone_watch.notify(&operation_zone).await;
+                    .finish_remote_check(&key, error);
+                background_state.zone_watch.notify(&key);
             });
         }
         let response = outcome.map(|outcome| (response_zone, outcome)).map_err(|_| Error::TaskFailed(Operation::Commit));
@@ -120,9 +121,9 @@ pub(crate) async fn check(state: &AppState, zone: &str) -> Result<sync::CheckOut
     let timeout = state.git_timeout;
     let scheduler = Arc::clone(&state.git_scheduler);
     let sync_state = Arc::clone(&state.sync_state);
-    let refresh_zone = registered.clone();
+    let key = WorktreeKey::registered(&registered);
     let outcome = tokio::task::spawn_blocking(move || sync::check(&registered, timeout, &scheduler, &sync_state)).await;
-    state.zone_watch.notify(&refresh_zone).await;
+    state.zone_watch.notify(&key);
     outcome.map_err(|_| Error::TaskFailed(Operation::Check))
 }
 
@@ -138,7 +139,7 @@ pub(crate) async fn sync(state: AppState, zone: &str) -> Result<(String, sync::S
             sync::execute(&registered, timeout, &scheduler, &sync_state)
         })
         .await;
-        state.zone_watch.notify(&response_zone).await;
+        state.zone_watch.notify(&WorktreeKey::registered(&response_zone));
         let response = outcome.map(|outcome| (response_zone, outcome)).map_err(|_| Error::TaskFailed(Operation::Sync));
         let _ = sender.send(response);
     });
