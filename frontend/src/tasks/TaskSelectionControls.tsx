@@ -83,7 +83,7 @@ export function TaskSuiteControl({ value, options, disabled, prefix, onChange }:
   const id = `${prefix}-suite`
   const issueId = `${id}-issue`
   return <>
-    <label className="zone-form__label" htmlFor={id}>Suite（至多一个）</label>
+    <label className="zone-form__label" htmlFor={id}>{prefix === 'chat' ? 'Suite' : 'Suite（至多一个）'}</label>
     <select id={id} data-testid={id} className="zone-form__input zone-form__select"
       value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null} aria-describedby={issue ? issueId : undefined}
       onChange={event => onChange(event.target.value || null)}>

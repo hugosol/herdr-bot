@@ -411,6 +411,7 @@ for (const rejected of [true, false]) {
     await page.goto(backend.baseURL)
     expect((await events).headers()['content-type']).toContain('text/event-stream')
     const dialog = await openChatDialog(page, zones.normal)
+    await dialog.locator('summary').filter({ hasText: 'Skill 参数' }).click()
     await dialog.getByRole('textbox', { name: 'Skill 参数' }).fill('--file "two words"')
     await dialog.getByTestId('chat-input').fill('附加说明')
     const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === backend.baseURL + '/api/chats')
