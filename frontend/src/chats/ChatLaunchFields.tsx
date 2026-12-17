@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import type { ZoneRegistration } from '../controllers/zoneController'
 import type { Task, TaskSelection } from '../controllers/taskController'
 
@@ -36,10 +37,34 @@ export function ChatZoneField({ id, value, zones, disabled = false, onChange }: 
 
 type TextField = { id: string; value: string; disabled: boolean; onChange: (value: string) => void }
 
-export function ChatInputField({ id, value, disabled, onChange, label = '初始 input（可为空）' }: TextField & { label?: string }) {
+export function ChatInputField({ id, value, disabled, onChange, label = '初始 input（可为空）', autoGrow = false }: TextField & { label?: string; autoGrow?: boolean }) {
+  const input = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (!autoGrow || typeof ResizeObserver === 'undefined') return
+    const field = input.current!
+    const nativeSizing = CSS.supports('field-sizing', 'content')
+    let width = 0
+    function fit() {
+      field.style.height = 'auto'
+      field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px'
+    }
+    const observer = new ResizeObserver(() => {
+      if (!nativeSizing && width !== field.offsetWidth) {
+        width = field.offsetWidth
+        fit()
+      }
+      if (document.activeElement === field) field.scrollIntoView({ block: 'nearest' })
+    })
+    observer.observe(field)
+    if (!nativeSizing) field.addEventListener('input', fit)
+    return () => {
+      observer.disconnect()
+      field.removeEventListener('input', fit)
+    }
+  }, [autoGrow])
   return <>
     <label className="zone-form__label" htmlFor={id}>{label}</label>
-    <textarea id={id} className="zone-form__input chat-input" data-testid={id} rows={4} value={value}
+    <textarea ref={input} id={id} className="zone-form__input chat-input" data-testid={id} rows={autoGrow ? 3 : 4} value={value}
       onChange={event => onChange(event.target.value)} disabled={disabled} spellCheck={false} />
   </>
 }

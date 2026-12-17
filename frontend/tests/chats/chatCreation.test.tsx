@@ -811,7 +811,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     await vi.waitFor(() => expect(preview).toHaveTextContent(PREVIEW.name))
     expect(within(dialog).getByTestId('chat-zone')).toHaveValue('test/beta')
     const rule = within(dialog).getByRole('textbox', { name: '标题' })
-    expect(rule).toHaveValue(TASK.chatName)
+    expect(rule.textContent).toBe(TASK.chatName)
     const requestCount = calls.length
     await user.clear(rule)
     expect(within(dialog).getByTestId('chat-create-submit')).toBeDisabled()
@@ -830,6 +830,28 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       agent: 'omp',
       suite: null,
     })
+  })
+
+  it('标题变量独立删除和撤销不吞分隔符，也不重新分配显示编号', async () => {
+    const user = userEvent.setup()
+    const { calls } = mockCreationFailure(creation('failed'))
+    render(<App />)
+    const dialog = within(await openDialog(user, 0))
+    const title = dialog.getByRole('textbox', { name: '标题' })
+    const heading = await dialog.findByRole('heading', { name: PREVIEW.name })
+    await user.click(within(title).getByRole('button', { name: '删除变量 task.name' }))
+    expect(heading.textContent).toBe('alpha ·  · a7f3c2')
+    await user.keyboard('{Control>}z{/Control}')
+    expect(heading.textContent).toBe(PREVIEW.name)
+    await user.click(within(title).getByText('{chat.no}'))
+    await user.keyboard('{Delete}')
+    expect(heading.textContent).toBe('alpha · 审查 · ')
+    await user.click(dialog.getByRole('button', { name: '插入命名字段' }))
+    await user.click(dialog.getByRole('button', { name: '＋ {agent}' }))
+    expect(heading.textContent).toBe('alpha · 审查 · omp')
+    await user.keyboard('{Backspace}')
+    expect(heading.textContent).toBe('alpha · 审查 · ')
+    expect(calls.filter(call => call.url === '/api/chats/preview')).toHaveLength(1)
   })
 
   it('切换 Task 保留标题规则并更新预览，拒绝后仍可用本次编辑重试', async () => {
@@ -853,12 +875,12 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     render(<App />)
     const dialog = await openDialog(user, 0)
     const rule = within(dialog).getByRole('textbox', { name: '标题' })
-    await vi.waitFor(() => expect(rule).toHaveValue(TASK.chatName))
+    await vi.waitFor(() => expect(rule.textContent).toBe(TASK.chatName))
     await user.clear(rule)
     await user.paste('临时名称 · {task.name}')
     await user.selectOptions(within(dialog).getByTestId('task'), second.id)
     await vi.waitFor(() => expect(within(dialog).getByTestId('chat-name-preview')).toHaveTextContent('临时名称 · 发布'))
-    expect(rule).toHaveValue('临时名称 · {task.name}')
+    expect(rule.textContent).toBe('临时名称 · {task.name}')
     const requestCount = calls.length
     await user.clear(rule)
     await user.paste('  {zone.name} / {agent} / {chat.no} / {unknown}  ')
@@ -873,11 +895,11 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     })
     expect(await within(dialog).findByTestId('chat-request-error')).toHaveTextContent('名称已过期')
     await vi.waitFor(() => expect(submit).toBeEnabled())
-    expect(rule).toHaveValue('  {zone.name} / {agent} / {chat.no} / {unknown}  ')
-    expect(rule).toBeEnabled()
+    expect(rule.textContent).toBe('  {zone.name} / {agent} / {chat.no} / {unknown}  ')
+    expect(rule).toHaveAttribute('contenteditable', 'true')
     await user.click(submit)
     expect(await within(dialog).findByTestId('chat-create-success')).toBeVisible()
-    expect(rule).toBeDisabled()
+    expect(rule).toHaveAttribute('contenteditable', 'false')
     expect(calls.filter((call) => call.url === '/api/chats/preview')).toHaveLength(3)
     expect(calls.filter((call) => call.url === '/api/tasks')).toHaveLength(1)
   })
@@ -998,16 +1020,16 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     await user.type(rule, '保留名称 {{chat.no}')
     const expectedRule = '保留名称 {chat.no}'
     const expectedName = '保留名称 a7f3c2'
-    expect(rule).toHaveValue(expectedRule)
+    expect(rule.textContent).toBe(expectedRule)
     await user.click(submit)
     expect(await within(dialog).findByTestId('chat-create-failure')).toHaveTextContent('准备终端')
     expect(submit).toBeEnabled()
-    expect(rule).toBeEnabled()
+    expect(rule).toHaveAttribute('contenteditable', 'true')
     expect(input).toBeEnabled()
     expect(within(dialog).getByTestId('task')).toBeEnabled()
     expect(within(dialog).getByTestId('task')).toHaveValue(TASK.id)
     expect(input).toHaveValue('保留我的初始指示')
-    expect(rule).toHaveValue(expectedRule)
+    expect(rule.textContent).toBe(expectedRule)
     expect(within(dialog).getByTestId('chat-name-preview')).toHaveTextContent(expectedName)
     expect(attempts).toBe(1)
     await user.dblClick(submit)
@@ -1039,8 +1061,10 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       within(dialog).getByTestId('chat-create-submit'),
       within(dialog).getByTestId('task'),
       within(dialog).getByTestId('chat-input'),
-      within(dialog).getByRole('textbox', { name: '标题' }),
     ]) expect(control).toBeDisabled()
+    const title = within(dialog).getByRole('textbox', { name: '标题' })
+    expect(title).toHaveAttribute('contenteditable', 'false')
+    expect(within(title).getByRole('button', { name: '删除变量 chat.no' })).toBeDisabled()
     await user.click(within(dialog).getByTestId('chat-create-submit'))
     expect(calls.filter((call) => call.url === '/api/chats')).toHaveLength(1)
   })

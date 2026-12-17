@@ -240,17 +240,22 @@ for (const profile of PROFILES) {
         await page.keyboard.press('Tab')
         const title = dialog.getByRole('textbox', { name: '标题' })
         await expect(title).toBeFocused()
-        await page.keyboard.press('Tab')
-        await expect(zoneField).toBeFocused()
-        await page.keyboard.press('Shift+Tab')
-        await expect(title).toBeFocused()
+        const actions = [...await title.getByRole('button').all(), dialog.getByRole('button', { name: '插入命名字段' })]
+        for (const action of [...actions, zoneField]) {
+          await page.keyboard.press('Tab')
+          await expect(action).toBeFocused()
+        }
+        for (const action of [...actions.reverse(), title]) {
+          await page.keyboard.press('Shift+Tab')
+          await expect(action).toBeFocused()
+        }
         await page.keyboard.press('Shift+Tab')
         await expect(fields).toBeFocused()
         // Even a direct focus request cannot move focus behind a native modal.
         await page.getByTestId('server-button').focus()
         await expect(fields).toBeFocused()
         await expectDialogInsideViewport(dialog)
-        const appearance = await dialog.locator('form, button').evaluateAll(nodes => nodes.map(node => {
+        const appearance = await dialog.locator('form, .zone-dialog__actions button, .chat-name-add').evaluateAll(nodes => nodes.map(node => {
           const style = getComputedStyle(node)
           return [style.width, style.borderWidth, style.borderRadius, style.fontSize, style.padding]
         }))
