@@ -440,7 +440,7 @@
       "taskType": "normal",
       "model": "gpt-6.3-astra",
       "thinking": "high",
-      "skill": null,
+      "skill": "grill-with-docs",
       "prompt": "",
       "suite": "rust-omp"
     }
