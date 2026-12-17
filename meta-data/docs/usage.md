@@ -577,13 +577,13 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | `web-access-pi` | Pi | 独立网页访问扩展，codemode 为 on |
 | `scrapling-pi` | Pi | 官方 Scrapling MCP，codemode 为 on |
 | `browse-pi` | Pi | 通过 Browse MCP 操作真实 Chrome，codemode 为 only，Browse 提供 plain 工具 |
-| `pstack-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
+| `pstack-grilling-suite-omp` | OMP | pstack 生成技能集合、持续模式入口及 persona 生成目录 |
 | [`rust-omp`](#rust-omp) | OMP | Rust mode、固定技能、项目技能、原生子代理、codebase-tools、代码图谱与 Actionbook MCP、Rust LSP 和 CodeLLDB 调试 |
 | `pi-codemode-pi` | Pi | codemode only |
 
 两个探索包各自声明 `codebase-memory-mcp`，可以共用同一台机器上的可执行文件。只有 OMP 包声明 LSP。宿主实际发现和消费结果须另行核实。
 
-`pstack-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.chat].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Chat。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
+`pstack-grilling-suite-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.chat].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Chat。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
@@ -593,7 +593,9 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 在 pi-pidgin 根目录执行 `bun run rust:build`。在 `config.local.toml` 的 `[core.chat]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
 
-`codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-omp` 相同的本机路径配置：`[features.suite.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.suite.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
+`codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-grilling-suite-omp` 相同的本机路径配置：`[features.suite.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.suite.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
+
+`Rust-skill` 还提供 `grill-with-docs`、`improve-codebase-architecture` 及其依赖 `grilling`、`domain-modeling`、`codebase-design`。这些来源使用 `[features.suite.skills]` 的 `matt_pocock_skills` 路径，供手动调用，不改变 Task 的初始 Skill 设置。
 
 **仅启动** 加载环境，不发送初始指示。新会话默认开启 Rust mode。用 `/rust-mode` 切换，恢复会话时沿用该会话的开关值。关闭后仍可手动调用技能和命令。
 
