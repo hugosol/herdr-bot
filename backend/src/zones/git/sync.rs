@@ -21,9 +21,8 @@ use std::sync::Mutex as StdMutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tokio::sync::OwnedMutexGuard;
 
-use crate::zones::git::commit::RepositoryLocks;
+use super::scheduler::{GitScheduler, WriteOutcome};
 use crate::zones::git::{self, GitError, GitStatus, command_failed};
 use crate::zones;
 
@@ -368,25 +367,25 @@ pub enum CheckOutcome {
 pub fn check(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
 ) -> CheckOutcome {
-    check_impl(registered_root, timeout, locks, state, false)
+    check_impl(registered_root, timeout, scheduler, state, false)
 }
 
 pub(crate) fn check_background(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
 ) -> CheckOutcome {
-    check_impl(registered_root, timeout, locks, state, true)
+    check_impl(registered_root, timeout, scheduler, state, true)
 }
 
 fn check_impl(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
     background: bool,
 ) -> CheckOutcome {
@@ -396,7 +395,7 @@ fn check_impl(
         Ok(None) => return CheckOutcome::NotRepository,
         Err(error) => return CheckOutcome::Failed(error),
     };
-    let Some(permit) = locks.try_qualify(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&zones::display_path(&root)) else {
         return CheckOutcome::Busy;
     };
 
@@ -424,7 +423,7 @@ fn check_impl(
     if !matches!(&outcome, CheckOutcome::Checked(_)) {
         state.invalidate(registered_root);
     }
-    retain_qualification_if_unconfirmed(permit, outcome)
+    permit.finish(outcome)
 }
 
 fn check_locked(
@@ -523,7 +522,7 @@ pub struct StepReport {
 pub fn execute(
     registered_root: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     state: &SyncState,
 ) -> SyncOutcome {
     state.invalidate(registered_root);
@@ -538,7 +537,7 @@ pub fn execute(
             };
         }
     };
-    let Some(permit) = locks.try_qualify(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&zones::display_path(&root)) else {
         return SyncOutcome::Busy;
     };
 
@@ -548,7 +547,7 @@ pub fn execute(
     state.invalidate(registered_root);
     let outcome = execute_locked(registered_root, &root, timeout, state);
     state.invalidate(registered_root);
-    retain_qualification_if_unconfirmed(permit, outcome)
+    permit.finish(outcome)
 }
 
 fn execute_locked(
@@ -729,29 +728,13 @@ fn run_command(root: &Path, args: &[&str], timeout: Duration) -> Result<(), GitE
     }
 }
 
-/// 命令超时且终止未确认时继续保持仓库资格，绝不让后续写操作与可能仍在运行的进程重叠。
-fn retain_qualification_if_unconfirmed<T: QualificationOutcome>(
-    permit: OwnedMutexGuard<()>,
-    outcome: T,
-) -> T {
-    if outcome.termination_unconfirmed() {
-        std::mem::forget(permit);
-    }
-    outcome
-}
-
-/// 两种同步结果都能说明“终止是否尚未确认”。
-trait QualificationOutcome {
-    fn termination_unconfirmed(&self) -> bool;
-}
-
-impl QualificationOutcome for CheckOutcome {
+impl WriteOutcome for CheckOutcome {
     fn termination_unconfirmed(&self) -> bool {
         matches!(self, Self::Failed(error) if error.termination_unconfirmed())
     }
 }
 
-impl QualificationOutcome for SyncOutcome {
+impl WriteOutcome for SyncOutcome {
     fn termination_unconfirmed(&self) -> bool {
         matches!(self, Self::Failed { error, .. } if error.termination_unconfirmed())
     }
@@ -760,8 +743,6 @@ impl QualificationOutcome for SyncOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use tokio::sync::Mutex as AsyncMutex;
 
     fn timed_out(confirmed: bool) -> SyncOutcome {
         SyncOutcome::Failed {
@@ -778,17 +759,15 @@ mod tests {
 
     #[test]
     fn unconfirmed_termination_keeps_the_repository_qualification() {
-        let repository = Arc::new(AsyncMutex::new(()));
-        let permit = Arc::clone(&repository)
-            .try_lock_owned()
-            .expect("初始资格必须可用");
+        let scheduler = GitScheduler::default();
+        let permit = scheduler.try_write("repo").expect("初始资格必须可用");
 
-        let outcome = retain_qualification_if_unconfirmed(permit, timed_out(false));
+        let outcome = permit.finish(timed_out(false));
         assert!(
             matches!(&outcome, SyncOutcome::Failed { error, .. } if error.termination_unconfirmed())
         );
         assert!(
-            repository.try_lock_owned().is_err(),
+            scheduler.try_write("repo").is_none(),
             "终止未确认时，后续写操作不能取得仓库资格"
         );
     }
@@ -809,13 +788,11 @@ mod tests {
             SyncOutcome::NotRepository,
         ];
         for outcome in outcomes {
-            let repository = Arc::new(AsyncMutex::new(()));
-            let permit = Arc::clone(&repository)
-                .try_lock_owned()
-                .expect("初始资格必须可用");
-            let _ = retain_qualification_if_unconfirmed(permit, outcome);
+            let scheduler = GitScheduler::default();
+            let permit = scheduler.try_write("repo").expect("初始资格必须可用");
+            let _ = permit.finish(outcome);
             assert!(
-                repository.try_lock_owned().is_ok(),
+                scheduler.try_write("repo").is_some(),
                 "已确认终止或普通结果必须释放仓库资格"
             );
         }

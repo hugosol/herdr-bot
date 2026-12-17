@@ -11,48 +11,13 @@
 //!   连接断开不影响已接受的执行，资格保留到执行确认结束。命令超时且终止未确认时，资格继续保持，
 //!   不允许后续写操作重叠。
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use tokio::sync::Mutex as AsyncMutex;
+use super::scheduler::{GitScheduler, WriteOutcome};
 
 use crate::zones::git::{self, GitError, GitStatus, command_failed};
 use crate::zones;
-
-/// 一个仓库的写操作资格。不同的实际仓库互不影响；同一仓库的不同路径别名共用同一把锁。
-#[derive(Default)]
-pub struct RepositoryLocks {
-    repositories: StdMutex<HashMap<String, Arc<AsyncMutex<()>>>>,
-}
-
-impl RepositoryLocks {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 取得一个仓库身份对应的锁；仓库身份使用规范化绝对路径，不区分大小写与分隔符写法。
-    fn for_repository(&self, root: &str) -> Arc<AsyncMutex<()>> {
-        let key = zones::path_key(root);
-        let mut repositories = self
-            .repositories
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        Arc::clone(
-            repositories
-                .entry(key)
-                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
-        )
-    }
-
-    /// 立即尝试取得一个实际仓库的写操作资格；拿不到时返回 `None`，不等待、不排队。
-    ///
-    /// Commit 与 Sync 都经这里取得同一份资格，因此同一仓库的混合并发不会重叠。
-    pub(crate) fn try_qualify(&self, root: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-        self.for_repository(root).try_lock_owned().ok()
-    }
-}
 
 /// 一次提交请求的归宿；页面根据它区分“已提交”“审查失效”“被阻塞”和“执行失败/超时”。
 #[derive(Debug)]
@@ -85,7 +50,7 @@ pub fn execute(
     message: &str,
     review_token: &str,
     timeout: Duration,
-    locks: &RepositoryLocks,
+    scheduler: &GitScheduler,
     sync_state: &crate::zones::git::sync::SyncState,
 ) -> CommitOutcome {
     sync_state.invalidate(registered_root);
@@ -94,7 +59,7 @@ pub fn execute(
         Ok(None) => return CommitOutcome::NotRepository,
         Err(error) => return CommitOutcome::Failed(error),
     };
-    let Some(permit) = locks.try_qualify(&zones::display_path(&root)) else {
+    let Some(permit) = scheduler.try_write(&zones::display_path(&root)) else {
         return CommitOutcome::Busy;
     };
 
@@ -114,20 +79,13 @@ pub fn execute(
     if matches!(&outcome, CommitOutcome::Committed { .. }) {
         sync_state.begin_remote_check(registered_root);
     }
-    retain_qualification_if_unconfirmed(permit, outcome)
+    permit.finish(outcome)
 }
 
-/// 命令超时且终止未确认时继续保持仓库资格，绝不让后续写操作与可能仍在运行的进程重叠。
-///
-/// 这是保守选择：无法确认进程已经停止时，本实例宁可让该仓库保持忙碌，也不允许第二个写操作。
-fn retain_qualification_if_unconfirmed(
-    permit: tokio::sync::OwnedMutexGuard<()>,
-    outcome: CommitOutcome,
-) -> CommitOutcome {
-    if matches!(&outcome, CommitOutcome::Failed(error) if error.termination_unconfirmed()) {
-        std::mem::forget(permit);
+impl WriteOutcome for CommitOutcome {
+    fn termination_unconfirmed(&self) -> bool {
+        matches!(self, Self::Failed(error) if error.termination_unconfirmed())
     }
-    outcome
 }
 
 fn execute_locked(
@@ -207,17 +165,15 @@ mod tests {
 
     #[tokio::test]
     async fn unconfirmed_termination_keeps_the_repository_qualification() {
-        let repository = Arc::new(AsyncMutex::new(()));
-        let permit = Arc::clone(&repository)
-            .try_lock_owned()
-            .expect("初始资格必须可用");
+        let scheduler = GitScheduler::default();
+        let permit = scheduler.try_write("repo").expect("初始资格必须可用");
 
-        let outcome = retain_qualification_if_unconfirmed(permit, timed_out(false));
+        let outcome = permit.finish(timed_out(false));
         assert!(
             matches!(&outcome, CommitOutcome::Failed(error) if error.termination_unconfirmed())
         );
         assert!(
-            repository.try_lock_owned().is_err(),
+            scheduler.try_write("repo").is_none(),
             "终止未确认时，后续写操作不能取得仓库资格"
         );
     }
@@ -231,13 +187,11 @@ mod tests {
             CommitOutcome::ReviewInvalid("stale".to_string()),
             CommitOutcome::NothingToCommit,
         ] {
-            let repository = Arc::new(AsyncMutex::new(()));
-            let permit = Arc::clone(&repository)
-                .try_lock_owned()
-                .expect("初始资格必须可用");
-            let _ = retain_qualification_if_unconfirmed(permit, outcome);
+            let scheduler = GitScheduler::default();
+            let permit = scheduler.try_write("repo").expect("初始资格必须可用");
+            let _ = permit.finish(outcome);
             assert!(
-                repository.try_lock_owned().is_ok(),
+                scheduler.try_write("repo").is_some(),
                 "已确认终止或普通结果必须释放仓库资格"
             );
         }

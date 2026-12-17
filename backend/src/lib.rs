@@ -89,7 +89,7 @@ pub use config::{
 };
 use chats::{history, resume};
 use zones::watch;
-use zones::git::{commit, sync};
+use zones::git::{scheduler::GitScheduler, sync};
 
 pub use shutdown::{CancelOutcome, MonitorRefusal, ShutdownPhase, ShutdownState, ShutdownView};
 pub use operations::{ScriptOperation, console_available};
@@ -166,8 +166,8 @@ pub struct AppState {
     pub preview_limit_bytes: u64,
     /// 每条 Git 命令的执行时限（启动期配置，缺省 300 秒）。
     pub git_timeout: Duration,
-    /// 同一实际仓库的 Git 写操作资格；与固定操作的执行资格完全独立。
-    pub repository_locks: Arc<commit::RepositoryLocks>,
+    /// Git 读取额度和工作树写资格；与固定操作的执行资格完全独立。
+    pub git_scheduler: Arc<GitScheduler>,
     /// 本地状态缓存与远端检查事实；只有显式检查、Sync 与应用成功提交后的后台检查访问远端。
     pub sync_state: Arc<sync::SyncState>,
     /// zone 文件事件监听与按 zone 合并的自动刷新通知。
@@ -350,7 +350,7 @@ pub fn try_app_with_state(
         create_parent_directory: config.zones.create_parent_directory.clone(),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
-        repository_locks: Arc::new(commit::RepositoryLocks::new()),
+        git_scheduler: Arc::new(GitScheduler::default()),
         sync_state: Arc::clone(&sync_state),
         zone_watch: Arc::new(watch::ZoneWatchManager::with_sync_state(
             config.zones.refresh_interval_seconds.duration(),
