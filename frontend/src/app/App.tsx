@@ -113,8 +113,7 @@ export default function App({
   const schedulerNavigationGuard = useRef<(() => boolean) | null>(null)
   const acceptedHash = useRef(window.location.hash)
   const touchStart = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null)
-  const [dragOffset, setDragOffset] = useState(0)
-  const [dragging, setDragging] = useState(false)
+  const navTrack = useRef<HTMLDivElement>(null)
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
   const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : TAB_ORDER
@@ -293,14 +292,18 @@ export default function App({
   })
 
   function cancelSwipe() {
+    const track = navTrack.current
+    if (touchStart.current?.horizontal && track) {
+      delete track.dataset.dragging
+      track.style.removeProperty('--drag-offset')
+    }
     touchStart.current = null
-    setDragging(false)
-    setDragOffset(0)
   }
 
   function moveSwipe(event: TouchEvent<HTMLElement>) {
     const start = touchStart.current
-    if (!start || layout !== 'compact') return
+    const track = navTrack.current
+    if (!start || !track || layout !== 'compact') return
     if (event.touches.length !== 1 || event.touches[0].identifier !== start.id) { cancelSwipe(); return }
     const dx = event.touches[0].clientX - start.x
     const dy = event.touches[0].clientY - start.y
@@ -308,10 +311,11 @@ export default function App({
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
       if (Math.abs(dx) <= Math.abs(dy) * 1.5) { cancelSwipe(); return }
       start.horizontal = true
-      setDragging(true)
+      track.dataset.dragging = 'true'
     }
     const width = navViewport.current?.clientWidth ?? 0
-    setDragOffset(group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx)))
+    const offset = group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx))
+    track.style.setProperty('--drag-offset', `${offset}px`)
   }
 
   function finishSwipe(event: TouchEvent<HTMLElement>) {
@@ -416,7 +420,7 @@ export default function App({
           onTouchMove={moveSwipe}
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
           <div className="layout-nav-viewport" ref={navViewport}>
-          <div role="tablist" aria-label="herdr-bot 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" data-dragging={dragging} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + ${dragOffset}px))` } : undefined}>
+          <div role="tablist" aria-label="herdr-bot 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + var(--drag-offset, 0px)))` } : undefined}>
             {(['work', 'config'] as const).map((navGroup) => <div key={navGroup} className="layout-nav-group" inert={layout === 'compact' && group !== navGroup} aria-hidden={layout === 'compact' && group !== navGroup ? true : undefined}>
               {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) setDrawerOpen(false) }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
