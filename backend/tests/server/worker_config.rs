@@ -70,10 +70,11 @@ fn p49_incompatible_node_never_evaluates_the_host() {
 fn p54_old_node_warns_before_reporting_unavailable_typescript() {
     let dir = TempDir::new("old Node");
     fs::write(dir.path().join("host.mts"), "import './direct.mjs'; export default {launch(){}};").unwrap();
-    let settings = format!("{SELECTED}\n{HOST}\ncore.chat.pi-durable.auth_file = 'auth.json'");
+    let settings = format!("{SELECTED}\n{HOST}\ncore.chat.pi-durable.auth_file = 'auth.json'\n\
+        toolchain.node.minimum_version = '30.0.1'");
     let stderr = reject_runtime(&dir, &settings, "core.node: TypeScript",
-        "--no-experimental-strip-types --import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%2220.19.0%22%7D)");
-    let warning = stderr.find("22.19.0").expect("warn about the recommended Node version");
+        "--no-experimental-strip-types --import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%2230.0.0%22%7D)");
+    let warning = stderr.find("30.0.0 低于 30.0.1").expect("warn about the configured minimum");
     assert!(warning < stderr.find("core.node: TypeScript").unwrap(), "{stderr}");
 }
 

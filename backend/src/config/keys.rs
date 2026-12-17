@@ -84,6 +84,12 @@ pub(super) fn into_runtime(mut table: Table) -> Result<(Table, BTreeMap<String, 
     for key in FIELDS.iter().map(|(key, _)| *key).chain(std::iter::once("roots")) {
         if table.contains_key(key) { bail!("旧配置键 {key} 已移除，请使用 core / features 分组"); }
     }
+    if let Some(value) = table.remove("toolchain") {
+        let overrides = value.try_into().context("配置 toolchain 必须是表")?;
+        let mut toolchain = super::product_toolchain().clone();
+        super::merge_local(&mut toolchain, overrides, "toolchain", &mut Default::default());
+        table.insert("toolchain".into(), Value::Table(toolchain));
+    }
     let paths = take_paths(&mut table)?;
     for (field, key) in FIELDS {
         if let Some(value) = take(&mut table, key)? { table.insert(field.to_owned(), value); }

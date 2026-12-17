@@ -63,7 +63,7 @@ entry = './hosts/local.mts'
 config = { profile = 'work' }
 ```
 
-使用支持原生 TypeScript 类型擦除的 Node.js，推荐 24 LTS。运行时不锁定补丁版本。低于 `22.19.0` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `agent`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
+使用支持原生 TypeScript 类型擦除的 Node.js，推荐使用 LTS 版本。运行时不锁定补丁版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少所需能力时按报错升级。每个实现独立声明 `entry` 与可选的私有 `config` 表。入口默认导出带 `launch(request, config)` 的对象，可提供 `validateConfig(config)` 在启动时检查配置，拒绝时抛出异常或返回 `false`。`request` 包含 `agent`、`args`、`env`、`cwd` 和 `title`；返回的 `effect` 区分 `started`、`not_started` 与 `unknown`。启动回执不等于会话已接入。
 
 服务监听前只加载 `active` 指定的实现，后续发起复用同一个 Worker；修改配置后需重启。选中项无效时服务拒绝启动，不自动改用其他实现。**仅加载可信本机代码**：Worker 以服务账户运行，不是安全沙箱。使用 AgentHost 不需要 pi-durable 的认证文件或数据目录。
 
@@ -103,7 +103,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。只有构建时要求 Node.js `24.18.0`，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -235,7 +235,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 ## 动态 TypeScript 脚本
 
-脚本功能要求后端进程的 PATH 中已有 Bun（开发验证版本 1.4.4）；不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
+脚本功能要求后端进程的 PATH 中已有 Bun；不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
 
 例如在 meta-data/scripts/export-result.ts 中写入：
 

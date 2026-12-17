@@ -81,13 +81,15 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。按[安装与初始化指南](./docs/GETTING-STARTED.md)修改 `config.toml`，双击 `herdr-bot.exe`。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。便携版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
-另装 Node.js，推荐 24 LTS。低于 `22.19.0` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
+另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
 升级前停服并备份。两个 ZIP 都没有外层目录，只有 `herdr-bot-<版本>-windows-x64-update.zip` 可直接覆盖到原安装目录。升级包不含 `config.toml`、`meta-data/` 或 `.data/`。它会覆盖三个内置宿主，定制时请另存为新文件。
 
 ### 在 Windows 上编译
 
-安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、[Bun 1.4.4](./frontend/package.json) 和带 npm 的 [Node.js 24.18.0](./pi-durable/package.json)。只有构建时要求这个精确的 Node.js 版本。在 PowerShell 中准备 Git 仓库和依赖：
+安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、Bun 和带 npm 的 Node.js。构建和测试以 [herdr-bot.toml](./herdr-bot.toml) 的 `toolchain.node.version`、`toolchain.bun.version` 为基准。低于基准时停止，主版本更高时警告并继续。打包的 JavaScript 始终以 Node.js 基准版本为编译目标。用 `node scripts/check-toolchain.mjs` 单独检查当前环境。
+
+在 PowerShell 中准备 Git 仓库和依赖：
 
 ```powershell
 git clone https://github.com/hugosol/herdr-bot.git

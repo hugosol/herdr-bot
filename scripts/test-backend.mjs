@@ -194,12 +194,13 @@ parallelism, then run doctests only if every binary passed.
   --output-dir PATH Store separate logs and summary.json here (default: new temp dir)
   --help           Show this help
 
-CARGO_TARGET_DIR and the rest of the environment are inherited unchanged.
+Test processes use this Node installation first on PATH. CARGO_TARGET_DIR is inherited.
 Ctrl+C/SIGTERM stop dispatch and wait for started processes; force-killing or
 closing the terminal cannot guarantee cleanup. Logs are retained.`)
     return 0
   }
 
+  const { versions } = await import('./check-toolchain.mjs')
   const started = performance.now()
   const state = { cancelled: false, reason: null }
   const outputDir = options.outputDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-backend-tests-'))
@@ -208,6 +209,7 @@ closing the terminal cannot guarantee cleanup. Logs are retained.`)
   const skipped = name => ({ name, status: 'not-run', durationMs: 0, exitCode: null, signal: null })
   const summary = {
     manifest,
+    versions,
     outputDir,
     configuration: { ...options, outputDir, rustTestThreads: process.env.RUST_TEST_THREADS ?? null, cargoTargetDir: process.env.CARGO_TARGET_DIR ?? null },
     startedAt: new Date().toISOString(),
@@ -318,6 +320,7 @@ closing the terminal cannot guarantee cleanup. Logs are retained.`)
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.env.PATH = path.dirname(process.execPath) + path.delimiter + process.env.PATH
   main().then(code => { process.exitCode = code }).catch(error => {
     console.error(error.stack ?? String(error))
     process.exitCode = 1

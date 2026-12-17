@@ -73,6 +73,8 @@ pub struct Config {
     /// Portable Suite packages and their generated host configuration.
     #[serde(default)]
     pub suites: SuitesConfig,
+    #[serde(default)]
+    pub toolchain: ToolchainConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<PathBuf>,
     #[serde(default = "direct", deserialize_with = "deserialize_agent_host")]
@@ -85,6 +87,45 @@ pub struct Config {
     /// Service-level definition directories, relative to the configuration file.
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolchainConfig {
+    pub node: NodeToolchain,
+    pub bun: BunToolchain,
+}
+
+// Minimal deployments inherit only the shipped toolchain, not machine settings.
+fn product_toolchain() -> &'static toml::Table {
+    #[derive(Deserialize)]
+    struct Product { toolchain: toml::Table }
+    static PRODUCT: std::sync::LazyLock<Product> = std::sync::LazyLock::new(|| {
+        toml::from_str(include_str!("../../herdr-bot.toml")).expect("embedded product toolchain")
+    });
+    &PRODUCT.toolchain
+}
+
+impl Default for ToolchainConfig {
+    fn default() -> Self {
+        static DEFAULT: std::sync::LazyLock<ToolchainConfig> = std::sync::LazyLock::new(|| {
+            product_toolchain().clone().try_into().expect("embedded toolchain versions")
+        });
+        DEFAULT.clone()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeToolchain {
+    pub version: semver::Version,
+    pub minimum_version: semver::Version,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BunToolchain {
+    pub version: semver::Version,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -987,6 +1028,17 @@ working_directory = 'C:\work'
         assert!(Config::from_toml_at(&duplicate, &source).is_err());
         assert_eq!(config.data_directory, root.join(".data/pi-durable-native"));
         assert!(Config::from_toml_at(&candidate.replace("'bundle.mjs'", "''"), &source).is_err());
+    }
+
+    #[test]
+    fn toolchain_rejects_malformed_versions_instead_of_using_defaults() {
+        for (key, value) in [
+            ("node.version", "'24.1'"), ("node.minimum_version", "'20.0.0-01'"),
+            ("bun.version", "'1.01.0'"), ("node.minimum_version", "42"),
+        ] {
+            let raw = format!("toolchain.{key} = {value}\n{LEGACY_CONFIG}");
+            assert!(Config::from_toml(&raw).is_err(), "{key} = {value}");
+        }
     }
 
     #[test]

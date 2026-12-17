@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { nodeTarget } from '../scripts/check-toolchain.mjs';
 
 export default async function buildAgentHost(outputRoot) {
     const { build } = createRequire(new URL('../pi-durable/package.json', import.meta.url))('esbuild');
@@ -18,7 +19,7 @@ export default async function buildAgentHost(outputRoot) {
         outfile: join(lib, 'agent-host-sdk.mjs'),
         bundle: true,
         platform: 'node',
-        target: 'node22.19',
+        target: nodeTarget,
         format: 'esm',
     });
     await mkdir(hosts, { recursive: true });

@@ -24,6 +24,7 @@ rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
 tokio-rusqlite = "0.10"
 # 真实文件系统事件监听：监听库只在本模块使用，事件仍然经公开 SSE 通知页面重新读取。
 notify = "8"
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Bind full-text confirmations to exact UTF-8 bytes, not normalized prose.

@@ -10,7 +10,7 @@ SessionManager SDK 仅用于事后读取原生历史。外部模型和 MCP endpo
 
 ## 前提与执行
 
-需要 Windows、Python 3.11+、Node.js、Bun 1.4.4、Rust、预先安装的 Herdr／Pi，
+需要 Windows、Python 3.11+、Node.js、Bun、Rust、预先安装的 Herdr／Pi，
 以及两个已准备依赖的参与 worktree。Pi 必须公开提供 codemode、原生 MCP 和模板接口；
 toolkit 必须包含工厂期 `--pi-suite-config` 通道。runner 不安装宿主、不提权、不改 PATH。
 

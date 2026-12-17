@@ -81,13 +81,15 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Edit `config.toml` and double-click `herdr-bot.exe`. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
-Install Node.js separately. We recommend Node.js 24 LTS. Below `22.19.0`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
+Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
 To upgrade, stop the service, back up the installation and extract `herdr-bot-<version>-windows-x64-update.zip` over it. Both ZIPs open directly into the selected folder. Only the update ZIP leaves `config.toml` and `meta-data/` out. It preserves `.data/` and custom host files but replaces the three built-in hosts. Save customizations under new filenames.
 
 ### Build on Windows
 
-Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), [Bun 1.4.4](./frontend/package.json) and [Node.js 24.18.0](./pi-durable/package.json) with npm. The exact Node.js version is a build requirement only. In PowerShell, prepare a Git checkout:
+Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), Bun, and Node.js with npm. Builds and tests use `toolchain.node.version` and `toolchain.bun.version` in [herdr-bot.toml](./herdr-bot.toml) as baselines. Older versions fail the check. A newer major version produces a warning but can proceed. JavaScript bundles always target the configured Node.js baseline. Run `node scripts/check-toolchain.mjs` to check your environment.
+
+In PowerShell, prepare a Git checkout:
 
 ```powershell
 git clone https://github.com/hugosol/herdr-bot.git

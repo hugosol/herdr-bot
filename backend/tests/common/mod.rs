@@ -559,6 +559,7 @@ pub fn config_with_countdown(script: &Path, working_directory: &Path, countdown_
             generated_directory: data_directory.join("suites"),
         },
         data_directory,
+        toolchain: Default::default(),
     }
 }
 

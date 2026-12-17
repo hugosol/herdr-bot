@@ -5,9 +5,9 @@
 ## 1. 解压并准备 Node.js
 
 1. 新建一个当前账户可写的空目录，例如 `D:\Apps\herdr-bot`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `herdr-bot.exe`、`herdr-bot.toml` 和 `config.toml`。不要只复制 EXE。
-2. 安装 [Node.js](https://nodejs.org/)，推荐 24 LTS。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
+2. 安装 [Node.js](https://nodejs.org/)，推荐使用 LTS 版本。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
 
-运行时不锁定 Node.js 补丁版本。低于 `22.19.0` 时，herdr-bot 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
+`herdr-bot.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，herdr-bot 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
 安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 pi-pidgin 均需自行准备。除 Node.js 外，按下文选择需要的工具。
 

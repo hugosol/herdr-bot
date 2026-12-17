@@ -6,7 +6,7 @@
 
 ## 安装选择与构建
 
-用 Bun 1.4.4 及 Python 3.11+。先将下列 PowerShell 变量中的所有路径改为本轮绝对路径，Cargo 目录必须是新建或空目录；证据目录不得存在。Windows TEMP 指向无需引号即可交给 Bun preload 的短路径（无空白），runner 在其下创建独占 Herdr、agent、Git 和发布副本；技能副本所在目录故意含空格。保留已安装宿主，不运行宿主安装、更新或修补。
+用 Bun 及 Python 3.11+。先将下列 PowerShell 变量中的所有路径改为本轮绝对路径，Cargo 目录必须是新建或空目录；证据目录不得存在。Windows TEMP 指向无需引号即可交给 Bun preload 的短路径（无空白），runner 在其下创建独占 Herdr、agent、Git 和发布副本；技能副本所在目录故意含空格。保留已安装宿主，不运行宿主安装、更新或修补。
 
 ```powershell
 $Toolkit = 'C:/absolute/toolkit-worktree'
@@ -42,7 +42,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-pstack-suite `
   "omp_cli": "C:/absolute/installed/omp.cmd",
   "omp_package": "C:/absolute/installed/node_modules/@oh-my-pi/pi-coding-agent",
   "omp_state_extension": "C:/absolute/owned-preparation/.omp/agent/extensions/herdr-omp-agent-state.ts",
-  "versions": {"herdr":"0.9.5","core":"0.1.21","node":"v24.18.0","bun":"1.4.4","omp":"19.0.1"}
+  "versions": {"herdr":"0.9.5","core":"0.1.21","omp":"19.0.1"}
 }
 ```
 

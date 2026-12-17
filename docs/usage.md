@@ -178,7 +178,7 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 在本机配置的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。便携版的 `agent-host/` 中，`direct/`、`herdr-app/` 和 `herdr-tui/` 分别包含入口 `index.mts` 和实现 `seams.mts`。共用接口见 `agent-host/seams.d.mts`，运行时引用 `lib/agent-host-sdk.mjs`。保留这两个目录的相对位置。源码版沿用仓库的 `agent-host/` 及其 SDK。两种布局都以 `core.roots.project` 为准，未设时以主配置目录为准。
 
-三种方式都需要支持原生 TypeScript 的 Node.js，推荐 24 LTS。运行时低于 `22.19.0` 会警告并尝试执行，不锁定补丁版本。便携版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
+三种方式都需要支持原生 TypeScript 的 Node.js，推荐使用 LTS 版本。运行时低于 `toolchain.node.minimum_version` 会警告并尝试执行，不锁定补丁版本。便携版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
 
 **从旧配置升级：** 先停止服务并备份配置。首次启动会将 `[core.herdr]` 转为上面的注册配置，保留可执行文件和默认位置；原 `backend = 'app'` 保持 App，原 `tui` 或省略 `backend` 保持 TUI。已有的 `core.agent_host` 优先。主文件和本机文件分开配置时，合并后的宿主设置写入含旧段的本机文件。改写会重新排版 TOML 并移除注释，原始字节保存在各文件旁的 `.pre-agent-host` 备份中，请按配置文件同等保护。若备份冲突或写入失败，按启动错误核对原件和备份，勿直接覆盖。再次启动不会从备份重新导入。
 

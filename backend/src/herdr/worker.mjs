@@ -7,6 +7,7 @@ const send = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const requests = lines[Symbol.asyncIterator]();
+send(JSON.stringify(process.versions.node) + '\n');
 const { entry, config } = JSON.parse((await requests.next()).value);
 function targetJson(key, value) {
     if (typeof value === 'number' && !Number.isFinite(value) ||
@@ -88,11 +89,6 @@ async function dispatch(host, line) {
     } catch {
         respond('unknown\n');
     }
-}
-
-const [major, minor] = process.versions.node.split('.', 2).map(Number);
-if (major < 22 || (major === 22 && minor < 19) || process.versions.node.startsWith('22.19.0-')) {
-    send('old-node\n');
 }
 
 let phase = 'typescript';

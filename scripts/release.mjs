@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import durable from '../pi-durable/package.json' with { type: 'json' };
+import './check-toolchain.mjs';
 import buildAgentHost from '../agent-host/build.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('需要 Windows x64 构建环境');
-if (process.versions.node !== durable.engines.node) throw new Error(`构建需要 Node.js ${durable.engines.node}`);
 
 const root = resolve(import.meta.dirname, '..');
 const dist = join(root, 'dist');

@@ -2,7 +2,7 @@
 # 修改后重启服务。core / features 只分类，不改变必填要求或启用功能。
 
 [core]
-node = 'node' # Node.js 24.18.0；与 pi-durable 共用
+node = 'node' # 与 pi-durable 共用的 Node.js 可执行文件
 
 [core.server]
 listen_addr = '0.0.0.0:18787'

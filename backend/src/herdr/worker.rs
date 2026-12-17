@@ -48,6 +48,7 @@ pub(super) struct Worker {
 
 struct Settings {
     node: std::path::PathBuf,
+    minimum_node: semver::Version,
     cwd: std::path::PathBuf,
     active: String,
     init: Vec<u8>,
@@ -134,7 +135,8 @@ impl Worker {
     pub(super) fn start(config: &Config, host: &AgentHostConfig) -> Result<Self> {
         let node = config.node.as_deref().and_then(resolve_node).context("AgentHost 需要可执行的 core.node")?;
         let settings = Arc::new(Settings {
-            node, cwd: config.base_directory.clone(), active: host.active.clone(),
+            node, minimum_node: config.toolchain.node.minimum_version.clone(),
+            cwd: config.base_directory.clone(), active: host.active.clone(),
             init: serde_json::to_vec(&host.implementations[&host.active])?,
         });
         let current = Some(settings.spawn()?);
@@ -182,7 +184,7 @@ impl Worker {
 }
 
 impl Settings {
-    fn spawn(&self) -> Result<Generation> {
+    fn spawn(self: &Arc<Self>) -> Result<Generation> {
         let args = ["--input-type=module", "--eval", include_str!("worker.mjs")].map(OsStr::new);
         let mut process = WindowsOwnedRuntime::spawn(&self.node, &self.cwd, &args)
             .context("无法启动 core.node AgentHost Worker")?;
@@ -192,13 +194,18 @@ impl Settings {
         let mut output = BufReader::new(process.stdout.take().unwrap());
         let session = Arc::new(std::sync::Mutex::new(Some(Session { process, pending: HashMap::new() })));
         let reader = Arc::downgrade(&session);
-        let init = self.init.clone();
+        let settings = Arc::clone(self);
         let (tx, rx) = mpsc::sync_channel(1);
         thread::spawn(move || {
-            let hello = input.write_all(&init).and_then(|_| input.write_all(b"\n")).and_then(|_| {
-                let line = read_frame(&mut output)?;
-                if line != "old-node" { return Ok(line); }
-                eprintln!("[herdr-bot] 警告：core.node 的 Node.js 版本低于 22.19.0，仍将尝试加载 AgentHost。");
+            let hello = read_frame(&mut output).and_then(|line| {
+                let minimum = &settings.minimum_node;
+                if let Ok(actual) = serde_json::from_str::<semver::Version>(&line)
+                    && actual.cmp_precedence(minimum).is_lt()
+                {
+                    eprintln!("[herdr-bot] 警告：core.node 的 Node.js 版本 {actual} 低于 {minimum}，仍将尝试加载 AgentHost。");
+                }
+                input.write_all(&settings.init)?;
+                input.write_all(b"\n")?;
                 read_frame(&mut output)
             });
             if tx.send(hello.map(|line| (input, line))).is_err() { return; }

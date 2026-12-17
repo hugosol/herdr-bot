@@ -8,6 +8,15 @@
 local_file = "config.local.toml"
 static_directory = "${core.roots.project}/backend/static"
 
+# 构建和测试以 version 为基准，允许更新版本；跨主版本时警告。
+# Node.js 编译目标固定为基准版本。minimum_version 仅是运行时的历史验证下限。
+[toolchain.node]
+version = "24.24.0"
+minimum_version = "22.19.0"
+
+[toolchain.bun]
+version = "1.4.4"
+
 [operations.start]
 # 启动批处理；执行工作目录为它所在的目录，脚本内的相对路径按原方式解析。
 script = '${core.operations.streaming}/start-all.bat'
