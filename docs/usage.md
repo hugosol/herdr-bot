@@ -186,6 +186,8 @@ App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装
 
 `workspace_name` 是默认容器名称的唯一来源：TUI 匹配 Workspace label，App 匹配 Space name。发起和恢复时先按工作目录末级名称精确匹配；无法取名或确认没有匹配时才查找唯一默认容器。查询失败、名称歧义或默认容器不可用时不启动。它不是 zone 路径，也不是原生 Chat 身份。
 
+新建或恢复 Chat 时，如果提示找不到指定名称的 Space 或 Workspace，请在所选宿主中创建这个本机容器，或将 `workspace_name` 改为已有的本机容器名称并重启后端。若提示无法查询列表，先确认宿主正在运行。查询失败不代表容器不存在。
+
 以下示例选用 App。TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见便携版 `config.toml` 或源码版 `config.example.toml`：
 
 ```toml

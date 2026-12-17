@@ -133,22 +133,24 @@ test('P5: unknown shell cannot silently lose argument quotes or the newly bound 
 
 // A local default must not mask a failed or ambiguous lookup, including a
 // remote match. Reject before creating any Tab, not just before agent start.
-for (const [name, state, reason] of [
+for (const [name, state, issue, label = '项目 one'] of [
     ['duplicate name', { workspaces: [...workspaces, { ...workspaces[1], workspace_id: 'w3' }] }, 'ambiguous'],
-    ['reused ID', { workspaces: [...workspaces, { workspace_id: 'w2', label: 'other' }] }, 'ambiguous'],
-    ['failed inventory', { failQuery: true }, 'unavailable'],
-    ['unidentified workspace', { workspaces: [workspaces[0], { workspace_id: 'w2' }] }, 'unavailable'],
-    ['unrecognized session protocol', { protocol: 0 }, 'unavailable'],
-    ['unknown session owner', { session: { machine_id: null } }, 'unavailable'],
-    ['remote session', { session: { remote: true } }, 'unavailable'],
+    ['reused ID', { workspaces: [...workspaces, { workspace_id: 'w2', label: 'other' }] }, 'duplicate-id'],
+    ['failed inventory', { failQuery: true }, 'query-failed'],
+    ['unidentified workspace', { workspaces: [workspaces[0], { workspace_id: 'w2' }] }, 'query-failed'],
+    ['unrecognized session protocol', { protocol: 0 }, 'query-failed'],
+    ['unknown session owner', { session: { machine_id: null } }, 'query-failed'],
+    ['remote session', { session: { remote: true } }, 'not-local'],
     ['unavailable matching workspace', { workspaces: [workspaces[0], { ...workspaces[1], tab_count: 0 }] }, 'unavailable'],
-    ['remote match', { workspaces: [workspaces[0], { ...workspaces[1], machine_id: 'ssh' }] }, 'unavailable'],
-    ['remote default', { workspaces: [{ ...workspaces[0], remote: true }] }, 'unavailable'],
-    ['ambiguous default', { workspaces: [workspaces[0], { workspace_id: 'w3', label: 'default' }] }, 'ambiguous'],
-    ['missing default', { workspaces: [] }, 'placement'],
+    ['remote match', { workspaces: [workspaces[0], { ...workspaces[1], machine_id: 'ssh' }] }, 'not-local'],
+    ['remote default', { workspaces: [{ ...workspaces[0], remote: true }] }, 'not-local', 'default'],
+    ['ambiguous default', { workspaces: [workspaces[0], { workspace_id: 'w3', label: 'default' }] }, 'ambiguous', 'default'],
+    ['missing default', { workspaces: [] }, 'not-found', 'default'],
 ]) test(`P5: ${name} cannot launch into another Workspace`, async t => {
     const calls = cli(t, state);
-    assert.deepEqual(await tui.launch(request, config), { effect: 'not_started', reason });
+    assert.deepEqual(await tui.launch(request, config), {
+        effect: 'not_started', reason: { container: 'Workspace', name: label, issue },
+    });
     assert.deepEqual(calls().filter(([cmd]) => cmd !== 'api'), []);
 });
 

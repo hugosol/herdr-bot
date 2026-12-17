@@ -56,7 +56,13 @@ async function launch(host, request, send) {
         if (effect === 'not_started' && boundPid !== undefined) throw new TypeError();
         if (result?.target !== undefined || result?.pid !== undefined) bind(result);
         if (effect === 'not_started' && result.reason !== undefined) {
-            send(['placement', 'ambiguous', 'unavailable'].includes(result.reason) ? result.reason + '\n' : 'unknown\n');
+            const reason = result.reason;
+            if (!hasTarget && reason && typeof reason === 'object') {
+                const { container, name, issue } = reason;
+                send('workspace:' + JSON.stringify({ container, name, issue }) + '\n');
+            } else {
+                send(['placement', 'ambiguous', 'unavailable'].includes(reason) ? reason + '\n' : 'unknown\n');
+            }
         } else {
             send(effect === 'started' || effect === 'not_started' ? effect + '\n' : 'unknown\n');
         }

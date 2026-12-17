@@ -265,7 +265,7 @@ test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不�
 
 test('AH07 App 创建使用默认 Space 并等待原生 ready', async ({ page }, testInfo) => {
   server = await startServer({
-    herdr: { behavior: { app_spaces: [{ id: 'space-default', name: 'bot-playground', tabs: [] }] } },
+    herdr: { behavior: { app_spaces: [] } },
   })
   await server.stop()
   const directory = path.dirname(server.configPath)
@@ -282,7 +282,16 @@ test('AH07 App 创建使用默认 Space 并等待原生 ready', async ({ page },
   await page.goto(server.baseURL)
   const dialog = await openChatDialog(page, zones.normal)
   await dialog.getByTestId('chat-input').fill('App placement business input')
-  await dialog.getByTestId('chat-create-submit').click()
+  const submit = dialog.getByTestId('chat-create-submit')
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toHaveText(
+    '创建失败：找不到名为「bot-playground」的 Herdr App Space。请先创建该 Space，或修改默认 Space 配置后重试。',
+  )
+  expect(fs.existsSync(path.join(directory, 'herdr', 'app-tabs.jsonl'))).toBe(false)
+  await expect(submit).toBeEnabled()
+
+  server.setHerdrBehavior({ app_spaces: [{ id: 'space-default', name: 'bot-playground', tabs: [] }] })
+  await submit.click()
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const tabs = fs.readFileSync(path.join(directory, 'herdr', 'app-tabs.jsonl'), 'utf8')
@@ -462,7 +471,7 @@ for (const rejected of [true, false]) {
 test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自动跳转', async ({ page }) => {
   server = await startServer({
     herdr: {
-      behavior: {},
+      workspaceName: 'review-room',
       workspaces: [{ workspace_id: 'w-other', label: 'other', focused: true }],
     },
   })
@@ -472,20 +481,33 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
 
   const dialog = await openChatDialog(page, zones.normal)
   await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^alpha · 审查 · [0-9a-f]{6}$/)
-  await dialog.getByTestId('chat-input').fill('不会被提交')
-  await dialog.getByTestId('chat-create-submit').click()
+  const input = dialog.getByTestId('chat-input')
+  const submit = dialog.getByTestId('chat-create-submit')
+  await input.fill('仅在主动重试后提交')
+  await submit.click()
 
   const failure = dialog.getByTestId('chat-create-failure')
-  await expect(failure).toBeVisible({ timeout: 10_000 })
-  await expect(failure).toContainText('准备终端')
-  await expect(failure).toContainText('无法确认本机展示位置')
+  await expect(failure).toBeVisible()
+  await expect(failure).toHaveText(
+    '创建失败：找不到名为「review-room」的 Herdr TUI Workspace。请先创建该 Workspace，或修改默认 Workspace 配置后重试。',
+  )
+  await expect(dialog).not.toContainText(/准备终端|无法确认本机展示位置|请检查宿主配置与终端状态|不会自动重发/)
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-  await expect(dialog.getByTestId('chat-result-tab')).toHaveCount(0)
-  await expect(dialog.getByTestId('chat-result-pane')).toHaveCount(0)
-
-  expect(server.herdrTabs()).toHaveLength(0)
-  expect(callsOfKind('agent_prompt')).toHaveLength(0)
+  await expect(dialog.getByTestId('chat-result')).toContainText('agent 未启动')
+  await expect(input).toHaveValue('仅在主动重试后提交')
+  await expect(submit).toBeEnabled()
   await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
+  expect(server.herdrTabs()).toHaveLength(0)
+  expect(server.herdrCalls().map(call => call.kind)).toEqual(['workspace_list'])
+
+  fs.writeFileSync(path.join(path.dirname(server.configPath), 'herdr', 'workspaces.json'), JSON.stringify([
+    { workspace_id: 'w-review', label: 'review-room' },
+  ]))
+  await submit.click()
+  await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
+  await expect(failure).toHaveCount(0)
+  expect(server.herdrTabs()).toMatchObject([{ workspace: 'w-review' }])
+  expect(callsOfKind('connect_input')).toMatchObject([{ input: '仅在主动重试后提交' }])
 
   await dialog.getByTestId('chat-create-close').click()
   await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)

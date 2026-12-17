@@ -966,16 +966,23 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         ("legacy-unlabelled", json!([
             {"id":"space-current","name":"alpha","tabs":[{"id":"legacy-tab","terminals":[{"pane":"legacy-pane","terminal":"legacy-terminal"}]}]},
             default.clone()
-        ]), Some("space-current")),
-        ("confirmed-missing", json!([default.clone()]), Some("space-default")),
-        ("base36-terminal", json!([{"id":"space-current","name":"alpha","tabs":[]},default.clone()]), Some("space-current")),
-        ("malformed", json!([{"id":"missing-name","tabs":[]},default.clone()]), None),
+        ]), Ok("space-current")),
+        ("confirmed-missing", json!([default.clone()]), Ok("space-default")),
+        ("base36-terminal", json!([{"id":"space-current","name":"alpha","tabs":[]},default.clone()]), Ok("space-current")),
+        ("malformed", json!([{"id":"missing-name","tabs":[]},default.clone()]), Err(("workspace-query-failed", "无法查询"))),
         ("ambiguous", json!([
             {"id":"space-first","name":"alpha","tabs":[]},
             {"id":"space-second","name":"alpha","tabs":[]},default.clone()
-        ]), None),
-        ("default-missing", json!([]), None),
-        ("query-refused", json!([default.clone()]), None),
+        ]), Err(("workspace-ambiguous", "alpha"))),
+        ("remote", json!([
+            {"id":"space-current","name":"alpha","machine":"remote","tabs":[]},default.clone()
+        ]), Err(("workspace-not-local", "alpha"))),
+        ("unconfirmed-machine", json!([
+            {"id":"space-current","name":"alpha","machine":{},"tabs":[]},default.clone()
+        ]), Err(("workspace-unavailable", "alpha"))),
+        ("default-missing", json!([]), Err(("workspace-not-found",
+            "找不到名为「bot-playground」的 Herdr App Space。请先创建该 Space，或修改默认 Space 配置后重试。"))),
+        ("query-refused", json!([default.clone()]), Err(("workspace-query-failed", "无法查询"))),
     ] {
         let host = HerdrFixture::new(scenario);
         fs::write(host.path().join("chat-app-mode"), "").unwrap();
@@ -994,12 +1001,23 @@ async fn app_creation_places_only_after_a_valid_inventory_and_ignores_legacy_ter
         assert_eq!(response.status, 202, "{scenario}: {}", response.body);
         let accepted: Value = serde_json::from_str(&response.body).unwrap();
         let id = accepted["id"].as_str().unwrap();
-        let Some(space) = expected else {
-            let failed = wait_stage(&server, id, "failed").await;
-            assert_eq!(failed["failure"]["stage"], "tab", "{scenario}: {failed}");
-            assert!(common::read_json_lines(&host.path().join("app-tabs.jsonl")).is_empty(), "{scenario}");
-            assert!(calls_of_kind(&host, "core_send").is_empty());
-            continue;
+        let space = match expected {
+            Ok(space) => space,
+            Err((code, diagnostic)) => {
+                let failed = wait_stage(&server, id, "failed").await;
+                let failure = &failed["failure"];
+                assert_eq!(failure["stage"], "workspace", "{scenario}: {failed}");
+                assert_eq!(failure["code"], code, "{scenario}: {failed}");
+                let message = failure["message"].as_str().unwrap();
+                assert!(message.contains("Herdr App Space") && message.contains(diagnostic), "{scenario}: {message}");
+                if code == "workspace-ambiguous" { assert!(message.contains("重名"), "{message}"); }
+                assert_eq!(failed["agentStartOutcome"], "not_started");
+                assert_eq!(failed["inputSubmitted"], false);
+                assert_eq!(common::read_json_lines(&host.path().join("invocations.jsonl")), [json!({"argv":["ls"]})], "{scenario}");
+                assert!(common::read_json_lines(&host.path().join("app-tabs.jsonl")).is_empty(), "{scenario}");
+                assert!(calls_of_kind(&host, "core_send").is_empty());
+                continue;
+            }
         };
         wait_stage(&server, id, "initializing").await;
         let tab = &common::read_json_lines(&host.path().join("app-tabs.jsonl"))[0];
@@ -2051,7 +2069,7 @@ async fn ah19_zone_name_or_deployment_default_without_a_selector() {
                 {"workspace_id":"w-one","label":"alpha"},
                 {"workspace_id":"w-two","label":"alpha"}
             ]),
-            Some("herdr-unavailable"),
+            Some("workspace-ambiguous"),
         ),
     ] {
         let fixture = input_fixture(&format!("current workspace {label}")).await;
@@ -2078,13 +2096,10 @@ async fn ah19_zone_name_or_deployment_default_without_a_selector() {
         )
         .await;
         if let Some(code) = expected_error {
+            assert_eq!(result["failure"]["stage"], "workspace");
             assert_eq!(result["failure"]["code"], code);
-            assert!(
-                result["failure"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("重名")
-            );
+            let message = result["failure"]["message"].as_str().unwrap();
+            assert!(message.contains("alpha") && message.contains("重名"), "{message}");
             assert_eq!(call_kinds(&fixture.herdr), vec!["workspace_list"]);
             assert!(fixture.herdr.tabs().is_empty());
         } else {
@@ -2114,8 +2129,8 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_creation_recor
     let failed_id = accepted["id"].as_str().unwrap();
     assert_ne!(accepted["id"], preview["chatNo"], "创建标识不是显示名短编号");
     let failed = wait_stage(&fixture.server, failed_id, "failed").await;
-    assert_eq!(failed["failure"]["stage"], "tab");
-    assert_eq!(failed["failure"]["code"], "herdr-unavailable");
+    assert_eq!(failed["failure"]["stage"], "workspace");
+    assert_eq!(failed["failure"]["code"], "workspace-not-found");
     assert_eq!(call_kinds(&fixture.herdr), vec!["workspace_list"]);
     assert!(fixture.herdr.tabs().is_empty());
 
@@ -2192,7 +2207,7 @@ async fn workspace_mismatches_fail_without_creating_a_tab() {
         (
             "missing",
             json!([{"workspace_id":"w-other","label":"other","focused":true}]),
-            "herdr-unavailable",
+            "workspace-not-found",
         ),
         (
             "ambiguous",
@@ -2200,7 +2215,7 @@ async fn workspace_mismatches_fail_without_creating_a_tab() {
                 {"workspace_id":"w-one","label":"bot-playground","focused":true},
                 {"workspace_id":"w-two","label":"bot-playground","focused":false}
             ]),
-            "herdr-unavailable",
+            "workspace-ambiguous",
         ),
     ] {
         let herdr = HerdrFixture::new(&format!("task creation workspace {label}"));
@@ -2208,23 +2223,10 @@ async fn workspace_mismatches_fail_without_creating_a_tab() {
         let storage = TempDir::new(&format!("task creation workspace {label} storage"));
         let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-        let zone = storage.path().join("alpha");
-        fs::create_dir_all(&zone).expect("创建 zone");
-        let zone_path = register(&server, &zone).await;
-        let task = save_task(&server, default_task()).await;
-        let task_id = task["id"].as_str().expect("Task标识");
-        let preview_response = preview(&server, &zone_path, task_id).await;
-        let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
-        let response = create(
-            &server,
-            create_body(&zone_path, task_id, &preview, "不应被提交"),
-        )
-        .await;
-        let accepted: Value = serde_json::from_str(&response.body).expect("创建回执是 JSON");
-        let id = accepted["id"].as_str().expect("创建标识");
-
-        let failed = wait_stage(&server, id, "failed").await;
-        assert_eq!(failed["failure"]["stage"], "tab");
+        let (zone_path, task_id) = prepare_zone_and_task(&server, &storage).await;
+        let id = accept_creation(&server, &zone_path, &task_id, "不应被提交").await;
+        let failed = wait_stage(&server, &id, "failed").await;
+        assert_eq!(failed["failure"]["stage"], "workspace");
         assert_eq!(failed["failure"]["code"], expected_code);
         assert_eq!(failed["inputSubmitted"], false);
         assert!(
@@ -2242,7 +2244,8 @@ async fn workspace_mismatches_fail_without_creating_a_tab() {
         let message = failed["failure"]["message"]
             .as_str()
             .expect("失败必须有可读说明");
-        assert!(message.contains(if label == "ambiguous" { "重名" } else { "展示位置" }), "{message}");
+        assert!(message.contains("Herdr TUI Workspace") && message.contains("bot-playground"), "{message}");
+        assert!(message.contains(if label == "ambiguous" { "重名" } else { "找不到" }), "{message}");
 
         // 外部独立记录：只有一次只读列表查询；没有新建 Workspace、没有启动 Herdr、
         // 没有回退到焦点或其他名称相近的 Workspace，也没有重试。
@@ -2270,8 +2273,8 @@ async fn an_unreachable_herdr_fails_before_any_tab_or_agent_control() {
     let id = accept_creation(&server, &zone_path, &task_id, "不应被提交").await;
 
     let failed = wait_stage(&server, &id, "failed").await;
-    assert_eq!(failed["failure"]["stage"], "tab");
-    assert_eq!(failed["failure"]["code"], "herdr-unavailable");
+    assert_eq!(failed["failure"]["stage"], "workspace");
+    assert_eq!(failed["failure"]["code"], "workspace-query-failed");
     assert_eq!(failed["inputSubmitted"], false);
     assert!(failed.get("tabId").is_none());
     assert!(failed.get("paneId").is_none());
@@ -2279,7 +2282,7 @@ async fn an_unreachable_herdr_fails_before_any_tab_or_agent_control() {
     let message = failed["failure"]["message"]
         .as_str()
         .expect("失败必须有可读说明");
-    assert!(message.contains("没有继续创建"), "{message}");
+    assert!(message.contains("无法查询") && message.contains("Herdr TUI Workspace"), "{message}");
 
     // 外部独立记录：不可达时没有产生任何控制调用，也没有创建 Tab。
     assert!(
@@ -2293,18 +2296,18 @@ async fn an_unreachable_herdr_fails_before_any_tab_or_agent_control() {
 /// P37 / P42：Workspace 查询与 Tab 创建错误后不继续后续阶段，也不自动重试。
 #[tokio::test(flavor = "multi_thread")]
 async fn workspace_query_and_tab_failures_stop_the_creation_chain() {
-    for (label, behavior, failure_stage, expected_kinds, expected_message) in [
+    for (label, behavior, expected_code, expected_kinds, expected_message) in [
         (
             "workspace",
             json!({ "fail_workspace_list": true }),
-            "tab",
+            "workspace-query-failed",
             vec!["workspace_list".to_string()],
-            "展示位置不可用",
+            "无法查询",
         ),
         (
             "tab",
             json!({ "fail_tab_create": true }),
-            "tab",
+            "herdr-unavailable",
             vec!["workspace_list".to_string(), "tab_create".to_string()],
             "没有继续启动 agent",
         ),
@@ -2317,8 +2320,8 @@ async fn workspace_query_and_tab_failures_stop_the_creation_chain() {
         let id = accept_creation(&server, &zone_path, &task_id, "不应被提交").await;
 
         let failed = wait_stage(&server, &id, "failed").await;
-        assert_eq!(failed["failure"]["stage"], failure_stage);
-        assert_eq!(failed["failure"]["code"], "herdr-unavailable");
+        assert_eq!(failed["failure"]["stage"], label);
+        assert_eq!(failed["failure"]["code"], expected_code);
         assert_eq!(failed["inputSubmitted"], false);
         assert!(
             failed.get("tabId").is_none(),

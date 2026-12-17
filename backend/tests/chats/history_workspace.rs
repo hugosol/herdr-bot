@@ -371,8 +371,8 @@ async fn automatic_workspace_query_failure_never_falls_back_or_starts() {
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let result: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(result["outcome"], "failed");
-        assert_eq!(result["stage"], "tab");
-        assert_eq!(result["code"], "herdr-unavailable");
+        assert_eq!(result["stage"], "workspace");
+        assert_eq!(result["code"], "workspace-query-failed");
         assert_eq!(herdr.calls()[before_resume..].iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list"]);
         assert!(herdr.tabs().is_empty());
         assert!(before["sessions"][0]["records"][0].get("originalWorkspaceId").is_none());

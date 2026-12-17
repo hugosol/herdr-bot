@@ -49,7 +49,6 @@ function LaunchProgress({ creation }: { creation: ChatCreation | null }) {
 }
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
-  workspace: '查找 Workspace',
   tab: '准备终端',
   start: '启动 agent',
   submit: '提交初始指示',
@@ -61,14 +60,14 @@ const FAILURE_STAGE_LABELS: Record<string, string> = {
  * 明确被拒绝与超时/无法确认是两种不同事实：只有前者能说提交失败；后者只能说明投递结果
  * 未确认，不能表述成确定未发送。已经取得的对象保留，页面不提供自动重发或清理。
  */
-function failureOutcomeText(creation: ChatCreation): string {
+function failureOutcomeText(creation: ChatCreation): string | null {
   const failure = creation.failure
   if (failure === undefined) {
     return '本次创建没有完成；无法确认后续动作是否发生，不会自动重试。'
   }
   switch (failure.stage) {
     case 'workspace':
-      return '本次没有新建 Tab，也没有启动 agent；已保留表单，确认宿主配置后可再次创建。'
+      return null
     case 'tab':
     case 'start':
       return (creation.agentStartOutcome === 'not_started'
@@ -341,6 +340,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
 
   const placementFailed = creation?.stage === 'failed' && (creation.failure?.stage === 'workspace' ||
     creation.failure?.stage === 'tab' && creation.agentStartOutcome === 'not_started')
+  const failureOutcome = creation?.stage === 'failed' ? failureOutcomeText(creation) : null
   const running = creation !== null && creation.stage !== 'succeeded' && creation.stage !== 'failed'
   const finished = creation !== null && !running && !placementFailed
   const disabled = submitting || running || finished
@@ -578,10 +578,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
                 role="alert"
               >
                 <p>
-                  {creation.chatId ? 'Chat 已接入' : creation.admissionTimedOut ? 'Chat 接入超时' : '创建失败'}（{creation.chatId && creation.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）：
+                  {creation.chatId ? 'Chat 已接入' : creation.admissionTimedOut ? 'Chat 接入超时' : '创建失败'}
+                  {creation.failure?.stage !== 'workspace' && <>（{creation.chatId && creation.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）</>}：
                   {creation.failure?.message ?? '后端没有给出可读说明。'}
                 </p>
-                <p>{failureOutcomeText(creation)}</p>
+                {failureOutcome && <p>{failureOutcome}</p>}
               </div>
             )}
           </div>

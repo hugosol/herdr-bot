@@ -103,10 +103,15 @@ async fn session_identity_fork_groups_pi_rejects_a_mismatched_session_header() {
 // allocate a substitute workspace or create a Tab.
 #[tokio::test]
 async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
-    for (workspaces,behavior,code) in [
-        (json!([]),json!({}),"无法确认本机展示位置"),
-        (json!([{"workspace_id":"w1","label":"项目 A"},{"workspace_id":"w2","label":"项目 A"}]),json!({}),"重名"),
-        (json!([]),json!({"fail_workspace_list":true}),"展示位置不可用"),
+    for (workspaces, behavior, code, diagnostic) in [
+        (json!([]), json!({}), "workspace-not-found", "找不到名为「项目 A」的 Herdr TUI Workspace"),
+        (json!([{"workspace_id":"w1","label":"项目 A"},{"workspace_id":"w2","label":"项目 A"}]),
+            json!({}), "workspace-ambiguous", "重名"),
+        (json!([{"workspace_id":"w1","label":"项目 A"},{"workspace_id":"w1","label":"other"}]),
+            json!({}), "workspace-ambiguous", "项目 A"),
+        (json!([{"workspace_id":"w1","label":"项目 A","tab_count":0}]),
+            json!({}), "workspace-unavailable", "项目 A"),
+        (json!([]), json!({"fail_workspace_list":true}), "workspace-query-failed", "无法查询"),
     ] {
         let root = TempDir::new("Pi workspace failure");
         let herdr = HerdrFixture::new("pi-workspace-failure");
@@ -117,9 +122,12 @@ async fn default_workspace_must_resolve_uniquely_before_creating_any_target() {
         let reply = resume(&config).await;
         assert_eq!(reply.status,502,"{}",reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
-        assert_eq!(body["stage"],"tab");
-        assert_eq!(body["code"],"herdr-unavailable");
-        assert!(body["detail"].as_str().unwrap().contains(code), "{body}");
+        assert_eq!(body["stage"], "workspace");
+        assert_eq!(body["code"], code, "{body}");
+        let detail = body["detail"].as_str().unwrap();
+        assert!(detail.contains("Herdr TUI Workspace") && detail.contains(diagnostic), "{body}");
+        if code != "workspace-query-failed" { assert!(detail.contains("项目 A"), "{body}"); }
+        assert_eq!(body["message"], format!("恢复失败，{detail}"));
         assert_eq!(herdr.calls().iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(),["workspace_list"]);
         assert!(herdr.tabs().is_empty());
     }
@@ -165,6 +173,10 @@ async fn failed_launch_wrong_identity_and_focus_failure_cannot_be_success() {
         let body: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(body["outcome"],"failed");
         assert_eq!(body["stage"],stage);
+        if stage == "tab" {
+            assert_eq!(body["code"], "herdr-unavailable");
+            assert_eq!(body["message"], "恢复失败，无法创建终端。");
+        }
         let calls = herdr.calls();
         assert!(calls.iter().any(|c| c["kind"] == expected_last));
         if stage != "focus" { assert!(!calls.iter().any(|c| c["kind"] == "agent_focus")); }

@@ -379,6 +379,11 @@ impl AgentHost for Worker {
                 return Err((StartError::Agent(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
                     AgentLaunchEffect::Started));
             }
+            if let Some(payload) = line.and_then(|reply| reply.strip_prefix("workspace:"))
+                && let Ok(failure) = serde_json::from_str(payload)
+            {
+                return Err((StartError::Workspace(HerdrError::Workspace(failure)), AgentLaunchEffect::NotStarted));
+            }
             match line {
                 Some("started") => Ok(AgentLaunchEffect::Started),
                 Some(reason @ ("placement" | "ambiguous" | "unavailable")) => {

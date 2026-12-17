@@ -980,7 +980,10 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     expect(body).not.toHaveProperty('workspaceTarget')
   })
 
-  it('无法放置且确认未启动时保留表单并允许主动重试', async () => {
+  it.each([
+    { stage: 'workspace', code: 'workspace-ambiguous', message: 'Herdr App Space「alpha」重名，请修改名称后重试。' },
+    { stage: 'tab', code: 'herdr-unavailable', message: '无法确认终端位置。' },
+  ])('$stage 无法放置且确认未启动时保留表单并允许主动重试', async failure => {
     const user = userEvent.setup()
     let attempts = 0
     let resolveRetry!: (response: Response) => void
@@ -1001,7 +1004,7 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
       if (url === '/api/chats/bc-1') {
         return jsonResponse(200, creation('failed', {
           agentStartOutcome: 'not_started',
-          failure: { stage: 'tab', code: 'herdr-unavailable', message: '展示位置不可用' },
+          failure,
         }))
       }
       if (url === '/api/chats/bc-2') {
@@ -1022,7 +1025,9 @@ describe('从 zone 发起 Chat：名称预览与阶段', () => {
     const expectedName = '保留名称 a7f3c2'
     expect(rule.textContent).toBe(expectedRule)
     await user.click(submit)
-    expect(await within(dialog).findByTestId('chat-create-failure')).toHaveTextContent('准备终端')
+    const feedback = await within(dialog).findByTestId('chat-create-failure')
+    if (failure.stage === 'workspace') expect(feedback.textContent).toBe(`创建失败：${failure.message}`)
+    else expect(feedback).toHaveTextContent('准备终端')
     expect(submit).toBeEnabled()
     expect(rule).toHaveAttribute('contenteditable', 'true')
     expect(input).toBeEnabled()

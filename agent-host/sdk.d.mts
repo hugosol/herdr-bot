@@ -18,8 +18,14 @@ export interface ProcessEvidence {
     readonly allowDescendants?: boolean;
 }
 export type Binding<Target> = { target: Target } | (ProcessEvidence & { target?: Target });
+/** A failed lookup before any Tab or agent command was issued. */
+export interface WorkspaceFailure {
+    container: 'Space' | 'Workspace';
+    name: string;
+    issue: 'not-found' | 'ambiguous' | 'duplicate-id' | 'not-local' | 'unavailable' | 'query-failed';
+}
 export type LaunchResult<Target = never> = TerminalLaunch | ({ target?: Target } & (
-    | { effect: 'not_started'; reason?: 'placement' | 'ambiguous' | 'unavailable' }
+    | { effect: 'not_started'; reason?: WorkspaceFailure | 'placement' | 'ambiguous' | 'unavailable' }
     | ({ effect: 'started' | 'unknown' } & Partial<ProcessEvidence>)
 ));
 

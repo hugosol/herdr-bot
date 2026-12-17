@@ -90,9 +90,9 @@ fn assert_connect_only(start: &Value, kind: &str, reference: Value) {
 #[tokio::test]
 async fn query_and_focus_failures_never_report_success_or_start_copies() {
     for (fault,stage,code) in [
-        ("unavailable","tab","herdr-unavailable"),
-        ("fail_workspace_list","tab","herdr-unavailable"),
-        ("malformed","tab","herdr-unavailable"),
+        ("unavailable","workspace","workspace-query-failed"),
+        ("fail_workspace_list","workspace","workspace-query-failed"),
+        ("malformed","workspace","workspace-query-failed"),
         ("fail_agent_focus","focus","herdr-command-failed"),
         ("unconfirmed_focus","focus","herdr-command-failed"),
     ] {
@@ -119,7 +119,13 @@ async fn query_and_focus_failures_never_report_success_or_start_copies() {
         assert_eq!(body["code"],code);
         let calls = herdr.calls();
         assert!(!calls.iter().any(|c| matches!(c["kind"].as_str(), Some("agent_list" | "agent_input" | "agent_prompt"))));
-        if stage == "tab" { assert!(calls.iter().all(|c| c["kind"] == "workspace_list")); }
+        if stage == "workspace" {
+            let detail = body["detail"].as_str().unwrap();
+            assert!(detail.contains("无法查询") && detail.contains("Herdr TUI Workspace"), "{body}");
+            assert_eq!(body["message"], format!("恢复失败，{detail}"));
+            assert_eq!(calls.len(), usize::from(fault != "unavailable"));
+            assert!(calls.iter().all(|c| c["kind"] == "workspace_list"));
+        }
         assert_eq!(herdr.tabs().len(), usize::from(stage == "focus"));
         assert_eq!(calls.iter().filter(|c| c["kind"] == "agent_start").count(), usize::from(stage == "focus"));
     }
@@ -706,39 +712,45 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
     }
 }
 
-// P11: a usable default is present even when the selected App's original-ID
-// inventory is malformed; treating the bad row as an empty result would create.
+// P11: malformed inventory must block even a valid default. A missing or
+// ambiguous configured Space must not send Resume to a different Space.
 #[tokio::test]
 async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
-    for (fault, code) in [
-        ("command", "herdr-unavailable"),
-        ("malformed", "herdr-unavailable"),
+    let default = json!({"id":"space-default","name":"Project A","tabs":[]});
+    for (fault, inventory, code, diagnostic) in [
+        ("command", json!({"fixture_error":"controlled inventory failure"}), "workspace-query-failed", "无法查询"),
+        ("malformed", json!({"spaces":[{"id":"space-bad"},default]}), "workspace-query-failed", "无法查询"),
+        ("missing", json!({"spaces":[{"id":"decoy","name":"bot-playground","tabs":[]}]}),
+            "workspace-not-found", "找不到名为「Project A」的 Herdr App Space。请先创建该 Space，或修改默认 Space 配置后重试。"),
+        ("ambiguous", json!({"spaces":[default,{"id":"other","name":"Project A","tabs":[]}]}),
+            "workspace-ambiguous", "重名"),
     ] {
         let root = TempDir::new("App original lookup fault");
         let tui = HerdrFixture::new("no TUI lookup");
         let app = HerdrFixture::new("App malformed inventory");
         let core = HerdrFixture::new("no terminal mutation");
         let mut config = config(&root, &tui);
-        config.agent_host = crate::common::official_host("app", "bot-playground", app.executable(), core.executable());
-        app.set_behavior(json!({"app_transport":{"ls":if fault == "command" {
-            json!({"fixture_error":"controlled inventory failure"})
-        } else {
-            json!({"spaces":[{"id":"space-bad"},{"id":"space-default","name":"bot-playground","tabs":[]}]})
-        }}}));
+        config.agent_host = crate::common::official_host("app", "Project A", app.executable(), core.executable());
+        app.set_behavior(json!({"app_transport":{"ls":inventory}}));
         common::seed_history(&config.data_directory, json!({"version":1,"chats":[{"chatId":"history-chat","firstRecordedAt":123}],
             "sessions":[{"chatId":"history-chat","sessionId":"app-fault","agentType":"pi","cwd":root.path(),
                 "firstRecordedAt":123}]}));
         let original = common::history_snapshot(&config.data_directory);
         let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let before = common::get_over_tcp(server.addr(), "/api/chats/history").await;
-        let offset = app.calls().len();
+        let invocations = app.path().join("invocations.jsonl");
+        let offset = common::read_json_lines(&invocations).len();
         let response = resume(&server, "app-fault", "pi").await;
         assert_eq!(response.status, 502, "{}", response.body);
         let body: Value = serde_json::from_str(&response.body).unwrap();
-        assert_eq!(body["stage"], "tab", "{fault}: {body}");
-        assert_eq!(body["message"], "恢复失败，无法创建终端。");
+        assert_eq!(body["outcome"], "failed");
+        assert_eq!(body["stage"], "workspace", "{fault}: {body}");
         assert_eq!(body["code"], code, "{fault}: {body}");
-        assert_eq!(app.calls()[offset..].iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["ls"]);
+        let detail = body["detail"].as_str().unwrap();
+        assert!(detail.contains("Herdr App Space") && detail.contains(diagnostic), "{fault}: {body}");
+        if fault == "ambiguous" { assert!(detail.contains("Project A"), "{body}"); }
+        assert_eq!(body["message"], format!("恢复失败，{detail}"));
+        assert_eq!(common::read_json_lines(&invocations)[offset..], [json!({"argv":["ls"]})]);
         assert!(common::read_json_lines(&tui.path().join("invocations.jsonl")).is_empty());
         assert!(common::read_json_lines(&core.path().join("invocations.jsonl")).is_empty());
         assert_eq!(common::get_over_tcp(server.addr(), "/api/chats/history").await.body, before.body);

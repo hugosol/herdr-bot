@@ -292,6 +292,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         Err(RestoreError { kind, effect }) => {
             feedback.start = Some(effect);
             let (stage, error) = match kind {
+                RestoreFailure::Start(StartError::Workspace(error)) => ("workspace", error),
                 RestoreFailure::Start(StartError::Tab(error)) => ("tab", error),
                 RestoreFailure::Start(StartError::Agent(error)) => ("start", error),
                 RestoreFailure::Confirm(error) => ("confirm", error),
@@ -578,6 +579,7 @@ mod degradation {
                 ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
+                ("workspace", _) => format!("恢复失败，{detail}").into(),
                 ("tab", _) => "恢复失败，无法创建终端。".into(),
                 ("start", _) if self.start == Some(crate::chats::ChatLaunchEffect::Started) =>
                     "agent 已启动但未就绪。请检查终端和 connect-bot 扩展，避免重复启动。".into(),

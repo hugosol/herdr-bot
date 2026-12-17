@@ -112,7 +112,10 @@ impl PreparedTask {
                 chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,
                 send_initial_message: true, skill_args: self.skill_args.clone(), origin: None },
             |_| std::future::ready(())).await.map_err(|error| {
-                let herdr = match error.kind { TaskStartFailure::Start(StartError::Tab(e) | StartError::Agent(e)) | TaskStartFailure::Admission(e) => e };
+                let herdr = match error.kind {
+                    TaskStartFailure::Start(StartError::Workspace(e) | StartError::Tab(e) | StartError::Agent(e))
+                    | TaskStartFailure::Admission(e) => e,
+                };
                 StartFailure { message: herdr.message(), chat_id: error.admitted.map(|(chat_id, _)| chat_id) }
             })?;
         Ok((started, Work { purpose, instructions: text, skill: self.preset.trigger.native_skill, skill_args: self.skill_args }))

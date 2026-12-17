@@ -167,7 +167,12 @@ for (const agent of ['pi', 'omp'] as const) {
 // A real native mismatch stops before environment selection; failed original
 // lookup or missing default stops before a Workspace replacement is selected.
 for (const agent of ['pi', 'omp'] as const) {
-  for (const stop of ['session', 'workspace-query', 'missing-default']) {
+  for (const { stop, stage, code, detail } of [
+    { stop: 'session', stage: 'session', code: 'native-session-mismatch', detail: '记录的文件属于另一个会话。' },
+    { stop: 'workspace-query', stage: 'workspace', code: 'workspace-query-failed', detail: expect.stringMatching(/无法查询.*Herdr TUI Workspace/) },
+    { stop: 'missing-default', stage: 'workspace', code: 'workspace-not-found',
+      detail: '找不到名为「bot-playground」的 Herdr TUI Workspace。请先创建该 Workspace，或修改默认 Workspace 配置后重试。' },
+  ]) {
     test(`${agent} ${stop} does not invent unreached fallback strategies`, async ({ page }, info) => {
       const s = await prepare(agent, 'filtered')
       if (stop === 'session') {
@@ -181,17 +186,13 @@ for (const agent of ['pi', 'omp'] as const) {
       const response = await clickResume(page, row)
       const result = await response.json()
       expect(response.status()).toBe(502)
-      expect(result.outcome).toBe('failed')
-      expect(result.stage).toBe(stop === 'session' ? 'session' : 'tab')
-      expect(result.code).toBe(stop === 'session' ? 'native-session-mismatch' : 'herdr-unavailable')
+      expect(result).toMatchObject({ outcome: 'failed', stage, code, detail, agentStartOutcome: 'not_started', fallback: false })
       expect(result.degradations.map((d: { element: string }) => d.element)).toEqual(stop === 'session' ? [] : ['extension'])
-      expect(result.fallback).toBe(false)
-      await expect(row.getByRole('alert')).toHaveText(stop === 'session'
-        ? '恢复失败，记录的文件属于另一个会话。'
-        : '恢复失败，无法创建终端。')
+      expect(result.message).toBe(`恢复失败，${result.detail}`)
+      await expect(row.getByRole('alert')).toHaveText(result.message)
+      await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
       const calls = server!.herdrCalls().slice(offset)
-      expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)
-      expect(calls.every(c => ['agent_list', 'workspace_list'].includes(String(c.kind)))).toBe(true)
+      expect(calls.map(c => c.kind)).toEqual(stop === 'session' ? [] : ['workspace_list'])
       await saveEvidence(page, info, `${agent}-${stop}-unreached`, { result, calls, noMutatingCalls: true })
     })
   }
