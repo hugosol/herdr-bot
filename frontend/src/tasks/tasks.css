@@ -29,7 +29,10 @@
 .task-item__edit { grid-column: 3; grid-row: 2; }
 .task-item__actions .work-delete { grid-column: 4; grid-row: 2; }
 .task-item__details { margin: 12px 3px 0; }
-.tasks .task-item__details summary { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; }
+.tasks .task-item__details summary {
+  display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 8px 12px;
+  background: var(--nier-control); cursor: pointer;
+}
 .task-item__details summary::marker { content: ''; }
 .task-item__details summary span::after { content: '+'; }
 .task-item__details[open] summary span::after { content: '−'; }
