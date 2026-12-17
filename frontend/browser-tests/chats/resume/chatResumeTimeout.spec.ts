@@ -28,6 +28,12 @@ for (const kind of ['pi', 'omp'] as const) {
     const response = page.waitForResponse((r) => r.url().endsWith('/api/chats/resume') && r.request().method() === 'POST')
     await row.getByRole('button', { name: 'Resume', exact: true }).click()
     await expect.poll(() => server!.herdrCalls().filter((c) => c.kind === 'agent_start').length).toBe(1)
+    const startedFile = path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl')
+    await expect.poll(() => {
+      if (!fs.existsSync(startedFile)) return
+      const line = fs.readFileSync(startedFile, 'utf8')
+      if (line.endsWith('\n')) return JSON.parse(line)
+    }).toMatchObject({ agent: kind, pane_id: server.herdrTabs()[0].pane_id, pid: expect.any(Number) })
     await launchReporter(server, kind, cwd, 'timeout-browser-native')('launch_identity')
     await expect(row.getByRole('button', { name: '正在恢复…' })).toBeDisabled()
     await expect(row.getByRole('status')).toHaveCount(0)
@@ -44,8 +50,7 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(server.herdrTabs()[0].workspace).toBe('w-target')
     await expect(row.getByRole('alert')).toHaveText('恢复结果未确认，请先检查 Herdr，避免重复启动。')
     await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled()
-    const directory = path.join(path.dirname(server.configPath), 'herdr')
-    const started = JSON.parse(fs.readFileSync(path.join(directory, 'started.jsonl'), 'utf8').trim())
+    const started = JSON.parse(fs.readFileSync(startedFile, 'utf8').trim())
     expect(result.target).toBeUndefined()
     for (const value of [started.workspace_id, started.tab_id, started.pane_id]) await expect(row).not.toContainText(String(value))
     await expect(row.getByLabel('Resume 目标')).toHaveCount(0)
@@ -57,6 +62,6 @@ for (const kind of ['pi', 'omp'] as const) {
     expect(server.herdrCalls().filter((c) => c.kind === 'agent_start')).toHaveLength(1)
     expect(server.herdrCalls().filter((c) => c.kind === 'agent_list')).toHaveLength(0)
     expect(server.herdrCalls().every((c) => ['workspace_list', 'tab_create', 'agent_start', 'agent_get'].includes(String(c.kind)))).toBe(true)
-    expect(fs.readFileSync(path.join(directory, 'started.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1)
+    expect(fs.readFileSync(startedFile, 'utf8').trim().split('\n')).toHaveLength(1)
   })
 }

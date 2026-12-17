@@ -18,11 +18,21 @@ test('Rust Suite is OMP-only and rebinds project skills on Chat launch and resum
     const project = path.join(workspace, '.omp', 'rust-skills')
     fs.cpSync(new URL('../../../meta-data/suites/rust-omp', import.meta.url),
       path.join(root, 'meta-data', 'suites', 'rust-omp'), { recursive: true })
+    const mattPocock = path.join(root, 'matt-pocock')
+    const extraSkills = [
+      'engineering/grill-with-docs',
+      'engineering/improve-codebase-architecture',
+      'productivity/grilling',
+      'engineering/domain-modeling',
+      'engineering/codebase-design',
+    ]
     const memory = path.join(root, 'codebase-memory')
     const codelldb = path.join(root, 'codelldb')
     fs.appendFileSync(server.localConfigPath, `
 [core.chat]
 toolkit = '${toolkit}'
+[features.suite.skills]
+matt_pocock_skills = '${mattPocock}'
 [features.suite.mcp]
 codebase_memory_mcp = '${memory}'
 [features.suite.dap]
@@ -37,7 +47,11 @@ codelldb = '${codelldb}'
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'skill 路径', exact: true }))
-      .toHaveValue('${core.chat.toolkit}/rust-suite/generated/skills\n${cwd}/.omp/rust-skills')
+      .toHaveValue([
+        '${core.chat.toolkit}/rust-suite/generated/skills',
+        '${cwd}/.omp/rust-skills',
+        ...extraSkills.map(skill => '${features.suite.skills.matt_pocock_skills}/' + skill),
+      ].join('\n'))
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
     await page.getByTestId('tab-tasks').click()
     await page.getByTestId('task-create-open').click()
@@ -79,7 +93,7 @@ codelldb = '${codelldb}'
       const args = start.args as string[]
       const paths = (flag: string) => args.flatMap((arg, i) => arg === flag ? [path.normalize(args[i + 1])] : [])
       expect(args).toContain('--no-skills')
-      expect(paths('--skill')).toEqual(skills)
+      expect(paths('--skill')).toEqual([...skills, ...extraSkills.map(skill => path.join(mattPocock, skill))])
       const extensions = paths('--extension')
       expect(extensions.filter(entry => entry.startsWith(toolkit))).toEqual([
         path.join(rust, 'omp.ts'), path.join(rust, 'generated'),

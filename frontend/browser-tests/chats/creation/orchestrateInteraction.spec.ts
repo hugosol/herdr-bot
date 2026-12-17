@@ -242,7 +242,7 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
       const zone = 'owned-browser-parallel'
       await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
       for (const name of ['Alpha', 'Beta', ...OTHER_CHATS]) await jsonPost(server.baseURL, '/api/tasks', {
-        name, chatName: name, agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
+        name, chatName: '{task.name}', agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)

@@ -79,15 +79,7 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     fs::create_dir_all(&lib).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     fs::copy(repo.join(CLI), lib.join("bundle.mjs")).expect("npm --prefix pi-durable run build");
-    // Change only this child's reported version and HTTP API, not the test runner or AgentHost.
-    fs::write(lib.join("pi-durable.mjs"), r#"
-        import http from 'node:http';
-        import { syncBuiltinESMExports } from 'node:module';
-        Object.defineProperty(process.versions, 'node', {value:'22.19.0'});
-        http.setGlobalProxyFromEnv = undefined;
-        syncBuiltinESMExports();
-        await import('./bundle.mjs');
-    "#).unwrap();
+    fs::copy(repo.join("fixtures/pi-durable/node-without-global-proxy.mjs"), lib.join("pi-durable.mjs")).unwrap();
     let source = fixture.config_source_in(&node(), &project);
     let mut config = Config::load(&source).unwrap();
     let provider = TestServer::start_app(axum::Router::new()).await;

@@ -81,8 +81,9 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
 test('pstack P1: only OMP can select, save and launch the shipped pstack Suite', async ({ page }, info) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
-  fs.cpSync(new URL('../../../meta-data/suites/pstack-omp', import.meta.url),
-    path.join(root, 'meta-data', 'suites', 'pstack-omp'), { recursive: true })
+  const suiteId = 'pstack-grilling-suite-omp'
+  fs.cpSync(new URL(`../../../meta-data/suites/${suiteId}`, import.meta.url),
+    path.join(root, 'meta-data', 'suites', suiteId), { recursive: true })
   // Isolate the CLI boundary: P1 exercises host compatibility, not native
   // consumption of the delivered toolkit (which has separate acceptance).
   const toolkit = path.join(root, 'toolkit')
@@ -96,6 +97,9 @@ test('pstack P1: only OMP can select, save and launch the shipped pstack Suite',
   fs.appendFileSync(server.localConfigPath, `
 [core.chat]
 toolkit = '${toolkit}'
+[features.suite.skills]
+matt_pocock_skills = '${path.join(root, 'matt-pocock')}'
+wayfinder = '${path.join(root, 'wayfinder')}'
 [features.suite.mcp]
 codebase_memory_mcp = '${path.join(root, 'codebase-memory')}'
 [features.suite.lsp]
@@ -120,9 +124,9 @@ codelldb = '${path.join(root, 'codelldb')}'
   await page.getByTestId('task-name').fill('P1 pstack Task')
   await page.getByTestId('task-next').click()
   const choice = page.getByTestId('task-suite')
-  const pstack = choice.locator('option[value="pstack-omp"]')
+  const pstack = choice.locator(`option[value="${suiteId}"]`)
   await expect(pstack).toBeEnabled()
-  await choice.selectOption('pstack-omp')
+  await choice.selectOption(suiteId)
   await page.screenshot({ path: info.outputPath('omp-selects-pstack.png') })
   await page.getByTestId('task-next').click()
   await page.getByTestId('save-task').click()
@@ -130,7 +134,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   const { tasks } = await server.getTasks()
   expect(tasks).toHaveLength(1)
   const [saved] = tasks
-  expect(saved).toMatchObject({ agent: 'omp', suite: 'pstack-omp' })
+  expect(saved).toMatchObject({ agent: 'omp', suite: suiteId })
   const { id, ...input } = saved
   const taskURL = `${baseURL}/api/tasks/${id}`
   const persisted = fs.readFileSync(server.storageFile, 'utf8')
@@ -138,13 +142,14 @@ codelldb = '${path.join(root, 'codelldb')}'
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-agent').selectOption('pi')
   await page.getByTestId('task-next').click()
-  await expect(choice).toHaveValue('pstack-omp')
+  await expect(choice).toHaveValue(suiteId)
   await expect(pstack).toBeDisabled()
-  await expect(page.getByTestId('task-suite-issue')).toContainText('Suite「pstack-omp」不适用于 pi')
+  const issue = `Suite「${suiteId}」不适用于 pi`
+  await expect(page.getByTestId('task-suite-issue')).toContainText(issue)
   await page.screenshot({ path: info.outputPath('pi-rejects-pstack.png') })
   await page.getByTestId('task-cancel').click()
 
-  const incompatibility = { code: 'task-suite-invalid', message: expect.stringContaining('Suite「pstack-omp」不适用于 pi') }
+  const incompatibility = { code: 'task-suite-invalid', message: expect.stringContaining(issue) }
   const piInput = { ...input, agent: 'pi' }
   const rejected = []
   for (const [method, url] of [['POST', `${baseURL}/api/tasks`], ['PUT', taskURL]]) {
@@ -178,7 +183,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   // Model an already persisted incompatible Task, bypassing save deliberately.
   const stale = JSON.stringify({ tasks: [{ ...saved, agent: 'pi' }] })
   fs.writeFileSync(server.storageFile, stale)
-  expect((await (await page.request.get(taskURL)).json()).task).toMatchObject({ agent: 'pi', suite: 'pstack-omp' })
+  expect((await (await page.request.get(taskURL)).json()).task).toMatchObject({ agent: 'pi', suite: suiteId })
   const refusedPreview = await page.request.post(previewURL, { data: selection })
   expect(refusedPreview.status(), await refusedPreview.text()).toBe(400)
   expect(await refusedPreview.json()).toMatchObject(incompatibility)
