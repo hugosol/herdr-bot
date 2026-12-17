@@ -3,8 +3,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::Duration;
 
+use super::runner::GitRunner;
 use super::sync::{self, SyncFacts, SyncState, UpstreamRef};
-use super::{ChangeKind, GitChange, GitError, command_failed, run_git};
+use super::{ChangeKind, GitChange, GitError, command_failed};
 
 #[derive(Clone, Copy)]
 pub(super) enum Inspection {
@@ -89,7 +90,7 @@ impl GitSnapshot {
         timeout: Duration,
         purpose: Inspection,
     ) -> Result<Self, GitError> {
-        let output = run_git(
+        let output = GitRunner::run(
             root,
             &[
                 "status",
@@ -135,7 +136,7 @@ impl GitSnapshot {
     pub(super) fn review_token(&self, root: &Path, timeout: Duration) -> Result<String, GitError> {
         let mut hasher = self.local_records.clone();
         self.head.hash(&mut hasher);
-        let index = run_git(root, &["ls-files", "--stage", "-z"], timeout)?;
+        let index = GitRunner::run(root, &["ls-files", "--stage", "-z"], timeout)?;
         if !index.status.success() {
             return Err(command_failed("git ls-files --stage", &index));
         }

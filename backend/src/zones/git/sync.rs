@@ -22,6 +22,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use super::runner::GitRunner;
 use super::scheduler::{GitScheduler, WriteOutcome};
 use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones;
@@ -259,7 +260,7 @@ fn resolve_upstream(
     branch: &str,
     timeout: Duration,
 ) -> Result<Option<UpstreamRef>, GitError> {
-    let output = git::run_git(
+    let output = GitRunner::run(
         root,
         &[
             "for-each-ref",
@@ -298,7 +299,7 @@ pub(crate) fn remote_tracking_oid(
     timeout: Duration,
 ) -> Result<Option<String>, GitError> {
     let reference = format!("refs/remotes/{}", upstream.short);
-    let output = git::run_git(
+    let output = GitRunner::run(
         root,
         &["rev-parse", "--verify", "--quiet", &reference],
         timeout,
@@ -324,7 +325,7 @@ fn ahead_behind(
     timeout: Duration,
 ) -> Result<(u64, u64), GitError> {
     let range = format!("HEAD...refs/remotes/{}", upstream.short);
-    let output = git::run_git(
+    let output = GitRunner::run(
         root,
         &["rev-list", "--left-right", "--count", &range],
         timeout,
@@ -713,7 +714,7 @@ fn record_check(
 
 /// 运行一条同步命令；输出只在失败时保留，避免把成功输出伪装成页面事实。
 fn run_command(root: &Path, args: &[&str], timeout: Duration) -> Result<(), GitError> {
-    let output = git::run_git(root, args, timeout)?;
+    let output = GitRunner::run(root, args, timeout)?;
     if output.status.success() {
         Ok(())
     } else {

@@ -15,6 +15,7 @@
 
 pub mod commit;
 pub(crate) mod operations;
+pub(crate) mod runner;
 pub mod scheduler;
 mod snapshot;
 pub(crate) mod status_cache;
@@ -27,20 +28,17 @@ use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Output;
+use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 
 use crate::zones;
 use crate::zones::browse;
+use crate::zones::git::runner::GitRunner;
 use crate::zones::git::snapshot::{GitSnapshot, Inspection};
 use crate::zones::git::sync::{SyncFacts, SyncState};
-
-/// 等待子进程输出读取线程的宽限；派生进程可能仍持有管道。
-const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 
 /// 一个待提交变更的类别；只用于页面着色，不是 Git 的 A/M/D 字母。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -328,7 +326,7 @@ pub(crate) fn worktree_root(
         }
     }
 
-    let top_level = run_git(&root, &["rev-parse", "--show-toplevel"], timeout)?;
+    let top_level = GitRunner::run(&root, &["rev-parse", "--show-toplevel"], timeout)?;
     if !top_level.status.success() {
         return Err(command_failed("git rev-parse --show-toplevel", &top_level));
     }
@@ -355,7 +353,7 @@ pub(crate) fn ignored_paths(
     let Some(root) = worktree_root(registered_root, timeout)? else {
         return Ok(None);
     };
-    let output = run_git(
+    let output = GitRunner::run(
         &root,
         &[
             "ls-files",
@@ -393,7 +391,7 @@ pub(crate) fn current_branch(
     root: &Path,
     timeout: Duration,
 ) -> Result<(Option<String>, bool), GitError> {
-    let output = run_git(
+    let output = GitRunner::run(
         root,
         &["symbolic-ref", "--short", "--quiet", "HEAD"],
         timeout,
@@ -554,7 +552,7 @@ fn head_side(
         return Ok(DiffSide::Absent);
     }
 
-    let listing = run_git(root, &["ls-tree", "-z", "HEAD", "--", path], timeout)?;
+    let listing = GitRunner::run(root, &["ls-tree", "-z", "HEAD", "--", path], timeout)?;
     if !listing.status.success() {
         return Err(command_failed("git ls-tree HEAD", &listing).into());
     }
@@ -580,7 +578,7 @@ fn head_side(
         });
     }
 
-    let blob = run_git(root, &["cat-file", "blob", &oid], timeout)?;
+    let blob = GitRunner::run(root, &["cat-file", "blob", &oid], timeout)?;
     if !blob.status.success() {
         return Err(command_failed("git cat-file blob", &blob).into());
     }
@@ -640,7 +638,7 @@ fn worktree_side(
 
 /// 当前分支是否已有首次提交；`rev-parse --verify --quiet` 在无 HEAD 时以 1 结束。
 pub(crate) fn head_exists(root: &Path, timeout: Duration) -> Result<bool, GitError> {
-    let output = run_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"], timeout)?;
+    let output = GitRunner::run(root, &["rev-parse", "--verify", "--quiet", "HEAD"], timeout)?;
     if output.status.success() {
         return Ok(true);
     }
@@ -684,7 +682,7 @@ fn ls_tree_entry(output: &[u8], expected: &str) -> Result<Option<(String, String
 }
 
 fn blob_size(root: &Path, oid: &str, timeout: Duration) -> Result<u64, GitError> {
-    let output = run_git(root, &["cat-file", "-s", oid], timeout)?;
+    let output = GitRunner::run(root, &["cat-file", "-s", oid], timeout)?;
     if !output.status.success() {
         return Err(command_failed("git cat-file -s", &output));
     }
@@ -696,7 +694,7 @@ fn blob_size(root: &Path, oid: &str, timeout: Duration) -> Result<u64, GitError>
 
 /// 当前 HEAD 提交标识；仓库尚无首次提交时为 `None`。
 pub(crate) fn head_oid(root: &Path, timeout: Duration) -> Result<Option<String>, GitError> {
-    let verify = run_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"], timeout)?;
+    let verify = GitRunner::run(root, &["rev-parse", "--verify", "--quiet", "HEAD"], timeout)?;
     if !verify.status.success() {
         if verify.status.code() == Some(1) {
             return Ok(None);
@@ -747,7 +745,7 @@ fn hash_pending_content(
     if metadata.is_dir() {
         if fs::symlink_metadata(full.join(".git")).is_ok() {
             hasher.write(b"gitlink");
-            let head = run_git(
+            let head = GitRunner::run(
                 &full,
                 &["rev-parse", "--verify", "--quiet", "HEAD"],
                 timeout,
@@ -804,7 +802,7 @@ fn blocked_reason(
         reasons.push("存在未解决的冲突文件：请在外部工具解决冲突后再试。".to_string());
     }
 
-    let git_dir = run_git(root, &["rev-parse", "--absolute-git-dir"], timeout)?;
+    let git_dir = GitRunner::run(root, &["rev-parse", "--absolute-git-dir"], timeout)?;
     if !git_dir.status.success() {
         return Err(command_failed("git rev-parse --absolute-git-dir", &git_dir));
     }
@@ -831,107 +829,6 @@ fn blocked_reason(
     }
 
     Ok((!reasons.is_empty()).then(|| reasons.join("；")))
-}
-
-/// 运行一条具有配置执行时限的 Git 命令。
-///
-/// 输出由独立线程持续读取。Windows 上在 Git 启动前将它加入独占 Job；超时后终止该 Job，
-/// 只有确认其活动进程数为零才释放仓库资格。输出管道只用于收集诊断，不用于确认终止。
-pub(crate) fn run_git(root: &Path, args: &[&str], timeout: Duration) -> Result<Output, GitError> {
-    let command = format!("git {}", args.join(" "));
-    let mut git = Command::new("git");
-    git.arg("--no-optional-locks")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    let (mut child, job) = windows_job::GitJob::spawn(&mut git)?;
-    #[cfg(not(windows))]
-    let mut child = git.spawn().map_err(spawn_error)?;
-
-    let stdout = child.stdout.take().expect("stdout 已设为管道");
-    let stderr = child.stderr.take().expect("stderr 已设为管道");
-    let (stdout_sender, stdout_receiver) = mpsc::channel();
-    let (stderr_sender, stderr_receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = stdout_sender.send(read_all(stdout));
-    });
-    thread::spawn(move || {
-        let _ = stderr_sender.send(read_all(stderr));
-    });
-
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let stdout = stdout_receiver
-                    .recv_timeout(OUTPUT_DRAIN)
-                    .unwrap_or_default();
-                let stderr = stderr_receiver
-                    .recv_timeout(OUTPUT_DRAIN)
-                    .unwrap_or_default();
-                return Ok(Output {
-                    status,
-                    stdout,
-                    stderr,
-                });
-            }
-            Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    break;
-                }
-                let remaining = deadline.saturating_duration_since(now);
-                thread::sleep(remaining.min(Duration::from_millis(20)));
-            }
-            Err(error) => {
-                return Err(GitError::Failed(format!("无法等待 git 结束：{error}")));
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    let confirmed = job.terminate_and_confirm();
-    #[cfg(not(windows))]
-    let confirmed = {
-        // Killing just Git cannot prove that its descendants stopped.
-        if child.kill().is_ok() {
-            let _ = child.wait();
-        }
-        false
-    };
-
-    let stdout = stdout_receiver
-        .recv_timeout(OUTPUT_DRAIN)
-        .unwrap_or_default();
-    let stderr = stderr_receiver
-        .recv_timeout(OUTPUT_DRAIN)
-        .unwrap_or_default();
-    let output = output_text(&stdout, &stderr);
-    Err(GitError::TimedOut {
-        command,
-        timeout,
-        output,
-        confirmed,
-    })
-}
-
-fn spawn_error(error: io::Error) -> GitError {
-    if error.kind() == io::ErrorKind::NotFound {
-        GitError::GitUnavailable("找不到 git 命令，无法读取 zone 的 Git 状态。".to_string())
-    } else {
-        GitError::Failed(format!("无法运行 git：{error}"))
-    }
-}
-
-fn read_all(mut reader: impl Read) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let _ = reader.read_to_end(&mut bytes);
-    bytes
 }
 
 pub(crate) fn command_failed(command: &str, output: &Output) -> GitError {

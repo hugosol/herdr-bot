@@ -186,14 +186,14 @@ fn usable(cwd: &str) -> bool {
 // A registered repository may still have the deleted linked checkout in its
 // worktree list. Neither a parent directory nor a host label proves ownership.
 fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, timeout: std::time::Duration) -> Option<String> {
-    use crate::zones::{display_path, git::run_git, same_path};
+    use crate::zones::{display_path, git::runner::GitRunner, same_path};
     let deadline = std::time::Instant::now() + timeout;
     let mut found: Option<String> = None;
     for zone in zones {
         let root = Path::new(&zone.path);
         if !root.is_absolute() || !root.join(".git/worktrees").is_dir() { continue; }
         let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
-        let output = run_git(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"], remaining).ok()?;
+        let output = GitRunner::run(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"], remaining).ok()?;
         if !output.status.success() { continue; }
         let mut records = std::str::from_utf8(&output.stdout).ok()?.split("\0\0");
         let main = records.next()?;

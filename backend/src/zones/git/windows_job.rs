@@ -7,12 +7,14 @@ use std::ptr::{null, null_mut};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, RtlNtStatusToDosError};
+use windows_sys::Win32::Foundation::{
+    HANDLE, NTSTATUS, RtlNtStatusToDosError, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     JobObjectBasicAccountingInformation, QueryInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, WaitForSingleObject};
 
 // Stable Command exposes the child process handle, not its initial thread handle.
 // Use the native process-handle API rather than globally enumerating threads on every spawn.
@@ -21,7 +23,7 @@ unsafe extern "system" {
     fn NtResumeProcess(process: HANDLE) -> NTSTATUS;
 }
 
-use super::{GitError, spawn_error};
+use super::{GitError, runner::spawn_error};
 
 const TERMINATION_CONFIRMATION: Duration = Duration::from_secs(5);
 
@@ -49,7 +51,7 @@ impl GitJob {
             let error = io::Error::last_os_error();
             // No Git code has run yet, so only the directly owned child needs cleanup.
             let _ = child.kill();
-            let confirmed = confirm_termination(|| child.try_wait().map(|status| status.is_some()));
+            let confirmed = matches!(wait_for_exit(&child, TERMINATION_CONFIRMATION), Ok(true));
             return Err(startup_failure(
                 format!("无法将 Git 加入 Job：{error}"),
                 confirmed,
@@ -59,7 +61,8 @@ impl GitJob {
         let status = unsafe { NtResumeProcess(process) };
         if status < 0 {
             // SAFETY: Converts a native status code by value; no pointers are involved.
-            let error = io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32);
+            let error =
+                io::Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32);
             return Err(startup_failure(
                 format!("无法恢复 Git 进程：{error}"),
                 job.terminate_and_confirm(),
@@ -72,7 +75,15 @@ impl GitJob {
         // SAFETY: The live job handle identifies only this command and its descendants.
         // Termination request status is not evidence that the processes have exited.
         unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) };
-        confirm_termination(|| self.is_empty())
+        let deadline = Instant::now() + TERMINATION_CONFIRMATION;
+        // 只有异常终止才需要核对整个 Job；主进程退出不代表钩子已退出。
+        loop {
+            match self.is_empty() {
+                Ok(true) => return true,
+                Ok(false) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                Ok(false) | Err(_) => return false,
+            }
+        }
     }
 
     fn is_empty(&self) -> io::Result<bool> {
@@ -102,13 +113,17 @@ fn startup_failure(reason: String, confirmed: bool) -> GitError {
     }
 }
 
-fn confirm_termination(mut stopped: impl FnMut() -> io::Result<bool>) -> bool {
-    let deadline = Instant::now() + TERMINATION_CONFIRMATION;
+/// WaitForSingleObject 以毫秒计时，u32::MAX 表示无限等待；长时限需分段。
+pub(super) fn wait_for_exit(child: &Child, timeout: Duration) -> io::Result<bool> {
+    let mut remaining = timeout.as_nanos().div_ceil(1_000_000);
     loop {
-        match stopped() {
-            Ok(true) => return true,
-            Ok(false) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
-            Ok(false) | Err(_) => return false,
+        let millis = remaining.min(u128::from(u32::MAX - 1)) as u32;
+        // SAFETY: Child owns the process handle and stays borrowed for the entire wait.
+        match unsafe { WaitForSingleObject(child.as_raw_handle(), millis) } {
+            WAIT_OBJECT_0 => return Ok(true),
+            WAIT_TIMEOUT if remaining > u128::from(millis) => remaining -= u128::from(millis),
+            WAIT_TIMEOUT => return Ok(false),
+            _ => return Err(io::Error::last_os_error()),
         }
     }
 }

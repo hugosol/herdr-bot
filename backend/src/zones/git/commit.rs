@@ -14,6 +14,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use super::runner::GitRunner;
 use super::scheduler::{GitScheduler, WriteOutcome};
 use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones;
@@ -109,7 +110,7 @@ fn execute_locked(
     }
     let branch = snapshot.head.into_branch();
 
-    let staged = match git::run_git(root, &["add", "--all"], timeout) {
+    let staged = match GitRunner::run(root, &["add", "--all"], timeout) {
         Ok(output) => output,
         Err(error) => return CommitOutcome::Failed(error),
     };
@@ -117,7 +118,7 @@ fn execute_locked(
         return CommitOutcome::Failed(command_failed("git add --all", &staged));
     }
 
-    let committed = match git::run_git(root, &["commit", "-m", message], timeout) {
+    let committed = match GitRunner::run(root, &["commit", "-m", message], timeout) {
         Ok(output) => output,
         Err(error) => return CommitOutcome::Failed(error),
     };
