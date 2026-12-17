@@ -642,6 +642,8 @@ Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保�
 
 Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task 均可重新选择。从 zone 打开时预选该 zone；从 Task 打开时预选该 Task 和已登记的默认 zone；没有可用默认值时需手动选择。
 
+发起弹窗用黑色边框标出入口带入的 zone、Task 和 Suite。弹窗自动选择的首个 Task 及其默认值不标色。修改选项后，对应边框恢复普通样式，改回原值也不再标色。切换 Task 会同时取消 Task 和 Suite 的标色，即使两个 Task 使用相同的 Suite；未变的 zone 保留标色。关闭后重新打开弹窗，按本次入口重新标色。
+
 默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
 
 历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、补充说明和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。

@@ -67,6 +67,10 @@
 .chat-dialog__body > .zone-form__label:not(:has(input)) { grid-column: 1; padding-block: 13px; }
 .chat-dialog__body > .zone-form__input { grid-column: 2; }
 .chat-dialog__body > select.zone-form__input { min-height: 48px; }
+.chat-dialog__body select[data-prefilled]:not([aria-invalid='true']) {
+  border-color: var(--nier-prefill);
+  box-shadow: inset 0 0 0 1px var(--nier-prefill);
+}
 .chat-dialog__body .zone-form__label:has(+ select) { cursor: pointer; }
 .chat-dialog__body .zone-form__label:has(+ select:disabled) { cursor: not-allowed; }
 

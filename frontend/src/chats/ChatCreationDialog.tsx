@@ -103,6 +103,12 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     : rerun !== undefined && history === undefined ? '' : startingTaskId)
   const taskId = taskChoice ?? ''
   const [zone, setZone] = useState(history?.zoneId ?? initialZone)
+  // Capture sources before the first available Task and its defaults are auto-selected.
+  const [prefilled, setPrefilled] = useState(() => ({
+    zone: Boolean(zone || initialCwd || (useTaskDefaultZone && taskId)),
+    task: Boolean(taskId),
+    suite: Boolean(history?.suite || taskId),
+  }))
   const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
   const [zoneError, setZoneError] = useState<string | null>(null)
   const [options, setOptions] = useState<TaskOptions | null>(null)
@@ -295,7 +301,9 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     if (!selection) return
     const next = { ...selection, ...patch }
     if (next.skill !== selection.skill) setSkillArgs('')
-    if (next.agent !== agent || (next.suite ?? null) !== suite) {
+    const suiteChanged = (next.suite ?? null) !== suite
+    if (prefilled.suite && suiteChanged) setPrefilled(current => ({ ...current, suite: false }))
+    if (next.agent !== agent || suiteChanged) {
       previewSequence.current++
       setPreview(null)
     }
@@ -447,9 +455,10 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               </>}
             </dl>}
 
-            <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} onChange={value => {
+            <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} prefilled={prefilled.zone && !!zone} onChange={value => {
               zoneInitialized.current = true
               if (value === zone) return
+              if (prefilled.zone) setPrefilled(current => ({ ...current, zone: false }))
               previewSequence.current++
               setPreview(null)
               setZone(value)
@@ -467,9 +476,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               id="task"
               className="zone-form__input zone-form__select"
               data-testid="task"
+              data-prefilled={prefilled.task && taskId ? true : undefined}
               value={taskId}
               onChange={event => {
                 if (event.target.value === taskId) return
+                if (prefilled.task || prefilled.suite) setPrefilled(current => ({ ...current, task: false, suite: false }))
                 // Orchestrate follows the selected Task even when the zone list arrives later.
                 if (useTaskDefaultZone) zoneInitialized.current = !orchestrateOnly || zones !== null
                 previewSequence.current++
@@ -502,7 +513,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
 
             {selection && options && (
-              <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled}
+              <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled} prefilled={prefilled.suite && !!suite}
                 onChange={suite => changeSelection({ suite })} />
             )}
             <ChatInitialMessageField value={sendInitialMessage} disabled={disabled} onChange={setSendInitialMessage} />

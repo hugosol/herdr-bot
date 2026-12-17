@@ -20,13 +20,13 @@ export function chatTaskSelection(task: Task, override?: Partial<TaskSelection>)
   return { agent: value.agent, suite: value.suite ?? null, model: value.model, thinking: value.thinking, skill: value.skill }
 }
 
-export function ChatZoneField({ id, value, zones, disabled = false, onChange }: {
-  id: string; value: string; zones: ZoneRegistration[] | null; disabled?: boolean; onChange: (value: string) => void
+export function ChatZoneField({ id, value, zones, disabled = false, prefilled, onChange }: {
+  id: string; value: string; zones: ZoneRegistration[] | null; disabled?: boolean; prefilled?: boolean; onChange: (value: string) => void
 }) {
   const unavailable = zones !== null && value !== '' && !zones.some(zone => zone.id === value)
   return <>
     <label className="zone-form__label" htmlFor={id}>zone</label>
-    <select id={id} className="zone-form__input zone-form__select" data-testid={id} value={value}
+    <select id={id} className="zone-form__input zone-form__select" data-testid={id} value={value} data-prefilled={prefilled || undefined}
       onChange={event => onChange(event.target.value)} disabled={zones === null || disabled} aria-invalid={unavailable}>
       <option value="">请选择已登记 zone</option>
       {value !== '' && (zones === null || unavailable) && <option value={value} disabled>{value}</option>}
