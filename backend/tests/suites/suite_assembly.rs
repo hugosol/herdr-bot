@@ -18,6 +18,117 @@ async fn starts(herdr: &common::HerdrFixture, count: usize) -> Vec<Value> {
     }).await.expect("both launches must reach Herdr while its first effect remains held")
 }
 
+#[tokio::test]
+async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
+    for agent in ["pi", "omp"] {
+        let root = TempDir::new("Suite member projects");
+        let herdr = HerdrFixture::new("project skill launches");
+        let mut config = config(&root, &herdr);
+        let roots = root.path().join("paths.toml");
+        fs::write(&roots, "[core.roots]\nteam = 'team'\n").unwrap();
+        config.roots = herdr_bot::paths::Roots::load(&roots).unwrap();
+        let absolute = root.path().join("absolute");
+        let shared = root.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        fs::create_dir_all(root.path().join(".omp/skills")).unwrap();
+        let mut definition = json!({"name":"Shared", "harness":agent, "skills":[absolute,
+            "${cwd}/.omp/skills", "${cwd}/missing", "${core.roots.team}/tools", "${cwd}/../shared", "fixed-missing"]});
+        if agent == "pi" { definition["codemode"] = json!("on"); }
+        let package = write_suite(&config.suites.directory, "shared", definition);
+        let manifest = package.join("suite.json");
+        let original = fs::read(&manifest).unwrap();
+        let server = start(&config, &root).await;
+        let task = post(&server, "/api/tasks", json!({"name":"Project", "agent":agent, "suite":"shared",
+            "model":"default", "thinking":"default", "chatName":"Project {chat.no}", "prompt":""})).await;
+        assert_eq!(task.status, 200, "{}", task.body);
+        let saved: Value = serde_json::from_str(&task.body).unwrap();
+        let release = root.path().join("release");
+        herdr.set_behavior(json!({"agent_start_gate":{"wait_for_file":release,"timeout_ms":15000}}));
+        let mut accepted = Vec::new();
+        let observation = std::panic::AssertUnwindSafe(async {
+            for zone in ["first", "second"] {
+                let member = root.path().join(zone);
+                let skills = member.join(".omp/skills");
+                fs::create_dir_all(&skills).unwrap();
+                let reply = post(&server, "/api/zones", json!({"id":zone, "path":member})).await;
+                assert_eq!(reply.status, 200, "{}", reply.body);
+                let mut body = launch_body(&server, &saved["tasks"][0]["id"]).await;
+                body["zone"] = json!(zone);
+                body["sendInitialMessage"] = json!(false);
+                accepted.push(accept(&server, body).await);
+                let calls = starts(&herdr, accepted.len()).await;
+                let args = calls.last().unwrap()["args"].as_array().unwrap();
+                let paths = args.windows(2).filter(|pair| pair[0] == "--skill")
+                    .map(|pair| PathBuf::from(pair[1].as_str().unwrap())).collect::<Vec<_>>();
+                assert_eq!(paths, [absolute.clone(), skills, root.path().join("team/tools"), shared.clone(), package.join("fixed-missing")]);
+                assert!(!member.join("missing").exists());
+            }
+        }).catch_unwind().await;
+        fs::write(release, "release").unwrap();
+        for id in accepted { wait_finished(&server, &id).await; }
+        if let Err(error) = observation { std::panic::resume_unwind(error); }
+        assert_eq!(fs::read(manifest).unwrap(), original);
+    }
+}
+
+#[tokio::test]
+async fn cwd_skills_skip_only_absent_entries_and_never_enable_default_discovery() {
+    let root = TempDir::new("optional Suite sources");
+    let herdr = HerdrFixture::new("optional skill launches");
+    let config = config(&root, &herdr);
+    let define = |skills: Value| write_suite(&config.suites.directory, "selected",
+        json!({"name":"Selected", "harness":"omp", "skills":skills}));
+    define(json!(["${cwd}/absent"]));
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "selected", "Optional").await;
+    let mut body = launch_body(&server, &task).await;
+    let call = launch(&server, &herdr, body.clone()).await;
+    let args = call["args"].as_array().unwrap();
+    assert!(args.contains(&json!("--no-skills")));
+    assert!(!args.contains(&json!("--skill")));
+    assert!(!root.path().join("absent").exists());
+    let offset = herdr.calls().len();
+    for invalid in ["${core.roots.unknown}/skills", "${cwd}bad", "${cwd}/${unknown}", "${cwd}/invalid\0entry"] {
+        define(json!(["${cwd}/absent", invalid]));
+        let response = post(&server, "/api/chats", body.clone()).await;
+        assert_eq!(response.status, 400, "{invalid}: {}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "task-suite-invalid");
+    }
+    assert_eq!(herdr.calls().len(), offset);
+    body["suite"] = Value::Null;
+    let call = launch(&server, &herdr, body).await;
+    assert!(!call["args"].as_array().unwrap().iter().any(|arg| arg == "--no-skills" || arg == "--skill"));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn cwd_skills_permission_denied_is_not_a_missing_source() {
+    let root = TempDir::new("denied Suite entry");
+    let herdr = HerdrFixture::new("denied skill launch");
+    let config = config(&root, &herdr);
+    let parent = root.path().join("private");
+    let entry = parent.join("skills");
+    fs::create_dir_all(&entry).unwrap();
+    write_suite(&config.suites.directory, "restricted", json!({"name":"Restricted", "harness":"omp",
+        "skills":["${cwd}/absent", "${cwd}/private/skills"]}));
+    let server = start(&config, &root).await;
+    let task = save_task(&server, "restricted", "Access").await;
+    let body = launch_body(&server, &task).await;
+    let acl = |args: [&str; 2]| {
+        let result = std::process::Command::new("icacls").arg(&parent).args(args).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    };
+    acl(["/deny", "*S-1-1-0:(OI)(CI)(RD,RA,X)"]);
+    let probe = entry.metadata();
+    let response = std::panic::AssertUnwindSafe(post(&server, "/api/chats", body)).catch_unwind().await;
+    acl(["/remove:d", "*S-1-1-0"]);
+    assert_eq!(probe.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+    let response = response.unwrap();
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert!(response.body.contains("${cwd}/private/skills"), "{}", response.body);
+    assert!(herdr.calls().is_empty());
+}
+
 fn native_argument(call: &Value, flag: &str) -> std::path::PathBuf {
     let args = call["argv"].as_array().unwrap();
     let index = args.iter().position(|arg| arg == flag).unwrap();
@@ -372,7 +483,7 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
     let prepare = || {
         let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
             Arc::new(Suites::new(directory.clone(), output.clone())));
-        let args = tasks.prepare_environment(&task).unwrap();
+        let args = tasks.prepare_environment(&task, root.path()).unwrap();
         let plugin = args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap();
         let path = PathBuf::from(&plugin[1]);
         assert!(args.windows(2).any(|pair| pair[0] == "--extension" && Path::new(&pair[1]) == path.join("mcp")));
@@ -407,11 +518,11 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
         Arc::new(Suites::new(directory, output)));
     let injected = path.join("extra.ts");
     fs::write(&injected, "unmanaged").unwrap();
-    assert!(tasks.prepare_environment(&task).is_err());
+    assert!(tasks.prepare_environment(&task, root.path()).is_err());
     assert_eq!(fs::read_to_string(&injected).unwrap(), "unmanaged");
     fs::remove_file(&injected).unwrap();
     let altered = fs::read_to_string(&files[0]).unwrap().replace("server-command", "edited-command");
     fs::write(&files[0], &altered).unwrap();
-    assert!(tasks.prepare_environment(&task).is_err());
+    assert!(tasks.prepare_environment(&task, root.path()).is_err());
     assert_eq!(fs::read_to_string(&files[0]).unwrap(), altered);
 }

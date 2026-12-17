@@ -28,7 +28,7 @@ fn next_launch_and_recreated_runtime_use_latest_suite_paths_and_deduplicate_sour
     }));
     let current = runtime(&root);
     let sources = |tasks: &Tasks| {
-        let args = tasks.prepare_environment(&task()).unwrap();
+        let args = tasks.prepare_environment(&task(), root.path()).unwrap();
         values(&args, "--extension").filter(|entry| entry.ends_with(".ts")).map(std::path::PathBuf::from).collect::<Vec<_>>()
     };
     assert_eq!(sources(&current), [package.join("first.ts")]);
@@ -48,14 +48,14 @@ fn pi_native_sources_and_mcp_use_the_package_base_without_touching_user_configur
         "prompts":["templates", "standalone.md"], "extensions":["source entries/web.ts"]
     }));
     let native = json!({"mcpServers":{
-        "tool":{"command":"./bin/server", "args":["../literal"], "cwd":"work", "env":{"TOKEN":"./literal"}},
+        "tool":{"command":"./bin/server", "args":["../literal", "${cwd}/project"], "cwd":"work", "env":{"TOKEN":"./literal"}},
         "bare":{"command":"native-on-path"}, "remote":{"url":"https://example.invalid/mcp"}
     }}).to_string();
     fs::write(package.join("mcp.json"), &native).unwrap();
     let auth = package.join("auth.json");
     fs::write(&auth, "not Suite configuration").unwrap();
     let tasks = runtime(&root);
-    let args = tasks.prepare_environment(&task()).unwrap();
+    let args = tasks.prepare_environment(&task(), root.path()).unwrap();
     for flag in ["--no-skills", "--no-prompt-templates"] {
         assert_eq!(args.iter().filter(|arg| *arg == flag).count(), 1, "{args:?}");
     }
@@ -72,14 +72,14 @@ fn pi_native_sources_and_mcp_use_the_package_base_without_touching_user_configur
     let original = fs::read(config).unwrap();
     let delivered: Value = serde_json::from_slice(&original).unwrap();
     assert_eq!(delivered, json!({"version":1, "codemode":"only", "mcpServers":{
-        "tool":{"command":package.join("bin").join("server"), "args":["../literal"], "cwd":package.join("work"), "env":{"TOKEN":"./literal"}},
+        "tool":{"command":package.join("bin").join("server"), "args":["../literal", "${cwd}/project"], "cwd":package.join("work"), "env":{"TOKEN":"./literal"}},
         "bare":{"command":"native-on-path"}, "remote":{"url":"https://example.invalid/mcp"}
     }}));
-    assert_eq!(tasks.prepare_environment(&task()).unwrap(), args);
+    assert_eq!(tasks.prepare_environment(&task(), root.path()).unwrap(), args);
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), native);
     fs::remove_file(package.join("mcp.json")).unwrap();
     write_suite(&directory, "web-pi", json!({"name":"Web", "harness":"pi", "codemode":"on"}));
-    let updated = tasks.prepare_environment(&task()).unwrap();
+    let updated = tasks.prepare_environment(&task(), root.path()).unwrap();
     let next = Path::new(values(&updated, "--pi-suite-config").next().unwrap());
     assert_ne!(next, config);
     assert_eq!(serde_json::from_slice::<Value>(&fs::read(next).unwrap()).unwrap(), json!({"version":1,"codemode":"on","mcpServers":{}}));
@@ -100,13 +100,13 @@ fn no_selection_does_not_need_package_storage_or_output_directories() {
     let tasks = runtime(&root);
     let mut selected = task();
     selected.env.suite = None;
-    let pi = tasks.prepare_environment(&selected).unwrap();
+    let pi = tasks.prepare_environment(&selected, root.path()).unwrap();
     assert_eq!(values(&pi, "--extension").collect::<Vec<_>>(), ["builtin:mcp", "builtin:tool-search", "builtin:codemode"]);
     assert!(!pi.iter().any(|arg| arg == "--pi-suite-config" || arg == "--no-skills"));
     selected.agent = Agent::Omp;
-    assert!(tasks.prepare_environment(&selected).unwrap().is_empty());
+    assert!(tasks.prepare_environment(&selected, root.path()).unwrap().is_empty());
     selected.env.suite = Some("selected".to_owned());
-    assert!(tasks.prepare_environment(&selected).is_err());
+    assert!(tasks.prepare_environment(&selected, root.path()).is_err());
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role
             selected.env.suite = suite.map(str::to_owned);
             for role in [ExecutionRole::Standalone, ExecutionRole::Manager, ExecutionRole::Node] {
                 let mut preset = runtime.catalog().unwrap().resolve_for_role(&selected, role).unwrap();
-                preset.env.suite_args = runtime.prepare_environment(&selected).unwrap();
+                preset.env.suite_args = runtime.prepare_environment(&selected, root.path()).unwrap();
                 let connect = preset.env.extensions.iter().find(|extension| extension.id == format!("{}-connect-bot", agent.label())).unwrap();
                 let expected = connect.entrypoint.to_string_lossy().into_owned();
                 let args = herdr_bot::chats::agent_launch_args(&preset.env, None);

@@ -146,7 +146,7 @@ fn native(root: &Path, herdr: &HerdrFixture, agent: &str, id: &str) -> PathBuf {
 }
 fn assert_suite_args(agent: &str, args: &[Value], suite: &Path, root: &Path, revision: &str) {
     let mut expected = vec![json!("--no-extensions"), json!("--no-skills"),
-        json!("--skill"), json!(suite.parent().unwrap().join("native skill"))];
+        json!("--skill"), json!(suite.parent().unwrap().join("native skill")), json!("--skill"), json!(root)];
     if agent == "pi" {
         let config = args.windows(2).find(|pair| pair[0] == "--pi-suite-config").unwrap()[1].as_str().unwrap();
         let manifest: Value = serde_json::from_slice(&fs::read(config).unwrap()).unwrap();
@@ -175,7 +175,7 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         configure(root.path(),&herdr);
         catalog(root.path(),agent,"old",true);
         let write_entry = |id: &str, entry: &str| {
-            let mut definition = json!({"name":id,"harness":agent,"skills":["native skill"],"extensions":[entry]});
+            let mut definition = json!({"name":id,"harness":agent,"skills":["native skill", "${cwd}/absent", "${cwd}"],"extensions":[entry]});
             if agent == "pi" { definition["codemode"] = json!("on"); }
             let package = common::write_suite(&root.path().join("suites"), &format!("{id}-{agent}"), definition);
             let path = package.join(entry);
@@ -788,6 +788,52 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
     let panel = Panel::start(root.path(), &herdr);
     assert_eq!(read(&panel, "/api/chats/history").await["total"], 0);
     assert!(!history_file.exists(), "empty history read initialized persistence");
+}
+
+#[tokio::test]
+async fn cwd_skills_use_the_selected_resume_directory_even_when_the_header_differs() {
+    for agent in ["pi", "omp"] {
+        let root = TempDir::new("resume project skills");
+        let herdr = HerdrFixture::new("resume project skill arguments");
+        configure(root.path(), &herdr);
+        herdr.set_workspaces(json!([{"workspace_id":"w-target", "label":"bot-playground"}]));
+        catalog(root.path(), agent, "current", true);
+        let member = root.path().join("member");
+        fs::create_dir_all(member.join(".skills")).unwrap();
+        fs::create_dir(root.path().join(".skills")).unwrap();
+        let mut definition = json!({"name":"Project", "harness":agent,
+            "skills":["fixed", "${cwd}/absent", "${cwd}/.skills"]});
+        if agent == "pi" { definition["codemode"] = json!("on"); }
+        let package = common::write_suite(&root.path().join("suites"), "project", definition);
+        fs::create_dir(package.join("fixed")).unwrap();
+        let session = "native-project-skills";
+        let file = native(root.path(), &herdr, agent, session);
+        let panel = Panel::start(root.path(), &herdr);
+        let mut preset = task(agent, "Project");
+        preset["suite"] = json!("project");
+        let saved = post(&panel, "/api/tasks", preset).await;
+        let id = saved["tasks"][0]["id"].as_str().unwrap();
+        fs::write(root.path().join("history.json"), json!({"version":1,
+            "chats":[{"chatId":"project-chat","firstRecordedAt":1}],
+            "sessions":[{"chatId":"project-chat","sessionId":session,"agentType":agent,"cwd":member,
+                "sessionFile":file,"firstRecordedAt":1,"sourceTaskId":id}]
+        }).to_string()).unwrap();
+        for cwd in [&member, root.path()] {
+            let offset = herdr.calls().len();
+            let result = post(&panel, "/api/chats/resume", chat_selection("project-chat", session, agent)).await;
+            assert_eq!(result["actualCwd"], json!(cwd), "{result}");
+            assert_eq!(result["fallback"], cwd != member);
+            assert_eq!(result["degradations"].as_array().unwrap().len(), usize::from(cwd != member), "{result}");
+            let calls = herdr.calls();
+            let start = calls[offset..].iter().find(|call| call["kind"] == "agent_start").unwrap();
+            let skills = start["args"].as_array().unwrap().windows(2).filter(|pair| pair[0] == "--skill")
+                .map(|pair| PathBuf::from(pair[1].as_str().unwrap())).collect::<Vec<_>>();
+            assert_eq!(skills, [package.join("fixed"), cwd.join(".skills")]);
+            assert!(!cwd.join("absent").exists());
+            unregister(&panel, &herdr.chat_registration(session)).await;
+            if cwd == member { fs::rename(&member, root.path().join("moved")).unwrap(); }
+        }
+    }
 }
 
 // Resume must reject a broken native document but leave extension discovery to the agent.

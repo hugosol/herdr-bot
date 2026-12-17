@@ -403,7 +403,7 @@ async fn prepare_creation(
 
 async fn accept_creation(state: AppState, prepared: PreparedCreation) -> Result<AcceptedChatCreation, ChatPreparationError> {
     let PreparedCreation { zone, task, name, mut preset, selection } = prepared;
-    preset.env.suite_args = state.tasks.prepare_environment(&task).map_err(task_preparation_error)?;
+    preset.env.suite_args = state.tasks.prepare_environment(&task, Path::new(&zone)).map_err(task_preparation_error)?;
     let creation_id = new_creation_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {

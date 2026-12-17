@@ -15,9 +15,10 @@ impl Suites {
             };
             let file_only = matches!(source, Source::Extension) && suite.harness() == Agent::Pi;
             for entry in entries {
-                match roots.resolve(Path::new(entry), &base) {
+                match source.resolve(entry, roots, &base, None) {
+                    Ok(None) => continue,
                     Err(error) => warnings.push(format!("{label}「{entry}」：{error}")),
-                    Ok(path) => if let Err(error) = readable(&path, file_only) {
+                    Ok(Some(path)) => if let Err(error) = readable(&path, file_only) {
                         warnings.push(format!("{label}「{entry}」{}：{error}", path.display()));
                     },
                 }

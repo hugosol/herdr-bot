@@ -635,7 +635,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
             "目标、Task、zone、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
-    fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task).map_err(Error::Task)?;
+    fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task, fresh.facts.cwd.as_ref()).map_err(Error::Task)?;
     let view = ChatCreationView::starting(
         input.preview_id.clone(),
         fresh.facts.name.clone(),
@@ -839,7 +839,7 @@ pub(crate) async fn launch_native_task(
         return Err(rejected("delegation-task-target-required", "已批准的是 Task 委派；不能以此调用启动 Map。"));
     }
     let mut prepared = prepare(&state, request, target, &id, &chats::new_chat_no()).await?;
-    prepared.preset.env.suite_args = state.tasks.prepare_environment(&prepared.facts.task).map_err(Error::Task)?;
+    prepared.preset.env.suite_args = state.tasks.prepare_environment(&prepared.facts.task, prepared.facts.cwd.as_ref()).map_err(Error::Task)?;
     let view = ChatCreationView::starting(id.clone(), prepared.facts.name.clone(), prepared.facts.cwd.clone(), prepared.facts.task.id.clone());
     {
         let _membership = state.chief.membership.lock().await;

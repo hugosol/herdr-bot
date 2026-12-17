@@ -345,7 +345,7 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
     };
     if target.end_node {
         let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Bot has no execution target"))?;
-        let task = PreparedTask::resolve(state, task_id, target.title, target.skill_args, Purpose::EndNode).await.map_err(WireError::invalid)?;
+        let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::EndNode).await.map_err(WireError::invalid)?;
         return Ok(json!({"kind":"end","input":PreparedNode { task, zone_id, cwd, files }}));
     }
     if let Some(binding) = bot.script {
@@ -355,7 +355,7 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
         return Ok(json!({"kind":"script","input":prepared}));
     }
     let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
-    let task = PreparedTask::resolve(state, task_id, target.title, target.skill_args, Purpose::Node).await.map_err(WireError::invalid)?;
+    let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::Node).await.map_err(WireError::invalid)?;
     Ok(json!({"kind":"external","input":PreparedNode { task, zone_id, cwd, files }}))
 }
 

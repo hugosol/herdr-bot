@@ -97,6 +97,63 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   expect(await (await page.request.get(endpoint)).json()).toEqual(catalog)
 })
 
+for (const harness of ['pi', 'omp']) {
+  test(`P1 P2 ${harness} Suite preserves ordered \${cwd} skills without binding the server directory`, async ({ page }) => {
+    server = await startServer({ separateCwd: true })
+    const id = `project-${harness}`
+    const endpoint = `${server.baseURL}/api/suites`
+    const directory = path.join(path.dirname(server.configPath), 'meta-data', 'suites', id)
+    const manifest = path.join(directory, 'suite.json')
+    const project = '${cwd}/.omp/rust-skills'
+    const original = [project, './team skills']
+    const edited = ['./team skills', project, '${cwd}/.agents/skills']
+
+    async function expectSaved(skills: string[]) {
+      const catalog = await (await page.request.get(endpoint)).json()
+      expect(catalog.suites).toEqual([expect.objectContaining({ id, harness, skills })])
+      const text = fs.readFileSync(manifest, 'utf8')
+      expect(JSON.parse(text).skills).toEqual(skills)
+      return text
+    }
+
+    async function check() {
+      const response = page.waitForResponse(`${endpoint}/${id}/check`)
+      await page.getByRole('button', { name: '检查配置', exact: true }).click()
+      const result = await response
+      expect(result.ok()).toBe(true)
+      return result.json()
+    }
+
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.getByTestId('tab-suite').click()
+    await page.getByRole('button', { name: '创建 Suite', exact: true }).click()
+    await page.getByLabel('适用宿主', { exact: true }).selectOption(harness)
+    await page.getByLabel('Suite ID', { exact: true }).fill(id)
+    await page.getByLabel('Suite 名称', { exact: true }).fill('项目技能')
+    const skills = page.getByRole('textbox', { name: 'skill 路径', exact: true })
+    const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
+    for (const paths of [original, edited]) {
+      await skills.fill(paths.join('\n'))
+      await page.getByRole('button', { name: '保存 Suite', exact: true }).click()
+      await expect(edit).toBeVisible()
+      await expectSaved(paths)
+      await edit.click()
+      await expect(skills).toHaveValue(paths.join('\n'))
+    }
+    await page.getByRole('button', { name: '取消编辑', exact: true }).click()
+
+    const before = fs.readFileSync(manifest, 'utf8')
+    expect(await check()).toEqual({ warnings: [expect.stringContaining('./team skills')] })
+    fs.mkdirSync(path.join(directory, 'team skills'))
+    expect(await check()).toEqual({ warnings: [] })
+    const decoy = path.join(server.cwd, '.omp', 'rust-skills', 'server-only')
+    fs.mkdirSync(decoy, { recursive: true })
+    fs.writeFileSync(path.join(decoy, 'SKILL.md'), '---\nname: server-only\ndescription: Server decoy\n---\n')
+    expect(await check()).toEqual({ warnings: [] })
+    expect(await expectSaved(edited)).toBe(before)
+  })
+}
+
 test('P4 reload and restart both use the configured package directory rather than process cwd', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   const root = path.dirname(server.configPath)

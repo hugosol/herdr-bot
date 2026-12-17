@@ -421,9 +421,9 @@ impl Tasks {
 
     /// Re-read authority immediately before launch; do not hold coordination
     /// across Herdr or any other external effect.
-    pub fn prepare_environment(&self, task: &Task) -> Result<Vec<String>, TaskError> {
+    pub fn prepare_environment(&self, task: &Task, cwd: &Path) -> Result<Vec<String>, TaskError> {
         let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.agent)?;
-        self.prepare_selected_environment(suite.as_ref(), task.agent)
+        self.prepare_selected_environment(suite.as_ref(), task.agent, cwd)
     }
 
     pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, agent: Agent) -> Result<Option<crate::suites::Suite>, TaskError> {
@@ -433,8 +433,8 @@ impl Tasks {
         }).map_err(TaskError::Unreadable)?
     }
 
-    pub(crate) fn prepare_selected_environment(&self, suite: Option<&crate::suites::Suite>, agent: Agent) -> Result<Vec<String>, TaskError> {
-        self.suites.prepare_environment(suite, agent, &self.roots)
+    pub(crate) fn prepare_selected_environment(&self, suite: Option<&crate::suites::Suite>, agent: Agent, cwd: &Path) -> Result<Vec<String>, TaskError> {
+        self.suites.prepare_environment(suite, agent, &self.roots, cwd)
     }
 
     /// 新增一个 Task；成功返回保存后的完整列表。

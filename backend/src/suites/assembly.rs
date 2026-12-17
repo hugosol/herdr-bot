@@ -1,8 +1,8 @@
-//! Resolve declarations lexically. Only an explicit check probes the source paths.
+//! Only cwd-relative skill entries are optional at launch.
 mod cache;
 mod check;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use crate::{paths::Roots, tasks::{Agent, TaskError}};
 use super::{Definition, Suite, Suites, pi};
@@ -10,6 +10,18 @@ use cache::Assembly;
 
 #[derive(Clone, Copy)]
 enum Source { Skill, Extension, Prompt }
+
+impl Source {
+    fn resolve(self, entry: &str, roots: &Roots, base: &Path, cwd: Option<&Path>) -> Result<Option<PathBuf>> {
+        let path = Path::new(entry);
+        if matches!(self, Self::Skill) && let Some(("cwd", suffix)) = crate::paths::expression(path)? {
+            let Some(cwd) = cwd else { return Ok(None); };
+            let path = crate::paths::absolute(Path::new(suffix), cwd)?;
+            return Ok(path.try_exists()?.then_some(path));
+        }
+        roots.resolve(path, base).map(Some)
+    }
+}
 
 impl Suite {
     fn sources(&self) -> impl Iterator<Item = (Source, &[String])> {
@@ -30,9 +42,9 @@ impl Suites {
         let Some(suite) = suite else { return Ok(()); };
         suite.require_harness(agent)?;
         let base = self.directory.join(suite.id());
-        for (_, entries) in suite.sources() {
+        for (source, entries) in suite.sources() {
             for entry in entries {
-                roots.resolve(Path::new(entry), &base).map_err(|error| suite.assembly_error(error))?;
+                source.resolve(entry, roots, &base, None).map_err(|error| suite.assembly_error(error))?;
             }
         }
         for document in suite.documents() {
@@ -43,15 +55,15 @@ impl Suites {
         Ok(())
     }
 
-    pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<Vec<String>, TaskError> {
+    pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots, cwd: &Path) -> Result<Vec<String>, TaskError> {
         let Some(suite) = suite else {
             return Ok(if agent == Agent::Pi { pi::default_args() } else { Vec::new() });
         };
         suite.require_harness(agent)?;
-        self.assemble(suite, roots).map_err(|error| suite.assembly_error(error))
+        self.assemble(suite, roots, cwd).map_err(|error| suite.assembly_error(error))
     }
 
-    fn assemble(&self, suite: &Suite, roots: &Roots) -> Result<Vec<String>> {
+    fn assemble(&self, suite: &Suite, roots: &Roots, cwd: &Path) -> Result<Vec<String>> {
         let base = self.directory.join(suite.id());
         let mut files = Vec::new();
         match &suite.definition {
@@ -89,7 +101,8 @@ impl Suites {
             let start = args.len();
             args.reserve(2 * entries.len());
             for entry in entries {
-                let path = roots.resolve(Path::new(entry), &base).with_context(|| format!("{flag} {entry}"))?;
+                let Some(path) = source.resolve(entry, roots, &base, Some(cwd))
+                    .with_context(|| format!("{flag} {entry}"))? else { continue; };
                 let path = path.to_string_lossy();
                 if matches!(source, Source::Extension) && args[start..].chunks_exact(2).any(|pair| pair[1] == path) {
                     continue;

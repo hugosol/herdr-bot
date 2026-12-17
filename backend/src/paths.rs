@@ -90,7 +90,7 @@ fn resolve_root<'a>(
 }
 
 /// Expressions occupy only the path prefix, followed by an optional `/relative` suffix.
-fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
+pub(crate) fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
     let text = value.to_str().context("路径必须是 UTF-8")?;
     if text.trim().is_empty() { bail!("路径不能为空或纯空白"); }
     if let Some(rest) = text.strip_prefix("${") {
@@ -108,7 +108,7 @@ fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
     Ok(None)
 }
 
-fn absolute(value: &Path, base: &Path) -> Result<PathBuf> {
+pub(crate) fn absolute(value: &Path, base: &Path) -> Result<PathBuf> {
     if !value.is_absolute()
         && matches!(value.components().next(), Some(Component::Prefix(_)))
     {

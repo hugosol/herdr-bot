@@ -66,7 +66,7 @@ export function SuiteFields({ editor, onChange }: { editor: Editor; onChange: (e
     </section>
     {fields && <section className="suites-section" aria-label="资源路径">
       <h3>资源路径</h3>
-      <p className="suites-guidance" id="suite-path-note">每行一个路径。相对路径基于当前 Suite 目录，也可使用本机配置变量。skill 可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不加载 skill。</p>
+      <p className="suites-guidance" id="suite-path-note">每行一个路径。相对路径基于当前 Suite 目录，也可使用本机配置变量。仅 skill 路径可用 <code>{'${cwd}'}</code> 表示本次发起或恢复的工作目录，入口不存在时跳过。skill 可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不加载 skill。</p>
       <div className="suites-path-grid">
         <label>skill 路径<textarea className="zone-form__input" rows={4} spellCheck={false} aria-describedby="suite-path-note"
           value={fields.skills} onChange={event => onChange({ ...editor, fields: { ...fields, skills: event.target.value } })} /></label>
