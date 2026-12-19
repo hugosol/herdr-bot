@@ -25,6 +25,19 @@
 .config-diagnostics dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 16px; padding-block: 2px; }
 .config-diagnostics dt { color: var(--nier-detail-label); }
 .config-diagnostics dd { margin: 0; white-space: pre-wrap; }
+.config-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  background: var(--nier-warning-bg);
+  color: var(--nier-warning);
+  font-size: 12px;
+  font-weight: 600;
+}
+.config-badge--info { background: var(--nier-info-bg); color: var(--nier-info); }
+.config-diagnostics li > .config-badge { margin-left: 8px; }
+.config-source__local { border-top: var(--nier-panel-edge); margin-top: 2px; }
+.config-source__effective { font-weight: 600; }
 .config-panel__path {
   scroll-margin-top: 12px;
   font-family: var(--nier-code-font);
@@ -61,7 +74,10 @@
   .config-panel .inspector-actions { flex-basis: 100%; order: 2; }
   .config-panel .inspector-meta { order: 0; flex: none; }
   .config-panel__file > .config-panel__tree { padding: 4px 12px 12px; }
-  .config-panel__value { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-block: 5px; }
-  .config-panel__value dt { flex: none; min-width: min(44%, 10rem); max-width: 100%; font-weight: 600; }
-  .config-panel__value dd { flex: 1 0 auto; max-width: 100%; }
+  .config-diagnostics [data-kind='source'] li { padding-left: 0; }
+  .config-diagnostics [data-kind='source'] dl > div,
+  .config-panel__value { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+  .config-panel__value { padding-block: 5px; }
+  :is(.config-panel__value, .config-diagnostics [data-kind='source']) dt { flex: none; min-width: min(44%, 10rem); max-width: 100%; font-weight: 600; }
+  :is(.config-panel__value, .config-diagnostics [data-kind='source']) dd { flex: 1 0 auto; max-width: 100%; }
 }

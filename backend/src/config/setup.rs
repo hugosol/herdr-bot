@@ -11,7 +11,7 @@ use toml::{Table, Value};
 
 use super::{
     Diagnostic,
-    view::{field_key, safe_value},
+    view::{Comparison, field_key, safe_value},
 };
 use crate::{
     files::{FileStore, PublishMode},
@@ -90,6 +90,7 @@ fn diagnostic(kind: &'static str, key: &str, message: &str, sources: &[Source<'_
         key: key.into(),
         message: message.into(),
         sources: sources.iter().map(|(file, value)| ((*file).into(), safe_value(key, value))).collect(),
+        comparison: None,
     }
 }
 
@@ -119,7 +120,8 @@ fn plan<'a>(
     let mut changes = Vec::new();
     // Raw segment ordering keeps every descendant adjacent to its parent,
     // including quoted names that contain dots or look like array indexes.
-    let mut blocked: Option<Vec<&str>> = None;
+    let mut blocked: Option<(Vec<&str>, bool)> = None;
+    let file: std::sync::Arc<str> = local_file.into();
     for (path, sources) in declarations {
         let key = path.iter().fold(String::new(), |parent, name| field_key(&parent, name));
         if super::keys::runtime_key(&key) {
@@ -127,28 +129,36 @@ fn plan<'a>(
         }
         let table = sources.iter().any(|(_, value)| value.is_table());
         let leaf = sources.iter().any(|(_, value)| !value.is_table());
+        let ancestor = blocked.as_ref().filter(|(prefix, _)| path.starts_with(prefix));
+        let skipped = ancestor.is_some();
+        let mut actual = sources.iter().map(|(_, value)| *value).filter(|value| !unset(value));
+        let initial = actual.next().unwrap_or(sources[0].1);
+        let differing = !table && actual.any(|value| !equal(initial, value));
+        let current = local.and_then(|root| path.iter().try_fold(root, |value, name| value.get(*name)));
         if leaf {
-            report.push(diagnostic("source", &key, "配置声明来源。", &sources));
+            let conflict = table || differing || ancestor.is_some_and(|(_, conflict)| *conflict);
+            let overridden = !conflict && current.is_some_and(|value| {
+                !value.is_table() && !unset(value) && !equal(initial, value)
+            });
+            let mut source = diagnostic("source", &key, "配置声明来源。", &sources);
+            source.comparison = Some(Box::new(Comparison::new(file.clone(), overridden, conflict)));
+            report.push(source);
         }
-        let skipped = blocked.as_ref().is_some_and(|prefix| path.starts_with(prefix));
         if table && leaf {
             report.push(diagnostic("conflict", &key, "配置声明冲突：同一键同时声明为表和值。", &sources));
             if !skipped {
-                blocked = Some(path);
+                blocked = Some((path, true));
             }
             continue;
         }
-        let mut actual = sources.iter().map(|(_, value)| *value).filter(|value| !unset(value));
-        let initial = actual.next().unwrap_or(sources[0].1);
-        if !table && actual.any(|value| !equal(initial, value)) {
+        if differing {
             report.push(diagnostic("conflict", &key, "配置声明冲突：初始值不同。", &sources));
             continue;
         }
         if skipped {
             continue;
         }
-        let Some(local) = local else { continue };
-        let current = path.iter().try_fold(local, |value, name| value.get(*name));
+        if local.is_none() { continue; }
         if let Some(value) = current
             && table != value.is_table()
         {
@@ -156,7 +166,7 @@ fn plan<'a>(
                 diagnostic("error", &key, "本机配置的表和值结构与声明不兼容，已保留原结构。", &sources);
             error.sources.push((local_file.into(), safe_value(&key, value)));
             report.push(error);
-            blocked = Some(path);
+            blocked = Some((path, false));
             continue;
         }
         if table {

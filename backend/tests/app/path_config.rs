@@ -44,6 +44,68 @@ workspace_name = 'isolated'
 "#)
 }
 
+#[tokio::test]
+async fn declaration_comparisons_keep_typed_local_choices_and_redact_resolved_aliases() {
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use herdr_bot::config::Startup;
+    use tower::ServiceExt;
+
+    let fixture = Fixture::new();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let main = fixture.write("config.toml", &format!(r#"local_file = 'machine/settings.toml'
+core.server.listen_addr = '127.0.0.1:0'
+core.roots.project = '{}'
+core.roots.data = 'data'
+suites.directory = 'meta-data/suites'
+[operations.start]
+script = 'unused.cmd'
+working_directory = '.'
+[operations.stop]
+script = 'unused.cmd'
+working_directory = '.'
+"#, project.display()));
+    fixture.write("setup.toml", r#"[features]
+"a.b" = 10
+a.b = 20
+flag = true
+empty = 'default'
+list = []
+secret = 'hide-declaration'
+alias = '${features.secret}'
+chain = ['${features.alias}']
+choice = 'first'
+"#);
+    fixture.write("meta-data/suites/demo/setup.toml", "features.choice = 'second'");
+    let local = fixture.write("machine/settings.toml", r#"[features]
+"a.b" = 0
+flag = false
+empty = ''
+list = ['${features.flag}', '${features.a.b}']
+secret = 'hide-local'
+choice = 'my choice'
+"#);
+    let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("unexpected config-only") };
+    std::fs::write(&local, "features.choice = 'edited later'").unwrap();
+    let response = herdr_bot::app(&config).oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert!(!json.to_string().contains("hide-"));
+    let sources = json["diagnostics"].as_array().unwrap();
+    let source = |key: &str| sources.iter().find(|d| d["kind"] == "source" && d["key"] == key).unwrap();
+    let pair = |key: &str| &source(key)["comparison"];
+    assert_eq!(pair(r#"features["a.b"]"#)["effective"], "0");
+    assert_eq!(pair("features.a.b")["effective"], "20");
+    assert_eq!(pair("features.flag")["overridden"], true);
+    assert_eq!(pair("features.flag")["local"], "false");
+    assert_eq!(pair("features.empty")["effective"], "\"\"");
+    assert_eq!(pair("features.list")["effective"], "[false, 20]");
+    assert_eq!(source("features.choice")["sources"].as_array().unwrap().len(), 2);
+    assert_eq!(pair("features.choice")["conflict"], true);
+    assert_eq!(pair("features.choice")["effective"], "\"my choice\"");
+    for key in ["features.secret", "features.alias", "features.chain"] {
+        assert_eq!(pair(key)["effective"], "[redacted]", "{key}");
+    }
+}
+
 #[test]
 fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     let fixture = Fixture::new();

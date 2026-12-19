@@ -828,10 +828,13 @@ impl Config {
         let local = local_file.as_deref().map(|path| {
             FileStore.read_to_string(path).with_context(|| format!("读取本机配置文件失败：{}", path.display()))
         }).transpose()?;
-        Self::parse_sources(raw, &source, main, local_file, local.as_deref(), false)
+        Self::parse_sources(raw, &source, main, local_file, local.as_deref(), None)
     }
 
-    fn parse_sources(raw: &str, source: &Path, merged: toml::Table, local_file: Option<PathBuf>, local_raw: Option<&str>, persist: bool) -> anyhow::Result<Config> {
+    fn parse_sources(
+        raw: &str, source: &Path, merged: toml::Table, local_file: Option<PathBuf>, local_raw: Option<&str>,
+        mut startup: Option<&mut [Diagnostic]>,
+    ) -> anyhow::Result<Config> {
         let base = source.parent().context("配置文件没有父目录")?;
         let mut main = migration::Source { path: source, original: raw, table: merged };
         let mut local = if let (Some(path), Some(local_raw)) = (&local_file, local_raw) {
@@ -849,6 +852,9 @@ impl Config {
         let mut local_keys = BTreeSet::new();
         if let Some(local) = local {
             sources.push((local.path, local.original));
+            if let Some(report) = startup.as_deref_mut() {
+                view::compare_local(report, &local.table);
+            }
             files.push(ConfigFile::from_source(local.path, &local.table));
             merge_local(&mut merged, local.table, "", &mut local_keys);
         }
@@ -930,7 +936,7 @@ impl Config {
             config.node = Some(durable.node.clone());
         }
         if implicit_direct && config.node.is_none() { config.node = Some("node".into()); }
-        if persist {
+        if startup.is_some() {
             migration::publish(&changes, &sources).context("迁移 core.herdr 失败")?;
         }
         config.local_file = local_file;

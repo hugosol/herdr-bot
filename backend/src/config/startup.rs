@@ -17,6 +17,8 @@ pub(crate) struct Diagnostic {
     pub key: String,
     pub message: String,
     pub sources: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) comparison: Option<Box<super::view::Comparison>>,
 }
 
 impl std::fmt::Display for Diagnostic {
@@ -34,6 +36,7 @@ impl Diagnostic {
             key: key.into(),
             message: message.into(),
             sources: vec![(source.display().to_string(), String::new())],
+            comparison: None,
         }
     }
 }
@@ -156,6 +159,9 @@ impl Deployment<'_> {
         } else {
             IpAddr::V4(Ipv4Addr::LOCALHOST)
         });
+        if let Some(table) = local {
+            super::view::compare_local(&mut diagnostics, table);
+        }
         let mut files = vec![ConfigFile::from_source(self.source, self.main)];
         if let Some(path) = self.local {
             files.push(match local {
@@ -163,6 +169,7 @@ impl Deployment<'_> {
                 None => ConfigFile::local_error(path),
             });
         }
+        super::view::mark_problems(&mut diagnostics);
         for problem in &mut diagnostics {
             if (core(&problem.key) || problem.key == "local_file")
                 && matches!(problem.kind, "error" | "unset" | "dependency")
@@ -249,7 +256,7 @@ impl Config {
         };
 
         let parsed =
-            Self::parse_sources(&raw, &source, main.clone(), local_file.clone(), local_raw.as_deref(), true);
+            Self::parse_sources(&raw, &source, main.clone(), local_file.clone(), local_raw.as_deref(), Some(&mut report));
         match parsed {
             Ok(mut config) => {
                 if main.contains_key("static_directory") || config.source.local_keys.contains("static_directory") {

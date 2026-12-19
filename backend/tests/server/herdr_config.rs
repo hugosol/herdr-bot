@@ -171,6 +171,16 @@ working_directory = '.'
     assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.chat.toolkit"));
     assert_eq!(issues.iter().filter(|d| d["kind"] == "unset" && d["key"] == "features.share.temp").count(), 1);
     assert!(issues.iter().any(|d| d["kind"] == "conflict" && d["key"] == "features.share.token"));
+    let comparison = |key: &str| {
+        &issues.iter().find(|d| d["kind"] == "source" && d["key"] == key).unwrap()["comparison"]
+    };
+    assert_eq!(comparison("core.chat.toolkit")["state"], "unset");
+    assert_eq!(comparison("features.share.temp")["localFile"], serde_json::json!(machine));
+    assert_eq!(comparison("features.share.temp")["state"], "unset");
+    assert_eq!(comparison("features.share.tool")["state"], "dependency");
+    assert_eq!(comparison("features.share.tool")["effective"], serde_json::Value::Null);
+    assert_eq!(comparison("features.share.token")["conflict"], true);
+    assert_eq!(comparison("features.share.token")["local"], serde_json::Value::Null);
     assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::Normal(_)));
 
     for invalid in [

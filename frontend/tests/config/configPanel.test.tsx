@@ -148,6 +148,85 @@ it('shows startup blockers, differences by key and successful writes above the r
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 })
 
+const source = {
+  kind: 'source', key: 'features.docs.output', message: '配置声明来源。',
+  sources: [['docs/setup.toml', '"out"'], ['notes/setup.toml', '"out"']],
+}
+const comparison = {
+  localFile: 'C:\\bot\\station.toml', local: '"${features.docs.root}/output"',
+  state: 'effective', effective: '"D:/work/output"', overridden: true, conflict: false,
+}
+
+async function openSources(diagnostics: unknown[], configOnly = false) {
+  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics })))
+  const user = userEvent.setup()
+  render(<ConfigPanel configOnly={configOnly} />)
+  const group = within(await screen.findByRole('group', { name: '声明来源' }))
+  await user.click(group.getByText('声明来源'))
+  return group
+}
+
+it('compares all declarations with one local expression and one resolved startup value', async () => {
+  const group = await openSources([{ ...source, comparison }])
+  const row = within(group.getByRole('listitem'))
+  expect(row.getByText('features.docs.output')).toBeVisible()
+  expect(row.getByText('本机覆盖')).toBeVisible()
+  expect(row.queryByText('声明冲突')).not.toBeInTheDocument()
+  expect(row.getAllByRole('term').map(term => term.textContent)).toEqual([
+    'docs/setup.toml', 'notes/setup.toml', '本机值 · station.toml', '当前生效值',
+  ])
+  expect(row.getByText('本机值 · station.toml')).toHaveAttribute('title', 'C:\\bot\\station.toml')
+  expect(row.getAllByRole('definition').map(value => value.textContent)).toEqual([
+    '"out"', '"out"', '"${features.docs.root}/output"', '"D:/work/output"',
+  ])
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a valid local value in effect despite conflicting declarations', async () => {
+  const group = await openSources([{
+    ...source, sources: [['docs/setup.toml', '"out"'], ['notes/setup.toml', '"notes"']],
+    comparison: { ...comparison, localFile: '/bot/config.toml', overridden: false, conflict: true },
+  }])
+  expect(group.getByText('声明冲突')).toBeVisible()
+  expect(group.queryByText('本机覆盖')).not.toBeInTheDocument()
+  expect(group.getByText('本机值 · config.toml').nextElementSibling).toHaveTextContent('"${features.docs.root}/output"')
+  expect(group.getByText('当前生效值').nextElementSibling).toHaveTextContent('"D:/work/output"')
+})
+
+it.each(['""', 'false', '0', '[]', '[redacted]'])('preserves %s as a displayed value, not an unset key', async value => {
+  const group = await openSources([{ ...source, comparison: { ...comparison, local: value, effective: value } }])
+  expect(group.getByText('本机值 · station.toml').nextElementSibling?.textContent).toBe(value)
+  expect(group.getByText('当前生效值').nextElementSibling?.textContent).toBe(value)
+  expect(group.queryByText('未填写')).not.toBeInTheDocument()
+})
+
+it.each([
+  { state: 'unset', local: '"/*unset*/"', label: '未填写' },
+  { state: 'dependency', local: '"${features.docs.missing}"', label: '引用失败' },
+  { state: 'invalid', local: '[]', label: '配置无效' },
+  { state: 'inactive', local: '"valid"', label: '未生效（仅配置模式）' },
+  { state: 'missing', local: null, label: '缺少配置' },
+])('explains $state without substituting a local or declared value for the effective value', async ({ state, local, label }) => {
+  const group = await openSources([{
+    ...source, comparison: { ...comparison, state, local, effective: null, overridden: state === 'dependency' },
+  }], state === 'inactive')
+  expect(group.getByText('本机值 · station.toml').nextElementSibling?.textContent).toBe(local ?? '无本机值')
+  expect(group.getByText('当前生效值').nextElementSibling?.textContent).toBe(label)
+  if (state === 'dependency') expect(group.getByText('本机覆盖')).toBeVisible()
+})
+
+it.each([
+  { localFile: null }, { local: false }, { overridden: 'false' }, { conflict: 1 },
+  { state: 'unknown', effective: null }, { state: 'inactive' }, { effective: null },
+])('rejects malformed comparisons without exposing raw values (%j)', async invalid => {
+  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics: [
+    { ...source, comparison: { ...comparison, local: 'private', ...invalid } },
+  ] })))
+  render(<ConfigPanel />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('配置响应无效。')
+  expect(screen.queryByText('private')).not.toBeInTheDocument()
+})
+
 it.each([false, true])('rereads Task definitions without losing startup diagnostics (configOnly=%s)', async configOnly => {
   const snapshot = {
     files: [{ path: 'local.toml', entries: [{ key: 'features.docs.root', value: '/*unset*/' }], error: null }],

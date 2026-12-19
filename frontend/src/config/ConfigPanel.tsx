@@ -35,6 +35,40 @@ const diagnosticLabels = new Map([
   ['source', '声明来源'],
 ])
 
+const unavailableLabels = {
+  unset: '未填写',
+  dependency: '引用失败',
+  invalid: '配置无效',
+  inactive: '未生效（仅配置模式）',
+  missing: '缺少配置',
+}
+
+function DiagnosticItem({ item }: { item: ConfigDiagnostic }) {
+  const { key, message, sources, comparison } = item
+  return <li>
+    {key && <code>{key}</code>}
+    {comparison?.overridden && <span className="config-badge config-badge--info">本机覆盖</span>}
+    {comparison?.conflict && <span className="config-badge">声明冲突</span>}
+    {!comparison && message && <p>{message}</p>}
+    {(sources.length > 0 || comparison) && <dl>
+      {sources.map(([source, value], i) => <div key={i}>
+        <dt>{source}</dt><dd>{value}</dd>
+      </div>)}
+      {comparison && <>
+        <div className="config-source__local">
+          <dt title={comparison.localFile}>本机值 · {comparison.localFile.split(/[\\/]/).at(-1)}</dt>
+          <dd>{comparison.local ?? '无本机值'}</dd>
+        </div>
+        <div className="config-source__effective">
+          <dt>当前生效值</dt>
+          <dd>{comparison.state === 'effective' ? comparison.effective
+            : <span className="config-badge">{unavailableLabels[comparison.state]}</span>}</dd>
+        </div>
+      </>}
+    </dl>}
+  </li>
+}
+
 function ConfigDiagnostics({ diagnostics }: { diagnostics: ConfigDiagnostic[] }) {
   const groups = new Map<string, ConfigDiagnostic[]>()
   for (const kind of diagnosticLabels.keys()) groups.set(kind, [])
@@ -51,13 +85,7 @@ function ConfigDiagnostics({ diagnostics }: { diagnostics: ConfigDiagnostic[] })
       return <details key={kind} aria-label={label} data-kind={kind}
         open={kind !== 'source' && kind !== 'added' && kind !== 'filled'}>
         <summary>{label} <span>{items.length}</span></summary>
-        <ul>{items.map(({ key, message, sources }, index) => <li key={index}>
-          {key && <code>{key}</code>}
-          {message && <p>{message}</p>}
-          {sources.length > 0 && <dl>{sources.map(([source, value], i) => <div key={i}>
-            <dt>{source}</dt><dd>{value}</dd>
-          </div>)}</dl>}
-        </li>)}</ul>
+        <ul>{items.map((item, index) => <DiagnosticItem key={index} item={item} />)}</ul>
       </details>
     })}
   </section>

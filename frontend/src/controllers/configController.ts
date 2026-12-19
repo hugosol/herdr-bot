@@ -3,11 +3,21 @@ import { isTaskIssue, type TaskIssue } from './taskController'
 
 type ConfigDocument = { path: string; entries: ConfigEntry[]; error: string | null }
 type ConfigFile = { path: string; nodes: ConfigNodes; error: string | null }
+type SourceComparison = {
+  localFile: string
+  local: string | null
+  overridden: boolean
+  conflict: boolean
+} & (
+  | { state: 'effective'; effective: string }
+  | { state: 'unset' | 'dependency' | 'invalid' | 'inactive' | 'missing'; effective: null }
+)
 export type ConfigDiagnostic = {
   kind: string
   key: string
   message: string
   sources: [source: string, value: string][]
+  comparison?: SourceComparison
 }
 export type ConfigSnapshot = { files: ConfigFile[]; diagnostics: ConfigDiagnostic[]; taskIssues: TaskIssue[] }
 
@@ -23,11 +33,24 @@ function isFile(value: unknown): value is ConfigDocument {
     'error' in value && (value.error === null || typeof value.error === 'string')
 }
 
+function isComparison(value: unknown): value is SourceComparison {
+  return value !== null && typeof value === 'object' &&
+    'localFile' in value && typeof value.localFile === 'string' &&
+    'local' in value && (value.local === null || typeof value.local === 'string') &&
+    'overridden' in value && typeof value.overridden === 'boolean' &&
+    'conflict' in value && typeof value.conflict === 'boolean' &&
+    'state' in value && 'effective' in value && (value.state === 'effective'
+      ? typeof value.effective === 'string'
+      : value.effective === null && (value.state === 'unset' || value.state === 'dependency' ||
+        value.state === 'invalid' || value.state === 'inactive' || value.state === 'missing'))
+}
+
 function isDiagnostic(value: unknown): value is ConfigDiagnostic {
   return value !== null && typeof value === 'object' &&
     'kind' in value && typeof value.kind === 'string' &&
     'key' in value && typeof value.key === 'string' &&
     'message' in value && typeof value.message === 'string' &&
+    (!('comparison' in value) || (value.kind === 'source' && isComparison(value.comparison))) &&
     'sources' in value && Array.isArray(value.sources) && value.sources.every(pair =>
       Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string')
 }

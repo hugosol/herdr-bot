@@ -103,6 +103,63 @@ ${configOnly ? '[core.chat]\ntoolkit = "/*unset*/"' : ''}
   })
 }
 
+test('Config compares Suite declarations with local and effective startup values', async ({ page }, testInfo) => {
+  const server = await startServer({ separateCwd: true })
+  try {
+    const setup = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'setup.toml')
+    fs.writeFileSync(setup('alpha'), `[features]
+label = 'default'
+choice = 'first'
+api_token = 'PRIVATE-INITIAL'
+pending = '/*unset*/'
+derived = '\${features.pending}'
+`)
+    fs.writeFileSync(setup('beta'), `[features]
+label = '/*unset*/'
+choice = 'second'
+`)
+    fs.appendFileSync(server.localConfigPath, `\n[features]
+label = '\${features.name}'
+name = 'startup-name'
+choice = 'saved'
+api_token = 'PRIVATE-LOCAL'
+`)
+    await server.restart()
+    const local = fs.readFileSync(server.localConfigPath, 'utf8')
+    fs.writeFileSync(server.localConfigPath, local.replace('${features.name}', 'edited-on-disk').replace('startup-name', 'new-name'))
+
+    await page.setViewportSize({ width: 1280, height: 1000 })
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/config/source')
+    await page.getByRole('tab', { name: 'config', exact: true }).click()
+    expect(await (await response).text()).not.toMatch(/PRIVATE-|edited-on-disk|new-name/)
+    const sources = page.getByRole('group', { name: '声明来源' })
+    await sources.locator('summary').click()
+    const row = (key: string) => sources.getByRole('listitem').filter({ has: page.getByText(`features.${key}`, { exact: true }) })
+    const label = row('label')
+    await expect(label).toContainText('本机覆盖')
+    await expect(label.getByText(/alpha[\\/]setup\.toml/).locator('..')).toContainText('"default"')
+    await expect(label.getByText(/beta[\\/]setup\.toml/).locator('..')).toContainText('"/*unset*/"')
+    await expect(label).toContainText('config.local.toml')
+    await expect(label).toContainText('"${features.name}"')
+    await expect(label.getByText('当前生效值', { exact: true }).locator('..')).toContainText('"startup-name"')
+    await expect(label.getByText('"startup-name"', { exact: true })).toBeVisible()
+    await expect(row('api_token').getByText('[redacted]', { exact: true })).toHaveCount(3)
+    await expect(row('pending')).toContainText('未填写')
+    await expect(row('derived')).toContainText('引用失败')
+    const choice = row('choice')
+    await expect(choice).toContainText('声明冲突')
+    await expect(choice.getByText('当前生效值', { exact: true }).locator('..')).toContainText('"saved"')
+    await expect(sources).not.toContainText('PRIVATE-')
+    await sources.screenshot({ path: testInfo.outputPath('config-sources-desktop.png'), animations: 'disabled' })
+    await page.setViewportSize({ width: 320, height: 900 })
+    await sources.screenshot({ path: testInfo.outputPath('config-sources-mobile.png'), animations: 'disabled' })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  } finally {
+    await server.cleanup()
+  }
+})
+
 test('first launch stays in Config until core is filled and the service restarts', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true, firstRunSetup: `
 [core.chat]
@@ -120,7 +177,7 @@ toolkit = "/*unset*/"
     })
     await page.goto(`${server.baseURL}?layout=expanded`)
     await expect(page.getByRole('heading', { name: 'Config', level: 1 })).toBeVisible()
-    await expect(page.getByText('仅配置模式')).toBeVisible()
+    await expect(page.getByText('仅配置模式', { exact: true })).toBeVisible()
     const blockers = page.getByRole('group', { name: '阻止正常启动' })
     await expect(blockers.getByText('core.chat.toolkit', { exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
@@ -134,6 +191,11 @@ toolkit = "/*unset*/"
     await expect(page.getByRole('group', { name: '本次新增' }).getByText('features.translate.root', { exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await page.screenshot({ path: testInfo.outputPath('config-only-mobile.png'), animations: 'disabled' })
+    const sources = page.getByRole('group', { name: '声明来源' })
+    await sources.locator('summary').click()
+    const data = sources.getByRole('listitem').filter({ hasText: 'core.roots.data' })
+    await expect(data).toContainText('当前生效值')
+    await expect(data).toContainText('未生效（仅配置模式）')
     const operation = await page.request.post(`${server.baseURL}/api/operations/start`)
     expect(operation.ok()).toBe(false)
     expect(fs.existsSync(path.join(path.dirname(server.configPath), 'operations', 'calls.tsv'))).toBe(false)
@@ -148,7 +210,7 @@ toolkit = "/*unset*/"
     await server.restart()
     await page.goto(`${server.baseURL}?layout=expanded`)
     await page.getByRole('tab', { name: 'config', exact: true }).click()
-    await expect(page.getByText('仅配置模式')).toHaveCount(0)
+    await expect(page.getByText('仅配置模式', { exact: true })).toHaveCount(0)
     await expect(page.getByRole('group', { name: '待填项' }).getByText('features.translate.root', { exact: true })).toBeVisible()
     await expect(blockers).toHaveCount(0)
     await expect(local.getByText(server.cwd, { exact: true })).toBeVisible()

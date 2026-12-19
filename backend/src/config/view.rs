@@ -3,7 +3,102 @@ use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::Arc};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::Config;
+use super::{Config, Diagnostic};
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Resolution {
+    Effective,
+    Unset,
+    Dependency,
+    Invalid,
+    Inactive,
+    Missing,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Comparison {
+    local_file: Arc<str>,
+    local: Option<String>,
+    effective: Option<String>,
+    state: Resolution,
+    overridden: bool,
+    conflict: bool,
+}
+
+impl Comparison {
+    pub(super) fn new(local_file: Arc<str>, overridden: bool, conflict: bool) -> Self {
+        Self { local_file, local: None, effective: None, state: Resolution::Missing, overridden, conflict }
+    }
+}
+
+// Match before flattening: an array is one declaration, and a quoted key may contain dots.
+fn compare_values(report: &mut [Diagnostic], table: &toml::Table, config: Option<&Config>) {
+    fn visit(
+        table: &toml::Table, parent: &str, pending: &mut BTreeMap<&str, &mut Comparison>, config: Option<&Config>,
+    ) {
+        for (name, value) in table {
+            if pending.is_empty() { break; }
+            let key = field_key(parent, name);
+            if let Some(item) = pending.remove(key.as_str()) {
+                if let Some(config) = config {
+                    if !value.is_table() && config.feature_error(&key).is_none()
+                        && !matches!(item.state, Resolution::Unset | Resolution::Dependency | Resolution::Invalid)
+                    {
+                        item.effective = Some(if config.roots.sensitive(&key) {
+                            "[redacted]".into()
+                        } else {
+                            safe_value(&key, value)
+                        });
+                        item.state = Resolution::Effective;
+                    }
+                } else {
+                    item.local = Some(safe_value(&key, value));
+                    item.state = if value.as_str() == Some(super::keys::UNSET) {
+                        Resolution::Unset
+                    } else if value.is_table() {
+                        Resolution::Invalid
+                    } else {
+                        Resolution::Inactive
+                    };
+                }
+            }
+            if let Some(children) = value.as_table() {
+                visit(children, &key, pending, config);
+            }
+        }
+    }
+    let mut pending: BTreeMap<_, _> = report.iter_mut().filter_map(|d| {
+        d.comparison.as_deref_mut().map(|item| (d.key.as_str(), item))
+    }).collect();
+    visit(table, "", &mut pending, config);
+}
+
+pub(super) fn compare_local(report: &mut [Diagnostic], table: &toml::Table) {
+    compare_values(report, table, None);
+}
+
+pub(super) fn mark_problems(report: &mut [Diagnostic]) {
+    let mut sources: BTreeMap<_, _> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for item in report {
+        if let Some(comparison) = item.comparison.as_deref_mut() {
+            sources.insert(item.key.as_str(), comparison);
+        } else {
+            let state = match item.kind {
+                "unset" => Resolution::Unset,
+                "dependency" => Resolution::Dependency,
+                "error" | "required" => Resolution::Invalid,
+                _ => continue,
+            };
+            problems.push((item.key.as_str(), state));
+        }
+    }
+    for (key, state) in problems {
+        if let Some(item) = sources.get_mut(key) { item.state = state; }
+    }
+}
 use crate::tasks::Tasks;
 
 pub(crate) struct StartupView {
@@ -47,8 +142,11 @@ impl Serialize for Entries<'_> {
 
 impl StartupView {
     pub(crate) fn capture(config: &Config) -> (Self, BTreeMap<String, Result<String, String>>) {
-        let effective = serde_json::to_value(config.to_document().expect("validated config serializes as TOML"))
-            .expect("validated config serializes as JSON");
+        let document = config.to_document().expect("validated config serializes as TOML");
+        let mut diagnostics = config.source.diagnostics.clone();
+        mark_problems(&mut diagnostics);
+        compare_values(&mut diagnostics, &document, Some(config));
+        let effective = serde_json::to_value(document).expect("validated config serializes as JSON");
         let main_path = config.source.files.first().map_or(config.base_directory.as_path(), |file| file.path.as_path());
         let mut main = Vec::new();
         let mut local = Vec::new();
@@ -84,7 +182,7 @@ impl StartupView {
         (Self {
             effective,
             source: Arc::clone(&config.source.files),
-            diagnostics: config.source.diagnostics.clone(),
+            diagnostics,
         }, prompts)
     }
 }
@@ -242,6 +340,7 @@ pub(super) fn safe_value(key: &str, value: &toml::Value) -> String {
         }
     }
     if key.split(['.', '[', ']', '"']).any(sensitive_key)
+        || value.is_table() && (matches!(key, "core" | "core.agent_host") || key.starts_with("core.agent_host.implementations"))
         || key.starts_with("core.agent_host.implementations") && key.contains(".config")
         || hidden(value)
     {

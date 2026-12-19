@@ -96,5 +96,6 @@ fn problem(report: &mut Vec<Diagnostic>, path: &Path, message: impl Into<String>
         key: String::new(),
         message: message.into(),
         sources: vec![(path.to_string_lossy().into_owned(), String::new())],
+        comparison: None,
     });
 }

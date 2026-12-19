@@ -234,9 +234,9 @@ fn diagnostic(key: &str, kind: &'static str, message: String) -> Diagnostic {
     if key.starts_with("core.agent_host.implementations.") && let Some((prefix, field)) = key.split_once(".config.")
         && !super::HOST_COMMANDS.contains(&field)
     {
-        return Diagnostic { kind, key: format!("{prefix}.config"), message: "宿主私有配置无效".into(), sources: vec![] };
+        return Diagnostic { kind, key: format!("{prefix}.config"), message: "宿主私有配置无效".into(), sources: vec![], comparison: None };
     }
-    Diagnostic { kind, key: key.to_owned(), message, sources: vec![] }
+    Diagnostic { kind, key: key.to_owned(), message, sources: vec![], comparison: None }
 }
 
 fn validate(key: &str, value: &Value, base: &Path) -> Result<()> {
