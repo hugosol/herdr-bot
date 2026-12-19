@@ -60,10 +60,6 @@ tower = { version = "0.5", features = ["util"] }
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug"] }
 
-[[example]]
-name = "migrate-distributed-configuration"
-path = "../scripts/migrate-distributed-configuration/main.rs"
-
 # Test source belongs to its domain; target names remain stable for focused runners.
 
 [[test]]
@@ -77,10 +73,6 @@ path = "tests/trigger/trigger.rs"
 [[test]]
 name = "time_rules"
 path = "tests/trigger/time_rules.rs"
-
-[[test]]
-name = "import_chat_history"
-path = "tests/chats/import_chat_history.rs"
 
 [[test]]
 name = "chat_creation"

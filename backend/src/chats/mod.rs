@@ -37,11 +37,6 @@ pub(crate) fn default_send_initial_message() -> bool { true }
 
 pub(crate) mod placement_migration;
 
-/// The offline importer must reject snapshots the running service cannot decode.
-pub fn validate_launch_options(json: &str) -> serde_json::Result<()> {
-    serde_json::from_str::<history::LaunchOptions>(json).map(drop)
-}
-
 /// 创建 Chat 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

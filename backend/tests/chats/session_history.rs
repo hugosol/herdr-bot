@@ -449,34 +449,21 @@ async fn session_identity_fork_groups_restores_history_but_not_registration_or_s
     assert_eq!(std::fs::read(&sidecar).unwrap(), b"old notes");
 }
 
-// S5 to public history: exercise actual command output, not a hand-written
-// versioned catalog. Wrong ownership or fabricated source fields fail readback.
 #[tokio::test]
-async fn session_identity_fork_groups_reads_offline_migration_through_history_http() {
-    let root = TempDir::new("history-offline-migration");
+async fn session_identity_fork_groups_keeps_same_id_on_different_agents_separate_after_memo_edit() {
+    let root = TempDir::new("history-agent-identity");
     let config = config(&root);
-    std::fs::create_dir_all(&config.data_directory).unwrap();
-    let source = config.data_directory.join("session-history.json");
-    std::fs::write(&source, br#"[
-        {"chatId":"older-chat","firstRecordedAt":10,"memo":"keep older Chat",
-         "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":10,"cwd":"C:/discard"},
-                    {"sessionId":"same-id","agentType":"pi","firstRecordedAt":12,"cwd":"C:/pi"}]},
-        {"chatId":"newer-chat","firstRecordedAt":20,"memo":"keep newer Chat","sourceTaskId":"group-only",
-         "agentType":"pi","cwd":null,"sessionName":"old group title","originalWorkspaceId":"old-workspace","nameFromZone":false,
-         "launchOptions":{"agent":"pi","taskType":"normal","role":"standalone","workspaceName":"old-space",
-                          "trigger":{"model":"old-model","thinking":"off","prompt":"old prompt"},"input":null},
-         "records":[{"sessionId":"same-id","agentType":"omp","firstRecordedAt":20,"sessionName":"winning native"}]}
-    ]"#).unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
-    let result = std::process::Command::new("node").arg(script)
-        .arg("--history").arg(&source)
-        .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(root.path().join("backup"))
-        .output().expect("run offline migration with Node");
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_import-chat-history"))
-        .arg("--data-directory").arg(&config.data_directory)
-        .current_dir(root.path()).output().expect("run offline history import");
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    common::seed_history(&config.data_directory, json!({
+        "version": 1,
+        "chats": [
+            {"chatId":"older-chat","firstRecordedAt":10,"memo":"keep older Chat"},
+            {"chatId":"newer-chat","firstRecordedAt":20,"memo":"keep newer Chat","title":"old group title"}
+        ],
+        "sessions": [
+            {"chatId":"older-chat","sessionId":"same-id","agentType":"pi","firstRecordedAt":12,"cwd":"C:/pi"},
+            {"chatId":"newer-chat","sessionId":"same-id","agentType":"omp","firstRecordedAt":20,"sessionName":"winning native"}
+        ]
+    }));
     let server = start(&config).await;
     let catalog = history(&server).await;
     assert_eq!(catalog["total"], 2);
@@ -505,7 +492,7 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     assert_eq!(pi["records"][0]["cwd"], "C:/pi");
     assert_eq!(pi["title"], "same-id");
 
-    let memo = json!({"chatId":"newer-chat","memo":"new memo after migration"});
+    let memo = json!({"chatId":"newer-chat","memo":"updated memo"});
     let response = request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo", Some(&memo.to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
     drop(server);
@@ -513,9 +500,9 @@ async fn session_identity_fork_groups_reads_offline_migration_through_history_ht
     let catalog = history(&restarted).await;
     let saved = row_for(&catalog, "same-id", "omp");
     let mut expected = omp.clone();
-    expected["memo"] = json!("new memo after migration");
+    expected["memo"] = json!("updated memo");
     assert_eq!(saved, &expected);
-    assert!(!source.exists(), "neither startup nor memo writes recreate the imported JSON");
+    assert_eq!(row_for(&catalog, "same-id", "pi"), pi);
 }
 
 #[tokio::test]

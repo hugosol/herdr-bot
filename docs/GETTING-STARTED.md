@@ -138,28 +138,7 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 ## 升级并保留数据
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
-2. 把 `herdr-bot-<版本>-windows-x64-update.zip` 解压到空目录，先按下文在副本预览离线迁移。跨越本次配置与 Task 布局变更的旧部署，须在覆盖前完成核对。**解压不会迁移旧键或搬移 Task。**
-3. 将审核通过的本机文件、修改和新增的定义放回对应位置，再将升级包覆盖到安装目录，不删除其他文件。升级包替换程序、`herdr-bot.toml`、根 `setup.toml` 和 `setup.md`、本指南、`static/`、`lib/` 和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。不要用旧主配置覆盖新的 `herdr-bot.toml`。将必要的定制作为本机覆盖。若仍使用 `core.herdr`，先把选择、工作区和命令写入本机 `core.agent_host`。若仍使用 `core.chat.pi-durable.node`，改为本机 `core.node` 并移除旧字段。这两项不在离线工具的四项键迁移范围内。旧 Suite 不会自动获得声明；如需引入新版包文件，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。
-4. 运行数据只配置 `[core.roots]` 的 `data`。从旧配置中删除 `data_directory`、`sessions.history_file`、`zones.registry_file`、`scheduler.run_directory`、`core.roots.suite_resources`、`suites.generated_directory` 和 `core.chat.pi-durable.data_directory`。如曾自定义路径，停服核对后将数据放到运行目录下的 `zones.json`、`workflow-runs/`、`suites/`、`pi-durable-native/` 及 `session-history.*` 等约定位置。不要覆盖已有数据。
-5. **保留旧普通 Chat 历史时**，在启动前从安装目录运行 `.\import-chat-history.exe --data-directory 'D:\Apps\herdr-bot\.data'`（使用实际运行目录）。只导入版本 1 的 `session-history.json`，核对跳过的记录及 `archive/` 下的时间戳备份。历史表非空会拒绝导入，提交后归档失败不要再次导入。服务启动只会在缺库时创建空库，不会主动导入或恢复旧历史。
-6. 重新启动，核对 **Config**、Task、Bot 引用、Zone 和历史。新声明可能补齐缺键，不会替换已有选择。不要分享本机配置、认证文件、运行记录或备份。
-
-### 在停服副本迁移配置与随包 Task
-
-关闭服务及其他写入者。在受限目录准备独立副本，保留旧 `herdr-bot.toml`、`config.toml`、已有的根 `setup.toml` 和 `meta-data/` 下的 `tasks.json`、`task-options.toml`、`suites/`、`bots/`、`workflow-maps/`。自定义布局先把对应定义放到这些位置并记下原位置。不要复制凭据、数据库或历史。以下命令在解压出的升级包目录运行。两个绝对目录不得互相包含，备份目录必须是新目录。
-
-```powershell
-$tool = '.\migrate-distributed-configuration.exe'
-$paths = @('--root', 'D:/migration/copy', '--backup-directory', 'D:/migration/originals')
-& $tool @paths
-```
-
-默认仅预览。核对文件和 ID。工具将 streaming、zone_parent、myhub、原生工作流模块从 `core` 迁到 `features`，同步更新引用，移除手填地址。只移动原清单中仍在根文件的 Task，按 ID 追加到目标包。冲突、重号、损坏或缺少目标包时先处理问题，不要强行覆盖。如果无需变更，跳过应用。否则输入预览给出的版本：
-
-```powershell
-$revision = Read-Host '输入核对过的 revision'
-& $tool @paths --apply $revision --confirm-stopped
-& $tool @paths
-```
-
-确认复查无需变更，再按升级步骤继续。中断时保持停服。要回退副本，执行 `& $tool @paths --restore $revision --confirm-stopped`，核对原始内容。若目标或备份已变化，工具会拒绝覆盖。已经替换安装目录时，须从停服前的完整备份还原配套程序、配置、定义及数据，不能只退回副本。
+2. 确认本机配置、Suite 包和普通 Chat 历史已使用当前格式。升级包不转换旧配置键、集中式 Suite 清单或历史 JSON，也不搬移 Task。若仍需转换，先用含迁移工具的历史版本在独立副本中完成并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。不要先启动新版写入历史。
+3. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
+4. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。
+5. 重启后核对 **Config**、Task、Bot 引用、Zone 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。

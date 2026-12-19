@@ -120,32 +120,9 @@ A、B 并存时始终报告**配置声明冲突**，即使用户已填入其中�
 
 同一 Task 不重复列出。来源损坏导致清单不完整时标明无法读取的来源。用户确认后不因 Task、Bot 等引用拒绝删除，取消原有 `suite-in-use` 拦截，不新增反向依赖检查。取消确认不写盘。文件协调、路径安全、并发修改和实际写入失败仍按正常文件规则处理。删除不修改本机配置、工具安装或历史记录。
 
-## 一次性迁移与交付
+## 交付
 
-停服备份后一次性切换配置、定义和所有消费方。保留已有本机实际值，目标键与旧键同时存在且不一致时报告差异，不静默覆盖。迁移不是每次启动执行的兼容逻辑，不保留旧键别名。
-
-| 现有内容 | 去向 |
-| --- | --- |
-| `core.server.listen_addr`、`core.node`、`core.roots.project`、`core.roots.meta_data`、`core.roots.data` | 产品默认值分别为 `127.0.0.1:18787`、`node`、`.`、`${core.roots.project}/meta-data`、`${core.roots.project}/.data`。保留已有本机覆盖。 |
-| `core.agent_host` 的选择、内置入口、命令名和工作区名 | 由产品按部署版本提供默认值，保留本机定制。 |
-| `core.values.api_url` | 移除手填项，保留引用名。按实际绑定的地址和端口提供运行时值，通配监听地址转为对应的回环地址。不写回文件。 |
-| `core.chat.toolkit`、`core.chat.agents.omp`、`core.chat.agents.pi`、`core.chat.pi-durable.auth_file` | 保留为根声明的核心配置，认证文件位置从 Pi 目录派生，不读写凭据内容。 |
-| `core.chat.pi-durable.native_workflow.module` | `features.chat.pi-durable.native_workflow.module` |
-| `core.operations.streaming` | `features.operations.streaming`，同步更新固定操作引用。 |
-| `core.roots.zone_parent` | `features.roots.zone_parent`，同步更新创建 zone 的引用。 |
-| `core.roots.myhub` | `features.roots.myhub`，同步更新 GitHub Trending 推荐的提示词。 |
-| `features.suite.*` | 保持键名。每个使用者各自声明所需键和派生根，包括样例曾遗漏的 `features.suite.skills.zephinel`。 |
-| `features.server.proxy`、`features.cleanup.temp` | 保持键名。代理由产品和相关包声明，临时目录由清理 Task 所在包声明。 |
-
-本次只迁移下列九个引用配置的 Task，保留 ID、Group 和发起选项，其余留在根文件。以原定义中的 ID 搬移，不按显示名称重新生成身份，迁移后不保留根文件副本。后续新增配置引用不触发自动搬移。
-
-| 目标包 | 随包 Task |
-| --- | --- |
-| `pi-codemode-pi` | C盘清理大师 |
-| `scrapling-pi` | GitHub Trending 推荐 |
-| `codebase-exploration-omp` | 概要规划、概要方案转 Map、Task 创建者、prompt优化者——Map维度、Bot 需求对齐者、Bot 整体分层设计与创建者、创建task-script type |
-
-源码版和发布版均由首次启动生成本机文件。旧源码部署在停服后将 `config.local.toml` 重命名为 `config.toml`，不在启动时探测或合并两个文件。安装包带产品声明、说明及初始定义，升级包更新产品文件，不覆盖本机文件和用户维护的定义。先将 [发布脚本](../../scripts/release.mjs)、安装说明和两份 README 切换到新流程，完成新装和升级验收后再移除 `config.example.toml` 及复制流程。
+源码版和发布版均由首次启动生成本机文件。安装包带产品声明、说明及初始定义，升级包更新产品文件，不覆盖本机文件和用户维护的定义。旧配置与 Task 布局只做一次离线切换，保留本机值、Task ID 和引用，不在启动时兼容旧键或自动搬移定义。旧部署见[升级前检查](../usage.md#升级前检查)。
 
 ## 验收场景
 
@@ -155,4 +132,4 @@ A、B 并存时始终报告**配置声明冲突**，即使用户已填入其中�
 - **引用**：多级引用、缺根、循环和命令名按使用位置处理。可选引用错误可见而不阻止启动。修改监听端口后，提示词与配置查询提供同一个实际本机地址。
 - **Task**：根与两个包均有同名 Group 时只显示一组，组内顺序稳定。损坏一份文件或重复一个 ID 仍能使用无关 Task。修复后重新读取即可恢复。编辑只改变原文件。
 - **包生命周期**：新建 Suite 不生成声明，无声明也能使用。删除前同时展示包内 Task 与包外引用者；取消保留原状，确认后即使有外部引用也可删除，包外定义和本机值不变。
-- **交付**：分别验证源码、发布版初装和已有部署升级。迁移后原 Task ID 仍能被引用，旧配置键不再参与运行，无需复制公共样例。
+- **交付**：分别验证源码、发布版初装和已有部署升级。升级后保留本机配置、用户定义和原有 Task 引用。

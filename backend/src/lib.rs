@@ -48,7 +48,7 @@ mod chief_reports;
 mod chief_topology;
 pub mod clock;
 pub mod config;
-pub mod database;
+mod database;
 pub mod paths;
 pub mod mdns;
 pub mod operations;

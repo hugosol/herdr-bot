@@ -271,8 +271,6 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 发布的 `create-blank-bot` 保留 Bot ID 与 Map 引用，绑定 `meta-data/scripts/create-blank-bot.ts`。旧空白创建来源 Task 已移除，历史 Chat 不改写，不承诺按已移除 Task 恢复环境。包装图的 `save_bot` 使用 `save-created-bot-guides`，绑定 `save-bot-guides.ts`；通用 `replace-text` 保留给修订和独立调用。保存只接收[创建 V1 的五项命名输入](business-materials.md#四字段正文可选业务说明与-saved)，不消费字段 handoff 或批准凭据。
 
-自定义旧部署须手工将 `rust_script: "create_blank_bot"` 改为 `script: "create-blank-bot.ts"`、`rust_script: "save_bot_guides"` 改为 `script: "save-bot-guides.ts"`，并部署 `scripts` 目录与当前 Map 材料绑定。没有旧能力回退，历史 Run 不自动改写或重跑。
-
 在真实 Map 的 node 中引用它，声明命名 `request` 输入及 `baseline`、`handoff` 输出；`node.input` 可为空，不是业务参数，成果批准模式 `auto_approved` 只能 true，自动关闭只能 false。request 的严格 JSON、普通 Task／Map 目标范围和执行数据约束见[业务材料](business-materials.md#request-与共同-baseline)。从现有 manager 发起 Run、准备输入并 dispatch 后，后台真实创建唯一绑定的四字段均为空字符串的 Bot，保存真实 revision 与完整配置材料，再按原报告／collect 流程交接。manager 显式 complete 前下游仍不准入，报告或执行结束都不自动派发。
 
 ## Chief 报告保存与通知
@@ -424,7 +422,7 @@ Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩
 
 `connect-bot` 已加入两宿主的固定扩展，分别使用 `${core.chat.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${core.chat.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Chat、manager 与 workflow node，不新增角色例外。herdr-bot 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Chat 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Chat，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Chat，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
 
-在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享和旧部署升级见[复制与迁移说明](../../docs/usage.md#suite-管理与权威定义)。
+在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享前见[复制一个 Suite 到另一台机器](../../docs/usage.md#复制一个-suite-到另一台机器)。
 
 ### Suite 包格式
 
@@ -577,7 +575,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ### 当前交付定义与旧格式更新
 
-以 [meta-data/suites/](../suites) 中的各包为准。旧版清单须[离线转换](../../docs/usage.md#从集中清单迁移-suite-包)。常用 Suite 包括：
+以 [meta-data/suites/](../suites) 中的各包为准。旧版清单见[升级前检查](../../docs/usage.md#升级前检查)。常用 Suite 包括：
 
 | Suite ID | harness | 资源职责 |
 | --- | --- | --- |
@@ -722,7 +720,7 @@ pi-durable chief Task 经 `POST /api/chats/orchestrate`（`purpose=chief`）发�
 
 ### 数据格式要求
 
-Suite 专项离线迁移不会补齐更早的数据类型升级；请先使用当前 Task 类型格式。Task 必须显式包含 `taskType: "normal"`、`"manager"` 或 `"chief"`；不接受旧 `node` 类型，也不在运行时自动转换或补类型，缺少类型的 Task 文件会报 `tasks-corrupt`。
+Task 必须显式包含 `taskType: "normal"`、`"manager"` 或 `"chief"`；不接受旧 `node` 类型，也不在运行时自动转换或补类型，缺少类型的 Task 文件会报 `tasks-corrupt`。
 
 使用自定义 `tasks.metadata_file` 时，扩展条目不应包含 `taskType` 适用配置；固定角色保留上述稳定角色 ID、对应 agent、`kind = 'fixed'` 及真实入口路径。节点执行身份与既有 Chat 的恢复语义不因 Task 分类而改变。
 
@@ -767,7 +765,7 @@ Task 配置分为两组：
 
 原生会话与 Chat 都只允许一个有效登记。本次接入使用独立 token；离线保留期暂停业务操作并阻止 Resume，匹配 token 的心跳可以恢复在线。注销成功、超期清除和后端重启撤销旧资格。已知原生会话重新接入或恢复时仍沿用原分组。消息投递和定位只核验唯一的当前在线登记和对应宿主目标；原登记失效、会话已切换或目标无法核实，都不会按名称、目录或历史顺序改选。
 
-不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Chat 历史存入运行目录下的 `herdr-bot.db`。保留旧历史时，先停服，再按[离线导入说明](../../docs/usage.md#普通-chat-历史迁入-sqlite)操作。
+不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Chat 历史存入运行目录下的 `herdr-bot.db`。仍在使用旧历史 JSON 时，先做[升级前检查](../../docs/usage.md#升级前检查)。
 
 ## Chat 会话名称
 

@@ -6,20 +6,11 @@
 
 源码版与发布版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
-## 普通 Chat 历史迁入 SQLite
+## 升级前检查
 
-仅当需要保留旧的普通 Chat 历史时执行一次。**启动服务不会导入旧文件**。`herdr-bot.db` 不存在时会新建空库，即使有 JSON 归档也不会自动恢复。
+先停服，备份安装目录、配置、定义和运行数据。普通 Chat 历史只从 `herdr-bot.db` 读取。缺库时服务会新建空库，不导入旧 JSON。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
 
-1. 停止后端和其他写入者，备份整个运行数据目录。只用 `core.roots.data` 指定该目录。旧部署如曾自定义路径，手动核对并迁入约定位置：`zones.json`、`workflow-runs/`、`suites/`、`pi-durable-native/`、`session-history.json` 以及相邻的 `session-history.*` 账本。不要把原生会话正文移入历史库。
-2. 从系统和本机 TOML 删除 `data_directory`、`sessions.history_file`、`zones.registry_file`、`scheduler.run_directory`、`core.roots.suite_resources`、`suites.generated_directory`、`core.chat.pi-durable.data_directory`。旧键会阻止启动。
-3. 在首次使用新版写入历史**之前**，从仓库根运行以下命令，替换为实际运行数据目录的绝对路径。发布版使用 `import-chat-history.exe --data-directory <目录>`。
-
-   ```powershell
-   cargo run --locked --manifest-path backend/Cargo.toml --bin import-chat-history -- --data-directory 'D:\Apps\herdr-bot\.data'
-   ```
-
-4. 核对导入和跳过的记录。仅支持含 `chats`、`sessions` 的版本 1 目录；无法可靠映射的单项可能跳过。组级工作目录、来源 Task 和发起选项不再保存，也不复制给成员。任一历史表非空时拒绝导入，不合并或覆盖。导入失败保留原文件供排查；若已提交但归档失败，只处理归档，不重复导入。
-5. 确认源文件已移入 `archive/` 后启动服务，检查历史、备忘和会话归属。归档可能包含敏感输入，请妥善保管。其他业务仍使用原有存储。
+如果还在使用旧格式，先在独立副本中使用包含转换工具的历史版本（源码提交 `acba8eb`），按该版本的说明完成转换并核对数据。不要先用新版写入历史。已使用当前格式的部署不需要这一步。
 
 ## Orchestrate 平台支持与工具权限
 
@@ -99,7 +90,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
 - `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。各根也可独立改为绝对目录，不需要新增配置文件。
-- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署升级前先[在停服副本迁移](#在停服副本迁移配置与随包-task)。
+- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
 - zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
 本机配置按 `core`（基础功能）与 `features`（按功能资源）分层，第二段表示用途。`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录，`features.operations.streaming` 指向固定按钮使用的脚本目录，`features.roots.zone_parent` 指向新建 Zone 的父目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类；代理位于 `features.server.proxy`，清理参考目录位于 `features.cleanup.temp`。Suite 也可以使用自行命名的 `features` 分组。启动不会因未使用的功能配置缺失而失败，使用受影响的功能时再检查对应值。
@@ -120,12 +111,6 @@ skills = "${features.translate.repository}/skills"
 
 共享文件中的 `[sessions]`、`[scheduler]`、`[tasks]` 等业务段保持原名，只更新其中的引用，例如 `${core.roots.meta_data}/tasks.json`。Config 页面按原始 TOML 层级显示这些分组。
 
-以下迁移步骤适用于旧源码部署。发布版升级请使用[升级包](GETTING-STARTED.md#升级并保留数据)。
-
-1. 按[本机填写说明](../setup.md)将本机设置移入 `core` / `features`。旧顶层 `listen_addr`、`proxy`、`herdr`、`roots`、`values` 不再接受：监听地址改为 `core.server.listen_addr`，代理改为 `features.server.proxy`，宿主设置改为 `core.agent_host`，提示词文字改为 `core.values`。原来的路径根按用途归类，并同步更新 Task、Bot、Map、Suite 和工具定义中的完整引用名称。
-2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${core.roots.project}`、`${herdr-bot-api-url}` 改为 `${core.values.api_url}`、`${local-temp-path}` 改为 `${features.cleanup.temp}`。
-3. 保留旧本机文件的离线备份后重启，打开 Config 核对各文件的原值。新服务不接受旧字段、不读取旧词典，也不自动改写用户定义或历史。
-
 只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin herdr-paths -- --config herdr-bot.toml`。它输出 JSON，不启动服务或创建业务目录。`--paths` 仍用于隔离验收的独立依赖根清单，不是服务的第二套配置源。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
 
 ### Config 只读页面
@@ -144,18 +129,12 @@ Task 来源问题以最近一次读取为准。两个模式都可以在 Config �
 
 ## 定义数据与运行数据
 
-### 四字段 Bot 定义切换
-
-先停服并按实际服务配置定位在线 Bot／Map 根，以及启动时可能检查的历史布局导入源根（下节只说明默认布局的相对位置）。把尚未迁入的定义放在所有这些范围之外的离线 backup；不要把备份放到在线路径或提供给任何启动导入。历史布局升级不是新格式切换入口，也不能代替受控移动与逐项迁入。服务不搜索离线 backup，不把旧字段解释成新格式，也不自动迁入未选择业务。逐项保留 Bot ID、分组、目标及 Map 文件名；先在实际实现、公共协议及能力摘要之间归好旧知识，再迁入需要的定义。若需隔离使用创建／修订能力，应仅安装所需的新格式定义，不将旧目录问题当作空目录或忽略唯一绑定冲突。实际移动、停服及保留范围另行核实和授权。
-
 ### 从旧定义布局升级
 
 1. 停止旧服务并备份。将服务配置放在原布局的根目录，不让新旧服务同时写入定义。旧源位置总是相对服务配置，不随 `core.roots.data` 迁移。
 2. 当配置指向该目录下的新默认位置时，新版本启动会分别复制 `.data/tasks.json`、`.data/bots/` 和 `.data/workflow-maps/`，保留完整内容和旧源。其他运行数据不搬动，显式配置的其他目标不自动导入旧默认数据。
 3. 启动先检查所有待迁项目的冲突，再复制。新旧同时存在时，目标必须与旧源完整一致，目录增减文件也算冲突；链接、junction、异常文件类型及 I/O 错误都会阻止启动。保持停服，备份并确定权威版本，让目标与旧源一致或移走冲突目标，再启动。不要盲目覆盖。没有跨文件事务；写入中途失败可能已完整复制部分项目，排除错误后可重启确认，不会覆盖已有内容。
 4. 切换成功后在 `core.roots.data` 记录 `.definition-layout-v1-tasks`、`.definition-layout-v1-bots` 和 `.definition-layout-v1-maps`。此后只读写配置的新位置，旧备份不会重新填入已改动或删除的数据。不要删除标记来刷新定义。升级后核对 task、bot 和 scheduler 列表；原生会话与 Run 历史不改写。
-
-旧 zone 路径引用和旧文件交接格式不在启动时自动转换。先停服、确认实际数据目录并备份。为每个旧 zone 明确分配稳定 ID 和本机路径，更新登记为 `{id,path}`、node `zone` 为 ID、直接文件输入为相对 `path` 和可选 `zone_id`；不根据目录名猜测。交接格式见 [scheduler 文件规则](../meta-data/docs/scheduler.md#文件输入与输出规则)和[运行说明](../meta-data/docs/workflow-runtime.md)。升级到冻结定义前，停服并将旧 Run 完整目录移出在线 `workflow-runs/`，保留所有原始文件，不从新版定义补造历史副本、成果或关联。部署匹配的 Toolkit，不混用新旧 report 参数。
 
 ## 脚本空白 Bot 创建
 
@@ -249,56 +228,6 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ## Suite 管理与权威定义
 
-### 在停服副本迁移配置与随包 Task
-
-仅供已有部署在升级前演练。全新安装不执行。工具不检查后台进程。`--confirm-stopped` 表示操作者已停止服务和所有写入者。不要把命令指向工作树或运行中的部署。
-
-1. 另行备份原版本和部署文件。在受限目录准备独立副本，保留 `herdr-bot.toml` 和它指定的 `config.local.toml` 或 `config.toml`。按原样复制根 `setup.toml` 及 `meta-data` 下的 `tasks.json`、`task-options.toml`、`suites/`、`bots/`、`workflow-maps/`，不存在的定义不补建。只复制定义，勿复制凭据、数据库或历史。工具按这些固定相对位置操作，不跟随配置中的外部路径。自定义布局须先将实际定义按此布局放入副本，记录原位置供人工核对。
-2. 发布版从升级包解压 `migrate-distributed-configuration.exe`，按[发布版迁移步骤](GETTING-STARTED.md#在停服副本迁移配置与随包-task)操作。源码版从新版本仓库的 `backend/` 构建一次。以下 PowerShell 示例使用两个互不包含的绝对目录。备份目录须不存在，父目录须存在。备份含配置和定义原文，不要提交或分发。
-
-   ```powershell
-   cargo build --locked --example migrate-distributed-configuration
-   $tool = './target/debug/examples/migrate-distributed-configuration.exe'
-   $paths = @('--root', 'D:/migration/copy', '--backup-directory', 'D:/migration/originals')
-   & $tool @paths
-   ```
-
-3. 核对预览的文件、备份和 Task ID。`core` 下的 `operations.streaming`、`roots.zone_parent`、`roots.myhub` 和 `chat.pi-durable.native_workflow.module` 改到 `features` 下。同步修改配置引用，移除手填的 `core.values.api_url`，保留提示词引用。只移动 [清单](../scripts/migrate-distributed-configuration/definitions.rs) 中仍在根文件的九个 ID，按根文件顺序追加到对应包，不按名称或运行 Suite 判断。遇到键值冲突、重号、缺少目标包或损坏文件，停止并人工核对来源。不要用默认定义覆盖用户数据。
-4. 将预览输出的 `revision` 保存到 `$revision`。运行下列命令应用并复查。计划变化时须重新预览。确认再次预览显示无需变更，核对原 ID、数量、分组、选择、提示词和未迁移的本机覆盖。不要将迁移后的配置交给仍使用旧键的服务。
-
-   ```powershell
-   $revision = Read-Host '输入核对过的 revision'
-   & $tool @paths --apply $revision --confirm-stopped
-   & $tool @paths
-   ```
-
-5. 核对后按新版 `herdr-bot.toml` 的 `local_file` 部署已迁移的本机配置。默认文件名为 `config.toml`，旧源码版的 `config.local.toml` 在部署时改名，不要改动回退副本中的文件名。变动的定义按原位置部署，保留新版产品主配置及根声明。手工核对旧主配置中的本机定制。仍有 `core.herdr` 的部署先显式设置 `core.agent_host`；仍有 `core.chat.pi-durable.node` 的部署把命令移到本机 `core.node`，避免与新版共享值重复。升级不会把新安装包的 Suite 声明写进已有包。需要时先比较再按需合并。
-6. 回退副本时保持停服，执行 `& $tool @paths --restore $revision --confirm-stopped`。清单标记的新增文件会被移除，原文件按备份字节还原。核对原版本及其配套文件后再恢复旧服务。迁移不保证多文件事务。若中断，先核对备份和现场；备份或目标已被改动时拒绝覆盖，另用停服前的完整备份人工恢复。重新演练请用新副本和新备份目录。
-
-### 从集中清单迁移 Suite 包
-
-此步骤只适用于已有单宿主 `suites.json` 和按选项分文件的 `mcp/`、`lsp/`、`dap/`。全新部署直接使用随仓交付的 [Suite 包](../meta-data/suites)。新版本不会在启动时转换或加载旧清单。
-
-1. 停止目标部署的后端和其他定义写入者。另行备份配置和定义。先确认实际数据目录，不要把仓库默认定义覆盖到自定义部署。
-2. 确认旧清单和现有资源目录都在同一 `meta-data` 目录下。自定义分散布局须先在离线副本中整理为此结构，核对相对路径。目标 `suites/` 与 `suites-backup/` 都不能已存在，即使为空。不要把新版本随附的 `suites/` 预先放到这里。
-3. 在新版本仓库根执行 `node scripts/migrate-suites.mjs <meta-data-directory>`。参数是含旧清单的目录，不是清单文件、目标目录或配置文件。例如：
-
-   `node scripts/migrate-suites.mjs "D:/my deployment/meta-data"`
-
-4. 核对 `suites-backup/` 中的旧 `suites.json` 和所有原有资源目录的完整副本。脚本先备份，再发布 `suites/<id>/`，移除原清单和旧资源目录顶层的选项 JSON 文件，其他文件和子目录留在原处。备份可能含敏感配置，不随包分发。
-5. 修改服务 TOML。移除 `[suites]` 下的 `definition_file`、`mcp_directory`、`lsp_directory` 和 `dap_directory`、`generated_directory`。交付配置使用：
-
-   ```toml
-   [suites]
-   directory = '${core.roots.meta_data}/suites'
-   ```
-
-6. 核对 ID 和路径后启动后端。在 **suite** 核对各包，按需点 **检查配置**。用原 Task 发起 Chat，再从历史 Resume，确认宿主实际加载的配置。已有进程不热更新。
-
-脚本保留 Suite ID，去掉系统附加的宿主名称后缀，把 OMP 技能来源改为路径数组，将每项原生配置写入选用它的各个包。脚本会调整技能、扩展、模板、适用的 `cwd` 和以 `./` 或 `../` 开头的命令路径，保留未解析的配置变量。请核对其他相对命令和参数，尤其是引用包外文件的路径。它不安装依赖，也不改写 Task、Chat 历史、认证或旧运行产物。迁移后各包独立维护，不再联动修改。
-
-脚本不覆盖冲突目标。遇到非法 ID、重复项、链接、缺失或损坏的引用时保持停服，核对错误和已写入的目录。先保全现场并修复离线副本，确认两个目标都不存在后再转换。不要把重跑当作回滚。更早的多宿主数据须先[拆成单宿主定义](#从多宿主-suite-一次性切换)。
-
 ### 复制一个 Suite 到另一台机器
 
 先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。只复制选定的 `<id>/` 到目标的 `[suites].directory` 下，不覆盖已有同名目录。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
@@ -354,20 +283,6 @@ $ScraplingPython = Join-Path (uv tool dir) 'scrapling/Scripts/python.exe'
 此命令从 uv 查询环境位置，不把本机绝对路径写入 MCP 定义。
 
 重新发起选择该 Suite 的 Task。uv 管理包环境，浏览器使用安装器的默认存储位置；启动 Chat 不自动安装或升级。官方说明见 [Scrapling MCP](https://scrapling.readthedocs.io/en/latest/ai/mcp-server.html)。
-
-### 从多宿主 Suite 一次性切换
-
-以下是更早版本的前置转换，不能直接对多宿主定义运行包迁移脚本。先停止全部后端写入，备份原有 Suite 与 Task 定义，在离线副本中操作：
-
-1. 按旧 `agents` 将每个 Suite 拆为单 harness 实体。为拆分后的 Suite 分配全局唯一 ID，可使用 `-omp`／`-pi` 后缀区分，但不强制；已有单宿主 Suite 无需改名。先检查新 ID 冲突。
-2. 提取旧 `skills[宿主]`、`extensions[宿主]` 为数组，保留原路径语义；独立复制 MCP 选择。OMP 保留 `lsp`；Pi 保留 `prompts`，将 `pi.codemode` 提升为顶层 `codemode`。移除旧 `agents`、资源宿主映射、嵌套 `pi` 及另一宿主的专属字段。不要把 Pi 单技能目录当成 OMP 集合目录。
-3. 按每个 Task 原有 agent 与旧 Suite ID 精确映射新 Suite ID，保持 Task ID、agent、名称、类型、模型、初始技能与提示词原样。对无效引用或冲突先明确修复，不猜测映射。
-4. 检查其他持久数据是否存在仍被执行逻辑解析的 Suite 引用。此迁移时期的旧 Chat 历史仅关联来源 Task，无需改写；旧委派预览的冻结事实、聊天正文、提示词及已有启动产物不是当前配置，不做全文替换。没有发起选项记录的旧 Chat 恢复读取来源 Task 的最新环境；新 Chat 保存的 Suite 选择值则是需要保留的独立引用。
-5. 核对旧清单已按单宿主格式保存，MCP、LSP、DAP 已按选项 ID 分文件。继续[从集中清单迁移 Suite 包](#从集中清单迁移-suite-包)，不要直接启动新版本。
-
-更早的 `extensionOptions` ID 必须先按其真实来源解析为入口文件／目录，不能猜测或丢弃。Pi 扩展必须是具体源文件；普通相对路径以 Suite 声明文件为基准。已属于固定环境的 `connect-bot` 不重复加入 Suite。
-
-定义管理与引用验收沿用上节隔离入口；测试本身不授权修改其他部署。
 
 ## 动态脚本验收
 

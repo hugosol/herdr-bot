@@ -83,7 +83,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停止服务及其他写入者并备份，先按[离线迁移步骤](./docs/GETTING-STARTED.md#升级并保留数据)核对副本，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会迁移旧键或移动 Task。定制宿主请另存为新文件。
+升级前停止服务及其他写入者并备份，先按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)核对数据格式，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会迁移旧键或移动 Task。定制宿主请另存为新文件。
 
 ### 在 Windows 上编译
 
@@ -120,7 +120,7 @@ npm --prefix pi-durable run build
 
 ### 配置源码环境
 
-旧部署先[在停服副本迁移配置与随包 Task](./docs/usage.md#在停服副本迁移配置与随包-task)，按需将[普通 Chat 历史迁入 SQLite](./docs/usage.md#普通-chat-历史迁入-sqlite)。服务启动不会自动导入 JSON。
+旧部署先做[升级前检查](./docs/usage.md#升级前检查)。服务启动不会自动导入旧历史 JSON。
 
 旧源码版使用 `config.local.toml` 时，停服备份后将它重命名为 `config.toml`。若目标已存在，先核对两份文件，不要覆盖。
 

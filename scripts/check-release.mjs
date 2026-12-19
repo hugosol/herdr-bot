@@ -34,8 +34,8 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.deepEqual(entries('-update'), installation.filter(name => !name.startsWith('meta-data/')));
     execFileSync(tar, ['-xf', archive('')], { cwd: dir });
     assert.deepEqual(readdirSync(dir).sort(), [
-        'GETTING-STARTED.md', 'agent-host', 'herdr-bot.exe', 'herdr-bot.toml', 'import-chat-history.exe', 'lib',
-        'meta-data', 'migrate-distributed-configuration.exe', 'setup.md', 'setup.toml', 'static',
+        'GETTING-STARTED.md', 'agent-host', 'herdr-bot.exe', 'herdr-bot.toml', 'lib',
+        'meta-data', 'setup.md', 'setup.toml', 'static',
     ]);
     const system = read('herdr-bot.toml');
     assert.match(system, /^local_file = "config\.toml"$/m);
@@ -76,14 +76,4 @@ test('standalone Windows install and in-place upgrade', async t => {
     execFileSync(tar, ['-xf', archive('-update')], { cwd: upgrade });
     for (const file of user) assert.equal(readFileSync(join(upgrade, file), 'utf8'), 'user edit', file);
     for (const file of product) assert.ok(readFileSync(join(dir, file)).equals(readFileSync(join(upgrade, file))), file);
-
-    writeFileSync(join(dir, 'config.toml'), "core.roots.myhub = 'owned'\n");
-    const migrate = (...args) => execFileSync(join(dir, 'migrate-distributed-configuration.exe'), [
-        '--root', dir, '--backup-directory', join(temp, 'originals'), ...args,
-    ], { cwd: temp, encoding: 'utf8' });
-    const revision = migrate().match(/revision: ([a-f0-9]{64})/)[1];
-    migrate('--apply', revision, '--confirm-stopped');
-    assert.match(read('config.toml'), /features\.roots\.myhub = 'owned'/);
-    migrate('--restore', revision, '--confirm-stopped');
-    assert.equal(read('config.toml'), "core.roots.myhub = 'owned'\n");
 });

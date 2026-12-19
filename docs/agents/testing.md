@@ -33,11 +33,11 @@ cd "$BOT" || exit 1
 
 ## Chat 身份与接入资格专项
 
-本节描述 ADR 0021 当前实现的验收要求。已接受但尚未实现的 [ADR 0022](../adr/0022-session-identity-and-fork-groups.md) 采用新的重连、fork 分组及输入就绪规则；新验收范围见[改造清单](../chat-identity-migration.md)。实现时同步迁移受影响断言，旧用例通过不证明新契约已实现。
+本节描述 [ADR 0021](../adr/0021-chat-identity-and-connection-authority.md) 的接入资格和 [ADR 0022](../adr/0022-session-identity-and-fork-groups.md) 的会话身份、重连与 fork 分组验收。
 
 [ADR 0021](../adr/0021-chat-identity-and-connection-authority.md) 的验证同时区分持久 Chat 身份、原生会话身份和本次接入资格。旧用例仅以原生 `sessionId` 上报或在关闭 connect-bot 后继续调用 workflow，已不满足新版契约，不能通过兼容分支保留通过结果。
 
-- ADR 0022 离线迁移定向检查为 `node --test scripts/migrate-chat-identity.test.mjs` 和 `cargo test --manifest-path backend/Cargo.toml --test session_history session_identity_fork_groups`。前者用独占临时文件验证原字节备份、去重、业务数据保留、重跑、阶段故障及维护确认；后者从公开历史 HTTP 读回命令的实际产物。不操作真实数据或生产写入进程。
+- 在 `backend/` 运行 `cargo test --locked --test session_history session_identity_fork_groups`，使用临时数据库和公开 HTTP 接口核对身份、归属与重启后的历史。不得操作真实数据或生产写入进程。
 - 后端定向验证覆盖接入签发、不可变 token、离线业务拒绝、有效心跳恢复、清除后旧请求拒绝、会话切换记录、Resume 占用与显式记录选择。角色授权仍独立验证，token 有效不能替代 claim 或 execution 归属。
 - 原生专项须实际驱动主会话回退、编辑后重发，观察原生 ID 改变而 Chat ID 和接入保持；仅手发 `session` HTTP 不证明事件桥接有效。subagent 不得进入主 Chat 记录。
 - 页面专项核对每条原生记录的 Resume/Retro 选择、在线与离线保留的阻止反馈、备忘和 Run/chief 链接。必须观察实际所选记录，不能只检查标签。
@@ -793,17 +793,15 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 ## Suite 配置与 Task API 格式
 
-按 [Suite 包格式](../../meta-data/docs/usage.md#suite-包格式) 和 [ADR 0024](../adr/0024-portable-suite-packages.md) 准备独占夹具。每个包写入 `<directory>/<id>/suite.json`，只属于一个 `harness`。按需在同一目录写原生文件。不要使用 `suites.json`、集中资源 ID 或 Task 的旧 `extensions` 字段。仅迁移测试可使用旧清单，禁止操作真实部署或用户认证。
+按 [Suite 包格式](../../meta-data/docs/usage.md#suite-包格式) 和 [ADR 0024](../adr/0024-portable-suite-packages.md) 准备独占夹具。每个包写入 `<directory>/<id>/suite.json`，只属于一个 `harness`。按需在同一目录写原生文件。不要使用 `suites.json`、集中资源 ID 或 Task 的旧 `extensions` 字段。禁止操作真实部署或用户认证。
 
 从 `$BOT` 运行定向检查：
 
 ```powershell
-node --test scripts/migrate-suites.test.mjs
 cargo test --manifest-path backend/Cargo.toml --test suites --test suite_references --test suite_assembly
 npm --prefix frontend run test:browser:build -- suites/ --workers=1
 ```
 
-- 迁移用独占临时目录。核对旧文件的原始字节备份、稳定 ID、相对路径和未解析的本机配置键。已有目标或备份时不得覆盖。Task、历史和认证不参与转换。
 - 在页面和 HTTP 分别核对同名包、跨宿主拒绝、坏包隔离、原文修复和删除前的 Task 影响清单。核对取消不写入，确认后只移除包内受管文件，包外引用保持原样。两份草稿改不同文件时保留双方结果。竞争创建、改写或删除同一文件时检查 `409` 和未丢失的草稿。删除包不删用户资料。
 - 为路径检查准备存在的空目录、目录内的坏技能和缺失入口。只有入口问题应触发相应路径警告。核对诊断不改文件、不执行命令，移走外部资源不引入新的启动前拒绝。另用损坏的定义、未知配置键和不能发布必要配置的目录核对装配失败。
 - Pi 的启动和恢复参数分别检查 `builtin:mcp`、`builtin:tool-search`、适用的 `builtin:codemode` 和固定 `pi-suite`。不要把内建扩展当作文件入口。

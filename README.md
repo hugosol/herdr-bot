@@ -83,7 +83,7 @@ Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [offline migration steps](./docs/GETTING-STARTED.md#升级并保留数据) on a copy before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. It does not migrate old keys or move Tasks. Keep custom hosts in separate files.
+To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. It does not migrate old keys or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 
@@ -120,7 +120,7 @@ npm --prefix pi-durable run build
 
 ### Configure the source checkout
 
-Upgrading? First [migrate a stopped copy](./docs/usage.md#在停服副本迁移配置与随包-task). [Import ordinary Chat history offline](./docs/usage.md#普通-chat-历史迁入-sqlite) if needed. Startup never imports JSON.
+For an existing deployment, [check the data formats before upgrading](./docs/usage.md#升级前检查). Startup never imports legacy JSON history.
 
 If the old checkout used `config.local.toml`, stop the service, back up the file and rename it to `config.toml` before starting the new version. If both files exist, compare them and merge your settings instead of overwriting either file.
 

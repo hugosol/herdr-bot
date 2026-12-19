@@ -103,23 +103,20 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
 }
 
 #[tokio::test]
-async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_durable_conversation() {
-    // S1/S5: replacing the ordinary catalog must neither import nor damage the
-    // real conversation, its native storage, or its ability to resume.
+async fn session_identity_fork_groups_ordinary_history_keeps_the_real_durable_conversation() {
     let fixture = Fixture::new();
     let executable = node();
     let source = fixture.config_source(&executable);
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
-    let history_file = config.data_directory.join("session-history.json");
     let server = TestServer::start(&config).await;
     let chat = body(fixture.launch(&server).await, 201);
     let id = chat["chatId"].as_str().unwrap();
     let process = OwnedNode::open(&chat);
-    send(&server, &chat, "before-migration", QUESTION).await;
+    send(&server, &chat, "before-restart", QUESTION).await;
     timeout(WAIT, requests.recv()).await.unwrap().unwrap();
-    committed(&server, id, "before-migration").await;
+    committed(&server, id, "before-restart").await;
     body(operate(&server, &chat, "release").await, 200);
     process.assert_exited().await;
     drop(server);
@@ -137,20 +134,12 @@ async fn session_identity_fork_groups_offline_history_migration_keeps_the_real_d
     for name in ["chat.json", "conversation.sqlite"] {
         assert!(before.iter().any(|(file, bytes)| file == name && !bytes.is_empty()));
     }
-    let legacy = br#"[{"chatId":"ordinary-group","firstRecordedAt":1,"records":[{"agentType":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]}]"#;
-    fs::write(&history_file, legacy).unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/migrate-chat-identity.mjs");
-    let backup = fixture.path("backup");
-    let result = Command::new(executable).arg(script).arg("--history").arg(&history_file)
-        .args(["--apply", "--confirm-stopped", "--backup-directory"]).arg(&backup).output().unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(fs::read(backup.join("history.json")).unwrap(), legacy);
-    let import = Command::new(env!("CARGO_BIN_EXE_import-chat-history"))
-        .arg("--data-directory").arg(&config.data_directory)
-        .current_dir(fixture.root.path()).output().unwrap();
-    assert!(import.status.success(), "{}", String::from_utf8_lossy(&import.stderr));
-    assert!(!history_file.exists());
-    assert_eq!(snapshot(), before, "migration rewrote the durable directory");
+    super::super::common::seed_history(&config.data_directory, json!({
+        "version": 1,
+        "chats": [{"chatId":"ordinary-group","firstRecordedAt":1}],
+        "sessions": [{"chatId":"ordinary-group","agentType":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]
+    }));
+    assert_eq!(snapshot(), before, "ordinary history changed the durable directory");
 
     let server = TestServer::start(&config).await;
     let ordinary = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
