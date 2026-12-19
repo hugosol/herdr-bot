@@ -4,4 +4,8 @@
 
 | 配置键 | 填写目标 | 示例 |
 | --- | --- | --- |
-| `features.suite.extensions.pi_extensions` | 包含 `pi-web-access/index.ts` 的扩展根目录 | `D:/tools/pi-extensions` |
+| `features.suite.extensions.pi_extensions` | [pi-web-access](https://github.com/nicobailon/pi-web-access) 的父目录，包含 `pi-web-access/index.ts` | `D:/tools/pi-extensions` |
+
+## 准备依赖
+
+将仓库放到 `features.suite.extensions.pi_extensions` 下，目录名保留为 `pi-web-access`。在 `pi-web-access` 根目录使用 Node.js 22.19 或更高版本执行 `npm ci`。本包直接加载 `index.ts`，无需构建 `dist`。只用 `pi install` 全局安装不会自动填好这个路径。

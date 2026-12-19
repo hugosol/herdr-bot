@@ -2,9 +2,9 @@
 
 本页保留部署、页面操作、历史迁移与开发验收；执行所需的共享约定见 [Task、Suite 与 Chat 参考](../meta-data/docs/usage.md)。
 
-便携版见[安装、初始化与升级](GETTING-STARTED.md)。从源码构建或生成两个 ZIP 见 [README](../README.cn.md#构建与运行)。显式指定的 `--config` 优先。否则服务先查找 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录。从仓库根目录执行 `cargo run --release --manifest-path backend/Cargo.toml --bin herdr-bot` 即可使用这一回退。
+发布版见[安装、初始化与升级](GETTING-STARTED.md)。从源码构建或生成两个 ZIP 见 [README](../README.cn.md#构建与运行)。显式指定的 `--config` 优先。否则服务先查找 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录。从仓库根目录执行 `cargo run --release --manifest-path backend/Cargo.toml --bin herdr-bot` 即可使用这一回退。
 
-源码版与便携版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
+源码版与发布版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
 ## 普通 Chat 历史迁入 SQLite
 
@@ -12,7 +12,7 @@
 
 1. 停止后端和其他写入者，备份整个运行数据目录。只用 `core.roots.data` 指定该目录。旧部署如曾自定义路径，手动核对并迁入约定位置：`zones.json`、`workflow-runs/`、`suites/`、`pi-durable-native/`、`session-history.json` 以及相邻的 `session-history.*` 账本。不要把原生会话正文移入历史库。
 2. 从系统和本机 TOML 删除 `data_directory`、`sessions.history_file`、`zones.registry_file`、`scheduler.run_directory`、`core.roots.suite_resources`、`suites.generated_directory`、`core.chat.pi-durable.data_directory`。旧键会阻止启动。
-3. 在首次使用新版写入历史**之前**，从仓库根运行以下命令，替换为实际运行数据目录的绝对路径。便携版使用 `import-chat-history.exe --data-directory <目录>`。
+3. 在首次使用新版写入历史**之前**，从仓库根运行以下命令，替换为实际运行数据目录的绝对路径。发布版使用 `import-chat-history.exe --data-directory <目录>`。
 
    ```powershell
    cargo run --locked --manifest-path backend/Cargo.toml --bin import-chat-history -- --data-directory 'D:\Apps\herdr-bot\.data'
@@ -92,7 +92,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ## 本机根目录与解析规则
 
-源码版首次启动自动生成 `config.local.toml`。打开 **Config**，按[本机填写说明](../setup.md)填写 toolkit、OMP 和 Pi 目录后重启。便携版的本机文件是安装目录中的 `config.toml`。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
+源码版首次启动自动生成 `config.local.toml`。打开 **Config**，按[本机填写说明](../setup.md)填写 toolkit、OMP 和 Pi 目录后重启。发布版的本机文件是安装目录中的 `config.toml`。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
@@ -118,7 +118,7 @@ skills = "${features.translate.repository}/skills"
 
 共享文件中的 `[sessions]`、`[scheduler]`、`[tasks]` 等业务段保持原名，只更新其中的引用，例如 `${core.roots.meta_data}/tasks.json`。Config 页面按原始 TOML 层级显示这些分组。
 
-以下迁移步骤适用于旧源码部署。便携版升级请使用[升级包](GETTING-STARTED.md#升级并保留数据)。
+以下迁移步骤适用于旧源码部署。发布版升级请使用[升级包](GETTING-STARTED.md#升级并保留数据)。
 
 1. 按[本机填写说明](../setup.md)将本机设置移入 `core` / `features`。旧顶层 `listen_addr`、`proxy`、`herdr`、`roots`、`values` 不再接受：监听地址改为 `core.server.listen_addr`，代理改为 `features.server.proxy`，宿主设置改为 `core.agent_host`，提示词文字改为 `core.values`。原来的路径根按用途归类，并同步更新 Task、Bot、Map、Suite 和工具定义中的完整引用名称。
 2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.local.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${core.roots.project}`、`${herdr-bot-api-url}` 改为 `${core.values.api_url}`、`${local-temp-path}` 改为 `${features.cleanup.temp}`。
@@ -198,9 +198,9 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 ### 选择 Herdr 宿主
 
-在本机配置的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。便携版的 `agent-host/` 中，`direct/`、`herdr-app/` 和 `herdr-tui/` 分别包含入口 `index.mts` 和实现 `seams.mts`。共用接口见 `agent-host/seams.d.mts`，运行时引用 `lib/agent-host-sdk.mjs`。保留这两个目录的相对位置。源码版沿用仓库的 `agent-host/` 及其 SDK。两种布局都以 `core.roots.project` 为准，未设时以主配置目录为准。
+在本机配置的 `[core.agent_host]` 中用 `active` 选择 `app`、`tui` 或 `direct`。发布版的 `agent-host/` 中，`direct/`、`herdr-app/` 和 `herdr-tui/` 分别包含入口 `index.mts` 和实现 `seams.mts`。共用接口见 `agent-host/seams.d.mts`，运行时引用 `lib/agent-host-sdk.mjs`。保留这两个目录的相对位置。源码版沿用仓库的 `agent-host/` 及其 SDK。两种布局都以 `core.roots.project` 为准，未设时以主配置目录为准。
 
-三种方式都需要支持原生 TypeScript 的 Node.js，推荐使用 LTS 版本。运行时低于 `toolchain.node.minimum_version` 会警告并尝试执行，不锁定补丁版本。便携版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
+三种方式都需要支持原生 TypeScript 的 Node.js，推荐使用 LTS 版本。运行时低于 `toolchain.node.minimum_version` 会警告并尝试执行，不锁定补丁版本。发布版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
 
 **从旧配置升级：** 先停止服务并备份配置。新版主配置已有 `core.agent_host`，优先于旧 `[core.herdr]`。升级前把原宿主、工作区和命令显式写入本机 `core.agent_host`。只有没有任何 `core.agent_host` 的旧布局才会自动转换 `[core.herdr]`，原 `backend = 'app'` 保持 App，原 `tui` 或省略 `backend` 保持 TUI。主文件和本机文件分开配置时，合并后的宿主设置写入含旧段的本机文件。改写会重新排版 TOML 并移除注释，原始字节保存在各文件旁的 `.pre-agent-host` 备份中，请按配置文件同等保护。若备份冲突或写入失败，按启动错误核对原件和备份，勿直接覆盖。再次启动不会从备份重新导入。
 
@@ -252,7 +252,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 仅供已有部署在升级前演练。全新安装不执行。工具不检查后台进程。`--confirm-stopped` 表示操作者已停止服务和所有写入者。不要把命令指向工作树或运行中的部署。
 
 1. 另行备份原版本和部署文件。在受限目录准备独立副本，保留 `herdr-bot.toml` 和它指定的 `config.local.toml` 或 `config.toml`。按原样复制根 `setup.toml` 及 `meta-data` 下的 `tasks.json`、`task-options.toml`、`suites/`、`bots/`、`workflow-maps/`，不存在的定义不补建。只复制定义，勿复制凭据、数据库或历史。工具按这些固定相对位置操作，不跟随配置中的外部路径。自定义布局须先将实际定义按此布局放入副本，记录原位置供人工核对。
-2. 便携版从升级包解压 `migrate-distributed-configuration.exe`，按[便携版迁移步骤](GETTING-STARTED.md#在停服副本迁移配置与随包-task)操作。源码版从新版本仓库的 `backend/` 构建一次。以下 PowerShell 示例使用两个互不包含的绝对目录。备份目录须不存在，父目录须存在。备份含配置和定义原文，不要提交或分发。
+2. 发布版从升级包解压 `migrate-distributed-configuration.exe`，按[发布版迁移步骤](GETTING-STARTED.md#在停服副本迁移配置与随包-task)操作。源码版从新版本仓库的 `backend/` 构建一次。以下 PowerShell 示例使用两个互不包含的绝对目录。备份目录须不存在，父目录须存在。备份含配置和定义原文，不要提交或分发。
 
    ```powershell
    cargo build --locked --example migrate-distributed-configuration
@@ -324,7 +324,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ### Scrapling MCP 安装与更新
 
-`scrapling-pi` 只在包内的 [mcp.json](../meta-data/suites/scrapling-pi/mcp.json) 声明 `scrapling` MCP，使用 `codemode: "on"`，不附加可选技能、扩展或模板。它不会修改现有 Task 的 Suite 选择。
+`scrapling-pi` 在 [mcp.json](../meta-data/suites/scrapling-pi/mcp.json) 声明 `scrapling` MCP，并加载 `pi-web-access` 扩展。扩展安装和随包 Task 的本机设置见 [Scrapling 配置说明](../meta-data/suites/scrapling-pi/setup.md)。本包使用 `codemode: "on"`，不会修改现有 Task 的 Suite 选择。
 
 通过 uv 安装官方 PyPI 包并准备浏览器依赖：
 

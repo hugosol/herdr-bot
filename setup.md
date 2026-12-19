@@ -1,6 +1,11 @@
 # 首次启动与本机设置
 
-启动后打开 `http://127.0.0.1:18787`。源码版自动生成 `config.local.toml`，便携版自动生成 `config.toml`。其他部署查看 `herdr-bot.toml` 的 `local_file`。已有部署先停服并在副本迁移。源码版见 `docs/usage.md` 的“在停服副本迁移配置与随包 Task”，便携版见随包 `GETTING-STARTED.md` 的“升级并保留数据”。
+首次启动后打开 `http://127.0.0.1:18787`。本机配置文件默认按运行方式生成：
+
+- **源码版**：在源码仓库中运行，生成 `config.local.toml`。使用 `cargo build --release` 编译也一样。
+- **发布版（Release 版）**：解压安装包后运行，生成 `config.toml`。
+
+自定义部署以 `herdr-bot.toml` 中的 `local_file` 为准。已有部署先停服并在副本迁移。源码版见 `docs/usage.md` 的“在停服副本迁移配置与随包 Task”，发布版见随包 `GETTING-STARTED.md` 的“升级并保留数据”。
 
 ## 进入正常模式
 

@@ -6,7 +6,7 @@ herdr-bot 帮你组织和复用 Agent 工作流。它是一个 **Harness of Harn
 
 和 Agent 磨合出一套顺手的做法后，你可以把它存成一个 **Task**。下次换个仓库，选中这个 Task 就能开始。想借鉴别人的经验，可以装上他们写的 Skill 和扩展，按需加载到指定会话里。你不用把每个工具都装进全局配置，也能让每次会话都有干净的工具环境。
 
-[Windows x64 便携版安装与初始化](./docs/GETTING-STARTED.md) · [从源码构建](#在-windows-上编译) · [看看现成的 Task](./meta-data/tasks.json) · [浏览 Suite](./meta-data/suites/)
+[Windows x64 发布版安装与初始化](./docs/GETTING-STARTED.md) · [从源码构建](#在-windows-上编译) · [看看现成的 Task](./meta-data/tasks.json) · [浏览 Suite](./meta-data/suites/)
 
 ## 你能用它做什么？
 
@@ -77,9 +77,9 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ## 构建与运行
 
-### 安装 Windows x64 便携版
+### 安装 Windows x64 发布版
 
-将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。双击 `herdr-bot.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)填写三个目录并重启。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。便携版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
+将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。双击 `herdr-bot.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)填写三个目录并重启。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 

@@ -28,7 +28,7 @@
 | Setup 模块 | 解析、去重、形成配置计划，提供配置与环境检查结果 | 不认识 Suite、Task、MCP 等业务语义；不安装软件、选择模型或派发 Agent |
 | 声明的调用方 | 提供来源身份与位置；决定本次操作适用哪些要求、何时提示或阻止 | 不另建一份同内容的配置字段目录 |
 | `herdr-bot.toml` | 服务共享设置、运行布局及 `local_file` 的位置 | 不是所有第三方依赖的注册表 |
-| 本机 TOML | 用户确认或编译生成的实际配置；源码版默认 `config.local.toml`，便携版默认 `config.toml` | 不分享、不由升级包覆盖，不保存安装成功标记或模型密钥 |
+| 本机 TOML | 用户确认或编译生成的实际配置；源码版默认 `config.local.toml`，发布版默认 `config.toml` | 不分享、不由升级包覆盖，不保存安装成功标记或模型密钥 |
 | Config 入口 | 展示全部需求、来源、缺口与当前运行快照 | 不把计划值当成已生效值；不因此开放任意远程写文件能力 |
 | 用户或 Setup Agent | 选择要修复的缺口，定位、安装、构建或填写路径，再请求检查 | 不以自己的完成报告替代检测结果 |
 
@@ -289,7 +289,7 @@ contains = [".venv/Scripts/python.exe", ".build/skills/ok-use/SKILL.md"]
 - 沿用 [Suite 检查](../../backend/src/suites/assembly/check.rs) 的只读语义。资源检查与声明检查可以共用结果，但不替代宿主的装配、同名覆盖和禁用规则。静态通过不等于 MCP 已连接，更不等于目标工具已实际调用。真实宿主验收另行设计，不是首版编译的门槛。
 - 用户可完全手动处理。选择协助时，复用类似 Retro 的入口，预选可编辑的普通 `task-setup`，用 `pi-durable` 裸连 Chat，不新增 Task 类型，不依赖待修复的 Suite 或初始 Skill。固定指示只描述职责，本次输入携带选定缺口、说明位置和目标范围，不写死个人路径。复用[现有 Task 发起能力](../../backend/src/pi_durable.rs)，结果回到 Orchestrate。
 - `default/bot-playground` 是建议的初始 zone ID，不是所有 Task 的全局默认目录。复用有效绑定；不存在时由用户确认位置，通过[已有登记或创建能力](../../backend/src/zones/mod.rs)处理。遵守 [ADR 0007](0007-workspace-creation-explicit-parent-and-partial-failure.md)，不静默改绑。不要依赖需要 Bun 和已克隆仓库材料的 `register-zone` 脚本完成首次自举。
-- Windows 便携版已打包 pi-durable，运行需要兼容 Node.js，不等于需要 npm；现有命令工具还需要可用 Bash，通常由 Git for Windows 提供。不要把 `bash` 不在 PATH 直接等同于执行环境不可用，宿主还有 Git Bash 查找规则。Bun、OMP、pi-pidgin 等按实际能力要求。源码构建依赖另计。
+- Windows 发布版已打包 pi-durable，运行需要兼容 Node.js，不等于需要 npm；现有命令工具还需要可用 Bash，通常由 Git for Windows 提供。不要把 `bash` 不在 PATH 直接等同于执行环境不可用，宿主还有 Git Bash 查找规则。Bun、OMP、pi-pidgin 等按实际能力要求。源码构建依赖另计。
 - 凭据文件沿用 `core.chat.pi-durable.auth_file`，可复用 Pi 或使用独立路径。引导首批目标为 DeepSeek API Key 和 Codex 订阅，不在声明中管理密钥、供应商协议或自定义模型。凭据操作留给本机用户与认证入口，不经 Chat 收集。Agent 不读写凭据是操作约定，不是安全隔离：现有工具以服务账户权限执行，zone 不是沙箱。安装、执行第三方代码和覆盖配置前需要确认。
 
 ## 8. Rust 实现建议
@@ -340,7 +340,7 @@ contains = [".venv/Scripts/python.exe", ".build/skills/ok-use/SKILL.md"]
 
 首条贯通场景选 `codebase-memory-mcp`：两个独立 Suite 声明同一目录 → 首次展示一个待填键与两个使用者 → 用户或 Agent 在本机准备工具并赋值 → 两个来源各自重新检查 → 重启后运行配置使用新值。再用 UI Skills 验证部分满足，用 ok-use 验证仓库存在但产物缺失。不要为某个示例硬编码特殊安装器。
 
-**移除样例是迁移的最后一步。** [发布脚本](../../scripts/release.mjs) 目前从 `config.example.toml` 构造便携版 `config.toml`，安装包与升级包的内容也不同。先迁移系统与内置功能、现有 Suite 清单和必要的安装知识，更新打包、交付检查、两份 README 及安装说明；确认首次生成、旧部署保留值和独立包导入均可行后，再删除样例和复制流程。不提前删除用户仍需要的文件，不向 Git 提交本机路径、凭据、生成副本或编译记录。
+**移除样例是迁移的最后一步。** [发布脚本](../../scripts/release.mjs) 目前从 `config.example.toml` 构造发布版 `config.toml`，安装包与升级包的内容也不同。先迁移系统与内置功能、现有 Suite 清单和必要的安装知识，更新打包、交付检查、两份 README 及安装说明；确认首次生成、旧部署保留值和独立包导入均可行后，再删除样例和复制流程。不提前删除用户仍需要的文件，不向 Git 提交本机路径、凭据、生成副本或编译记录。
 
 ## 10. 有意保留的实施决策
 

@@ -45,7 +45,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## 本机 AgentHost 选择
 
-首次启动后，便携版修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。便携版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+首次启动后，发布版修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
 Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
@@ -69,7 +69,7 @@ config = { profile = 'work' }
 
 ### 编写仅启动的 AgentHost
 
-便携版在 `agent-host/` 中另建 `local.mts`，将上述 `entry` 改为 `./agent-host/local.mts`。不要修改会被升级包覆盖的 `herdr-app/`、`herdr-tui/`、`direct/` 和 `seams.d.mts`。SDK 和类型声明分别是 `lib/agent-host-sdk.mjs` 和 `lib/agent-host-sdk.d.mts`。下面的示例只接受 Pi，请换成实际安装的 CLI 入口绝对路径。修改后重启服务，无需重建后端。
+发布版在 `agent-host/` 中另建 `local.mts`，将上述 `entry` 改为 `./agent-host/local.mts`。不要修改会被升级包覆盖的 `herdr-app/`、`herdr-tui/`、`direct/` 和 `seams.d.mts`。SDK 和类型声明分别是 `lib/agent-host-sdk.mjs` 和 `lib/agent-host-sdk.d.mts`。下面的示例只接受 Pi，请换成实际安装的 CLI 入口绝对路径。修改后重启服务，无需重建后端。
 
 ```ts
 import { defineAgentHost, launchInTerminal } from '../lib/agent-host-sdk.mjs';
@@ -84,7 +84,7 @@ export default defineAgentHost({
 
 新发起和恢复都调用 `launch`，不要自行追加恢复参数。将收到的 `request` 原样交给 `launchInTerminal` 并直接返回它的结果。后端在独立 Windows 控制台运行绝对路径程序，在前置参数后逐项追加 `args`，继承环境并覆盖 `env`，使用 `cwd` 和 `title`。不要拼 shell 字符串或使用 `.cmd` 包装；启动的程序本身应当是运行 agent 的进程。无需提供 Target、定位、关闭、消息投递或接入核验。启动成功与原生会话已接入是两件事。
 
-源码版保留 `agent-host/` 下的 [SDK](../../agent-host/sdk.mjs)、[类型声明](../../agent-host/sdk.d.mts) 和 `examples/`。例如选用 [terminal.mts](../../agent-host/examples/terminal.mts) 时，设置 `entry = './agent-host/examples/terminal.mts'`，沿用示例中的 `../sdk.mjs` 导入。该示例假设 Pi 安装在公共 Node 的全局 `node_modules`。以下示例链接指向源码仓库，便携版不包含 `examples/`。
+源码版保留 `agent-host/` 下的 [SDK](../../agent-host/sdk.mjs)、[类型声明](../../agent-host/sdk.d.mts) 和 `examples/`。例如选用 [terminal.mts](../../agent-host/examples/terminal.mts) 时，设置 `entry = './agent-host/examples/terminal.mts'`，沿用示例中的 `../sdk.mjs` 导入。该示例假设 Pi 安装在公共 Node 的全局 `node_modules`。以下示例链接指向源码仓库，发布版不包含 `examples/`。
 
 - 建议用 `.mts`。也可像 [discover.ts](../../agent-host/examples/discover.ts) 一样放在声明 `"type": "module"` 的目录中。类型只用 `import type` 引入，不使用需要生成代码的 TS 语法。Node 擦除类型并不检查类型，服务启动时会检查真实默认导出和操作；私有配置可用 `validateConfig` 校验。
 - `runCommand(程序, 参数数组, 选项)` 返回标准输出原文；`runJson` 另行解析 JSON。均不经过 shell，非零退出或超时会拒绝，选项包括 `cwd`、`env` 和毫秒 `timeout`。发现示例用本机 npm 查询 Pi 的安装入口。
@@ -103,7 +103,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。新版主配置已提供 `core.node`。升级时若有 `core.chat.pi-durable.node`，请将需要保留的命令改为本机 `core.node` 并删除旧字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。新版主配置已提供 `core.node`。升级时若有 `core.chat.pi-durable.node`，请将需要保留的命令改为本机 `core.node` 并删除旧字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 

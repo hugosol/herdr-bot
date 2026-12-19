@@ -1,6 +1,6 @@
 # 在 Windows x64 上安装并初始化 herdr-bot
 
-首次安装用 `herdr-bot-<版本>-windows-x64.zip`。已有便携版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
+首次安装用 `herdr-bot-<版本>-windows-x64.zip`。已有发布版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
 
 ## 1. 解压并准备 Node.js
 
