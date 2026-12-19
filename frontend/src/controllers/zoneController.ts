@@ -14,6 +14,7 @@ export type ZoneRegistration = {
 export type ZoneCreation = {
   available: boolean
   parentDirectory?: string
+  reason?: string
 }
 
 /**
@@ -50,6 +51,7 @@ function isZoneCreation(value: unknown): value is ZoneCreation {
     value !== null &&
     'available' in value &&
     typeof value.available === 'boolean' &&
+    (!('reason' in value) || typeof value.reason === 'string') &&
     (!('parentDirectory' in value) ||
       value.parentDirectory === undefined ||
       typeof value.parentDirectory === 'string')

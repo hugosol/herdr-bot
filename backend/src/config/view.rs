@@ -9,9 +9,10 @@ use crate::tasks::Tasks;
 pub(crate) struct StartupView {
     pub(crate) effective: Vec<ConfigFile>,
     pub(crate) source: Arc<[ConfigFile]>,
+    pub(crate) diagnostics: Vec<super::Diagnostic>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub(crate) struct ConfigFile {
     path: PathBuf,
     entries: Vec<Entry>,
@@ -19,20 +20,47 @@ pub(crate) struct ConfigFile {
 }
 
 #[derive(Debug, Serialize)]
-struct Entry {
-    key: String,
-    value: Value,
+struct Entry<K = String, V = Value> {
+    key: K,
+    value: V,
+}
+
+struct Entries<'a> {
+    startup: &'a [Entry],
+    origin: Option<&'a str>,
+}
+
+impl Serialize for Entries<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
+        let mut seq = serializer.serialize_seq(Some(self.startup.len() + usize::from(self.origin.is_some())))?;
+        for entry in self.startup {
+            seq.serialize_element(entry)?;
+        }
+        if let Some(origin) = self.origin {
+            seq.serialize_element(&Entry { key: super::keys::API_URL, value: origin })?;
+        }
+        seq.end()
+    }
 }
 
 impl StartupView {
-    pub(crate) fn capture(config: &Config) -> (Self, BTreeMap<String, String>) {
+    pub(crate) fn capture(config: &Config) -> (Self, BTreeMap<String, Result<String, String>>) {
         let effective = serde_json::to_value(config.to_document().expect("validated config serializes as TOML"))
             .expect("validated config serializes as JSON");
-        let main_path = config.source.files.first().map(|file| file.path.as_path());
+        let main_path = config.source.files.first().map_or(config.base_directory.as_path(), |file| file.path.as_path());
         let mut main = Vec::new();
         let mut local = Vec::new();
         let mut prompts = BTreeMap::new();
+        for problem in &config.source.diagnostics {
+            if matches!(problem.kind, "unset" | "dependency" | "error") {
+                prompts.insert(problem.key.clone(), Err(problem.message.clone()));
+            }
+        }
         flatten(effective, String::new(), None, false, &mut |key, value, array_key, sensitive| {
+            if key == "core.values" || super::keys::runtime_key(&key) || config.feature_error(&key).is_some() { return; }
+            let sensitive = sensitive || config.roots.sensitive(&key) || array_key.is_some_and(|k| config.roots.sensitive(k));
             if !sensitive {
                 let scalar = match &value {
                     Value::String(text) => Some(text.clone()),
@@ -40,24 +68,44 @@ impl StartupView {
                     _ => None,
                 };
                 if let Some(text) = scalar {
-                    prompts.insert(key.clone(), text);
+                    prompts.insert(key.clone(), Ok(text));
                 }
             }
             if config.source.local_keys.contains(array_key.unwrap_or(&key)) {
                 local.push(entry(key, value, sensitive));
-            } else if main_path.is_some() {
+            } else {
                 main.push(entry(key, value, sensitive));
             }
         });
-        let effective = [(main_path, main), (config.local_file.as_deref(), local)]
-            .into_iter().filter_map(|(path, entries)| path.map(|path| ConfigFile::valid(path, entries))).collect();
-        (Self { effective, source: Arc::clone(&config.source.files) }, prompts)
+        let mut effective = vec![ConfigFile::valid(main_path, main)];
+        if let Some(path) = &config.local_file {
+            effective.push(ConfigFile::valid(path, local));
+        }
+        (Self {
+            effective,
+            source: Arc::clone(&config.source.files),
+            diagnostics: config.source.diagnostics.clone(),
+        }, prompts)
     }
 }
 
 impl ConfigFile {
+    pub(crate) fn readback<'a>(&'a self, origin: Option<&'a str>) -> impl Serialize + 'a {
+        #[derive(Serialize)]
+        struct File<'a> {
+            path: &'a Path,
+            entries: Entries<'a>,
+            error: Option<&'static str>,
+        }
+        File { path: &self.path, entries: Entries { startup: &self.entries, origin }, error: self.error }
+    }
+
     fn valid(path: &Path, entries: Vec<Entry>) -> Self {
         Self { path: path.to_path_buf(), entries, error: None }
+    }
+
+    pub(super) fn local_error(path: &Path) -> Self {
+        Self { path: path.to_path_buf(), entries: Vec::new(), error: Some("无法读取本机配置，或配置内容无效。") }
     }
 
     pub(super) fn from_source(path: &Path, table: &toml::Table) -> Self {
@@ -113,7 +161,7 @@ pub(super) fn field_key(parent: &str, name: &str) -> String {
 
 // A trusted implementation chooses its own setting names; key heuristics
 // cannot tell which values or nested names it considers private.
-fn private_host_settings(key: &str) -> bool {
+pub(super) fn private_host_settings(key: &str) -> bool {
     key.starts_with("core.agent_host.implementations") && key.ends_with(".config")
 }
 
@@ -183,6 +231,26 @@ fn flatten_source(value: &toml::Value, key: String, sensitive: bool, entries: &m
     entries.push(Entry { key, value });
 }
 
+pub(super) fn safe_value(key: &str, value: &toml::Value) -> String {
+    // An aggregate can carry credentials at any depth. Do not expose a partial diff.
+    fn hidden(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(fields) => fields.iter().any(|(key, v)| sensitive_key(key) || hidden(v)),
+            toml::Value::Array(items) => items.iter().any(hidden),
+            toml::Value::String(text) => credential_url(text),
+            _ => false,
+        }
+    }
+    if key.split(['.', '[', ']', '"']).any(sensitive_key)
+        || key.starts_with("core.agent_host.implementations") && key.contains(".config")
+        || hidden(value)
+    {
+        "[redacted]".into()
+    } else {
+        value.to_string()
+    }
+}
+
 fn redacted() -> Value {
     Value::String("[redacted]".into())
 }
@@ -196,7 +264,7 @@ fn entry(key: String, value: Value, sensitive: bool) -> Entry {
     Entry { key, value }
 }
 
-fn sensitive_key(key: &str) -> bool {
+pub(super) fn sensitive_key(key: &str) -> bool {
     let normalized = key.bytes().filter(u8::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_lowercase() as char).collect::<String>();
     ["password", "passwd", "passphrase", "secret", "token", "credential", "authorization",
@@ -205,7 +273,7 @@ fn sensitive_key(key: &str) -> bool {
         || normalized == "auth"
 }
 
-fn credential_url(text: &str) -> bool {
+pub(super) fn credential_url(text: &str) -> bool {
     let Some((_, after_scheme)) = text.split_once("://") else { return false };
     let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or_default();
     authority.contains('@') || after_scheme.split_once('?').is_some_and(|(_, query)| {

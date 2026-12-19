@@ -573,8 +573,8 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
         (DefinitionKind::Maps, Some(id)) => maps::get_map(state.clone(), id).await.map(|map| json!(map)).map_err(directory),
         (DefinitionKind::Zones, None) => {
             let zones = state.zones.list().await.map_err(|error| WireError::new(error.code(), error.message()))?;
-            let mut creation = json!({"available":state.create_parent_directory.is_some()});
-            if let Some(path) = &state.create_parent_directory { creation["parentDirectory"] = json!(path.to_string_lossy()); }
+            let mut creation = json!({"available":state.create_parent_directory.is_ok()});
+            if let Ok(path) = &state.create_parent_directory { creation["parentDirectory"] = json!(path.to_string_lossy()); }
             Ok(json!({"zones":zones,"creation":creation}))
         }
         _ => Err(WireError::invalid("Only Tasks and Maps can be read by ID")),

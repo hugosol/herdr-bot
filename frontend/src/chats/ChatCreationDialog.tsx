@@ -14,7 +14,7 @@ import {
 } from '../controllers/chatController'
 import { LaunchStages } from './LaunchStages'
 import { listBots } from '../controllers/botController'
-import { fetchTasks, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
+import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
 import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
@@ -201,7 +201,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           if (current === null) return available[0]?.id ?? null
           return available.some(task => task.id === current) ? current : ''
         })
-        setLoadError(null)
+        setLoadError(startingTaskId && result.issues?.length && !result.tasks.some(task => task.id === startingTaskId)
+          ? missingTaskReason(result, startingTaskId) : null)
       } else {
         setTasks(null)
         setLoadError(
@@ -218,7 +219,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     return () => {
       cancelled = true
     }
-  }, [groupRevision, chief, orchestrateOnly, allowOrchestrate])
+  }, [groupRevision, chief, orchestrateOnly, allowOrchestrate, startingTaskId])
 
   useEffect(() => {
     let cancelled = false
@@ -507,7 +508,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
               )}</GroupOptions>}
             </select>
 
-            {tasks !== null && !selectedTask && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
+            {tasks !== null && !selectedTask && !loadError && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
             {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
             {tasks !== null && !selectedTask && history === undefined && rerun !== undefined && tasks.some(task => task.id === startingTaskId) &&
               <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
@@ -541,7 +542,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
                 label={retroSelector ? '补充复盘要求（可为空）' : '补充说明'} />
             </>}
 
-            {loadError !== null && (
+            {!selectedTask && loadError !== null && (
               <p className="zone-feedback" data-testid="chat-load-error" data-kind="error" role="alert">
                 {loadError}
               </p>

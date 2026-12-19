@@ -29,6 +29,16 @@ pub(crate) async fn check(State(state): State<AppState>, Path(id): Path<String>,
     response(state.suites.check(&id, state.tasks.roots()).map(|warnings| serde_json::json!({"warnings":warnings})))
 }
 
-pub(crate) async fn delete(State(state): State<AppState>, Path(id): Path<String>, _: SuiteDelete) -> Response {
-    response(suites::listing(&state, CatalogAction::Delete(&id)))
+pub(crate) async fn removal(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    tokio::task::spawn_blocking(move || {
+        let mut result = response(state.suites.removal(&id, &state.tasks));
+        result.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+        result
+    }).await.unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+pub(crate) async fn delete(State(state): State<AppState>, Path(id): Path<String>, input: SuiteDelete) -> Response {
+    tokio::task::spawn_blocking(move || {
+        response(suites::listing(&state, CatalogAction::Delete { id: &id, revision: &input.revision }))
+    }).await.unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }

@@ -7,6 +7,7 @@ import { createEditor, editPackage, hasChanges, packageChanges, type Editor } fr
 import { NierButton } from '../app/NierButton'
 import { WorkbenchHeading } from '../app/Workbench'
 import { SuiteFields } from './SuiteFields'
+import { SuiteRemoval } from './SuiteRemoval'
 import './suites.css'
 
 type Scope = Suite['harness'] | 'all'
@@ -188,13 +189,10 @@ export function SuitesPanel({ active }: { active: boolean }) {
     })
   }
 
-  function remove(id: string) {
-    if (!window.confirm(`删除 Suite「${id}」的配置文件？此操作会放弃未保存的修改，保留目录中的其他文件。`)) return
-    void run(async () => {
-      setData(await suiteRequest('DELETE', id)); setEditor(null); setEditing(null)
-      setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
-      requestAnimationFrame(() => createButton.current?.focus())
-    })
+  function removed(result: SuiteList) {
+    setData(result); setEditor(null); setEditing(null)
+    setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
+    requestAnimationFrame(() => createButton.current?.focus())
   }
 
   return <section className="workbench suites-panel" aria-label="Suite 管理" data-detail={editor !== null || selected !== undefined}>
@@ -254,7 +252,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
           </div>
           {!editor.fields && <p className="suites-guidance">{data?.errors.find(error => error.id === editor.id)?.message ?? 'suite.json 无法加载，请修复原文。'}</p>}
           <SuiteFields editor={editor} onChange={setEditor} />
-          {editor.source && <div className="suites-danger"><p className="scope-note">Task 引用的 Suite 不能删除。</p><button type="button" onClick={() => remove(editor.id)}>删除 Suite</button></div>}
+          {editor.source && <SuiteRemoval id={editor.id} dirty={dirty} onRemoved={removed} />}
         </fieldset>
       </form>}
     </div>

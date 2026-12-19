@@ -107,7 +107,7 @@ else process.exit(97);
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-g2"\nlabel = "G2 fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.chat.pi-durable]' +
-      '\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     await server.restart()
     const endpoint = server.baseURL
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'default/bot-playground', path: zone } })

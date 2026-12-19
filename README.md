@@ -71,7 +71,7 @@ You can work on herdr-bot itself, too. Register its checkout as a Zone and run *
 
 To share a Suite, copy its directory, such as [`pstack-omp/`](./meta-data/suites/pstack-omp/), into `meta-data/suites/` on the other machine. Keep the directory name so existing Tasks can find it. The recipient supplies the tools and sets their local paths.
 
-For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include the relevant entries from [`tasks.json`](./meta-data/tasks.json) so the recipient can merge them by ID. List the Zone IDs and dependencies they'll need to configure.
+For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Zone IDs and dependencies they'll need to configure.
 
 Review commands, prompts and credentials before sharing. Keep `config.toml`, `config.local.toml`, `.data/` and authentication files private. See [how to copy a Suite](./docs/usage.md#复制一个-suite-到另一台机器).
 
@@ -79,11 +79,11 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 ### Install the Windows x64 release
 
-Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Edit `config.toml` and double-click `herdr-bot.exe`. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
+Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click `herdr-bot.exe` to generate `config.toml`. Open **Config**, fill in the three directories listed in [setup.md](./setup.md) and restart. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop the service, back up the installation and extract `herdr-bot-<version>-windows-x64-update.zip` over it. Both ZIPs open directly into the selected folder. Only the update ZIP leaves `config.toml` and `meta-data/` out. It preserves `.data/` and custom host files but replaces the three built-in hosts. Save customizations under new filenames.
+To upgrade, stop all writers and back up the installation. Follow the [offline migration steps](./docs/GETTING-STARTED.md#升级并保留数据) on a copy before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. It does not migrate old keys or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 
@@ -106,7 +106,7 @@ node scripts/release.mjs
 
 Run `node scripts/check-release.mjs` after the build to validate both packages.
 
-The release script takes the version from `backend/Cargo.toml` and the initial `meta-data/` from `git archive HEAD`, excluding local edits and backups. It writes both ZIPs to `dist/`. Treat `dist/herdr-bot/` as disposable build output, not an installation.
+The release script takes the version from `backend/Cargo.toml` and the shared configuration, setup files, installation guide and initial `meta-data/` from `git archive HEAD`, excluding local edits and backups. It writes both ZIPs to `dist/`. Treat `dist/herdr-bot/` as disposable build output, not an installation.
 
 ### Run from source
 
@@ -120,24 +120,23 @@ npm --prefix pi-durable run build
 
 ### Configure the source checkout
 
-Upgrading? [Import ordinary Chat history offline](./docs/usage.md#普通-chat-历史迁入-sqlite) before starting the new server. Startup never imports JSON.
+Upgrading? First [migrate a stopped copy](./docs/usage.md#在停服副本迁移配置与随包-task). [Import ordinary Chat history offline](./docs/usage.md#普通-chat-历史迁入-sqlite) if needed. Startup never imports JSON.
 
-[herdr-bot.toml](./herdr-bot.toml) loads `config.local.toml`. Create it from the [example](./config.example.toml) without overwriting an existing file:
+From the repository root, run:
 
 ```powershell
-if (!(Test-Path .\config.local.toml)) { Copy-Item .\config.example.toml .\config.local.toml }
-notepad .\config.local.toml
+.\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
 ```
 
-Change `listen_addr` under `[core.server]` to `'127.0.0.1:18787'` before starting. The example listens on all IPv4 interfaces. Replace the [machine-specific paths](./docs/usage.md#本机根目录与解析规则), including `zone_parent`, with your own. Configure the features you plan to use:
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.local.toml` from the root and Suite declarations. Only Config is available until you set `core.chat.toolkit`, `core.chat.agents.omp` and `core.chat.agents.pi` in that file and restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
 
 | To use | Set up |
 | --- | --- |
-| Browser chat in Orchestrate | Uncomment `[core.chat.pi-durable]` and `auth_file`. Use the shared `core.node`. Point `auth_file` at your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
+| Browser chat in Orchestrate | `auth_file` defaults to `${core.chat.agents.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
 | Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
-| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `features.chat.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
-Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source example selects App. Existing `[core.herdr]` settings migrate once on startup without changing the selected host.
+Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App. If you still use `[core.herdr]`, record your choice and commands under `core.agent_host` before upgrading.
 
 - **Direct**: set `active = 'direct'` for standalone Pi or OMP terminals without Herdr.
 - **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
@@ -147,21 +146,17 @@ If you use another name, set `workspace_name` to match it exactly.
 
 ### Start your first session
 
-From the herdr-bot repository root, run:
-
-```powershell
-.\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
-```
-
 1. Open [herdr-bot](http://127.0.0.1:18787/). In **zone**, choose **登记已有目录** to register a project directory.
 2. In **task**, create a normal Task with your agent and an available model. For a first run, leave the Suite and initial skill empty.
 3. Choose **发起 Chat**, select the Zone, enter your request and click **创建**. Open **chat** for Pi or OMP, or **Orchestrate** for pi-durable.
 
 ### Use a Suite
 
+A Suite author can add `setup.toml` and `setup.md` by hand. Restart to pick up new declarations. [Bundled Tasks](./meta-data/docs/usage.md#随包-task) appear alongside root Tasks and edits go back to their source. Review the deletion preview carefully. Deleting a Suite removes its bundled Tasks but keeps external references and local settings.
+
 For Rust, run `bun run rust:build` in pi-pidgin and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 
-For pstack, run `bun run pstack:build` in pi-pidgin. In `config.local.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). The `codelldb` setting is commented out in the example. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
+For pstack, run `bun run pstack:build` in pi-pidgin. In `config.local.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
 
 Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Chat. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.
 

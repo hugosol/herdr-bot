@@ -1,4 +1,4 @@
-//! 手动启动入口：读取配置，绑定非回环监听地址，提供页面与操作接口。
+//! 手动启动入口：读取配置，绑定监听地址，提供页面与操作接口。
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -11,7 +11,15 @@ mod runtime_data;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config_path = config_path_from_args()?;
-    let config = herdr_bot::Config::load_for_startup(&config_path)?;
+    let config = match herdr_bot::Config::load_for_startup(&config_path)? {
+        herdr_bot::config::Startup::Normal(config) => config,
+        herdr_bot::config::Startup::ConfigOnly(page) => {
+            let listener = tokio::net::TcpListener::bind(page.listen_addr).await
+                .with_context(|| format!("绑定监听地址失败：{}", page.listen_addr))?;
+            println!("[herdr-bot] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
+            return serve(listener, page.into_router()).await;
+        }
+    };
     herdr_bot::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
         .map_err(|error| anyhow::anyhow!(error.message()))?;
     runtime_data::prepare(&config)?;
@@ -39,14 +47,6 @@ async fn main() -> anyhow::Result<()> {
 
     println!("[herdr-bot] 主界面已启动");
     println!("[herdr-bot] 配置文件：{}", config_path.display());
-    let (start, stop) = config.operations.selected(&config.agent_host);
-    for (label, binding) in [("启动", start), ("停止", stop)] {
-        println!(
-            "[herdr-bot] {label}操作：{}（工作目录 {}）",
-            binding.script.display(),
-            binding.working_directory.display()
-        );
-    }
     println!("[herdr-bot] 打包页面：{}", static_dir.display());
     println!("[herdr-bot] AgentHost：{}", config.agent_host.active);
     println!(
@@ -75,10 +75,12 @@ async fn main() -> anyhow::Result<()> {
         config.git.command_timeout_seconds.get()
     );
     println!("[herdr-bot] 监听：http://{local_addr}/");
-    println!(
-        "[herdr-bot] 局域网设备请访问 http://<本机局域网 IPv4>:{}（ipconfig 查看地址）",
-        local_addr.port()
-    );
+    if !local_addr.ip().is_loopback() {
+        println!(
+            "[herdr-bot] 局域网设备请访问 http://<本机局域网 IPv4>:{}（ipconfig 查看地址）",
+            local_addr.port()
+        );
+    }
 
     // TCP 监听绑定成功后发布 mDNS：端口取实际监听端口，局域网设备于是能用固定主机名访问。
     let mdns = herdr_bot::mdns::publish(&config.mdns, local_addr.port());
@@ -97,6 +99,15 @@ async fn main() -> anyhow::Result<()> {
     herdr_bot::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
     herdr_bot::trigger::start(state);
 
+    let result = serve(listener, app).await;
+    if let Some(mdns) = mdns {
+        mdns.shutdown();
+        println!("[herdr-bot] mDNS 发布已关闭");
+    }
+    result
+}
+
+async fn serve(listener: tokio::net::TcpListener, app: axum::Router) -> anyhow::Result<()> {
     // 会话事件的写入来源校验要拿到 TCP 对端地址，因此交给服务的是带连接信息的 make-service：
     // 只有它会把 `ConnectInfo<SocketAddr>` 放进请求，缺了它写入端点在运行时取不到来源。
     // 读取路径（页面与 SSE）不读连接信息，这一层装配对它们没有可见影响。
@@ -116,12 +127,6 @@ async fn main() -> anyhow::Result<()> {
     };
     #[cfg(not(windows))]
     let serve_result = server.await;
-
-    // 进程正常退出时 best-effort 关闭 mDNS responder；关机路径不特殊注销记录（见 ADR 0001）。
-    if let Some(mdns) = mdns {
-        mdns.shutdown();
-        println!("[herdr-bot] mDNS 发布已关闭");
-    }
 
     serve_result.context("Axum 服务异常退出")
 }

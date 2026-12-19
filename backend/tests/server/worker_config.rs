@@ -16,10 +16,6 @@ fn command(dir: &TempDir, path: &Path) -> Command {
     command
 }
 
-fn rejected(dir: &TempDir, settings: &str, reason: &str) {
-    reject_runtime(dir, settings, reason, "");
-}
-
 fn reject_runtime(dir: &TempDir, settings: &str, reason: &str, options: &str) -> String {
     fs::write(dir.path().join("direct.mjs"), r#"
         import {writeFileSync} from 'node:fs';
@@ -48,10 +44,24 @@ fn reject_runtime(dir: &TempDir, settings: &str, reason: &str, options: &str) ->
 
 const SELECTED: &str = "core.node = 'node'\ncore.agent_host.active = 'chosen'\ncore.agent_host.implementations.direct.entry = 'direct.mjs'";
 
-#[test]
-fn p49_missing_active_implementation_never_uses_direct() {
-    let dir = TempDir::new("missing host");
-    rejected(&dir, SELECTED, "core.agent_host.implementations.chosen");
+async fn configuration_only(settings: &str, expected: &str) {
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use tower::ServiceExt;
+
+    let dir = TempDir::new("invalid host");
+    let path = config(&dir, settings);
+    let herdr_bot::config::Startup::ConfigOnly(page) = herdr_bot::Config::load_for_startup(&path).unwrap() else {
+        panic!("an invalid selection must not start a different host");
+    };
+    let response = page.into_router().oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert!(!data.to_string().contains("PRIVATE-CANARY"));
+    assert!(data["diagnostics"].as_array().unwrap().iter().any(|item| item["kind"] == "required" && item["key"] == expected));
+}
+
+#[tokio::test]
+async fn p49_missing_active_implementation_never_uses_direct() {
+    configuration_only(SELECTED, "core.agent_host.active").await;
 }
 
 const HOST: &str = "core.agent_host.implementations.chosen.entry = 'host.mts'\ncore.agent_host.implementations.chosen.config.mode = 'PRIVATE-CANARY'";
@@ -78,12 +88,11 @@ fn p54_old_node_warns_before_reporting_unavailable_typescript() {
     assert!(warning < stderr.find("core.node: TypeScript").unwrap(), "{stderr}");
 }
 
-#[test]
-fn p49_malformed_private_config_is_not_echoed_or_treated_as_absent() {
-    let dir = TempDir::new("private settings");
+#[tokio::test]
+async fn p49_malformed_private_config_is_not_echoed_or_treated_as_absent() {
     let settings = format!("{SELECTED}\ncore.herdr.workspace_name = 'legacy'\n{}",
         HOST.replace("config.mode", "config"));
-    rejected(&dir, &settings, "core.agent_host.implementations.chosen.config");
+    configuration_only(&settings, "core.agent_host.implementations.chosen.config").await;
 }
 
 // P49: reject at the failing phase, not at the first launch. Neither user
@@ -98,6 +107,6 @@ fn p49_bad_selected_module_stops_startup_with_redacted_phase() {
     ] {
         let dir = TempDir::new("bad host");
         fs::write(dir.path().join("host.mts"), source).unwrap();
-        rejected(&dir, &format!("{SELECTED}\n{HOST}"), reason);
+        reject_runtime(&dir, &format!("{SELECTED}\n{HOST}"), reason, "");
     }
 }

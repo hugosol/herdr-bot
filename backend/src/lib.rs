@@ -74,8 +74,6 @@ pub mod zones;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
-#[cfg(test)]
-use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use axum::Router;
@@ -101,9 +99,9 @@ pub use shutdown::power_off::{PowerOff, PowerOffFailure, SystemPowerOff};
 #[derive(Clone)]
 pub struct AppState {
     /// 配置绑定的“启动”操作。
-    pub start_operation: ScriptOperation,
+    pub start_operation: operations::FixedOperation,
     /// 配置绑定的“停止”操作。
-    pub stop_operation: ScriptOperation,
+    pub stop_operation: operations::FixedOperation,
     /// 两个固定操作共用的执行资格：同一后端实例内任意时刻**至多一个**脚本操作在执行。
     ///
     /// 互斥量只表达“至多一个持有者”，并且只做“立即尝试获取、绝不等待”：拿不到资格的请求直接得到
@@ -159,8 +157,8 @@ pub struct AppState {
     /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
     pub(crate) default_resume_directory: Option<Arc<std::path::Path>>,
-    /// 新 zone 的创建父目录；未显式配置时只禁用创建，不影响登记与浏览。
-    pub create_parent_directory: Option<PathBuf>,
+    /// 父目录未配置或引用无效时只禁用新建，不影响登记与浏览。
+    pub create_parent_directory: Result<Arc<std::path::Path>, Arc<str>>,
     /// 单个文件文本预览的大小上限（启动期配置，缺省 1 MiB）。
     ///
     /// 浏览读取只读；上限只影响内容预览，不影响目录列表与文件元数据。
@@ -175,8 +173,8 @@ pub struct AppState {
     ///
     /// 每个已登记 zone 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
     pub zone_watch: Arc<watch::ZoneWatchManager>,
-    bound_service: Arc<OnceLock<BoundService>>,
-    proxy: Option<Arc<str>>,
+    bound_service: Arc<ServiceListener>,
+    proxy: Result<Option<Arc<str>>, Arc<str>>,
     agent: Option<Arc<sessions::AgentAuth>>,
 }
 
@@ -202,22 +200,37 @@ impl AppState {
     /// Attach the bound HTTP listener before launching workflow scripts or templated prompts.
     /// All router/state clones share one origin; a second attachment is rejected.
     pub fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
+        self.bound_service.attach_listener(listener)
+    }
+
+    fn service_origin(&self) -> io::Result<&str> {
+        self.bound_service.origin()
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ServiceListener {
+    bound: OnceLock<BoundService>,
+}
+
+impl ServiceListener {
+    fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
         let origin = http_origin(listener.local_addr()?);
         let config_instructions = prompts::config_instructions(&origin);
-        self.bound_service
+        self.bound
             .set(BoundService { origin, config_instructions })
             .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "服务已登记 HTTP 监听器"))
     }
 
-    fn service_origin(&self) -> io::Result<&str> {
-        self.bound_service.get().map(|service| service.origin.as_str()).ok_or_else(|| {
+    fn origin(&self) -> io::Result<&str> {
+        self.bound.get().map(|service| service.origin.as_str()).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotConnected, "服务未登记已绑定的 HTTP 监听器")
         })
     }
 }
 
 #[derive(Debug)]
-pub(crate) struct BoundService {
+struct BoundService {
     origin: String,
     config_instructions: String,
 }
@@ -304,17 +317,20 @@ pub fn try_app_with_state(
     ));
     let chief = Arc::new(chief::Authority::new(config.data_directory.join("session-history.chief.json")));
     sessions.attach_chief(Arc::clone(&chief));
-    let (start, stop) = config.operations.selected(&config.agent_host);
+    let (start_operation, stop_operation) = operations::selected(config);
     let (config_view, prompt_values) = config::StartupView::capture(config);
-    let bound_service = Arc::new(OnceLock::new());
+    let bound_service = Arc::new(ServiceListener::default());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
     let state = AppState {
         bound_service,
-        proxy: config.proxy.as_deref().map(Arc::from),
+        proxy: match config.feature_error("features.server.proxy") {
+            Some(reason) => Err(Arc::from(reason)),
+            None => Ok(config.proxy.as_deref().map(Arc::from)),
+        },
         agent: None,
-        start_operation: ScriptOperation::new(start.script.clone(), start.working_directory.clone()),
-        stop_operation: ScriptOperation::new(stop.script.clone(), stop.working_directory.clone()),
+        start_operation,
+        stop_operation,
         execution: Arc::new(Mutex::new(())),
         history: Arc::new(history::History::new(database::open(&config.data_directory)?.into(), sessions.clock())),
         chief,
@@ -348,7 +364,10 @@ pub fn try_app_with_state(
         pi_durable: Arc::new(pi_durable::Runtime::new(config)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
         default_resume_directory: config.sessions.default_resume_directory.as_deref().map(Arc::from),
-        create_parent_directory: config.zones.create_parent_directory.clone(),
+        create_parent_directory: config.zones.create_parent_directory.as_deref().map(Arc::from).ok_or_else(|| {
+            Arc::from(config.feature_error("zones.create_parent_directory")
+                .unwrap_or("未配置 zones.create_parent_directory；本次没有创建任何目录。"))
+        }),
         preview_limit_bytes: config.zones.preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
         git_scheduler: Arc::new(GitScheduler::default()),
@@ -392,10 +411,12 @@ pub fn try_app_with_state(
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/zones", get(controllers::zones_controller::list_zones).post(controllers::zones_controller::register_zone).put(controllers::zones_controller::rebind_zone).delete(controllers::zones_controller::unregister_zone))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
+        .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
         .route("/api/suites/{id}/check", axum::routing::post(controllers::suites_controller::check))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
         .route("/api/config", get(controllers::config_controller::get))
         .route("/api/config/source", get(controllers::config_controller::get_source))
+        .route("/api/config/mode", get(|| async { controllers::config_controller::mode("normal") }))
         .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/triggers/save", post(controllers::trigger_controller::save))
         .route("/api/triggers/reload", post(controllers::trigger_controller::reload))
@@ -516,33 +537,29 @@ mod script_service_origin {
 
     #[tokio::test]
     async fn shares_actual_ephemeral_origin_and_refuses_missing_or_replaced_listener() {
-        let config = Config::from_toml_at(r#"
-core.server.listen_addr = "127.0.0.1:0"
-[operations.start]
-script = "unused.bat"
-working_directory = "."
-[operations.stop]
-script = "unused.bat"
-working_directory = "."
-[core.roots]
-project = '..'
-"#, Path::new("script-origin.toml")).unwrap();
-        let sessions = Arc::new(sessions::SessionsState::with_policy(config.sessions.policy()));
-        let (_, state) = app_with_state(&config, Arc::new(SystemPowerOff), sessions);
-        let clone = state.clone();
-        assert_eq!(clone.service_origin().unwrap_err().kind(), io::ErrorKind::NotConnected);
+        let state = Arc::new(ServiceListener::default());
+        let clone = Arc::clone(&state);
+        let prompts = prompts::PromptDictionary::new(Default::default(), Arc::clone(&state));
+        assert_eq!(clone.origin().unwrap_err().kind(), io::ErrorKind::NotConnected);
+        let error = prompts.render(prompts::Field::BotDescription, "${core.values.api_url}").unwrap_err();
+        assert!(error.to_string().contains("core.values.api_url"));
+        assert_eq!(prompts.task_definition("$${core.values.api_url}").unwrap().0, "${core.values.api_url}");
 
-        let listener = TcpListener::bind(&config.listen_addr).await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_ne!(port, 0);
         state.attach_listener(&listener).unwrap();
         let expected = format!("http://127.0.0.1:{port}");
-        assert_eq!(clone.service_origin().unwrap(), expected);
+        assert_eq!(clone.origin().unwrap(), expected);
+        let (rendered, instructions) = prompts.task_definition("${core.values.api_url}/api/config").unwrap();
+        assert_eq!(rendered, format!("{expected}/api/config"));
+        assert!(instructions.contains(&format!("GET {rendered}")));
 
         let replacement = TcpListener::bind("127.0.0.1:0").await.unwrap();
         assert_ne!(replacement.local_addr().unwrap().port(), port);
         assert_eq!(clone.attach_listener(&replacement).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(state.service_origin().unwrap(), expected);
+        assert_eq!(state.origin().unwrap(), expected);
+        assert_eq!(prompts.render(prompts::Field::NodeInput, "${core.values.api_url}").unwrap(), expected);
     }
 }
 

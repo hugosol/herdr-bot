@@ -1,3 +1,7 @@
+#[cfg(windows)]
+#[path = "../common/mod.rs"]
+mod common;
+
 use herdr_bot::config::Config;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -91,9 +95,17 @@ toolkit = '${core.roots.checkout}/tools'
 [core.values]
 replace = []
 parameters = [42]
-message = 'literal ${not-expanded}'
+message = 'literal $HOME'
 api_token = 'private'
 credential_url = 'https://user:private@example.test/'
+[features.translate]
+token_alias = '${core.values.api_token}'
+exposed = '${features.translate.token_alias}'
+url_alias = '${core.values.credential_url}'
+root = '/*unset*/'
+child = '${features.translate.root}/resource'
+number = '${core.values.parameters[0]}'
+label = '${core.values.retained}'
 "#);
     let loaded = Config::load(&file).unwrap();
     assert_eq!(loaded.operations.start.script, fixture.0.join("deployment/project/tools/start.cmd"));
@@ -111,9 +123,141 @@ credential_url = 'https://user:private@example.test/'
     let script = dictionary.render(TaskPrompt, "${operations.start.script}").unwrap();
     assert_eq!(Path::new(script.as_ref()), fixture.0.join("deployment/project/tools/start.cmd"));
     assert_eq!(dictionary.render(TaskPrompt, "${core.server.listen_addr} ${mdns.enabled} ${shutdown.countdown_seconds} ${core.values.retained} ${core.values.message} ${core.values.parameters[0]} $${unknown}").unwrap(),
-        "127.0.0.1:4321 true 10 retained literal ${not-expanded} 42 ${unknown}");
-    for key in ["core.values.replace", "core.values.replace[0]", "core.values.parameters", "roots", "unknown", "core.values.api_token", "core.values.credential_url"] {
+        "127.0.0.1:4321 true 10 retained literal $HOME 42 ${unknown}");
+    assert_eq!(dictionary.render(TaskPrompt, "${features.translate.label} ${features.translate.number}").unwrap(), "retained 42");
+    let error = dictionary.render(TaskPrompt, "${features.translate.child}").unwrap_err().to_string();
+    assert!(error.contains("features.translate.root") && error.contains("未设置"), "{error}");
+    for key in ["core.values.replace", "core.values.replace[0]", "core.values.parameters", "roots", "unknown", "core.values.api_token", "core.values.credential_url", "features.translate.exposed", "features.translate.url_alias"] {
         assert!(dictionary.render(TaskPrompt, &format!("${{{key}}}")).unwrap_err().to_string().contains(key));
+    }
+}
+
+#[test]
+fn feature_aliases_keep_their_literal_source_and_consumer_type() {
+    let fixture = Fixture::new();
+    let file = fixture.write("deployment/main.toml", &config(r#"local_file = '../machine/local.toml'
+core.roots.checkout = '.'
+core.chat.toolkit = 'tools'
+core.values.enabled = false
+mdns.enabled = '${core.values.enabled}'
+features.translate.skills = '${features.translate.alias}/skills'
+features.translate.command = '${features.translate.binary}'
+features.translate.script = '${features.translate.scripts[0]}'
+features.translate.active = '${core.values.enabled}'
+features.translate.args = '${features.translate.defaults}'
+features.translate.invalid = '${features.translate.active}/bad'
+features.server.proxy = '/*unset*/'"#));
+    let local = fixture.write("machine/local.toml", r#"[features.translate]
+root = 'packages'
+alias = '${features.translate.root}'
+binary = 'translate'
+scripts = ['./commands/translate']
+defaults = [1, '${features.translate.count}']
+count = 2"#);
+    let loaded = Config::load(&file).unwrap();
+    assert!(!loaded.mdns.enabled);
+    assert!(loaded.proxy.is_none());
+    let args = loaded.to_document().unwrap();
+    assert_eq!(args["features"]["translate"]["args"][1].as_integer(), Some(2));
+    assert_eq!(args["features"]["translate"]["active"].as_bool(), Some(false));
+    let command = Path::new("${features.translate.command}");
+    assert_eq!(loaded.roots.command(Path::new("${features.translate.script}"), &fixture.0).unwrap(),
+        fixture.0.join("machine/commands/translate"));
+    assert_eq!(loaded.roots.command(command, fixture.0.as_path()).unwrap(), Path::new("translate"));
+    assert_eq!(loaded.roots.resolve(command, &fixture.0).unwrap(), fixture.0.join("machine/translate"));
+    assert_eq!(loaded.roots.resolve(Path::new("${features.translate.skills}/main"), &fixture.0).unwrap(),
+        fixture.0.join("machine/packages/skills/main"));
+    let reason = loaded.roots.resolve(Path::new("${features.translate.invalid}"), &fixture.0).unwrap_err().to_string();
+    assert!(reason.contains("features.translate.active") && reason.contains("类型"), "{reason}");
+    std::fs::write(local, "features.translate.binary = './bin/translate'\n").unwrap();
+    let updated = Config::load(&file).unwrap();
+    assert_eq!(updated.roots.command(command, &fixture.0).unwrap(), fixture.0.join("machine/bin/translate"));
+    assert_eq!(loaded.roots.command(command, &fixture.0).unwrap(), Path::new("translate"));
+}
+
+#[test]
+fn missing_feature_entrypoint_only_disables_the_affected_fixed_extension() {
+    use herdr_bot::tasks::catalog::Catalog;
+
+    let fixture = Fixture::new();
+    let settings = fixture.write("machine/paths.toml", "features.translate.root = '/*unset*/'");
+    let roots = herdr_bot::paths::Roots::load(&settings).unwrap();
+    let catalog = fixture.write("options.toml", r#"skills = []
+[[agents]]
+id = 'omp'
+label = 'OMP'
+[[models]]
+id = 'default'
+label = 'Default'
+[[extensions]]
+id = 'available'
+label = 'Installed'
+agent = 'omp'
+kind = 'fixed'
+entrypoint = 'installed.ts'
+[[extensions]]
+id = 'unavailable'
+label = 'Translate'
+agent = 'omp'
+kind = 'fixed'
+entrypoint = '${features.translate.root}/extension.ts'
+"#);
+    fixture.write("installed.ts", "export default {};");
+    let options = Catalog::load(&catalog, &roots).unwrap();
+    options.extensions[0].check_entrypoint().unwrap();
+    let message = options.extensions[1].check_entrypoint().unwrap_err();
+    assert!(message.contains("features.translate.root") && message.contains("未设置"), "{message}");
+}
+
+#[test]
+fn custom_host_settings_are_opaque_and_invalid_optional_proxy_stays_unavailable() {
+    let fixture = Fixture::new();
+    let raw = config(r#"core.roots.checkout = '.'
+core.chat.toolkit = 'tools'
+core.node = 'node'
+core.agent_host.active = 'custom'
+core.agent_host.implementations.custom.entry = 'custom.mjs'
+core.agent_host.implementations.custom.config.executable = 'host/${PRIVATE}'
+features.server.proxy = 'http://user:hide-proxy@example.test:1080'
+features.translate.public = '${core.agent_host.implementations.custom.config.executable}'"#);
+    let file = fixture.write("main.toml", &raw);
+    let loaded = Config::load(&file).unwrap();
+    assert_eq!(loaded.agent_host.implementations["custom"].config["executable"].as_str(), Some("host/${PRIVATE}"));
+    assert!(loaded.proxy.is_none());
+    let error = loaded.roots.resolve(Path::new("${features.server.proxy}"), &fixture.0).unwrap_err().to_string();
+    assert!(error.contains("features.server.proxy") && !error.contains("hide-proxy"), "{error}");
+    assert!(loaded.roots.resolve(Path::new("${features.translate.public}"), &fixture.0).is_err());
+    let valid = raw.replace("http://user:hide-proxy@example.test:1080", "${features.translate.proxy}")
+        .replace("features.translate.public =", "features.translate.proxy = 'http://localhost:1080'\nfeatures.translate.public =");
+    assert_eq!(Config::from_toml_at(&valid, &file).unwrap().proxy.as_deref(), Some("http://localhost:1080"));
+}
+
+#[test]
+fn unavailable_feature_chains_are_local_and_core_cannot_depend_on_them() {
+    let fixture = Fixture::new();
+    let file = fixture.write("main.toml", &config(r#"core.roots.checkout = '.'
+core.chat.toolkit = 'tools'
+features.translate.root = '/*unset*/'
+features.translate.alias = '${features.translate.root}'
+features.translate.skills = '${features.translate.alias}/skills'
+features.translate.bad = 'before/${features.translate.root}'
+features.translate.pair = '${core.node}/${core.node}'
+features.translate.a = '${features.translate.b}'
+features.translate.b = '${features.translate.a}'
+features.translate.missing = '${features.absent}'
+features.translate.healthy = 'ok'"#));
+    let loaded = Config::load(&file).unwrap();
+    for (key, reason) in [("skills", "未设置"), ("a", "循环"), ("missing", "features.absent"), ("bad", "前缀"), ("pair", "前缀")] {
+        let expr = format!("${{features.translate.{key}}}");
+        let message = loaded.roots.resolve(Path::new(&expr), &fixture.0).unwrap_err().to_string();
+        assert!(message.contains(key) && message.contains(reason), "{message}");
+        if key == "skills" { assert!(message.contains("features.translate.alias") && message.contains("features.translate.root")); }
+    }
+    assert_eq!(loaded.roots.resolve(Path::new("${features.translate.healthy}"), &fixture.0).unwrap(), fixture.0.join("ok"));
+    for target in ["${features.translate.healthy}", "${static_directory}", "/*unset*/"] {
+        let raw = config(&format!("core.roots.checkout = '.'\ncore.chat.toolkit = '{target}'\nstatic_directory = '${{features.translate.healthy}}'\nfeatures.translate.healthy = 'ok'"));
+        let message = Config::from_toml_at(&raw, &file).unwrap_err().to_string();
+        assert!(message.contains("core.chat.toolkit"), "{message}");
     }
 }
 
@@ -170,12 +314,102 @@ fn merged_config_rejects_unknown_fields_and_nested_local_file() {
         ("[values]\ntext = 'old'", "values"),
         ("[roots]\nproject = '.'", "roots"),
         ("[core.unknown]\nfield = 'invalid'", "core"),
-        ("[features.unknown]\nfield = 'invalid'", "features"),
     ] {
         fixture.write("local.toml", raw);
         let error = format!("{:#}", Config::load(&main).unwrap_err());
         assert!(error.contains(field), "{error}");
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn bound_api_url_reaches_each_service_without_changing_local_settings() {
+    use herdr_bot::prompts::Field::TaskPrompt;
+    use serde_json::Value;
+    use std::{net::SocketAddr, sync::Arc};
+
+    // Run this test alone to attribute process-wide counters to the render interval.
+    fn io_counts() -> (u64, u64) {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS};
+        let mut counters = IO_COUNTERS::default();
+        // SAFETY: the current process handle is valid and the output lives through the call.
+        assert_ne!(unsafe { GetProcessIoCounters(GetCurrentProcess(), &mut counters) }, 0);
+        (counters.ReadOperationCount, counters.OtherOperationCount)
+    }
+
+    fn urls(body: &Value) -> Vec<&str> {
+        body["files"].as_array().unwrap().iter()
+            .flat_map(|file| file["entries"].as_array().unwrap())
+            .filter(|entry| entry["key"] == "core.values.api_url")
+            .map(|entry| entry["value"].as_str().unwrap())
+            .collect()
+    }
+
+    let fixture = Fixture::new();
+    let original = "core.values.api_url = 'http://127.0.0.1:1'\ncore.values.label = 'local'\n";
+    let local = fixture.write("local.toml", original);
+    fixture.write("host.mjs", "export default { launch() { throw Error('unexpected launch'); } };");
+    // Keep the first port occupied while starting the second instance. Even with a
+    // wildcard in the configuration, TestServer only binds numeric loopback.
+    let mut servers = Vec::new();
+    for (index, configured) in ["0.0.0.0:0", "127.0.0.1:0"].into_iter().enumerate() {
+        let main = fixture.write(&format!("instance-{index}.toml"), &format!(r#"
+local_file = 'local.toml'
+core.server.listen_addr = '{configured}'
+core.roots.data = 'instance-{index}'
+core.node = 'node'
+core.agent_host.active = 'isolated'
+core.agent_host.implementations.isolated.entry = 'host.mjs'
+mdns.enabled = false
+operations.start = {{script = 'unused.cmd', working_directory = '.'}}
+operations.stop = {{script = 'unused.cmd', working_directory = '.'}}
+"#));
+        let config = Config::load(&main).unwrap();
+        assert_eq!(config.listen_addr, configured);
+        assert!(!config.values.contains_key("api_url"));
+        assert!(config.roots.resolve(Path::new("${core.values.api_url}"), &fixture.0).is_err());
+        let (app, state) = herdr_bot::app_with_state(
+            &config, Arc::new(herdr_bot::SystemPowerOff),
+            Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy())),
+        );
+        let prompts = state.prompts.clone();
+        let template = "${core.values.api_url}/api/config";
+        assert!(prompts.render(TaskPrompt, template).unwrap_err().to_string().contains("core.values.api_url"));
+        let before_bind = io_counts();
+        let server = common::TestServer::start_with_state(app, &state).await;
+        let after_bind = io_counts();
+        let addr = server.addr();
+        assert_ne!(addr.port(), 0);
+        let expected = format!("http://{addr}/api/config");
+        let before = io_counts();
+        let url = prompts.render(TaskPrompt, template).unwrap();
+        assert_eq!(url, expected);
+        for _ in 1..20 {
+            assert_eq!(prompts.render(TaskPrompt, template).unwrap(), expected);
+        }
+        let after = io_counts();
+        assert_eq!(std::fs::read_to_string(&local).unwrap(), original);
+        let after_read = io_counts();
+        eprintln!("port={} 20 renders: reads={} other_io={}; controls: start_server_other_io={} local_reads={}",
+            addr.port(), after.0 - before.0, after.1 - before.1, after_bind.1 - before_bind.1, after_read.0 - after.0);
+
+        let (origin, path) = url.split_at(url.find("/api/config").unwrap());
+        let target: SocketAddr = origin.strip_prefix("http://").unwrap().parse().unwrap();
+        assert_eq!(target, addr);
+        assert!(target.ip().is_loopback());
+        let response = common::get_over_tcp(target, path).await;
+        assert_eq!(response.status, 200);
+        let effective: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(urls(&effective), [origin]);
+        assert_eq!(effective["files"].as_array().unwrap().len(), 3);
+        let response = common::get_over_tcp(target, "/api/config/source").await;
+        assert_eq!(response.status, 200);
+        let source: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(urls(&source), ["http://127.0.0.1:1"]);
+        assert_eq!(std::fs::read_to_string(&local).unwrap(), original);
+        servers.push(server);
+    }
+    assert_ne!(servers[0].addr().port(), servers[1].addr().port());
 }
 
 #[tokio::test]
@@ -219,6 +453,7 @@ toolkit = '${core.roots.checkout}/tools'
 codebase_memory_mcp = '${core.chat.toolkit}/mcp'
 [tasks]
 metadata_file = 'catalog.toml'
+storage_file = 'entries.json'
 [core.values]
 label = 'local label'
 apiToken = 'hide-local-secret'
@@ -229,6 +464,11 @@ api_url = 'https://user:hide-url@example.test/'
 [core.values.group]
 label = 'nested'
 apiToken = 'hide-valid-secret'
+[features.translate]
+first = '${core.values.group.apiToken}'
+second = '${features.translate.first}'
+root = '/*unset*/'
+skills = '${features.translate.root}/skills'
 "#);
     let original = r#"skills = []
 [[agents]]
@@ -249,11 +489,14 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
     std::fs::write(&main, "edited main").unwrap();
     std::fs::write(&local, "edited local").unwrap();
     let app = herdr_bot::app(&loaded);
+    let definitions = fixture.write("machine/entries.json", "hide-broken-task");
     let effective = read(&app, EFFECTIVE).await;
     let source = read(&app, SOURCE).await;
     let files = effective["files"].as_array().unwrap();
     let source_files = source["files"].as_array().unwrap();
     for readback in [&effective, &source] {
+        assert_eq!(readback["taskIssues"][0]["code"], "tasks-corrupt");
+        assert_eq!(Path::new(readback["taskIssues"][0]["path"].as_str().unwrap()), definitions);
         let files = readback["files"].as_array().unwrap();
         assert_eq!(files.len(), 3);
         for (entry, path) in files.iter().zip([&main, &local, &catalog]) {
@@ -265,12 +508,17 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
         assert_eq!(value(&files[1], r#"core.values["group.label"]"#), "literal dot");
         assert_eq!(value(&files[1], "core.values.group.label"), "nested");
         assert_eq!(value(&files[1], "core.values.group.apiToken"), "[redacted]");
-        assert_eq!(value(&files[1], "core.values.api_url"), "[redacted]");
         assert_eq!(value(&files[2], "skills"), &serde_json::json!([]));
         assert_eq!(value(&files[2], "agents[0].id"), "omp");
         assert_eq!(value(&files[2], "extensions[0].label"), "[redacted]");
         assert!(!readback.to_string().contains("hide-"));
     }
+    assert!(files.iter().all(|file| find(file, "core.values.api_url").is_none()));
+    assert_eq!(value(&source_files[1], "core.values.api_url"), "[redacted]");
+    assert_eq!(value(&files[1], "features.translate.second"), "[redacted]");
+    assert_eq!(value(&source_files[1], "features.translate.second"), "${features.translate.first}");
+    assert_eq!(value(&source_files[1], "features.translate.root"), "/*unset*/");
+    assert!(find(&files[1], "features.translate.skills").is_none());
     assert_eq!(value(&files[0], "shutdown.countdown_seconds"), &serde_json::json!(10));
     assert_eq!(Path::new(value(&files[0], "core.roots.data").as_str().unwrap()), fixture.0.join("deployment/.data"));
     assert!(find(&source_files[0], "core.roots.data").is_none());
@@ -299,8 +547,12 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
 
     let updated = original.replace("Original agent", "Updated agent").replace("${core.chat.toolkit}/fixed.ts", "changed.ts");
     std::fs::write(&catalog, updated).unwrap();
+    std::fs::write(&definitions, r#"{"tasks":[]}"#).unwrap();
     let after = read(&app, EFFECTIVE).await;
     let source_after = read(&app, SOURCE).await;
+    assert_eq!(after["taskIssues"], serde_json::json!([]));
+    assert_eq!(source_after["taskIssues"], serde_json::json!([]));
+    assert_eq!(source_after["diagnostics"], source["diagnostics"]);
     assert_eq!(&after["files"].as_array().unwrap()[..2], &files[..2]);
     assert_eq!(&source_after["files"].as_array().unwrap()[..2], &source_files[..2]);
     assert_eq!(value(&after["files"][2], "agents[0].label"), "Updated agent");

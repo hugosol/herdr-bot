@@ -2,6 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import App from './app/App'
+import { ConfigPanel } from './config/ConfigPanel'
+import { loadConfigMode } from './controllers/configController'
 import { createSseSessionFeed } from './sessions/sseSessionFeed'
 import { createZoneWatchFeed } from './zones/zoneWatch'
 import './app/styles.css'
@@ -16,14 +18,16 @@ if (!root) {
   throw new Error('缺少 #root 挂载点')
 }
 
-// 页面唯一的数据源：与同源（开发时经 Vite 代理）的 `/api/sessions/events` 建立只读 SSE 长连接。
-// 归一化在 `createSseSessionFeed` 里，组件只管消费注入的契约。
-const sessionFeed = createSseSessionFeed()
-// zone 入口的自动更新也走同源只读长连接；监听只观察本地状态，不触发远端 fetch。
-const zoneWatchFeed = createZoneWatchFeed()
-
-createRoot(root).render(
-  <StrictMode>
-    <App sessionFeed={sessionFeed} zoneWatchFeed={zoneWatchFeed} />
-  </StrictMode>,
-)
+const page = createRoot(root)
+page.render(<main className="panel"><p role="status">正在读取启动模式……</p></main>)
+void loadConfigMode().then(mode => {
+  page.render(<StrictMode>
+    {mode === 'normal'
+      ? <App sessionFeed={createSseSessionFeed()} zoneWatchFeed={createZoneWatchFeed()} />
+      : <main className="panel panel--wide layout-content"><ConfigPanel configOnly /></main>}
+  </StrictMode>)
+}, () => {
+  page.render(<main className="panel">
+    <p className="inspector-note" role="alert">无法确认启动模式。请检查服务连接后刷新页面。</p>
+  </main>)
+})

@@ -1,9 +1,11 @@
 # 分散声明配置依赖，首次全量编译，持续检测，按需修复
 
-- 状态：accepted（设计已确定，尚未实施）
+- 状态：accepted（部分由 [ADR 0027：分布式配置与随包 Task](0027-distributed-configuration.md) 取代，尚未实施）
 - 日期：2026-12-18
 - 术语：[依赖声明、本机配置需求、配置编译](../../GLOSSARY.md#主界面与外部系统)
 - 相关决定：[ADR 0017：本机配置与启动快照](0017-portable-zones-and-prompt-dictionary.md)、[ADR 0024：Suite 独立分享](0024-portable-suite-packages.md)、[ADR 0016：文件协调](0016-unified-file-persistence.md)、[ADR 0025：定义与运行数据](0025-sqlite-runtime-data.md)
+
+> 首版分布式配置以 [ADR 0027](0027-distributed-configuration.md) 为准。下文的必备清单、独立功能目录、带类型的声明语法、按摘要增量编译、交互式冲突处理及首次引导方案不再作为首版契约。Suite 作者按需手建配置声明；环境检测、安装知识和 Agent 修复仍是后续独立议题。
 
 **决定：由功能作者声明需要什么，由使用者决定在本机如何满足它。** herdr-bot 在运行时汇总各处的 `setup.toml`，按完整配置键生成本机配置需求。首次覆盖全部已发现的功能和 Suite，之后只对新增或变更的声明重新处理赋值与冲突。配置检测和环境检测独立于编译，缺口提前可见，是否阻塞某次操作由调用方决定。
 

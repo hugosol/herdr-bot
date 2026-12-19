@@ -13,6 +13,7 @@ import {
   createTask,
   deleteTask,
   fetchTasks,
+  missingTaskReason,
   updateTask,
   updateTaskGroup,
   type Task,
@@ -188,12 +189,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
         setListFailure(describeFailure(result, '详情读取'))
         return
       }
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
       if (result.tasks.some(task => task.id === detailRequest.id)) {
         revealDetail.current = true
         setDetailId(detailRequest.id)
-      } else setFeedback({ kind: 'error', text: '目标 Task 不存在：可能已被删除。' })
+      } else setFeedback({ kind: 'error', text: missingTaskReason(result, detailRequest.id) ?? '目标 Task 不存在：可能已被删除。' })
     })
     return () => { cancelled = true }
   }, [detailRequest])
@@ -250,7 +251,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       if (cancelled) return
       setLoading(false)
       if (result.kind === 'ok') {
-        setData({ tasks: result.tasks, options: result.options })
+        setData(result)
         setListFailure(null)
       } else {
         setData(null)
@@ -279,10 +280,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       setFeedback({ kind: 'error', text: describeFailure(result, '选项读取') })
       return
     }
-    setData({ tasks: result.tasks, options: result.options })
+    setData(result)
     const current = taskId === undefined ? undefined : result.tasks.find((entry) => entry.id === taskId)
     if (taskId !== undefined && !current) {
-      setFeedback({ kind: 'error', text: '目标 Task 不存在：可能已被删除。' })
+      setFeedback({ kind: 'error', text: missingTaskReason(result, taskId) ?? '目标 Task 不存在：可能已被删除。' })
       return
     }
     setDialog(current ? { kind: 'edit', id: current.id } : { kind: 'create' })
@@ -318,7 +319,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     const result = await deleteTask(task.id)
     setDeleting(null)
     if (result.kind === 'ok') {
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
       setFeedback({ kind: 'success', text: `已删除 Task：${task.name}` })
     } else {
@@ -334,10 +335,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       const latest = await fetchTasks()
       if (latest.kind !== 'ok') throw new Error(describeFailure(latest, '名称读取'))
       const current = latest.tasks.find(task => task.id === id)
-      if (!current) throw new Error('目标 Task 不存在：可能已被删除。')
+      if (!current) throw new Error(missingTaskReason(latest, id) ?? '目标 Task 不存在：可能已被删除。')
       const result = await updateTask(id, { ...draftFrom(current), name })
       if (result.kind !== 'ok') throw new Error(describeFailure(result, '名称保存'))
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
     } finally {
       setSaving(false)
@@ -376,7 +377,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     setSaving(false)
 
     if (result.kind === 'ok') {
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
       setDialog(null)
       setFeedback({ kind: 'success', text: `已保存 Task：${draft.name}` })
@@ -464,7 +465,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       {data !== null &&
         (data.tasks.length === 0 ? (
           <p className="zones__empty" data-testid="task-empty">
-            尚未保存任何 Task。
+            {data.issues?.length ? '暂无可用的 Task。' : '尚未保存任何 Task。'}
           </p>
         ) : (
           <div data-testid="task-list">
@@ -505,7 +506,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     })()}
                     {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <NierButton className="task-item__launch" data-testid="task-create-chat"
                       disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</NierButton>}
-                    <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
+                    <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData(result) }} />
                     <NierButton className="task-item__edit" data-testid="task-edit"
                       disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</NierButton>
                     <NierButton variant="danger" className="work-delete" data-testid="task-delete"
@@ -582,7 +583,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           >
             <div className="task-dialog-heading">
               <h2 className="zone-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
-              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} /> })()}
+              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData(result) }} /> })()}
               <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}</p>
             </div>
             <ol className="task-steps" aria-label="Task 编辑步骤">

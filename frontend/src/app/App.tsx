@@ -4,7 +4,7 @@ import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
 import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
 
-import { runOperation, type FailureKind, type OperationName, type OperationResult } from '../controllers/serverController'
+import { runOperation, type FailureKind, type OperationCall, type OperationName, type OperationResult } from '../controllers/serverController'
 import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
 import { ZonesPanel } from '../zones/ZonesPanel'
@@ -26,8 +26,7 @@ import { selectedReaderLocation } from '../zones/reader/readerLocation'
 type PanelState =
   | { kind: 'idle' }
   | { kind: 'running'; operation: OperationName }
-  | { kind: 'ended'; result: OperationResult }
-  | { kind: 'busy'; operation: OperationName }
+  | OperationCall
   | { kind: 'unreachable' }
 
 /** 两个固定操作在界面上的名字；只说明“正在执行哪一个”，不代表任何执行目标。 */
@@ -385,8 +384,7 @@ export default function App({
   async function submit(operation: OperationName) {
     setState({ kind: 'running', operation })
     try {
-      const call = await runOperation(operation)
-      setState(call.kind === 'busy' ? { kind: 'busy', operation } : { kind: 'ended', result: call.result })
+      setState(await runOperation(operation))
     } catch {
       // 请求没得到响应：不能把它当成脚本失败，也不能自动重试。
       setState({ kind: 'unreachable' })
@@ -616,6 +614,8 @@ function feedbackFor(state: PanelState): Feedback | null {
       return null
     case 'ended':
       return endedFeedback(state.result)
+    case 'unavailable':
+      return { kind: 'failed', text: `${OPERATION_LABELS[state.operation]}操作未执行：${state.message}` }
     case 'busy': {
       const label = OPERATION_LABELS[state.operation]
       return {

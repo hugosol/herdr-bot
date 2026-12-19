@@ -128,18 +128,56 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
     assert_eq!(fs::read_to_string(package.join("dap.json")).unwrap(), dap);
+    for file in ["tasks.json", "setup.toml", "setup.md"] {
+        assert!(!package.join(file).exists(), "created {file} without a declaration");
+    }
+    fs::write(package.join("tasks.json"), r#"{"tasks":[]}"#).unwrap();
+    fs::write(package.join("setup.toml"), "[features.suite.dap]\ndebug = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.md"), "Install the debugger.").unwrap();
+    let preview = get(&server, "/api/suites/tools/removal").await;
+    assert_eq!(preview["removed"], json!([]));
+    assert_eq!(preview["retained"], json!([]));
+    assert_eq!(preview["unreadable"], json!([]));
+    let revision = preview["revision"].as_str().unwrap();
+    assert!(!revision.is_empty());
+    api(&server, "DELETE", path, None, 400).await;
     api(&server, "DELETE", path, Some(json!({})), 400).await;
     assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
-    let deleted = api(&server, "DELETE", path, None, 200).await;
+    let deleted = api(&server, "DELETE", path, Some(json!({"revision":revision})), 200).await;
     assert_eq!(deleted["suites"], json!([]));
     assert_eq!(deleted["errors"], json!([]));
     assert_eq!(deleted["fixedExtensions"], list["fixedExtensions"]);
     api(&server, "GET", path, None, 404).await;
-    for file in ["suite.json", "mcp.json", "lsp.json", "dap.json"] {
+    for file in ["suite.json", "mcp.json", "lsp.json", "dap.json", "tasks.json", "setup.toml", "setup.md"] {
         assert!(!package.join(file).exists());
     }
     assert_eq!(fs::read_to_string(package.join("private.json")).unwrap(), "unmanaged");
     assert_eq!(fs::read_to_string(package.join("skills/SKILL.md")).unwrap(), "owned by user");
+}
+
+#[tokio::test]
+async fn removal_rejects_non_regular_managed_paths_before_deleting_any_files() {
+    let root = TempDir::new("protected Suite files");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    for (index, blocked) in ["tasks.json", "setup.toml", "setup.md"].iter().enumerate() {
+        let id = format!("protected-{index}");
+        let package = write_suite(&config.suites.directory, &id, json!({"name":"Protected", "harness":"omp"}));
+        let definition = fs::read(package.join("suite.json")).unwrap();
+        let mcp = r#"{"mcpServers":{}}"#;
+        fs::write(package.join("mcp.json"), mcp).unwrap();
+        let path = format!("/api/suites/{id}");
+        let preview = get(&server, &format!("{path}/removal")).await;
+        let dir = package.join(blocked);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("keep"), "private").unwrap();
+        let deletion = json!({"revision":preview["revision"].as_str().unwrap()});
+        let error = api(&server, "DELETE", &path, Some(deletion), 400).await;
+        assert_eq!(error["code"], "invalid-suite");
+        assert_eq!(fs::read(package.join("suite.json")).unwrap(), definition);
+        assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
+        assert_eq!(fs::read_to_string(dir.join("keep")).unwrap(), "private");
+    }
 }
 
 #[tokio::test]
@@ -483,6 +521,8 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
     let server = TestServer::start(&config).await;
     let path = "/api/suites/existing";
     let before = get(&server, path).await;
+    let preview = get(&server, "/api/suites/existing/removal").await;
+    let deletion = json!({"revision":preview["revision"].as_str().unwrap()});
     let new = definition("new", json!({"name":"Never saved","harness":"omp"}), &Value::Null);
     let edited = definition("existing", json!({"name":"Never updated","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
     for damage in [
@@ -493,7 +533,7 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
         fs::write(&config.tasks.metadata_file, damage).unwrap();
         for (method, url, body) in [
             ("GET", "/api/suites", None), ("POST", "/api/suites", Some(new.clone())),
-            ("PUT", path, Some(edited.clone())), ("DELETE", path, None),
+            ("PUT", path, Some(edited.clone())), ("DELETE", path, Some(deletion.clone())),
         ] {
             assert_eq!(api(&server, method, url, body, 500).await["code"], "metadata-invalid");
             assert_eq!(get(&server, path).await, before);

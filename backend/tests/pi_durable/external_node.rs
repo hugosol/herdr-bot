@@ -3,7 +3,6 @@
 use super::*;
 use crate::common::{HerdrFixture, read_json_lines, test_metadata_file};
 use axum::{Json, Router, routing::post};
-use std::io::Write;
 
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
@@ -359,8 +358,7 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     let host = HerdrFixture::new("durable-external");
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    let mut local = fs::OpenOptions::new().append(true).open(fixture.path("local/override.toml")).unwrap();
-    writeln!(local, "core.chat.pi-durable.native_workflow = {{ module = '{workflow}' }}").unwrap();
+    fixture.append_local(&format!("features.chat.pi-durable.native_workflow.module = '{workflow}'"));
     let setup = SchedulerFixture::configured(fixture, source);
     prepare(&setup, &host, end, skill);
     host.set_behavior(behavior);

@@ -1,7 +1,7 @@
 //! Render only explicitly typed definition fields, never user input or reports.
-use std::{borrow::Cow, collections::BTreeMap, sync::{Arc, OnceLock}};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
-use crate::BoundService;
+use crate::{ServiceListener, config::keys::API_URL};
 
 use anyhow::Context;
 
@@ -32,12 +32,12 @@ impl Field {
 
 #[derive(Debug, Clone)]
 pub struct PromptDictionary {
-    values: Arc<BTreeMap<String, String>>,
-    service: Arc<OnceLock<BoundService>>,
+    values: Arc<BTreeMap<String, Result<String, String>>>,
+    service: Arc<ServiceListener>,
 }
 
 impl PromptDictionary {
-    pub(crate) fn new(values: BTreeMap<String, String>, service: Arc<OnceLock<BoundService>>) -> Self {
+    pub(crate) fn new(values: BTreeMap<String, Result<String, String>>, service: Arc<ServiceListener>) -> Self {
         Self { values: Arc::new(values), service }
     }
 
@@ -59,9 +59,16 @@ impl PromptDictionary {
                 rendered.push_str(&source[start + 1..end]);
             } else {
                 let key = &source[start + 2..end - 1];
-                let value = self.values.get(key).with_context(|| format!(
-                    "提示词字段 {} 缺少可用的服务配置标量键 {:?}；请检查 GET /api/config，不猜测值。",
-                    field.name(), key))?;
+                let value = if key == API_URL {
+                    self.service.origin().map_err(|reason| anyhow::anyhow!(
+                        "提示词字段 {} 无法读取配置 {key}：{reason}", field.name()))?
+                } else {
+                    let value = self.values.get(key).with_context(|| format!(
+                        "提示词字段 {} 缺少可用的服务配置标量键 {:?}；请检查 GET /api/config，不猜测值。",
+                        field.name(), key))?;
+                    value.as_ref().map_err(|reason| anyhow::anyhow!(
+                        "提示词字段 {} 无法读取配置 {key}：{reason}", field.name()))?
+                };
                 rendered.push_str(value);
                 referenced = true;
             }
@@ -77,7 +84,7 @@ impl PromptDictionary {
     pub(crate) fn task_definition<'a>(&self, task_prompt: &'a str) -> anyhow::Result<(Cow<'a, str>, &str)> {
         let (fixed, referenced) = self.render_source(Field::TaskPrompt, task_prompt)?;
         let instructions = if referenced {
-            self.service.get().context("服务未登记已绑定的 HTTP 监听器，无法提供提示词配置地址")?.config_instructions.as_str()
+            self.service.bound.get().context("服务未登记已绑定的 HTTP 监听器，无法提供提示词配置地址")?.config_instructions.as_str()
         } else {
             ""
         };
@@ -119,8 +126,8 @@ mod tests {
     #[test]
     fn renders_once_and_preserves_escaped_keys_and_literal_syntax() {
         let dictionary = PromptDictionary::new(BTreeMap::from([
-            ("core.values.repo".into(), "D:/工作/${not-expanded}".into()),
-            ("core.values.api".into(), "http://127.0.0.1:4321".into()),
+            ("core.values.repo".into(), Ok("D:/工作/${not-expanded}".into())),
+            ("core.values.api".into(), Ok("http://127.0.0.1:4321".into())),
         ]), Arc::default());
         assert_eq!(dictionary.render(Field::TaskPrompt, "${core.values.repo} $${missing} ${core.values.api} $x ${open").unwrap(),
             "D:/工作/${not-expanded} ${missing} http://127.0.0.1:4321 $x ${open");

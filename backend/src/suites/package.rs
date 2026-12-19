@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+mod removal;
+
 use super::{BrokenSuite, Definition, Native, Suite, SuiteError, SuiteErrorKind, Suites};
-use crate::{files::{FileAccess, PublishMode}, tasks::Tasks, zones::browse::is_link_like};
+use crate::{files::{FileAccess, PublishMode}, zones::browse::is_link_like};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 enum Part {
@@ -35,7 +37,7 @@ impl Part {
     }
 }
 
-fn valid_id(id: &str) -> Result<(), SuiteError> {
+pub fn valid_id(id: &str) -> Result<(), SuiteError> {
     let reserved = matches!(id.to_ascii_uppercase().as_bytes(), b"CON" | b"AUX" | b"PRN" | b"NUL" | [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']);
     if reserved || id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
         return Err(SuiteError::invalid("Suite ID 只能包含英文字母、数字、连字符和下划线，不能使用设备保留名。"));
@@ -241,25 +243,6 @@ impl Suites {
                 published.push(part.name());
             }
             Ok(())
-        }).map_err(SuiteError::storage)?
-    }
-
-    pub(crate) fn delete(&self, id: &str, tasks: &Tasks) -> Result<(), SuiteError> {
-        let dir = self.directory.join(id);
-        self.files.with(&[self.directory.clone(), tasks.storage_file().to_path_buf()], |access| {
-            let package = self.source(access, id)?;
-            let tasks = tasks.read(access).map_err(|error| SuiteError::storage(error.message()))?;
-            let references: Vec<_> = tasks.iter().filter(|task| task.env.suite.as_deref() == Some(id))
-                .map(|task| format!("{}（{}）", task.name, task.id)).collect();
-            if !references.is_empty() {
-                return Err(SuiteError::conflict("suite-in-use", format!("Suite「{id}」仍被 Task 引用，不能删除：{}。", references.join("、"))));
-            }
-            for part in package.0.keys() { access.remove_file(dir.join(part.name())).map_err(SuiteError::storage)?; }
-            match access.remove_empty_directory(&dir) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-                Err(e) => Err(SuiteError::storage(e)),
-            }
         }).map_err(SuiteError::storage)?
     }
 

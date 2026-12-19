@@ -4,19 +4,19 @@
 //! 与固定 prompt。新 Chat 的 Resume 使用发起时选定的模型、思考级别和 Suite ID，不重放初始指示。
 //! 没有发起配置记录的历史 Chat 仍按来源 Task 恢复。编辑或删除不改变已经运行的 Chat。
 //!
-//! 持久化语义与 zone 登记相同：只有存储文件成功写入后才返回成功；写入先写同目录的临时文件并
-//! `sync_all`，再原子替换存储文件。文件不存在表示还没有任何 Task，不是读取错误；读取失败或内容
-//! 损坏都是明确错误，不会伪装成空列表，也不会覆盖原文件。所有实例通过 FileStore 协调同一路径的读取与写入。
+//! 根文件和各 Suite 包按来源顺序汇总。损坏文件和重号 Task 不参与选择，保存只写回目标来源。
 //!
 //! agent / model / thinking / Skill 的可用选项由独立 TOML 目录维护；每次保存按当前元数据校验。
 //! 持久文件只保留稳定标识，不保存映射副本；读取不因单个选择失效而丢弃其他 Task。
 
 pub mod catalog;
+mod sources;
+pub use sources::{Issue, Origin, TaskList};
+pub(crate) use sources::Snapshot;
 
-use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, Mutex};
-use crate::files::{FileAccess, FileStore};
+use crate::files::FileStore;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -252,6 +252,7 @@ pub enum TaskError {
     InvalidSuite(String),
     Metadata(String),
     NotFound,
+    Conflict(String),
     Unreadable(io::Error),
     Corrupt(String),
     WriteFailed(io::Error),
@@ -279,6 +280,7 @@ impl TaskError {
             Self::InvalidSuite(_) => "task-suite-invalid",
             Self::Metadata(_) => "metadata-invalid",
             Self::NotFound => "task-not-found",
+            Self::Conflict(_) => "task-id-conflict",
             Self::Unreadable(_) => "tasks-unreadable",
             Self::Corrupt(_) => "tasks-corrupt",
             Self::WriteFailed(_) => "tasks-write-failed",
@@ -339,7 +341,7 @@ impl TaskError {
             Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
             Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用 Orchestrate 入口。".into(),
-            Self::InvalidSuite(detail) => detail.clone(),
+            Self::InvalidSuite(detail) | Self::Conflict(detail) => detail.clone(),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),
             Self::Unreadable(error) => {
@@ -373,14 +375,13 @@ impl<T> Parsed<T> {
     }
 }
 
-/// 持久保存在一个 JSON 文件里的 Task 列表。
+/// 根 Task 文件、Suite 包和选项目录共享同一启动配置。
 pub struct Tasks {
     storage_file: PathBuf,
     metadata_file: PathBuf,
     roots: crate::paths::Roots,
     suites: Arc<crate::suites::Suites>,
     files: FileStore,
-    definitions: Parsed<Vec<Task>>,
     options: Parsed<catalog::Catalog>,
 }
 
@@ -392,7 +393,6 @@ impl Tasks {
             roots,
             suites,
             files: FileStore::default(),
-            definitions: Parsed::new(),
             options: Parsed::new(),
         }
     }
@@ -403,7 +403,7 @@ impl Tasks {
 
     pub fn catalog(&self) -> Result<Arc<catalog::Catalog>, TaskError> {
         self.options.get(catalog::Catalog::read(&self.metadata_file)?, |raw| {
-            catalog::Catalog::parse_paths(&self.metadata_file, &self.roots, false, raw)
+            catalog::Catalog::parse_paths(&self.metadata_file, &self.roots, raw)
         })
     }
 
@@ -420,23 +420,8 @@ impl Tasks {
         &self.storage_file
     }
 
-    /// 读取当前 Task 列表；文件尚不存在时是空列表。
-    pub async fn list(&self) -> Result<Arc<Vec<Task>>, TaskError> {
-        let source = self.files.with(std::slice::from_ref(&self.storage_file), |access| self.read_source(access))
-            .map_err(TaskError::Unreadable)??;
-        match source {
-            Some(raw) => self.definitions.get(raw, parse_tasks),
-            None => Ok(Arc::default()),
-        }
-    }
-
-    /// 按标识读取一个 Task；不存在是明确错误。
     pub async fn get(&self, id: &str) -> Result<Task, TaskError> {
-        self.list().await?
-            .iter()
-            .find(|task| task.id == id)
-            .cloned()
-            .ok_or(TaskError::NotFound)
+        self.snapshot()?.get(id).cloned()
     }
 
     pub(crate) fn validate_suite(&self, task: &Task) -> Result<(), TaskError> {
@@ -469,13 +454,12 @@ impl Tasks {
     }
 
     /// 新增一个 Task；成功返回保存后的完整列表。
-    pub async fn create(&self, input: TaskInput) -> Result<Vec<Task>, TaskError> {
+    pub async fn create(&self, input: TaskInput) -> Result<TaskList, TaskError> {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
         self.change(|access, tasks| {
-            let _ = self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
-            let id = next_id(tasks);
-            tasks.push(Task {
+            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
+            tasks.create(&self.storage_file, |id| Task {
                 id,
                 name: fields.name,
                 group: fields.group.flatten(),
@@ -490,8 +474,7 @@ impl Tasks {
                     prompt: fields.prompt,
                 },
                 env: EnvConfig { suite: fields.suite.flatten() },
-            });
-            Ok(())
+            })
         })
     }
 
@@ -500,15 +483,11 @@ impl Tasks {
         &self,
         id: &str,
         input: TaskInput,
-    ) -> Result<Vec<Task>, TaskError> {
+    ) -> Result<TaskList, TaskError> {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
-        self.change(|access, tasks| {
-            let _ = self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
-            let target = tasks
-                .iter_mut()
-                .find(|task| task.id == id)
-                .ok_or(TaskError::NotFound)?;
+        self.change(|access, tasks| tasks.modify(id, |target| {
+            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
             if fields.agent == Agent::PiDurable && (
                 fields.suite.is_none() && target.env.suite.is_some()
                 || fields.skill.is_none() && target.trigger.skill.is_some()
@@ -529,61 +508,20 @@ impl Tasks {
             };
             target.env = EnvConfig { suite: fields.suite.flatten() };
             Ok(())
-        })
+        }))
     }
 
-    pub(crate) async fn set_group(&self, id: &str, group: Option<String>) -> Result<Vec<Task>, TaskError> {
+    pub(crate) async fn set_group(&self, id: &str, group: Option<String>) -> Result<TaskList, TaskError> {
         if !valid_group(group.as_deref()) { return Err(TaskError::InvalidGroup); }
-        self.change(|_, tasks| {
-            let target = tasks.iter_mut().find(|task| task.id == id).ok_or(TaskError::NotFound)?;
+        self.change(|_, tasks| tasks.modify(id, |target| {
             target.group = group;
             Ok(())
-        })
+        }))
     }
 
     /// 删除一个 Task；不改变任何已经创建的 Chat。
-    pub async fn delete(&self, id: &str) -> Result<Vec<Task>, TaskError> {
-        self.change(|_, tasks| {
-            let before = tasks.len();
-            tasks.retain(|task| task.id != id);
-            if tasks.len() == before {
-                return Err(TaskError::NotFound);
-            }
-            Ok(())
-        })
-    }
-
-    /// 读取并校验存储文件；文件不存在是空列表，其余失败都是明确错误。
-    pub(crate) fn read(&self, access: &FileAccess) -> Result<Vec<Task>, TaskError> {
-        match self.read_source(access)? {
-            Some(raw) => parse_tasks(&raw),
-            None => Ok(Vec::new()),
-        }
-    }
-
-    fn read_source(&self, access: &FileAccess) -> Result<Option<String>, TaskError> {
-        match access.read_to_string(&self.storage_file) {
-            Ok(raw) => Ok(Some(raw)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(TaskError::Unreadable(error)),
-        }
-    }
-
-    /// Read, validate, mutate and publish under one shared resource scope.
-    fn change(&self, change: impl FnOnce(&FileAccess, &mut Vec<Task>) -> Result<(), TaskError>) -> Result<Vec<Task>, TaskError> {
-        self.files.with(&[self.storage_file.clone(), self.suites.directory.clone(), self.metadata_file.clone()], |access| {
-            access.update_json(
-                &self.storage_file,
-                |access| self.read(access).map(|tasks| TasksDocument { tasks }),
-                |document| {
-                    change(access, &mut document.tasks)
-                },
-                |document| serde_json::to_vec_pretty(document).map_err(|error| {
-                    TaskError::WriteFailed(io::Error::new(io::ErrorKind::InvalidData, error))
-                }),
-                TaskError::WriteFailed,
-            ).map(|(document, ())| document.tasks)
-        }).map_err(TaskError::Unreadable)?
+    pub async fn delete(&self, id: &str) -> Result<TaskList, TaskError> {
+        self.change(|_, tasks| tasks.delete(id))
     }
 }
 
@@ -595,16 +533,13 @@ struct TasksDocument {
 }
 
 /// 校验持久文件结构和 Task 身份；选项适用性只在保存/创建时按当前目录校验。
-fn parse_tasks(raw: &str) -> Result<Vec<Task>, TaskError> {
-    let document: TasksDocument = serde_json::from_str(raw)
-        .map_err(|error| TaskError::Corrupt(error.to_string()))?;
-    let mut seen = HashSet::with_capacity(document.tasks.len());
+fn parse_tasks(raw: &[u8]) -> Result<TasksDocument, TaskError> {
+    let document: TasksDocument = serde_json::from_slice(raw).map_err(|error| {
+        TaskError::Corrupt(format!("第 {} 行第 {} 列的 JSON 格式或 Task 字段无效", error.line(), error.column()))
+    })?;
     for task in &document.tasks {
         if task.id.trim().is_empty() {
             return Err(TaskError::Corrupt("Task缺少标识".to_string()));
-        }
-        if !seen.insert(task.id.as_str()) {
-            return Err(TaskError::Corrupt("Task标识重复".to_string()));
         }
 
         if !valid_group(task.group.as_deref()) {
@@ -625,11 +560,11 @@ fn parse_tasks(raw: &str) -> Result<Vec<Task>, TaskError> {
             )));
         }
     }
-    Ok(document.tasks)
+    Ok(document)
 }
 
 /// 生成一个不与现有 Task 重复的标识。
-fn next_id(tasks: &[Task]) -> String {
+fn next_id(exists: impl Fn(&str) -> bool) -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     loop {
         let nanos = SystemTime::now()
@@ -640,7 +575,7 @@ fn next_id(tasks: &[Task]) -> String {
             "task-{nanos:x}-{:x}",
             COUNTER.fetch_add(1, Ordering::Relaxed)
         );
-        if !tasks.iter().any(|task| task.id == candidate) {
+        if !exists(&candidate) {
             return candidate;
         }
     }
@@ -649,7 +584,8 @@ fn next_id(tasks: &[Task]) -> String {
 /// Task 列表的响应：当前完整列表与固定选项。
 #[derive(Debug, Serialize)]
 pub(crate) struct TaskListResponse {
-    tasks: Arc<Vec<Task>>,
+    #[serde(flatten)]
+    list: TaskList,
     options: TaskOptionsResponse,
 }
 
@@ -664,16 +600,15 @@ struct TaskOptionsResponse {
 pub(crate) enum CatalogError { Task(TaskError), Suite(crate::suites::SuiteError) }
 
 impl Tasks {
-    pub(crate) fn catalog_result(&self, result: Result<Arc<Vec<Task>>, TaskError>) -> Result<TaskListResponse, CatalogError> {
+    pub(crate) fn catalog_result(&self, result: Result<TaskList, TaskError>) -> Result<TaskListResponse, CatalogError> {
+        let list = result.map_err(CatalogError::Task)?;
         let catalog = self.catalog().map_err(CatalogError::Task)?;
         let suites = self.suites.list().map_err(CatalogError::Suite)?;
-        let tasks = result.map_err(CatalogError::Task)?;
-        Ok(TaskListResponse { tasks, options: TaskOptionsResponse { catalog: catalog.options(), suites } })
+        Ok(TaskListResponse { list, options: TaskOptionsResponse { catalog: catalog.options(), suites } })
     }
     pub(crate) async fn list_catalog(self: &std::sync::Arc<Self>) -> Result<TaskListResponse, CatalogError> {
         let tasks = std::sync::Arc::clone(self);
-        let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || tasks.catalog_result(runtime.block_on(tasks.list())))
+        tokio::task::spawn_blocking(move || tasks.catalog_result(tasks.snapshot().map(Snapshot::into_list)))
             .await.map_err(|error| CatalogError::Task(TaskError::Unreadable(std::io::Error::other(error))))?
     }
     pub(crate) async fn get_validated(&self, id: &str) -> Result<Task, TaskError> {

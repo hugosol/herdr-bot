@@ -45,9 +45,25 @@ export type TaskOptions = {
   extensions?: { id: string; label: string; agent: TaskAgent; kind: 'fixed' | 'optional'; entrypoint: string }[]
 }
 
+export type TaskIssue =
+  | { code: 'tasks-corrupt' | 'tasks-unreadable'; path: string; message: string }
+  | { code: 'task-id-conflict'; id: string; sources: { path: string; name: string; index: number }[] }
+
 export type TaskList = {
   tasks: Task[]
   options: TaskOptions
+  issues?: TaskIssue[]
+}
+
+/** 已选 ID 不在本次列表时，区分来源故障、重号和真正的删除。 */
+export function missingTaskReason(list: TaskList, id: string): string | null {
+  const conflict = list.issues?.find(issue => issue.code === 'task-id-conflict' && issue.id === id)
+  if (conflict?.code === 'task-id-conflict') {
+    const sources = conflict.sources.map(source => `${source.name}（${source.path}，第 ${source.index + 1} 项）`)
+    return `Task ID「${id}」冲突：${sources.join('、')}。`
+  }
+  const failure = list.issues?.find(issue => issue.code !== 'task-id-conflict')
+  return failure ? `无法确认 Task「${id}」是否存在：${failure.message}` : null
 }
 
 /**
@@ -58,7 +74,7 @@ export type TaskList = {
  * - `unreachable`：没有得到可用响应（网络中断或响应无法解析），不能当成成功或失败。
  */
 export type TaskResult =
-  | { kind: 'ok'; tasks: Task[]; options: TaskOptions }
+  | ({ kind: 'ok' } & TaskList)
   | { kind: 'rejected'; code: string; message: string }
   | { kind: 'unreachable' }
 
@@ -98,13 +114,26 @@ function isOptions(value: unknown): value is TaskOptions {
   )
 }
 
+export function isTaskIssue(value: unknown): value is TaskIssue {
+  if (typeof value !== 'object' || value === null) return false
+  const issue = value as Record<string, unknown>
+  if (issue.code === 'task-id-conflict') {
+    return typeof issue.id === 'string' && Array.isArray(issue.sources) && issue.sources.every(source =>
+      source !== null && typeof source === 'object' && typeof source.path === 'string' &&
+      typeof source.name === 'string' && Number.isInteger(source.index) && source.index >= 0)
+  }
+  return (issue.code === 'tasks-corrupt' || issue.code === 'tasks-unreadable') &&
+    typeof issue.path === 'string' && typeof issue.message === 'string'
+}
+
 function isTaskList(value: unknown): value is TaskList {
   if (typeof value !== 'object' || value === null) return false
   const payload = value as Record<string, unknown>
   return (
     Array.isArray(payload.tasks) &&
     payload.tasks.every(isTask) &&
-    isOptions(payload.options)
+    isOptions(payload.options) &&
+    (payload.issues === undefined || (Array.isArray(payload.issues) && payload.issues.every(isTaskIssue)))
   )
 }
 
@@ -145,11 +174,7 @@ async function taskRequest(
 
   if (response.ok) {
     return isTaskList(payload)
-      ? {
-          kind: 'ok',
-          tasks: payload.tasks,
-          options: payload.options,
-        }
+      ? { ...payload, kind: 'ok' }
       : { kind: 'unreachable' }
   }
 

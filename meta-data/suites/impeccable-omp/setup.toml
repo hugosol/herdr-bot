@@ -1,0 +1,10 @@
+[features.suite.skills]
+ui_skills = "/*unset*/"
+
+[features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[features.suite.lsp]
+jdtls = "/*unset*/"
+pyright = "/*unset*/"
+typescript_language_server = "/*unset*/"

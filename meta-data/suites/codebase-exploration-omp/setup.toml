@@ -1,0 +1,14 @@
+[features.suite.skills]
+wayfinder = "/*unset*/"
+wayfinder_skills = "${features.suite.skills.wayfinder}/skills"
+expert_translate = "/*unset*/"
+pdf_book_translate = "/*unset*/"
+zephinel = "/*unset*/"
+
+[features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[features.suite.lsp]
+jdtls = "/*unset*/"
+pyright = "/*unset*/"
+typescript_language_server = "/*unset*/"

@@ -7,14 +7,12 @@ pub(crate) fn native_map_runtime(state: &AppState) -> bool {
     state.pi_durable.config.as_ref().is_some_and(|config| RuntimeKind::selected(Some(Purpose::Manager), config) == RuntimeKind::Native)
 }
 
-pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), &'static str> {
+pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), (&'static str, String)> {
     let runtime = &state.pi_durable;
-    let config = runtime.config.as_ref().ok_or("未配置 pi-durable 运行环境。")?;
-    let kind = RuntimeKind::selected(Some(Purpose::Manager), config);
-    if kind.module_path(config).is_none_or(|path| !path.is_file()) {
-        return Err("未配置可加载的 pi-durable workflow 模块。");
-    }
-    check_cli(&runtime.cli).map_err(|failure| failure.message)
+    let workflow = "durable-workflow-not-configured";
+    launch_config(runtime, Some(Purpose::Manager)).map_err(|error| (workflow, error.diagnostic().1))?;
+    runtime.check_proxy()?;
+    check_cli(&runtime.cli).map_err(|failure| (workflow, failure.message.into()))
 }
 
 pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).is_some() }

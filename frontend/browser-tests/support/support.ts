@@ -52,6 +52,8 @@ export type StartServerOptions = {
   safeShutdown?: boolean
   /** Keep the real process cwd separate from its configuration file. */
   separateCwd?: boolean
+  /** Start without a local file. Append these declarations to the isolated fixture roots. */
+  firstRunSetup?: string
   herdr?: HerdrFixtureSetup
   history?: HistoryFixture[]
   /** Axum 数值监听地址；普通入口只允许 127/8 或 [::1]，非回环仅供 startManualServer。 */
@@ -291,18 +293,18 @@ function readHerdrRecords(file: string): Record<string, unknown>[] {
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 }
 
-async function waitForTasks(baseURL: string): Promise<void> {
+async function waitForEndpoint(url: string): Promise<void> {
   const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${baseURL}/api/tasks`)
+      const response = await fetch(url)
       if (response.ok) return
     } catch {
       // 进程尚未开始监听。
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  throw new Error(`herdr-bot 没有在 20 秒内开始提供 Task 接口：${baseURL}`)
+  throw new Error(`herdr-bot 没有在 20 秒内开始提供接口：${url}`)
 }
 
 type ServerProcess = {
@@ -418,7 +420,15 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     fs.mkdirSync(extensionDirectory)
     const localConfigPath = path.join(directory, localConfigName)
     const dataDirectory = path.join(cwd, '.data')
-    fs.writeFileSync(localConfigPath, `[core.roots]\ndata = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`)
+    const roots = `[core.roots]\ndata = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
+    if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, roots)
+    else {
+      fs.writeFileSync(path.join(directory, 'setup.toml'), roots + options.firstRunSetup)
+      const suite = path.join(directory, 'meta-data', 'suites', 'translate')
+      fs.mkdirSync(suite, { recursive: true })
+      fs.writeFileSync(path.join(suite, 'suite.json'), JSON.stringify({ name: 'Translate', harness: 'omp' }))
+      fs.writeFileSync(path.join(suite, 'setup.toml'), '[features.translate]\nroot = "/*unset*/"\n')
+    }
     if (options.history) {
       const { createHistory } = await import('./history')
       createHistory(dataDirectory, options.history)
@@ -487,7 +497,8 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
           fs.writeFileSync(configPath, config.replace(/^core\.server\.listen_addr = "[^"]*"/m, `core.server.listen_addr = "${address}"`))
           continue
         }
-        await waitForTasks(`http://${localHost}:${running.port}`)
+        const endpoint = options.firstRunSetup === undefined ? '/api/tasks' : '/api/config/mode'
+        await waitForEndpoint(`http://${localHost}:${running.port}${endpoint}`)
         if (herdrExecutable !== undefined) {
           fs.writeFileSync(path.join(herdrDirectory, 'launch_endpoint.txt'), `${localHost}:${running.port}`, 'utf8')
         }

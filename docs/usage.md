@@ -4,7 +4,7 @@
 
 便携版见[安装、初始化与升级](GETTING-STARTED.md)。从源码构建或生成两个 ZIP 见 [README](../README.cn.md#构建与运行)。显式指定的 `--config` 优先。否则服务先查找 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录。从仓库根目录执行 `cargo run --release --manifest-path backend/Cargo.toml --bin herdr-bot` 即可使用这一回退。
 
-便携版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
+源码版与便携版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
 ## 普通 Chat 历史迁入 SQLite
 
@@ -70,7 +70,9 @@ bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
 ```toml
 [core.chat.pi-durable]
 auth_file = 'C:/owned/native/auth.json'
-native_workflow = { module = 'C:/owned/native/durable-workflow.mjs' }
+
+[features.chat.pi-durable.native_workflow]
+module = 'C:/owned/native/durable-workflow.mjs'
 ```
 
 - **chief bot**：创建 `agent=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Orchestrate 历史明确 Resume 原 chief。
@@ -90,21 +92,35 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ## 本机根目录与解析规则
 
-便携版直接编辑安装目录中的 `config.toml`。源码版首次运行前，将 [`config.example.toml`](../config.example.toml) 复制为 `config.local.toml`，不要覆盖已有本机配置。按机器实际位置填写 `[core.roots]`、监听地址、代理和 `[core.agent_host]`。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。服务不会回退到样例。显式指定的本机文件缺失时拒绝启动。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中。
+源码版首次启动自动生成 `config.local.toml`。打开 **Config**，按[本机填写说明](../setup.md)填写 toolkit、OMP 和 Pi 目录后重启。便携版的本机文件是安装目录中的 `config.toml`。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
 - `core.roots.project` 定位项目；`core.roots.meta_data = '${core.roots.project}/meta-data'` 定位定义与共享文档；`core.roots.data = '${core.roots.project}/.data'` 定位运行数据。各根也可独立改为绝对目录，不需要新增配置文件。
-- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有本机配置升级时补上 `meta_data` 根后再重启。
+- 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署升级前先[在停服副本迁移](#在停服副本迁移配置与随包-task)。
 - zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
-本机配置按 `core`（基础功能）与 `features`（按功能资源）分层，第二段表示用途。`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录，`core.operations` 保存固定按钮所用的项目目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类；代理位于 `features.server.proxy`，清理参考目录位于 `features.cleanup.temp`。分层只改变键名，不意味着 `features` 可以缺省或自动启用功能。
+本机配置按 `core`（基础功能）与 `features`（按功能资源）分层，第二段表示用途。`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录，`features.operations.streaming` 指向固定按钮使用的脚本目录，`features.roots.zone_parent` 指向新建 Zone 的父目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类；代理位于 `features.server.proxy`，清理参考目录位于 `features.cleanup.temp`。Suite 也可以使用自行命名的 `features` 分组。启动不会因未使用的功能配置缺失而失败，使用受影响的功能时再检查对应值。
+
+### 随包配置声明
+
+新建或升级 Suite 时不会自动生成声明。作者可在 Suite 目录中手动创建 `setup.toml`，并在 `setup.md` 说明每个键的用途、外部工具及安装方法。它使用本机文件的 TOML 结构，包只能声明 `features`。部署根的声明还可提供 `core`。多个包可以独立声明同一键，不会自动加包名前缀。
+
+```toml
+[features.translate]
+repository = "/*unset*/"
+skills = "${features.translate.repository}/skills"
+```
+
+启动时汇总全部声明。请在本机文件中把 `repository` 的占位符换成实际目录，保留派生表达式。引用可以是整个值或带相对后缀的前缀，可以逐级传递，不能循环。`core` 不得依赖 `features`。路径相对提供值的文件解析。只有完整字符串 `"/*unset*/"` 表示未填，空字符串、`false`、`0` 和空数组都是已赋值。
+
+声明只补缺键和未填值，不覆盖本机选择。不同声明给出不兼容的值时，服务跳过冲突分支并列出来源；填写本机值不能消除声明冲突。移除 Suite 不会清理本机配置。只使用可信的包，启动不会检查软件是否已安装。
 
 共享文件中的 `[sessions]`、`[scheduler]`、`[tasks]` 等业务段保持原名，只更新其中的引用，例如 `${core.roots.meta_data}/tasks.json`。Config 页面按原始 TOML 层级显示这些分组。
 
 以下迁移步骤适用于旧源码部署。便携版升级请使用[升级包](GETTING-STARTED.md#升级并保留数据)。
 
-1. 按 `config.example.toml` 将本机设置移入 `core` / `features`。旧顶层 `listen_addr`、`proxy`、`herdr`、`roots`、`values` 不再接受：监听地址改为 `core.server.listen_addr`，代理改为 `features.server.proxy`，宿主设置改为 `core.agent_host`，提示词文字改为 `core.values`。原来的路径根按用途归类，并同步更新 Task、Bot、Map、Suite 和工具定义中的完整引用名称。
+1. 按[本机填写说明](../setup.md)将本机设置移入 `core` / `features`。旧顶层 `listen_addr`、`proxy`、`herdr`、`roots`、`values` 不再接受：监听地址改为 `core.server.listen_addr`，代理改为 `features.server.proxy`，宿主设置改为 `core.agent_host`，提示词文字改为 `core.values`。原来的路径根按用途归类，并同步更新 Task、Bot、Map、Suite 和工具定义中的完整引用名称。
 2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.local.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${core.roots.project}`、`${herdr-bot-api-url}` 改为 `${core.values.api_url}`、`${local-temp-path}` 改为 `${features.cleanup.temp}`。
 3. 保留旧本机文件的离线备份后重启，打开 Config 核对各文件的原值。新服务不接受旧字段、不读取旧词典，也不自动改写用户定义或历史。
 
@@ -116,7 +132,11 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 页面只显示各文件明确写出的 TOML 值，不合并文件、不补默认值，也不展开 `${core.roots.project}/meta-data` 等根引用。即使本机文件覆盖某个值，服务文件分区仍显示原值。服务文件和本机文件的内容以启动时读取的版本为准，改盘后须重启才会显示新值。Task 选项目录随页面请求重新读取，不需要重启。读取失败时，页面在该文件下显示错误，不显示为空配置。
 
-页面不提供编辑、保存或配置重载。页面通过 `GET /api/config/source` 读取各文件的原值。供 agent 编写提示词参考的 `GET /api/config` 仍返回合并并解析后的有效配置。两个接口均不接受任意文件路径，并沿用主界面的局域网访问范围。不要在普通配置值中保存凭据，即使页面会隐藏凭据字段。
+页面在文件树上方列出本次启动的待填项、声明来源、冲突、本机覆盖和实际写入结果。页面不提供编辑、保存或配置重载。浏览器通过 `GET /api/config/mode` 判断运行模式，通过 `GET /api/config/source` 读取原值和诊断。正常模式下，供 Agent 参考的 `GET /api/config` 返回合并并解析后的有效配置。`${core.values.api_url}` 取自实际绑定的 HTTP 地址和端口。通配地址分别使用 `127.0.0.1` 或 `[::1]`。无需填写该键，旧手填值不会作为后备地址。接口不接受任意文件路径。不要在普通配置值中保存凭据，即使页面会隐藏凭据字段。
+
+Task 来源问题以最近一次读取为准。两个模式都可以在 Config 重新读取根文件和各包的 `tasks.json`。文件损坏时按路径修复；ID 重复时核对每个名称、文件和位置，保留正确的定义。重新读取不会改动本机配置，也不会更新启动时的配置值或诊断。
+
+核心配置未填或引用无效时，若产品提供了可用的页面和监听端口，服务只在本机回环地址开放 Config。此时不读取 Task 选项，不启动业务数据库、AgentHost 或调度，其他操作接口不可用。按页面提示修改文件并重启。主配置无法读取、页面无法定位或端口被占用时，请查看启动错误。
 
 ## 定义数据与运行数据
 
@@ -180,7 +200,7 @@ Zone 列表显示目录名、稳定 ID 和服务器完整路径，可按名称�
 
 三种方式都需要支持原生 TypeScript 的 Node.js，推荐使用 LTS 版本。运行时低于 `toolchain.node.minimum_version` 会警告并尝试执行，不锁定补丁版本。便携版预选 Direct，未配置托管方式时也默认 Direct。显式选择无效、入口缺失或配置错误都会阻止服务启动。修改选择后重启，新发起和恢复使用新的宿主，不迁移运行中的进程。
 
-**从旧配置升级：** 先停止服务并备份配置。首次启动会将 `[core.herdr]` 转为上面的注册配置，保留可执行文件和默认位置；原 `backend = 'app'` 保持 App，原 `tui` 或省略 `backend` 保持 TUI。已有的 `core.agent_host` 优先。主文件和本机文件分开配置时，合并后的宿主设置写入含旧段的本机文件。改写会重新排版 TOML 并移除注释，原始字节保存在各文件旁的 `.pre-agent-host` 备份中，请按配置文件同等保护。若备份冲突或写入失败，按启动错误核对原件和备份，勿直接覆盖。再次启动不会从备份重新导入。
+**从旧配置升级：** 先停止服务并备份配置。新版主配置已有 `core.agent_host`，优先于旧 `[core.herdr]`。升级前把原宿主、工作区和命令显式写入本机 `core.agent_host`。只有没有任何 `core.agent_host` 的旧布局才会自动转换 `[core.herdr]`，原 `backend = 'app'` 保持 App，原 `tui` 或省略 `backend` 保持 TUI。主文件和本机文件分开配置时，合并后的宿主设置写入含旧段的本机文件。改写会重新排版 TOML 并移除注释，原始字节保存在各文件旁的 `.pre-agent-host` 备份中，请按配置文件同等保护。若备份冲突或写入失败，按启动错误核对原件和备份，勿直接覆盖。再次启动不会从备份重新导入。
 
 App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装器通过 core 已有的 `HC_TERMINAL_ID`、`HC_TERMINAL_SOCKET` 发布本次终端来源；后端核对创建回执、启动凭据、core 身份及进程归属后，后续 `hc` 调用显式使用该端点，不按后端默认 `HC_SESSION` 猜测实例，也不依赖旧终端的 `herdr.space`、`herdr.tab` 标签。`core_executable` 只选择配套 CLI，不选择目标 core。仅关闭 App 窗口不会退出 core。短终端地址相同、App Tab 回执或启动来源上报都不能单独证明原生会话身份及输入就绪。来源缺失、core 或进程改变时停止操作，不切换到默认 core、不重放创建。App 的聚焦和关闭仍通过现有公开接口执行；外部校验不等于 App 内原子绑定操作，并发重启或移动下无法确认的结果保留为未确认。无需修改或替换 herdr-app、herdr-core。
 
@@ -188,7 +208,7 @@ App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装
 
 新建或恢复 Chat 时，如果提示找不到指定名称的 Space 或 Workspace，请在所选宿主中创建这个本机容器，或将 `workspace_name` 改为已有的本机容器名称并重启后端。若提示无法查询列表，先确认宿主正在运行。查询失败不代表容器不存在。
 
-以下示例选用 App。TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见便携版 `config.toml` 或源码版 `config.example.toml`：
+以下示例选用 App。TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见 `herdr-bot.toml`：
 
 ```toml
 [core.agent_host]
@@ -225,6 +245,32 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ## Suite 管理与权威定义
 
+### 在停服副本迁移配置与随包 Task
+
+仅供已有部署在升级前演练。全新安装不执行。工具不检查后台进程。`--confirm-stopped` 表示操作者已停止服务和所有写入者。不要把命令指向工作树或运行中的部署。
+
+1. 另行备份原版本和部署文件。在受限目录准备独立副本，保留 `herdr-bot.toml` 和它指定的 `config.local.toml` 或 `config.toml`。按原样复制根 `setup.toml` 及 `meta-data` 下的 `tasks.json`、`task-options.toml`、`suites/`、`bots/`、`workflow-maps/`，不存在的定义不补建。只复制定义，勿复制凭据、数据库或历史。工具按这些固定相对位置操作，不跟随配置中的外部路径。自定义布局须先将实际定义按此布局放入副本，记录原位置供人工核对。
+2. 便携版从升级包解压 `migrate-distributed-configuration.exe`，按[便携版迁移步骤](GETTING-STARTED.md#在停服副本迁移配置与随包-task)操作。源码版从新版本仓库的 `backend/` 构建一次。以下 PowerShell 示例使用两个互不包含的绝对目录。备份目录须不存在，父目录须存在。备份含配置和定义原文，不要提交或分发。
+
+   ```powershell
+   cargo build --locked --example migrate-distributed-configuration
+   $tool = './target/debug/examples/migrate-distributed-configuration.exe'
+   $paths = @('--root', 'D:/migration/copy', '--backup-directory', 'D:/migration/originals')
+   & $tool @paths
+   ```
+
+3. 核对预览的文件、备份和 Task ID。`core` 下的 `operations.streaming`、`roots.zone_parent`、`roots.myhub` 和 `chat.pi-durable.native_workflow.module` 改到 `features` 下。同步修改配置引用，移除手填的 `core.values.api_url`，保留提示词引用。只移动 [清单](../scripts/migrate-distributed-configuration/definitions.rs) 中仍在根文件的九个 ID，按根文件顺序追加到对应包，不按名称或运行 Suite 判断。遇到键值冲突、重号、缺少目标包或损坏文件，停止并人工核对来源。不要用默认定义覆盖用户数据。
+4. 将预览输出的 `revision` 保存到 `$revision`。运行下列命令应用并复查。计划变化时须重新预览。确认再次预览显示无需变更，核对原 ID、数量、分组、选择、提示词和未迁移的本机覆盖。不要将迁移后的配置交给仍使用旧键的服务。
+
+   ```powershell
+   $revision = Read-Host '输入核对过的 revision'
+   & $tool @paths --apply $revision --confirm-stopped
+   & $tool @paths
+   ```
+
+5. 核对后将已迁移的本机配置和变动的定义按原位置部署，保留新版产品主配置及根声明。手工核对旧主配置中的本机定制。仍有 `core.herdr` 的部署先显式设置 `core.agent_host`；仍有 `core.chat.pi-durable.node` 的部署把命令移到本机 `core.node`，避免与新版共享值重复。升级不会把新安装包的 Suite 声明写进已有包。需要时先比较再按需合并。
+6. 回退副本时保持停服，执行 `& $tool @paths --restore $revision --confirm-stopped`。清单标记的新增文件会被移除，原文件按备份字节还原。核对原版本及其配套文件后再恢复旧服务。迁移不保证多文件事务。若中断，先核对备份和现场；备份或目标已被改动时拒绝覆盖，另用停服前的完整备份人工恢复。重新演练请用新副本和新备份目录。
+
 ### 从集中清单迁移 Suite 包
 
 此步骤只适用于已有单宿主 `suites.json` 和按选项分文件的 `mcp/`、`lsp/`、`dap/`。全新部署直接使用随仓交付的 [Suite 包](../meta-data/suites)。新版本不会在启动时转换或加载旧清单。
@@ -253,14 +299,14 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。只复制选定的 `<id>/` 到目标的 `[suites].directory` 下，不覆盖已有同名目录。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
 
-在目标机准备外部依赖，按[包格式与路径规则](../meta-data/docs/usage.md#suite-管理与权威定义)核对相对路径和本机配置键。只复制包后刷新页面即可发现，修改 TOML 则须重启。不要复制认证、缓存或备份。配置检查不验证技能成员、依赖或服务连接，实际结果以宿主为准。
+在目标机准备外部依赖，按[包格式与路径规则](../meta-data/docs/usage.md#suite-管理与权威定义)核对相对路径和本机配置键。刷新可发现包和随包 Task，读取新增声明并补齐本机键则须重启。新建 Task 进入根文件，改动已有 Task 只写回原来源。删除 Suite 前核对预览中的包内 Task 和包外引用。确认会删除包内受管文件，保留外部引用、本机值和历史。不要复制认证、缓存或备份。配置检查不验证技能成员、依赖或服务连接，实际结果以宿主为准。
 
 ### OMP Suite 调试器（DAP）
 
 #### Windows Rust / CodeLLDB 安装与使用
 
 1. 从 [CodeLLDB v1.12.3 发布页](https://github.com/vadimcn/codelldb/releases/tag/v1.12.3) 下载完整 `codelldb-win32-x64.vsix`，不是 bootstrap 包。按 ZIP 解压，保留整个 `extension` 目录及其 LLDB、DLL 和脚本，不要只复制 exe。
-2. 在本机配置 `[features.suite.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。`config.example.toml` 仅给出注释示例，不代表已安装。修改配置后重启服务。
+2. 在本机配置 `[features.suite.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。启动补缺只添加配置项，不安装工具。修改配置后重启服务。
 3. 打开 `code-implementation-omp`，核对包内的 [dap.json](../meta-data/suites/code-implementation-omp/dap.json)。其他 OMP Suite 可将其中的 `adapters.codelldb` 合并到自己的 `dap.json` 并保存。用所选 Suite 发起新的 Chat。
 4. 用带调试符号的 Rust 构建产物，例如 `cargo build` 后的 `target/debug/app.exe`。明确让 OMP 使用 `adapter: "codelldb"`，以该 exe 为 `program`，在源码设置断点，再继续、单步和读取变量；不是以 `.rs` 文件充当可执行程序。
 
@@ -268,7 +314,9 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 交付配置覆盖 `args: []` 与 `connectMode: "stdio"`：CodeLLDB 不传端口参数时使用 stdio，不能保留 OMP 默认 `--port 0` 却按 stdio 连接。`launchDefaults.terminal: "console"` 使用内部控制台，避免无交互终端的 OMP 调试会话尝试附着 Windows 控制台而失败。Rust MSVC 的 PDB 可用，但 enum 解码存在限制。本次交付支持范围为 Windows x64 CodeLLDB/Rust；包虽可声明其他适配器，未因此验证其他语言，也未接入 Java。验收需实际命中源码断点、单步并读取预期变量；配置显示、路径存在和启动受理均不替代该证据。
 
-### Task 单 Suite 选择与引用保护
+### Task 单 Suite 选择与删除影响
+
+在 Suite 编辑器选择删除，先核对两组 Task。包内 Task 会随包删除，即使它选择了其他 Suite。包外引用该 Suite 的 Task 留在原处，使用前需要改选 Suite 或恢复原包。如果清单不完整，先检查提示的来源文件。取消不会写入；确认后不会自动修复 Task 或 Bot 引用。
 
 产品定向入口为 `cargo test --manifest-path backend/Cargo.toml --test suites --test suite_references`，页面用例见 `suites.spec.ts` 和 `suiteReferences.spec.ts`。隔离配置见[测试指引](agents/testing.md)。这些检查证明定义和引用管理，不证明原生资源消费。
 

@@ -36,6 +36,165 @@ fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
     path
 }
 
+#[test]
+fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restarts() {
+    use herdr_bot::{Config, config::Startup};
+    use std::fs;
+    let dir = TempDir::new("shipped configuration");
+    let root = dir.path();
+    let main = root.join("herdr-bot.toml");
+    let local = root.join("config.local.toml");
+    fs::create_dir_all(root.join("backend/static")).unwrap();
+    fs::write(root.join("backend/static/index.html"), "owned page").unwrap();
+    fs::write(&main, include_str!("../../../herdr-bot.toml")).unwrap();
+    fs::write(root.join("setup.toml"), include_str!("../../../setup.toml")).unwrap();
+    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("missing core") };
+    assert!(page.listen_addr.ip().is_loopback());
+    assert!(!root.join(".data").exists());
+    let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
+    let core = settings["core"].as_table_mut().unwrap();
+    assert!(!core.contains_key("roots") && !core.contains_key("agent_host"));
+    core["chat"]["toolkit"] = "toolkit".into();
+    core["chat"]["agents"]["omp"] = "omp".into();
+    core["chat"]["agents"]["pi"] = "pi".into();
+    let filled = toml::to_string(&settings).unwrap();
+    fs::write(&local, &filled).unwrap();
+    let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
+    assert_eq!(config.pi_durable.unwrap().auth_file, root.join("pi/auth.json"));
+    assert_eq!(config.tasks.storage_file, root.join("meta-data/tasks.json"));
+    assert_eq!(config.data_directory, root.join(".data"));
+    assert_eq!(fs::read_to_string(&local).unwrap(), filled);
+
+    let custom = format!("core.server.listen_addr = '127.0.0.1:0'\ncore.agent_host.active = 'direct'\n{filled}");
+    fs::write(&local, &custom).unwrap();
+    let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("local overrides rejected") };
+    assert_eq!(config.listen_addr, "127.0.0.1:0");
+    assert_eq!(config.agent_host.active, "direct");
+    assert_eq!(config.agent_host.implementations["direct"].entry, root.join("agent-host/direct/index.mts"));
+    assert_eq!(fs::read_to_string(&local).unwrap(), custom);
+}
+
+#[tokio::test]
+async fn startup_gates_business_routes_and_uses_only_published_configuration() {
+    use axum::{body::{Body, to_bytes}, http::Request};
+    use herdr_bot::{Config, config::Startup};
+    use std::fs;
+    use tower::ServiceExt;
+
+    let dir = TempDir::new("configuration-only deployment");
+    let root = dir.path();
+    let main = root.join("herdr-bot.toml");
+    let machine = root.join("local.toml");
+    fs::create_dir(root.join("page")).unwrap();
+    fs::write(root.join("page/index.html"), "config page").unwrap();
+    fs::write(&main, r#"local_file = 'local.toml'
+static_directory = 'page'
+core.server.listen_addr = '${core.values.listen}'
+core.values.listen = '0.0.0.0:0'
+core.roots.data = 'state'
+core.roots.packages = 'packages'
+suites.directory = '${core.roots.packages}'
+[operations.start]
+script = 'unused.cmd'
+working_directory = '.'
+[operations.stop]
+script = 'unused.cmd'
+working_directory = '.'
+"#).unwrap();
+    fs::write(root.join("setup.toml"), "core.chat.toolkit = '/*unset*/'\nfeatures.share.temp = '/*unset*/'\n").unwrap();
+    for (id, source) in [
+        ("a", "features.share.token = 'hide-alpha'\nfeatures.share.temp = '/*unset*/'"),
+        ("b", "features.share.token = 'hide-beta'\nfeatures.share.tool = '${features.share.temp}/tool'"),
+        ("c", "features.share.password = 'hide-parser-error"),
+        ("d", "core.chat.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
+    ] {
+        let package = root.join("packages").join(id);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("setup.toml"), source).unwrap();
+    }
+    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("core pending") };
+    assert!(page.listen_addr.ip().is_loopback());
+    let app = page.into_router();
+    for (method, route) in [("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/operations/start")] {
+        let request = Request::builder().method(method).uri(route).body(Body::empty()).unwrap();
+        assert_eq!(app.clone().oneshot(request).await.unwrap().status(), 404);
+    }
+    let generated = fs::read_to_string(&machine).unwrap();
+    let table: toml::Table = toml::from_str(&generated).unwrap();
+    assert_eq!(table["core"]["chat"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(table["features"]["share"]["tool"].as_str(), Some("${features.share.temp}/tool"));
+    assert!(table["features"]["share"].get("token").is_none());
+    assert!(table["features"]["share"].get("other").is_none());
+    assert!(!root.join("state").exists());
+    let read_config = || {
+        let router = app.clone();
+        async move {
+            let response = router.oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<serde_json::Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
+        }
+    };
+    let task = |name: &str| serde_json::json!({"tasks":[{
+        "id":"shared", "name":name, "chatName":"{task.name}", "agent":"omp", "taskType":"normal",
+        "model":"default", "thinking":"default", "skill":null, "prompt":"hide-prompt"
+    }]});
+    for id in ["a", "b"] {
+        let path = root.join("packages").join(id);
+        fs::write(path.join("suite.json"), "{}").unwrap();
+        fs::write(path.join("tasks.json"), task(id).to_string()).unwrap();
+    }
+    fs::create_dir(root.join("meta-data")).unwrap();
+    let broken = root.join("meta-data").join("tasks.json");
+    fs::write(&broken, r#"{"tasks":[{"agent":"hide-invalid-agent"}]}"#).unwrap();
+    let data = read_config().await;
+    assert_eq!(data["taskIssues"][0]["code"], "tasks-corrupt");
+    assert_eq!(data["taskIssues"][0]["path"], serde_json::json!(broken));
+    assert_eq!(data["taskIssues"][1], serde_json::json!({
+        "code":"task-id-conflict", "id":"shared", "sources":[
+            {"name":"a", "path":root.join("packages").join("a").join("tasks.json"), "index":0},
+            {"name":"b", "path":root.join("packages").join("b").join("tasks.json"), "index":0}
+        ]
+    }));
+    assert_eq!(fs::read_to_string(&machine).unwrap(), generated);
+    let edited = generated.replace("/*unset*/", "tools");
+    fs::write(&machine, &edited).unwrap();
+    fs::write(&broken, r#"{"tasks":[]}"#).unwrap();
+    fs::remove_file(root.join("packages").join("b").join("tasks.json")).unwrap();
+    let repaired = read_config().await;
+    assert_eq!(repaired["taskIssues"], serde_json::json!([]));
+    assert_eq!(repaired["diagnostics"], data["diagnostics"]);
+    assert_eq!(repaired["files"], data["files"]);
+    assert_eq!(fs::read_to_string(&machine).unwrap(), edited);
+    assert!(!root.join("state").exists());
+    assert!(!data.to_string().contains("hide-"));
+    let issues = data["diagnostics"].as_array().unwrap();
+    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.chat.toolkit"));
+    assert_eq!(issues.iter().filter(|d| d["kind"] == "unset" && d["key"] == "features.share.temp").count(), 1);
+    assert!(issues.iter().any(|d| d["kind"] == "conflict" && d["key"] == "features.share.token"));
+    assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::Normal(_)));
+
+    for invalid in [
+        "core.chat.toolkit = '${core.roots.missing}'",
+        "core.chat.toolkit = 3",
+        "core.chat.toolkit = '${features.share.temp}'",
+        "core.chat.toolkit = ''",
+        "core.chat.toolkit = 'tools'\ncore.chat.teh_toolkit = 'typo'",
+        "core.chat.toolkit = 'tools'\ncore.node = 'node'\ncore.chat.pi-durable.node = 'second'",
+        "core.chat.toolkit = 'hide-parser-error",
+    ] {
+        fs::write(&machine, invalid).unwrap();
+        assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::ConfigOnly(_)), "{invalid}");
+        let actual = fs::read_to_string(&machine).unwrap();
+        if toml::from_str::<toml::Table>(invalid).is_err() {
+            assert_eq!(actual, invalid);
+        } else {
+            assert!(invalid.lines().all(|line| actual.lines().any(|item| item == line)), "{actual}");
+        }
+    }
+    fs::remove_file(root.join("page/index.html")).unwrap();
+    assert!(Config::load_for_startup(&main).unwrap_err().to_string().contains("index.html"));
+}
+
 /// 启动失败时进程不进入监听；stderr 必须说明问题出在 Herdr Workspace 配置上。
 fn assert_startup_rejected(label: &str, section: &str) {
     let dir = TempDir::new(&format!("herdr config {label}"));
@@ -238,8 +397,7 @@ fn start(config_path: &Path, active: &str) {
     assert!(joined.contains(&target), "启动日志必须报告本次选择：\n{joined}");
 }
 
-// P49 / S6: an explicit selection must fail before listening, even if a
-// perfectly loadable alternative (including one named direct) is registered.
+// P49 / S6: an invalid selection must never activate an alternative host.
 #[cfg(windows)]
 #[path = "worker_config.rs"]
 mod worker_config;

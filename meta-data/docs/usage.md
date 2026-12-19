@@ -13,7 +13,7 @@
 
 ## 提示词配置引用
 
-提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `herdr-bot.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`，例如 `${core.values.api_url}`。提示词引用不设置 zone 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
+提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `herdr-bot.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 zone 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
 - Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
 - agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Chat（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
@@ -45,11 +45,11 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## 本机 AgentHost 选择
 
-便携版直接修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。便携版预选 Direct。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+首次启动后，便携版修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。便携版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
 Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
-原有 `[core.herdr]` 在服务启动时[一次性迁移](../../docs/usage.md#选择-herdr-宿主)，保留原选择、可执行路径及默认位置。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
+已有部署升级前请将 `[core.herdr]` 的选择、命令和工作区显式写入 `core.agent_host`，避免被新版共享默认值取代。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
 
 ```toml
 [core]
@@ -103,7 +103,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。原有部署可保留 `core.chat.pi-durable.node`；改用公共 Node 时删除旧的 `node` 字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。新版主配置已提供 `core.node`。升级时若有 `core.chat.pi-durable.node`，请将需要保留的命令改为本机 `core.node` 并删除旧字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。便携版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -255,7 +255,7 @@ context 提供 runId、executionId、zone（节点工作目录）、input（node
 
 Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `zone_id` 决定 Bun 的工作目录和 `context.zone`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Chat、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
-`context.proxy` 是本机配置 `features.server.proxy` 的 URL 字符串，未配置时为 `null`。例如在 `[features.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
+`context.proxy` 是本机配置 `features.server.proxy` 的 URL 字符串，未配置或保留 `/*unset*/` 时为 `null`。显式配置无效时，脚本和 pi-durable 都会报告代理配置错误，不会改为直连。例如在 `[features.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
 当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
 
@@ -351,6 +351,14 @@ Task 型 Bot 委派使用公开 HTTP：
 
 该 Run 是根 Run，没有虚构的父 Run／node／execution；manager zone 不覆盖内部 node 各自的 zone。业务原文保存在 `mapInput.runInput`，实际材料地址保存在 `mapInput.files`。发起成功不代表业务完成，不会替 manager 确认 `inputsReady`、派发内部节点、通过节点完成门禁或代替既有创建流程的阶段审批。恢复与后续报告仍使用原本的管理链；独立原生宿主／模型效果由对应跨仓验收证明。
 
+### 随包 Task
+
+除 `tasks.storage_file` 指定的根文件外，每个 Suite 包可以带一份 `tasks.json`。两处都使用 `{"tasks": [...]}`。先读取根文件，再按 Suite ID 顺序读取各包，保留每份文件内的数组顺序。同名组跨文件合并，组内仍按这个顺序显示。
+
+新建 Task 写入根文件。编辑、改组和删除只改原文件。Task 选择的 Suite 只决定运行环境，不决定保存位置。要分享已有 Task，把完整定义移到目标包，保留 ID，并从原文件移除。不要复制后保留两份。
+
+`GET /api/tasks` 返回可用的 Task 和选项。有问题时，`issues` 列出损坏或不可读的文件，以及重复 ID 的每个来源、名称和数组下标。损坏文件整份跳过，不能用新建操作覆盖损坏的根文件。重复 ID 的所有定义都不可用，按 ID 操作会收到 `task-id-conflict`。修复文件后重新读取即可，无需重启。
+
 ### Task、Bot 与 Map 分组
 
 三类定义各自使用可选 `group` 字符串归类，没有独立 Group 文件或 ID。同类型对象的分组名称相同即属于同组；名称区分大小写，不允许空字符串或首尾空白。省略 `group` 或使用 `null` 表示未分组。新建对象默认未分组；分组不改变用途、引用、执行或权限，也不会随 Map 引用自动更新。
@@ -432,6 +440,8 @@ directory = 'meta-data/suites'
 | 文件 | 适用宿主 | 内容 |
 | --- | --- | --- |
 | `suite.json` | 两者，必需 | 非空 `name`、`harness`、`skills` 和 `extensions`。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
+| `tasks.json` | 两者，可选 | [随包 Task](#随包-task)，可以选择其他 Suite 或不选择 Suite。 |
+| `setup.toml`、`setup.md` | 两者，可选 | 包作者提供的配置声明和填写说明。创建和读取 Suite 不会自动生成它们。 |
 | `mcp.json` | 两者，可选 | `{"mcpServers":{"search":{"command":"search-server","args":["--stdio"]}}}` |
 | `lsp.json` | 仅 OMP，可选 | `{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}` |
 | `dap.json` | 仅 OMP，可选 | `{"adapters":{"codelldb":{"command":"codelldb","args":[],"connectMode":"stdio"}}}` |
@@ -528,15 +538,16 @@ Task 编辑第一步的 **默认 zone** 可选择当前已登记的 zone，也�
 
 默认值只应用一次。弹窗打开后可更换或清空 zone，切换 Task 不再次覆盖选择。zone 入口、chief、Retro、会话恢复与 workflow 不使用该默认值，后端不会据此补全发起请求的 zone。
 
-### Task 单 Suite 选择与引用保护
+### Task 单 Suite 选择与删除影响
 
 Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 agent 兼容的 Suite 和“不选 Suite”。多个 Task 可以引用同一个 Suite；引用保存为 Task 的可选 `suite` 字符串（稳定 Suite ID），不复制 Suite 内容。`null` 或省略表示明确不选，数组、多选、不存在的 ID、空字符串或不兼容的选择会被直接 HTTP 拒绝。
 
 - Task 列表与编辑器重新读取当前 Suite 权威定义；失效引用仍显示原 ID 及原因。切换 agent 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
 - 保存 Task 和发起 Chat 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Chat 发起选项里的 ID 读取当前包，不跟随 Task 改选。只有未记录发起选项的旧 Chat 才按[历史恢复规则](#历史-chat-resume)查找来源 Task。
 - Suite 不替换 Task 的初始 Skill、固定 prompt、模型、思考级别或命名规则。修改定义不会主动重配已运行的 Chat。
-- 仍有 Task 引用时删除返回 `409 suite-in-use`。先改选或解除这些引用。删除只移除包内受管的配置文件，目录为空时才移除目录。其他文件、子目录、缓存和历史记录不随之删除。仅历史 Chat 引用不会阻止删除，之后按该 ID 恢复需要相应的包。
-- 同一进程内新增／修改 Task 引用与删除 Suite 共用既有文件协调范围，不能同时成功留下悬空引用。手工编辑在下一次读取／保存／启动时重新检查；不承诺跨文件事务或多进程写入协议。
+- 删除前核对清单。包内所有 Task 都随包移除，包括未选择该 Suite 的定义。包外选择该 Suite 的 Task 保持原样，使用时会报告缺失。清单保留每处重号定义，并标出无法读取的来源。取消不写入。
+- 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json`、`tasks.json`、`setup.toml` 和 `setup.md`。目录为空才移除。其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
+- 确认时重新检查包文件和关联清单。若已变化，返回 `409 suite-conflict`，须重新预览。多个文件不保证事务或失败回滚。
 
 `GET /api/tasks` 的 `options.suites` 只列有效包。每项为 `suite.json` 的字段加上 `id`，适用的路径数组始终存在。没有 `options.mcp`。Task 的 `suite` 字段仍是单个 ID。引用无效时保存返回 `400 task-suite-invalid`。读取已有 Task 仍保留失效引用，便于修正。
 
@@ -545,9 +556,10 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 | 请求 | 内容 |
 | --- | --- |
 | `GET /api/suites` | 返回 `{suites,errors,fixedExtensions}`。`suites` 与 Task 选项格式相同。`errors` 逐包提供 `{id,message}`。只读固定扩展包含 `id`、`label`、`agent`、`kind`、`entrypoint` 和 `roles`。 |
-| `GET /api/suites/{id}` | 返回 `{id,files}`。`files` 以实际存在的受管文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
+| `GET /api/suites/{id}` | 返回 `{id,files}`。`files` 以实际存在的 `suite.json` 和原生配置文件名为键，每项含 UTF-8 原文 `text` 和内容摘要 `hash`，包括格式损坏的 JSON。 |
 | `POST /api/suites`、`PUT /api/suites/{id}` | 创建或更新。请求体为 `{id,files}`，只传改动的文件。创建须含 `suite.json`，更新的 ID 必须与路径一致。浏览器请求的 `Origin` 必须与服务主机和端口匹配。 |
-| `DELETE /api/suites/{id}` | 无请求体，删除指定包的受管文件。 |
+| `GET /api/suites/{id}/removal` | 预览删除影响。`removed` 为包内定义，`retained` 为包外引用，每项含 `name`、`id`、`path` 和从 0 开始的 `index`。`unreadable` 列出无法读取的来源。`revision` 用于确认。 |
+| `DELETE /api/suites/{id}` | 提交预览返回的 `{revision}`，删除指定包的受管文件。 |
 | `POST /api/suites/{id}/check` | 无请求体，只检查已保存的包，返回 `{warnings: string[]}`，不写入文件。 |
 
 创建、更新和删除成功均返回最新列表。错误返回 `{code,message}`。每个改动文件都要同时提交 `text` 和读取时的 `hash`。新文件必须传 `hash: null`，表示预期文件不存在。删除可选文件时传空字符串和原摘要。未提交的文件不重写。例如向已有 OMP 包新增 `mcp.json`：
@@ -739,7 +751,7 @@ Task 配置分为两组：
 
 ### 仅修改 Task.prompt
 
-仅修改既有 Task.prompt 时，使用调用方明确提供的配置服务，结合本文“Task 类型与固定角色扩展”“Task 单 Suite 选择与引用保护”核实：
+仅修改既有 Task.prompt 时，使用调用方明确提供的配置服务，结合本文“Task 类型与固定角色扩展”“Task 单 Suite 选择与删除影响”核实：
 
 1. `GET /api/tasks/{URL编码ID}` 取得完整 `task`，与本次修改前的完整配置比较。查询 Bot 目录核实全部绑定及共享影响；目录问题妨碍判断则阻塞，新增共享影响须确认。目标身份不得从名称或 cwd 推断。
 2. 按 `meta-data/docs/workflow-runtime.md` 的“公开接口与持久字段参考”检查真实执行关联及运行使用：目标不是执行者或本流程执行者的 Task，不受 running/paused Run 的配置不变约束。覆盖管理者 Task、保存的执行 taskId 和关联 Map/Bot 的 Task 引用；记录或定义不可读则阻塞。暂停、未接管、节点完成或 Chat 空闲不解除禁写，不操作运行状态绕过。

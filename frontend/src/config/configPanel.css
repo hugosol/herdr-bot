@@ -1,5 +1,30 @@
 .config-index { display: flex; flex-wrap: wrap; min-width: 0; gap: 8px; }
 .config-index .nier-button { font-size: 13px; }
+.config-panel__snapshot { margin: 0; color: var(--nier-muted); }
+.config-panel__snapshot strong { margin-right: 12px; color: var(--nier-negative); }
+.config-tasks h2 { margin: 0; font: inherit; }
+.config-tasks .inspector-bar > span { color: var(--nier-muted); font-weight: 400; }
+.config-tasks .nier-button { margin-left: auto; }
+.config-tasks li strong { color: var(--nier-negative); }
+.config-diagnostics summary {
+  box-sizing: border-box;
+  min-height: var(--inspector-row-height);
+  padding: 8px 16px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.config-diagnostics summary span { margin-left: 6px; color: var(--nier-muted); font-weight: 400; }
+.config-diagnostics :is([data-kind='required'], [data-kind='error']) summary { color: var(--nier-negative); background: var(--nier-negative-bg); }
+.config-diagnostics :is([data-kind='conflict'], [data-kind='unset'], [data-kind='dependency']) summary { color: var(--nier-warning); }
+.config-diagnostics details + details, .config-diagnostics li + li { border-top: var(--nier-panel-edge); }
+.config-diagnostics ul { list-style: none; padding: 0 16px; margin: 0; }
+.config-diagnostics li { padding: 8px 0 12px var(--inspector-indent); }
+.config-diagnostics code { font: 600 14px/1.5 var(--nier-code-font); }
+.config-diagnostics p { margin: 0; }
+.config-diagnostics dl { margin: 4px 0 0; font: 14px/1.5 var(--nier-code-font); }
+.config-diagnostics dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0 16px; padding-block: 2px; }
+.config-diagnostics dt { color: var(--nier-detail-label); }
+.config-diagnostics dd { margin: 0; white-space: pre-wrap; }
 .config-panel__path {
   scroll-margin-top: 12px;
   font-family: var(--nier-code-font);
@@ -31,6 +56,8 @@
   .config-panel__group > summary:hover, .config-panel__value:hover { background: var(--nier-surface); }
 }
 @media (max-width: 720px) {
+  .config-diagnostics summary, .config-diagnostics ul { padding-inline: 12px; }
+  .config-diagnostics dl > div { grid-template-columns: minmax(0, 1fr); }
   .config-panel .inspector-actions { flex-basis: 100%; order: 2; }
   .config-panel .inspector-meta { order: 0; flex: none; }
   .config-panel__file > .config-panel__tree { padding: 4px 12px 12px; }

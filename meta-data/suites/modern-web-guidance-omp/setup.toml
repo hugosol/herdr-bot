@@ -1,0 +1,8 @@
+[features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[features.suite.lsp]
+typescript_language_server = "/*unset*/"
+
+[features.suite.repositories]
+modern_web_guidance = "/*unset*/"

@@ -71,7 +71,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 想把 pstack 的配置分享给别人？把 [`pstack-omp/`](./meta-data/suites/pstack-omp/) 整个目录复制到对方的 `meta-data/suites/` 下，保留目录名，已有 Task 就能按原来的 ID 找到它。对方在自己的机器上准备工具、配置路径即可。
 
-要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。附上 [`tasks.json`](./meta-data/tasks.json) 里用到的条目，方便对方按 ID 合并，并列出需要登记的 Zone ID 和外部依赖。
+要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。只附上包内 `tasks.json` 没有的[根 Task](./meta-data/tasks.json)，每个 ID 只保留一份。列出需要登记的 Zone ID 和外部依赖。
 
 分享前检查命令、提示词和敏感信息。不要打包自己的 `config.toml`、`config.local.toml`、`.data/` 或认证文件。详见[复制一个 Suite 到另一台机器](./docs/usage.md#复制一个-suite-到另一台机器)。
 
@@ -79,11 +79,11 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ### 安装 Windows x64 便携版
 
-将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。按[安装与初始化指南](./docs/GETTING-STARTED.md)修改 `config.toml`，双击 `herdr-bot.exe`。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。便携版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
+将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。双击 `herdr-bot.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)填写三个目录并重启。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。便携版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停服并备份。两个 ZIP 都没有外层目录，只有 `herdr-bot-<版本>-windows-x64-update.zip` 可直接覆盖到原安装目录。升级包不含 `config.toml`、`meta-data/` 或 `.data/`。它会覆盖三个内置宿主，定制时请另存为新文件。
+升级前停止服务及其他写入者并备份，先按[离线迁移步骤](./docs/GETTING-STARTED.md#升级并保留数据)核对副本，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会迁移旧键或移动 Task。定制宿主请另存为新文件。
 
 ### 在 Windows 上编译
 
@@ -106,7 +106,7 @@ node scripts/release.mjs
 
 构建完成后，运行 `node scripts/check-release.mjs` 检查两个发布包。
 
-发布脚本从 `backend/Cargo.toml` 读取版本号，用 `git archive HEAD` 提取初始 `meta-data/`，不包含未提交的本机修改和备份。两个 ZIP 输出到 `dist/`。`dist/herdr-bot/` 是可重建的构建产物，不要把它当作安装目录。
+发布脚本从 `backend/Cargo.toml` 读取版本号，用 `git archive HEAD` 提取共享配置、根声明与说明、安装指南及初始 `meta-data/`，不包含未提交的本机修改和备份。两个 ZIP 输出到 `dist/`。`dist/herdr-bot/` 是可重建的构建产物，不要把它当作安装目录。
 
 ### 从源码运行
 
@@ -120,24 +120,23 @@ npm --prefix pi-durable run build
 
 ### 配置源码环境
 
-旧部署先阅读[普通 Chat 历史迁入 SQLite](./docs/usage.md#普通-chat-历史迁入-sqlite)。服务启动不会自动导入 JSON。
+旧部署先[在停服副本迁移配置与随包 Task](./docs/usage.md#在停服副本迁移配置与随包-task)，按需将[普通 Chat 历史迁入 SQLite](./docs/usage.md#普通-chat-历史迁入-sqlite)。服务启动不会自动导入 JSON。
 
-[herdr-bot.toml](./herdr-bot.toml) 会加载 `config.local.toml`。从[样例](./config.example.toml)创建本机配置，保留已有文件：
+在仓库根目录执行：
 
 ```powershell
-if (!(Test-Path .\config.local.toml)) { Copy-Item .\config.example.toml .\config.local.toml }
-notepad .\config.local.toml
+.\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
 ```
 
-样例监听所有 IPv4 接口。首次启动前，把 `[core.server]` 下的 `listen_addr` 改为 `'127.0.0.1:18787'`，将 `zone_parent` 等[本机路径](./docs/usage.md#本机根目录与解析规则)换成实际目录。其余依赖按用途准备。
+打开 [Config](http://127.0.0.1:18787/)。首次启动按部署根与 Suite 声明生成 `config.local.toml`。核心项未填时只能访问 Config。按[填写说明](./setup.md)设置 `core.chat.toolkit`、`core.chat.agents.omp` 和 `core.chat.agents.pi`，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [herdr-bot.toml](./herdr-bot.toml) 中的共享默认值，在本机文件覆盖对应键。
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
-| 在 Orchestrate 里直接对话 | 取消 `[core.chat.pi-durable]` 及 `auth_file` 的注释。沿用公共的 `core.node`。让 `auth_file` 指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
+| 在 Orchestrate 里直接对话 | `auth_file` 默认是 `${core.chat.agents.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Agent，在 `core.chat.agents` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.chat.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
-| 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `native_workflow.module` 指向[构建出的模块](./docs/usage.md#orchestrate-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
+| 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `features.chat.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#orchestrate-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
-在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码样例选用 App。已有 `[core.herdr]` 会在首次启动时自动迁移并保留原选择。
+在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。仍在使用 `[core.herdr]` 的部署，请在升级前把宿主选择及命令显式写入 `core.agent_host`。
 
 - **Direct**：设置 `active = 'direct'`。Pi 和 OMP 使用独立终端，不需要 Herdr。
 - **App**：设置 `active = 'app'`。安装 `herdr-app` 和配套的 core 命令行工具 `hc`，打开名为 `bot-playground` 的 Space。
@@ -147,21 +146,17 @@ notepad .\config.local.toml
 
 ### 发起第一次会话
 
-回到 herdr-bot 仓库根目录，执行：
-
-```powershell
-.\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
-```
-
 1. 打开 [herdr-bot](http://127.0.0.1:18787/)，进入 **zone → 登记已有目录**，登记一个项目目录。
 2. 在 **task** 创建普通 Task，选好 Agent 和可用的模型。第一次可以先不选 Suite 和初始 Skill。
 3. 点击 **发起 Chat**，选择 Zone，填入本次要求，点击 **创建**。Pi 和 OMP 会话在 **chat** 中查看，pi-durable 对话在 **Orchestrate** 中查看。
 
 ### 使用 Suite
 
+作者可手动添加 `setup.toml` 和 `setup.md`。重启后补齐新声明。[随包 Task](./meta-data/docs/usage.md#随包-task) 和根 Task 一起显示，编辑写回原文件。删除 Suite 前请核对预览。确认后包内 Task 一并删除，包外引用和本机配置保留。
+
 要用 Rust，在 pi-pidgin 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Chat 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
 
-要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.local.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-omp/dap.json) 的路径。样例中的 `codelldb` 默认注释。使用带 grilling 的版本还要准备 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。
+要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.local.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-omp/dap.json) 的路径。将 `features.suite.dap.codelldb` 指向 VSIX 解压目录。使用带 grilling 的版本还要准备 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。
 
 修改 TOML 后重启后端。给一个 OMP Task 选择名为 **pstack** 的 Suite，发起新 Chat。需要给 pstack 的角色分配模型时，在 OMP 中使用 `/skill:setup-pstack`。
 

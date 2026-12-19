@@ -104,21 +104,25 @@ impl Fixture {
         observer
     }
 
-    fn native_driver(&self, driver: &str) -> PathBuf {
+    fn append_local(&self, settings: &str) {
         use std::io::Write;
+        let mut local = fs::OpenOptions::new().append(true).open(self.path("local/override.toml")).unwrap();
+        writeln!(local, "\n{settings}").unwrap();
+    }
+
+    fn native_driver(&self, driver: &str) -> PathBuf {
         let source = self.config_source_in(&node(), self.root.path());
         let cli = self.path(CLI);
         fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(cli, driver).unwrap();
-        let mut config = fs::OpenOptions::new().append(true).open(self.path("local/override.toml")).unwrap();
-        writeln!(config, "\ncore.chat.pi-durable.native_workflow = {{ module = '../{CLI}' }}").unwrap();
+        self.append_local(&format!("features.chat.pi-durable.native_workflow.module = '../{CLI}'"));
         source
     }
 
     fn remove_native_workflow(&self) {
         let local = self.path("local/override.toml");
         let config = fs::read_to_string(&local).unwrap();
-        let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow")).collect::<Vec<_>>().join("\n");
+        let without_native = config.lines().filter(|line| !line.starts_with("features.chat.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
         fs::write(local, without_native).unwrap();
     }
 
@@ -336,6 +340,37 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
     assert_eq!(reply.status, 409, "{}", reply.body);
     assert!(fixture.durable_root().join(id).join("conversation.sqlite").is_file());
     drop((events, server, provider));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let provider = TestServer::start_app(axum::Router::new()).await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let key = "features.chat.pi-durable.native_workflow.module";
+    fixture.append_local(&format!("{key} = '${{features.roots.workflow}}/module.mjs'\nfeatures.server.proxy = '/*unset*/'"));
+    fs::create_dir_all(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{
+        "id":"chief-bot", "name":"Chief", "chatName":"Chief", "agent":"pi-durable", "taskType":"chief",
+        "model":"gpt-6.2-sol", "thinking":"medium", "skill":null, "prompt":""
+    }]}).to_string()).unwrap();
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let response = fixture.launch(&server).await;
+    assert_eq!(response.status, 201, "{}", response.body);
+    let direct: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&direct);
+    let response = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#).await;
+    assert_eq!(response.status, 503, "{}", response.body);
+    let rejected: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(rejected["code"], "durable-workflow-not-configured");
+    let message = rejected["message"].as_str().unwrap();
+    assert!(message.contains(key) && message.contains("features.roots.workflow"), "{message}");
+    assert_eq!(view(&server, direct["chatId"].as_str().unwrap()).await["status"], "ready");
+    drop((server, provider));
+    process.assert_exited().await;
     fixture.close().await;
 }
 

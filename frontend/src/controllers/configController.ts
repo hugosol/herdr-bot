@@ -1,7 +1,15 @@
 import { configTree, type ConfigEntry, type ConfigNodes } from '../config/configTree'
+import { isTaskIssue, type TaskIssue } from './taskController'
 
 type ConfigDocument = { path: string; entries: ConfigEntry[]; error: string | null }
-export type ConfigFile = { path: string; nodes: ConfigNodes; error: string | null }
+type ConfigFile = { path: string; nodes: ConfigNodes; error: string | null }
+export type ConfigDiagnostic = {
+  kind: string
+  key: string
+  message: string
+  sources: [source: string, value: string][]
+}
+export type ConfigSnapshot = { files: ConfigFile[]; diagnostics: ConfigDiagnostic[]; taskIssues: TaskIssue[] }
 
 function isEntry(value: unknown): value is ConfigEntry {
   return value !== null && typeof value === 'object' &&
@@ -15,18 +23,46 @@ function isFile(value: unknown): value is ConfigDocument {
     'error' in value && (value.error === null || typeof value.error === 'string')
 }
 
-export async function loadConfig(signal: AbortSignal): Promise<ConfigFile[]> {
+function isDiagnostic(value: unknown): value is ConfigDiagnostic {
+  return value !== null && typeof value === 'object' &&
+    'kind' in value && typeof value.kind === 'string' &&
+    'key' in value && typeof value.key === 'string' &&
+    'message' in value && typeof value.message === 'string' &&
+    'sources' in value && Array.isArray(value.sources) && value.sources.every(pair =>
+      Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string')
+}
+
+async function requestConfig(endpoint: 'mode' | 'source', signal?: AbortSignal): Promise<unknown> {
   let response: Response
   try {
-    response = await fetch('/api/config/source', { signal })
+    response = await fetch(`/api/config/${endpoint}`, { signal, cache: 'no-store', redirect: 'error' })
   } catch {
     throw new Error('无法读取配置。')
   }
   if (!response.ok) throw new Error(`配置读取失败：HTTP ${response.status}`)
-  const value: unknown = await response.json().catch(() => null)
+  return response.json().catch(() => null)
+}
+
+export async function loadConfigMode(): Promise<'normal' | 'config-only'> {
+  const value = await requestConfig('mode')
+  if (value === null || typeof value !== 'object' || !('mode' in value) ||
+    (value.mode !== 'normal' && value.mode !== 'config-only')) {
+    throw new Error('启动模式无效。')
+  }
+  return value.mode
+}
+
+export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
+  const value = await requestConfig('source', signal)
   if (value === null || typeof value !== 'object' || !('files' in value) ||
-    !Array.isArray(value.files) || !value.files.every(isFile)) {
+    !Array.isArray(value.files) || !value.files.every(isFile) || !('diagnostics' in value) ||
+    !Array.isArray(value.diagnostics) || !value.diagnostics.every(isDiagnostic) || !('taskIssues' in value) ||
+    !Array.isArray(value.taskIssues) || !value.taskIssues.every(isTaskIssue)) {
     throw new Error('配置响应无效。')
   }
-  return value.files.map(file => ({ path: file.path, nodes: configTree(file.entries), error: file.error }))
+  return {
+    files: value.files.map(file => ({ path: file.path, nodes: configTree(file.entries), error: file.error })),
+    diagnostics: value.diagnostics,
+    taskIssues: value.taskIssues,
+  }
 }

@@ -5,6 +5,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod sources;
 
 use std::path::Path;
 
@@ -20,14 +21,17 @@ fn config_with_tasks(storage: &Path) -> herdr_bot::Config {
     config
 }
 
+fn ok_body(response: &HttpResponse) -> Value {
+    assert_eq!(response.status, 200, "{}", response.body);
+    serde_json::from_str(&response.body).expect("响应必须是 JSON")
+}
+
 /// 响应里的 Task 列表（按出现顺序）。
 fn tasks_of(response: &HttpResponse) -> Vec<Value> {
-    assert_eq!(response.status, 200, "Task读取应成功：{}", response.body);
-    let body: Value = serde_json::from_str(&response.body).expect("Task响应必须是 JSON");
-    body["tasks"]
-        .as_array()
-        .expect("tasks 必须是数组")
-        .clone()
+    let Value::Array(tasks) = ok_body(response)["tasks"].take() else {
+        panic!("tasks 必须是数组");
+    };
+    tasks
 }
 
 #[tokio::test]
@@ -454,7 +458,7 @@ fn sample(
     })
 }
 
-fn assert_rejected(response: &HttpResponse, status: u16, code: &str) {
+fn assert_rejected(response: &HttpResponse, status: u16, code: &str) -> Value {
     assert_eq!(
         response.status, status,
         "拒绝状态码不符合预期（期望 {code}）：{}",
@@ -468,6 +472,16 @@ fn assert_rejected(response: &HttpResponse, status: u16, code: &str) {
             .is_some_and(|message| !message.is_empty()),
         "拒绝必须给出可读说明：{body}"
     );
+    body
+}
+
+fn assert_storage_issue(body: &Value, path: &Path, code: &str) {
+    let [issue] = body["issues"].as_array().unwrap().as_slice() else {
+        panic!("应只报告一个损坏来源：{body}");
+    };
+    assert_eq!(issue["code"], code);
+    assert_eq!(Path::new(issue["path"].as_str().unwrap()), path);
+    assert!(issue["message"].as_str().is_some_and(|s| !s.is_empty()), "{issue}");
 }
 
 #[tokio::test]
@@ -867,6 +881,7 @@ fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
              [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
              [core.roots]\nproject = '{project}'\n\n\
+             [suites]\ndirectory = 'suites'\n\n\
              [tasks]\nstorage_file = '{storage}'\nmetadata_file = '{metadata}'\n",
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata = common::test_metadata_file().display(),
@@ -1037,11 +1052,9 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
         let config_path = write_process_config(&dir, &storage);
         let panel = Panel::start(&config_path);
 
-        assert_rejected(
-            &get_over_tcp(panel.addr(), "/api/tasks").await,
-            500,
-            "tasks-corrupt",
-        );
+        let list = ok_body(&get_over_tcp(panel.addr(), "/api/tasks").await);
+        assert_eq!(list["tasks"], json!([]));
+        assert_storage_issue(&list, &storage, "tasks-corrupt");
 
         let payload = json!({
             "name": "候选Task",
@@ -1063,11 +1076,9 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
         drop(panel);
 
         let restarted = Panel::start(&config_path);
-        assert_rejected(
-            &get_over_tcp(restarted.addr(), "/api/tasks").await,
-            500,
-            "tasks-corrupt",
-        );
+        let list = ok_body(&get_over_tcp(restarted.addr(), "/api/tasks").await);
+        assert_eq!(list["tasks"], json!([]));
+        assert_storage_issue(&list, &storage, "tasks-corrupt");
         assert_eq!(
             std::fs::read(&storage).expect("存储文件仍应存在"),
             corrupt,

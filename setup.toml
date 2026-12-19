@@ -1,0 +1,21 @@
+[core.chat]
+toolkit = "/*unset*/"
+
+[core.chat.agents]
+omp = "/*unset*/"
+pi = "/*unset*/"
+
+[core.chat.pi-durable]
+auth_file = "${core.chat.agents.pi}/auth.json"
+
+[features.chat.pi-durable.native_workflow]
+module = "/*unset*/"
+
+[features.operations]
+streaming = "/*unset*/"
+
+[features.roots]
+zone_parent = "/*unset*/"
+
+[features.server]
+proxy = "/*unset*/"

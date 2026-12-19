@@ -91,7 +91,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "scheduler-model"\nlabel = "Scheduler fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["low"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
       '\n[core.chat.pi-durable]' +
-      '\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-scheduler-' + agent
     const sessionFile = path.join(zone, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')

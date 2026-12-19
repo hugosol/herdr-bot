@@ -1,0 +1,8 @@
+[features.suite.extensions]
+pi_extensions = "/*unset*/"
+
+[features.roots]
+myhub = "/*unset*/"
+
+[features.server]
+proxy = "/*unset*/"

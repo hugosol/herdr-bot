@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{AppState, files::{FileAccess, FileStore}, tasks::{Agent, TaskError}};
+pub use package::valid_id;
 pub(crate) use package::Edit;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,7 +159,7 @@ pub(crate) struct SuiteList {
 pub(crate) enum CatalogAction<'a> {
     List,
     Save(Option<&'a str>, Edit),
-    Delete(&'a str),
+    Delete { id: &'a str, revision: &'a str },
 }
 
 pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<SuiteList, SuiteError> {
@@ -168,7 +169,7 @@ pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<Sui
     match action {
         CatalogAction::List => {},
         CatalogAction::Save(target, edit) => state.suites.save(target, edit)?,
-        CatalogAction::Delete(id) => state.suites.delete(id, &state.tasks)?,
+        CatalogAction::Delete { id, revision } => state.suites.delete(id, revision, &state.tasks)?,
     }
     let (suites, errors) = state.suites.catalog()?;
     Ok(SuiteList { suites, errors, fixed_extensions })

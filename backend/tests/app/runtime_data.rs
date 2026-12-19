@@ -145,11 +145,12 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
 }
 
 fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
+    fs::create_dir_all(root.join("backend/static")).unwrap();
+    fs::write(root.join("backend/static/index.html"), "isolated deployment").unwrap();
     let roots = toml::Table::from_iter([
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
         ("meta_data".into(), toml::Value::String("${core.roots.project}/meta-data".into())),
         ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
-        ("zone_parent".into(), toml::Value::String(root.to_string_lossy().into_owned())),
     ]);
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
     let local = json!({
@@ -158,6 +159,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
             "node":"node", "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
+        "features": {"roots": {"zone_parent": root}},
         "mdns": {"enabled": false},
     });
     fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
@@ -624,6 +626,7 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         "bot-sessions/old/context.jsonl",
         "meta-data/task-options.toml",
         "config.local.toml",
+        "config.toml",
     ] {
         let path = root.path().join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

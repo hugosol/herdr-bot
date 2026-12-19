@@ -406,7 +406,7 @@ export function ZonesPanel({
 
       {zones !== null && !creation.available && (
         <p className="zone-note" data-testid="create-unavailable" role="note">
-          未配置 [zones] create_parent_directory，暂时无法新建 Zone。
+          暂时无法新建 Zone。{creation.reason ?? '请在 Config 中检查 zones.create_parent_directory。'}
         </p>
       )}
 

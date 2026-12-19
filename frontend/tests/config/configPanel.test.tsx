@@ -2,18 +2,28 @@ import { render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { ConfigPanel } from '../../src/config/ConfigPanel'
+import { loadConfigMode } from '../../src/controllers/configController'
 
-function mockConfig(response: Promise<Response>) {
+function mockConfig(...responses: Promise<Response>[]) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
-    if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET') return response
+    if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET' && responses.length) return responses.shift()
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
   }))
 }
 
 afterEach(() => vi.unstubAllGlobals())
 
+it.each([
+  { body: 'normal', status: 200 },
+  { body: { mode: 'unknown' }, status: 200 },
+  { body: { mode: 'normal' }, status: 503 },
+])('rejects an unconfirmed mode ($body, HTTP $status)', async ({ body, status }) => {
+  vi.stubGlobal('fetch', async () => Response.json(body, { status }))
+  await expect(loadConfigMode()).rejects.toThrow()
+})
+
 it('shows read-only key/value pairs under their file paths, including when another file fails', async () => {
-  mockConfig(Promise.resolve(Response.json({ files: [
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [
     { path: 'C:/bot/herdr-bot.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
     { path: 'C:/bot/config.local.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
     { path: 'C:/bot/task-options.toml', entries: [], error: 'Task 目录无法读取' },
@@ -47,7 +57,7 @@ it('keeps array members and nested lists together and distinguishes literal keys
     { key: 'core.values.unset', value: null },
     { key: 'core.values.blank', value: '' },
   ]
-  mockConfig(Promise.resolve(Response.json({ files: [{ path: 'task-options.toml', entries, error: null }] })))
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{ path: 'task-options.toml', entries, error: null }] })))
   render(<ConfigPanel />)
   const file = within(await screen.findByRole('region', { name: 'task-options.toml' }))
   const agentsSummary = file.getByText('agents', { exact: true })
@@ -76,7 +86,7 @@ it('keeps array members and nested lists together and distinguishes literal keys
 })
 
 it('places root values before groups without reordering mixed array members', async () => {
-  mockConfig(Promise.resolve(Response.json({ files: [{
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{
     path: 'herdr-bot.toml', error: null, entries: [
       { key: 'core.agent_host.active', value: 'app' },
       { key: 'core.roots.data', value: 'state' },
@@ -97,6 +107,122 @@ it('places root values before groups without reordering mixed array members', as
   expect(within(mixed).getAllByRole('definition').map(item => item.textContent)).toEqual(['first', 'second'])
 })
 
+it('shows startup blockers, differences by key and successful writes above the read-only files', async () => {
+  const diagnostics = [
+    { kind: 'source', key: 'features.docs.root', message: '', sources: [['docs/setup.toml', '']] },
+    { kind: 'added', key: 'features.docs.root', message: '已创建占位符', sources: [] },
+    { kind: 'filled', key: 'features.docs.output', message: '已填入初始值', sources: [['docs/setup.toml', 'out']] },
+    { kind: 'override', key: 'features.shell.command', message: '保留本机值', sources: [['local.toml', 'custom'], ['setup.toml', 'default']] },
+    { kind: 'dependency', key: 'features.docs.input', message: '依赖 features.docs.root', sources: [] },
+    { kind: 'unset', key: 'features.docs.root', message: '需要填写', sources: [] },
+    { kind: 'conflict', key: 'features.translate.languages', message: '数组顺序不同', sources: [['one/setup.toml', '["en", "zh"]'], ['two/setup.toml', '["zh", "en"]']] },
+    { kind: 'error', key: '', message: '声明格式错误', sources: [['broken/setup.toml', '']] },
+    { kind: 'required', key: 'core.chat.toolkit', message: '缺少核心配置', sources: [] },
+  ]
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics, files: [
+    { path: 'local.toml', entries: [{ key: 'features.shell.command', value: 'custom' }], error: null },
+  ] })))
+  const user = userEvent.setup()
+  render(<ConfigPanel configOnly />)
+  const panel = within(await screen.findByRole('region', { name: '配置诊断' }))
+  const group = (name: string) => within(panel.getByRole('group', { name }))
+  expect(screen.getByText('仅配置模式')).toBeVisible()
+  expect(screen.getByText(/本次启动快照/)).toHaveTextContent('重启 herdr-bot')
+  expect(group('阻止正常启动').getByText('core.chat.toolkit')).toBeVisible()
+  expect(group('配置错误').getByText('broken/setup.toml')).toBeVisible()
+  expect(group('配置错误').getByText('声明格式错误')).toBeVisible()
+  const conflict = group('配置声明冲突')
+  expect(conflict.getByText('features.translate.languages')).toBeVisible()
+  expect(conflict.getByText('one/setup.toml').nextElementSibling).toHaveTextContent('["en", "zh"]')
+  expect(conflict.getByText('two/setup.toml').nextElementSibling).toHaveTextContent('["zh", "en"]')
+  expect(group('待填项').getByText('features.docs.root')).toBeVisible()
+  expect(group('待填项').queryByText('features.translate.languages')).not.toBeInTheDocument()
+  expect(group('引用依赖').getByText('依赖 features.docs.root')).toBeVisible()
+  expect(group('本机覆盖').getByText('local.toml').nextElementSibling).toHaveTextContent('custom')
+  expect(group('本机覆盖').getByText('setup.toml').nextElementSibling).toHaveTextContent('default')
+  for (const [name, detail] of [['本次新增', '已创建占位符'], ['本次填充', '已填入初始值'], ['声明来源', 'docs/setup.toml']]) {
+    await user.click(group(name).getByText(name))
+    expect(group(name).getByText(detail)).toBeVisible()
+  }
+  expect(within(screen.getByRole('region', { name: 'local.toml' })).getByRole('definition')).toHaveTextContent('custom')
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+})
+
+it.each([false, true])('rereads Task definitions without losing startup diagnostics (configOnly=%s)', async configOnly => {
+  const snapshot = {
+    files: [{ path: 'local.toml', entries: [{ key: 'features.docs.root', value: '/*unset*/' }], error: null }],
+    diagnostics: [{ kind: 'unset', key: 'features.docs.root', message: '需要填写', sources: [] }],
+  }
+  const taskIssues = [
+    { code: 'tasks-corrupt', path: 'broken/tasks.json', message: '第 3 行无效' },
+    { code: 'tasks-unreadable', path: 'locked/tasks.json', message: '拒绝访问' },
+    { code: 'task-id-conflict', id: 'duplicate', sources: [
+      { name: 'First', path: 'a/tasks.json', index: 0 },
+      { name: 'Second', path: 'b/tasks.json', index: 2 },
+      { name: 'Third', path: 'b/tasks.json', index: 3 },
+    ] },
+  ]
+  mockConfig(
+    Promise.resolve(Response.json({ ...snapshot, taskIssues })),
+    Promise.resolve(new Response(null, { status: 503 })),
+    Promise.resolve(Response.json({ ...snapshot, taskIssues: [] })),
+  )
+  const user = userEvent.setup()
+  render(<ConfigPanel configOnly={configOnly} />)
+  const tasks = within(await screen.findByRole('region', { name: 'Task 定义' }))
+  const reread = tasks.getByRole('button', { name: '重新读取 Task 定义' })
+  expect(screen.getByText(/本次启动快照/)).toBeVisible()
+  expect(tasks.getByRole('status')).toHaveTextContent('最近一次读取：3 个问题')
+  expect(tasks.getByText('broken/tasks.json').closest('li')).toHaveTextContent('第 3 行无效')
+  expect(tasks.getByText('locked/tasks.json').closest('li')).toHaveTextContent('拒绝访问')
+  const duplicate = within(tasks.getByText('duplicate').closest('li')!)
+  expect(duplicate.getByText('First').nextElementSibling).toHaveTextContent('a/tasks.json · 第 1 项')
+  expect(duplicate.getByText('Second').nextElementSibling).toHaveTextContent('b/tasks.json · 第 3 项')
+  expect(duplicate.getByText('Third').nextElementSibling).toHaveTextContent('b/tasks.json · 第 4 项')
+  expect(screen.getByText('需要填写')).toBeVisible()
+  await user.click(reread)
+  expect(await tasks.findByRole('alert')).toHaveTextContent('HTTP 503')
+  expect(tasks.getByRole('status')).toHaveTextContent('仍显示上次读取结果')
+  expect(tasks.getByText('duplicate')).toBeVisible()
+  expect(screen.getByText('需要填写')).toBeVisible()
+  await user.click(reread)
+  expect(await tasks.findByText('最近一次读取：未发现问题')).toBeVisible()
+  expect(tasks.queryByRole('alert')).not.toBeInTheDocument()
+  expect(tasks.queryByRole('list')).not.toBeInTheDocument()
+  expect(screen.getByText('需要填写')).toBeVisible()
+  expect(screen.getByText('/*unset*/')).toBeVisible()
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it.each([
+  { taskIssues: undefined },
+  { taskIssues: null },
+  { taskIssues: [{ code: 'task-id-conflict', id: 'private', sources: [{ path: 'a', name: 'b', index: -1 }] }] },
+])('rejects missing or invalid Task reports without displaying raw data (%j)', async ({ taskIssues }) => {
+  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics: [], taskIssues })))
+  render(<ConfigPanel />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('配置响应无效。')
+  expect(screen.queryByText(/private/)).not.toBeInTheDocument()
+})
+
+it('keeps parser excerpts out of malformed key errors', async () => {
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{
+    path: 'local.toml', entries: [{ key: 'core["private\\q"]', value: 'private' }], error: null,
+  }] })))
+  render(<ConfigPanel />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('配置键格式无效。')
+  expect(screen.queryByText(/private/)).not.toBeInTheDocument()
+})
+
+it('rejects malformed source pairs without showing a partial or raw response', async () => {
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], files: [], diagnostics: [
+    { kind: 'error', key: '', message: 'private response', sources: [['setup.toml']] },
+  ] })))
+  render(<ConfigPanel />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('配置响应无效。')
+  expect(screen.queryByText('private response')).not.toBeInTheDocument()
+})
+
 it('replaces loading feedback with a request error', async () => {
   mockConfig(Promise.resolve(new Response(null, { status: 503 })))
   render(<ConfigPanel />)
@@ -109,7 +235,7 @@ it.each([
   { files: [], message: '尚无配置文件。' },
   { files: [{ path: 'C:/bot/config.local.toml', entries: [], error: null }], message: '此文件没有配置项。' },
 ])('reports an empty result as "$message"', async ({ files, message }) => {
-  mockConfig(Promise.resolve(Response.json({ files })))
+  mockConfig(Promise.resolve(Response.json({ taskIssues: [], files, diagnostics: [] })))
   render(<ConfigPanel />)
   expect(await screen.findByText(message)).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()

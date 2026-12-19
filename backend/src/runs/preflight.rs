@@ -107,14 +107,15 @@ impl PreflightFailure {
     }
 }
 
-fn check_role(tasks: &[crate::tasks::Task], id: &str, role: TaskType, durable: bool, target: &'static str) -> Option<PreflightIssue> {
+fn check_role(tasks: &crate::tasks::Snapshot, id: &str, role: TaskType, durable: bool, target: &'static str) -> Option<PreflightIssue> {
     let role_name = if role == TaskType::Manager { "manager" } else { "normal" };
-    let mut issue = match tasks.iter().find(|task| task.id == id) {
-        None => PreflightIssue::new("task-missing", target, format!("Task {id} 不存在；请在 task 入口配置并修正引用。")),
-        Some(task) if task.task_type != role => PreflightIssue::new("task-role-invalid", target, format!("Task {id} 必须是 {role_name} 类型；请回到此 Task 修正。")),
-        Some(task) if (task.agent == Agent::PiDurable) != durable => PreflightIssue::new("manager-runtime-incompatible", target,
+    let mut issue = match tasks.get(id) {
+        Err(crate::tasks::TaskError::NotFound) => PreflightIssue::new("task-missing", target, format!("Task {id} 不存在；请在 task 入口配置并修正引用。")),
+        Err(error) => PreflightIssue::new(error.code(), target, error.message()),
+        Ok(task) if task.task_type != role => PreflightIssue::new("task-role-invalid", target, format!("Task {id} 必须是 {role_name} 类型；请回到此 Task 修正。")),
+        Ok(task) if (task.agent == Agent::PiDurable) != durable => PreflightIssue::new("manager-runtime-incompatible", target,
             format!("Task {id} 的 agent {} 与此 Map 调用位置不兼容。", task.agent.label())),
-        Some(_) => return None,
+        Ok(_) => return None,
     };
     issue.task_id = Some(id.to_owned());
     Some(issue)
@@ -157,7 +158,7 @@ fn check_node_zones(zones: &mut ZoneChecks<'_>, node: &crate::scheduler::maps::M
 
 fn check_map_calls(
     state: &crate::AppState, access: &FileAccess, directory: &Path, map: &WorkflowMap, bots: &BotCatalog,
-    tasks: &[crate::tasks::Task], zones: &mut ZoneChecks<'_>,
+    tasks: &crate::tasks::Snapshot, zones: &mut ZoneChecks<'_>,
     manager_zone: Option<&str>, durable: bool, path: &mut Vec<String>, issues: &mut Vec<PreflightIssue>,
 ) {
     for (id, node) in &map.nodes {
@@ -280,7 +281,7 @@ pub(super) enum DefinitionRoot<'a> {
 
 /// Inspect the provided root bytes and current references. This does not assemble
 /// an environment, allocate execution state, or rewrite any launch options.
-pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'_>, map_source: String, input: &RunPreflightRequest, tasks: &[crate::tasks::Task], durable: bool) -> Result<RunPreflight, PreflightFailure> {
+pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'_>, map_source: String, input: &RunPreflightRequest, tasks: &crate::tasks::Snapshot, durable: bool) -> Result<RunPreflight, PreflightFailure> {
     let (map_name, mut path) = match root {
         DefinitionRoot::Shared(name) => (name, vec![name.to_owned()]),
         DefinitionRoot::Copy { source_name } => (source_name, Vec::new()),
@@ -311,6 +312,9 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
             check_map_calls(state, access, &state.map_directory, &map, &bots, tasks, &mut zones, Some(&input.zone), durable, &mut path, &mut issues);
             Ok(())
         }).map_err(PreflightFailure::directory)?;
+    }
+    if let Err((code, message)) = crate::pi_durable::check_map_runtime(state) {
+        issues.push(PreflightIssue::new(code, "manager", message));
     }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     // Only the root Map's bindings are frozen, not its nested calls.

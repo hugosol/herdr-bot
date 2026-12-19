@@ -10,6 +10,30 @@ use std::process::{ExitStatus, Stdio};
 
 use tokio::process::Command;
 
+/// 每个操作独立保留可执行绑定或启动快照中的配置诊断。
+pub type FixedOperation = Result<Arc<ScriptOperation>, Arc<str>>;
+
+pub(crate) fn selected(config: &crate::Config) -> (FixedOperation, FixedOperation) {
+    let operations = &config.operations;
+    let bind = |binding: &crate::OperationBinding, script: &str, directory: &str| {
+        if let Some(error) = config.feature_error(script).or_else(|| config.feature_error(directory)) {
+            return Err(Arc::from(error));
+        }
+        Ok(Arc::new(ScriptOperation::new(binding.script.clone(), binding.working_directory.clone())))
+    };
+    if config.agent_host.active == "app" && let Some(app) = &operations.app {
+        (
+            bind(&app.start, "operations.app.start.script", "operations.app.start.working_directory"),
+            bind(&app.stop, "operations.app.stop.script", "operations.app.stop.working_directory"),
+        )
+    } else {
+        (
+            bind(&operations.start, "operations.start.script", "operations.start.working_directory"),
+            bind(&operations.stop, "operations.stop.script", "operations.stop.working_directory"),
+        )
+    }
+}
+
 /// 由服务端配置绑定的一个固定操作。
 #[derive(Debug, Clone)]
 pub struct ScriptOperation {
@@ -198,16 +222,12 @@ enum FailureKind {
 /// 把一次调用的原始观测结果转成结果类别，并写一条诊断输出。
 fn operation_response(
     name: &'static str,
-    operation: &ScriptOperation,
     invocation: Invocation,
 ) -> OperationResponse {
     match invocation {
         // 脚本进程已创建并结束：只有成功退出码算“执行完成”，其余都是“执行失败”。
         Invocation::Ended(status) => {
-            eprintln!(
-                "[herdr-bot] {name} 调用已结束：{}，{status}",
-                operation.script().display()
-            );
+            eprintln!("[herdr-bot] {name} 调用已结束：{status}");
             let exit_code = status.code();
             let succeeded = exit_code == Some(0);
             OperationResponse {
@@ -225,10 +245,7 @@ fn operation_response(
         }
         // 进程已创建，但结束结果无法观测：不能当作成功退出。
         Invocation::EndUnobserved(error) => {
-            eprintln!(
-                "[herdr-bot] {name} 调用已结束：无法观测脚本进程的结束结果（{}）：{error}",
-                operation.script().display()
-            );
+            eprintln!("[herdr-bot] {name} 调用已结束：无法观测脚本进程的结束结果：{error}");
             OperationResponse {
                 operation: name,
                 ended: true,
@@ -240,11 +257,7 @@ fn operation_response(
         }
         // 目标没能启动：没有脚本进程，属于“执行失败”里的“无法启动”。
         Invocation::NotStarted(reason) => {
-            eprintln!(
-                "[herdr-bot] {name} 调用已结束：脚本无法启动（{}，工作目录 {}）：{reason}",
-                operation.script().display(),
-                operation.working_directory().display()
-            );
+            eprintln!("[herdr-bot] {name} 调用已结束：脚本无法启动：{reason}");
             OperationResponse {
                 operation: name,
                 ended: true,
@@ -260,13 +273,12 @@ fn operation_response(
 
 pub(crate) enum ExecutionError { Busy, ResultUnavailable }
 
-pub(crate) async fn execute(name: &'static str, operation: &ScriptOperation, execution: &Arc<Mutex<()>>) -> Result<OperationResponse, ExecutionError> {
-    let permit = Arc::clone(execution).try_lock_owned().map_err(|_| ExecutionError::Busy)?;
-    let operation = operation.clone();
+pub(crate) async fn execute(name: &'static str, operation: Arc<ScriptOperation>, execution: Arc<Mutex<()>>) -> Result<OperationResponse, ExecutionError> {
+    let permit = execution.try_lock_owned().map_err(|_| ExecutionError::Busy)?;
     let (sender, receiver) = oneshot::channel();
     tokio::spawn(async move {
         let _permit = permit;
-        let result = operation_response(name, &operation, operation.invoke().await);
+        let result = operation_response(name, operation.invoke().await);
         let _ = sender.send(result);
     });
     receiver.await.map_err(|_| ExecutionError::ResultUnavailable)

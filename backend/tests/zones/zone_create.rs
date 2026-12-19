@@ -81,6 +81,44 @@ async fn listing_reports_creation_availability_and_explicit_parent() {
 }
 
 #[tokio::test]
+async fn unresolved_zone_parent_disables_creation_until_reconfigured() {
+    let dir = TempDir::new("zone create unresolved parent");
+    let root = dir.path();
+    let parent = root.join("private-parent");
+    fs::create_dir(&parent).unwrap();
+    let load = |value: &str| {
+        let mut config = config_with_creation(&root.join("zones.json"), None);
+        config.agent_host = common::tui(Path::new(env!("CARGO_BIN_EXE_herdr-fixture")));
+        config.zones.create_parent_directory = Some("${features.roots.zone_parent}/private-parent".into());
+        common::load_local_config(config, root, &format!("features.roots.zone_parent = '{value}'"))
+    };
+    let request = json!({ "id": "created-zone", "name": "project" }).to_string();
+    let server = TestServer::start(&load("/*unset*/")).await;
+    let response = get_over_tcp(server.addr(), "/api/zones").await;
+    assert!(zones_of(&response).is_empty());
+    let body: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(body["creation"]["available"], false);
+    assert!(body["creation"]["reason"].as_str().unwrap().contains("features.roots.zone_parent"));
+
+    let response = post_json_over_tcp(server.addr(), "/api/zones/create", &request).await;
+    assert_rejected(&response, 400, "create-parent-not-configured");
+    let body: Value = serde_json::from_str(&response.body).unwrap();
+    let message = body["message"].as_str().unwrap();
+    assert!(message.contains("zones.create_parent_directory") && message.contains("features.roots.zone_parent"), "{message}");
+    assert!(!response.body.contains("private-parent"));
+    assert!(!parent.join("project").exists());
+    assert!(!root.join("project").exists());
+    drop(server);
+
+    let server = TestServer::start(&load(".")).await;
+    let response = post_json_over_tcp(server.addr(), "/api/zones/create", &request).await;
+    let zones = zones_of(&response);
+    assert_eq!(zones.len(), 1);
+    assert!(common::same_path(&zones[0], &parent.join("project")));
+    assert!(parent.join("project/.git").is_dir());
+}
+
+#[tokio::test]
 async fn creation_refuses_missing_configuration_invalid_names_existing_target_and_missing_parent() {
     let unconfigured = TempDir::new("zone create no config");
     let parent = unconfigured.path().join("parent");

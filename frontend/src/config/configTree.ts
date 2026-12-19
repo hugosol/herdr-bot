@@ -12,7 +12,11 @@ function pathSegments(path: string): ConfigKey[] {
   if (path.startsWith('.')) throw new Error('配置键格式无效。')
   for (const match of path.matchAll(tokens)) {
     if (match.index !== end) throw new Error('配置键格式无效。')
-    segments.push(match[1] ?? JSON.parse(match[2]))
+    try {
+      segments.push(match[1] ?? JSON.parse(match[2]))
+    } catch {
+      throw new Error('配置键格式无效。')
+    }
     end = match.index + match[0].length
   }
   if (end !== path.length || segments.length === 0) throw new Error('配置键格式无效。')

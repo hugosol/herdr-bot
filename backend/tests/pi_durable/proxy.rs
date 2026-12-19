@@ -43,8 +43,8 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
         }
     });
     fixture.configure_model("http://owned-model.invalid/v1");
-    let mut config = Config::load(&source).unwrap();
-    config.proxy = Some(format!("http://{addr}"));
+    fixture.append_local(&format!("features.server.proxy = 'http://{addr}'"));
+    let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
@@ -98,6 +98,20 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     let server = TestServer::start(&config).await;
     expect_launch_failure(&fixture, &server, "proxy-configuration").await;
     drop((server, provider));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn malformed_proxy_is_not_treated_as_disabled() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fixture.append_local("features.server.proxy = 'http://private-value@127.0.0.1:10808'");
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let failed = expect_launch_failure(&fixture, &server, "proxy-configuration").await;
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("features.server.proxy"));
+    assert!(!failed.to_string().contains("private-value"));
+    assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).exists());
+    drop(server);
     fixture.close().await;
 }
 

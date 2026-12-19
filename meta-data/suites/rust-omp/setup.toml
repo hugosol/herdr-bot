@@ -1,0 +1,9 @@
+[features.suite.skills]
+matt_pocock = "/*unset*/"
+matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
+
+[features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[features.suite.dap]
+codelldb = "/*unset*/"

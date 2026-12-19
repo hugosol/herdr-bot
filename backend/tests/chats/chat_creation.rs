@@ -305,7 +305,7 @@ async fn create_with(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
-    let inputs = input_fixture_with_local("prompt config snapshot", "[core.values]\nrepo = 'D:/first/${literal}'\n").await;
+    let inputs = input_fixture_with_local("prompt config snapshot", "[core.values]\nrepo = '${core.values.checkout}'\ncheckout = 'D:/first/$literal'\n").await;
     let path = inputs._storage.path().join("config.local.toml");
     let raw = "repo=${core.values.repo}; escaped=$${missing}";
     let user = "user ${missing} $${core.values.repo}";
@@ -316,7 +316,7 @@ async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
     create_with(&inputs, input_task(None, raw), user, "succeeded").await;
     let prompts = calls_of_kind(&inputs.herdr, "connect_input");
     assert_eq!(prompts.len(), 2);
-    let expected = format!("repo=D:/first/${{literal}}; escaped=${{missing}}\n\n{user}");
+    let expected = format!("repo=D:/first/$literal; escaped=${{missing}}\n\n{user}");
     for prompt in prompts {
         assert_eq!(common::prompt_body(&prompt), expected);
         let text = prompt["input"].as_str().unwrap();

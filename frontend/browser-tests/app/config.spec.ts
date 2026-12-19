@@ -1,7 +1,183 @@
 import { expect, test, type Locator } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
-import { startServer } from '../support/support'
+import { startServer, writeSuite } from '../support/support'
+
+for (const mode of ['normal', 'config-only']) {
+  test(`Config rereads Suite Task issues without changing the startup snapshot (${mode})`, async ({ page }, testInfo) => {
+    const configOnly = mode === 'config-only'
+    const server = await startServer({ separateCwd: true, firstRunSetup: `
+[features.diagnostics]
+workspace_note = 'startup-note'
+${configOnly ? '[core.chat]\ntoolkit = "/*unset*/"' : ''}
+` })
+    try {
+      const sourceRequests: string[] = []
+      page.on('request', request => {
+        const { pathname } = new URL(request.url())
+        if (pathname === '/api/config/source' || pathname === '/api/config' ||
+          (configOnly && pathname.startsWith('/api/') && pathname !== '/api/config/mode')) {
+          sourceRequests.push(`${request.method()} ${pathname}`)
+        }
+      })
+      const tasks = page.getByRole('region', { name: 'Task 定义' })
+      const local = page.getByRole('region', { name: /config\.local\.toml$/ })
+      const startup = page.getByRole('group', { name: configOnly ? '阻止正常启动' : '待填项' })
+      const reread = tasks.getByRole('button', { name: '重新读取 Task 定义' })
+      const config = page.getByRole('tab', { name: 'config', exact: true })
+      const secret = /PRIVATE-PROMPT|PRIVATE-BROKEN-CONTENT|PRIVATE-CREDENTIAL/
+      async function readConfig(open: () => Promise<unknown>, count: number, screenshot: string) {
+        const before = fs.readFileSync(server.localConfigPath, 'utf8')
+        const changes: string[] = []
+        const watcher = fs.watch(path.dirname(server.localConfigPath), (event, name) => {
+          if (!name || name === path.basename(server.localConfigPath)) changes.push(event)
+        })
+        try {
+          const response = page.waitForResponse(response => new URL(response.url()).pathname === '/api/config/source')
+          await open()
+          const result = await response
+          expect(result.ok()).toBe(true)
+          expect(await result.text()).not.toMatch(secret)
+          await expect(tasks.getByRole('status')).toHaveText(`最近一次读取：${count ? `${count} 个问题` : '未发现问题'}`)
+          await expect(startup.getByText(configOnly ? 'core.chat.toolkit' : 'features.translate.root', { exact: true })).toBeVisible()
+          await expect(local.getByText('startup-note', { exact: true })).toBeVisible()
+          await expect(local).not.toContainText('changed-on-disk')
+          await expect(page.locator('body')).not.toContainText(secret)
+          await page.screenshot({ path: testInfo.outputPath(`${mode}-${screenshot}.png`), animations: 'disabled' })
+          expect(sourceRequests.splice(0)).toEqual(['GET /api/config/source'])
+          expect(changes).toEqual([])
+          expect(fs.readFileSync(server.localConfigPath, 'utf8')).toBe(before)
+        } finally {
+          watcher.close()
+        }
+      }
+
+      await page.setViewportSize({ width: 1280, height: 1000 })
+      const goto = () => page.goto(`${server.baseURL}?layout=expanded`)
+      if (!configOnly) await goto()
+      await readConfig(configOnly ? goto : () => config.click(), 0, 'initial')
+      const packageFile = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'tasks.json')
+      const alpha = packageFile('alpha')
+      const beta = packageFile('beta')
+      const broken = packageFile('broken')
+      const task = {
+        id: 'shared-id', name: 'Alpha task', agent: 'omp', taskType: 'normal', chatName: '{task.name}',
+        model: 'default', thinking: 'default', skill: null, prompt: 'PRIVATE-PROMPT',
+      }
+      const sibling = { ...task, id: 'sibling', name: 'Sibling' }
+      const other = { ...task, name: 'Beta task' }
+      fs.writeFileSync(alpha, JSON.stringify({ tasks: [task] }))
+      fs.writeFileSync(beta, JSON.stringify({ tasks: [sibling, other] }))
+      fs.writeFileSync(broken, '{"credential":"PRIVATE-CREDENTIAL","tasks":[{"prompt":"PRIVATE-BROKEN-CONTENT"')
+      await readConfig(() => reread.click(), 2, 'task-issues')
+      const conflict = tasks.getByRole('listitem').filter({ hasText: 'shared-id' })
+      await expect(conflict).toContainText('Task ID 冲突')
+      async function expectPath(row: Locator, expected: string) {
+        const source = row.getByText(/tasks\.json$/)
+        await expect(source).toBeVisible()
+        expect(path.normalize(await source.innerText())).toBe(expected)
+      }
+      for (const [name, file, index] of [['Alpha task', alpha, 1], ['Beta task', beta, 2]] as const) {
+        const origin = conflict.getByText(name, { exact: true }).locator('..')
+        await expectPath(origin, file)
+        await expect(origin).toContainText(`第 ${index} 项`)
+      }
+      await expectPath(tasks.getByRole('listitem').filter({ hasText: '文件损坏' }), broken)
+      await page.setViewportSize({ width: 320, height: 900 })
+      await tasks.screenshot({ path: testInfo.outputPath(`${mode}-task-issues-mobile.png`), animations: 'disabled' })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+      await page.setViewportSize({ width: 1280, height: 1000 })
+
+      if (!configOnly) await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+      fs.writeFileSync(beta, JSON.stringify({ tasks: [sibling, { ...other, id: 'repaired-id' }] }))
+      fs.writeFileSync(broken, JSON.stringify({ tasks: [] }))
+      const original = fs.readFileSync(server.localConfigPath, 'utf8')
+      fs.writeFileSync(server.localConfigPath, original.replace('startup-note', 'changed-on-disk'))
+      expect(fs.readFileSync(server.localConfigPath, 'utf8')).toContain('changed-on-disk')
+      await readConfig(configOnly ? () => reread.click() : () => config.click(), 0, 'tasks-repaired')
+      await expect(tasks.getByRole('listitem')).toHaveCount(0)
+      await local.screenshot({ path: testInfo.outputPath(`${mode}-startup-values.png`), animations: 'disabled' })
+    } finally {
+      await server.cleanup()
+    }
+  })
+}
+
+test('first launch stays in Config until core is filled and the service restarts', async ({ page }, testInfo) => {
+  const server = await startServer({ separateCwd: true, firstRunSetup: `
+[core.chat]
+toolkit = "/*unset*/"
+` })
+  try {
+    const generated = fs.readFileSync(server.localConfigPath, 'utf8')
+    const toolkit = /(toolkit\s*=\s*)["']\/\*unset\*\/["']/
+    expect(generated).toMatch(toolkit)
+    expect(generated).toMatch(/root\s*=\s*["']\/\*unset\*\/["']/)
+    const requests: string[] = []
+    page.on('request', request => {
+      const pathname = new URL(request.url()).pathname
+      if (pathname.startsWith('/api/')) requests.push(`${request.method()} ${pathname}`)
+    })
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    await expect(page.getByRole('heading', { name: 'Config', level: 1 })).toBeVisible()
+    await expect(page.getByText('仅配置模式')).toBeVisible()
+    const blockers = page.getByRole('group', { name: '阻止正常启动' })
+    await expect(blockers.getByText('core.chat.toolkit', { exact: true })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'server', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    const local = page.getByRole('region', { name: /config\.local\.toml$/ })
+    await expect(local.getByText('toolkit', { exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('config-only.png'), animations: 'disabled' })
+    await page.setViewportSize({ width: 320, height: 720 })
+    await page.getByText('本次新增', { exact: false }).click()
+    await expect(page.getByRole('group', { name: '本次新增' }).getByText('features.translate.root', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.screenshot({ path: testInfo.outputPath('config-only-mobile.png'), animations: 'disabled' })
+    const operation = await page.request.post(`${server.baseURL}/api/operations/start`)
+    expect(operation.ok()).toBe(false)
+    expect(fs.existsSync(path.join(path.dirname(server.configPath), 'operations', 'calls.tsv'))).toBe(false)
+    expect(fs.existsSync(path.join(server.dataDirectory, 'herdr-bot.db'))).toBe(false)
+    expect(requests).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
+
+    fs.writeFileSync(server.localConfigPath, generated.replace(toolkit, (_, key) => `${key}'${server.cwd}'`))
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.reload()
+    await expect(blockers.getByText('core.chat.toolkit', { exact: true })).toBeVisible()
+    expect(requests.slice(2)).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
+    await server.restart()
+    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.getByRole('tab', { name: 'config', exact: true }).click()
+    await expect(page.getByText('仅配置模式')).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '待填项' }).getByText('features.translate.root', { exact: true })).toBeVisible()
+    await expect(blockers).toHaveCount(0)
+    await expect(local.getByText(server.cwd, { exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('config-after-restart.png'), animations: 'disabled' })
+  } finally {
+    await server.cleanup()
+  }
+})
+
+test('a failed mode request leaves navigation and business feeds offline', async ({ page }) => {
+  const server = await startServer()
+  try {
+    const paths: string[] = []
+    page.on('request', request => {
+      const pathname = new URL(request.url()).pathname
+      if (pathname.startsWith('/api/')) paths.push(pathname)
+    })
+    await page.route(`${server.baseURL}/api/config/mode`, route => route.abort(), { times: 1 })
+    await page.goto(server.baseURL)
+    await expect(page.getByRole('alert')).toContainText('无法确认启动模式')
+    await expect(page.getByRole('tab')).toHaveCount(0)
+    expect(paths).toEqual(['/api/config/mode'])
+    await page.reload()
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
+    await expect.poll(() => paths).toContain('/api/sessions/events')
+  } finally {
+    await server.cleanup()
+  }
+})
 
 test('Config follows Scheduler and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
