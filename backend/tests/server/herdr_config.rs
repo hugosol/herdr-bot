@@ -43,7 +43,7 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     let dir = TempDir::new("shipped configuration");
     let root = dir.path();
     let main = root.join("herdr-bot.toml");
-    let local = root.join("config.local.toml");
+    let local = root.join("config.toml");
     fs::create_dir_all(root.join("backend/static")).unwrap();
     fs::write(root.join("backend/static/index.html"), "owned page").unwrap();
     fs::write(&main, include_str!("../../../herdr-bot.toml")).unwrap();

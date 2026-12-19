@@ -122,13 +122,15 @@ npm --prefix pi-durable run build
 
 Upgrading? First [migrate a stopped copy](./docs/usage.md#在停服副本迁移配置与随包-task). [Import ordinary Chat history offline](./docs/usage.md#普通-chat-历史迁入-sqlite) if needed. Startup never imports JSON.
 
+If the old checkout used `config.local.toml`, stop the service, back up the file and rename it to `config.toml` before starting the new version. If both files exist, compare them and merge your settings instead of overwriting either file.
+
 From the repository root, run:
 
 ```powershell
 .\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
 ```
 
-Open [Config](http://127.0.0.1:18787/). First launch creates `config.local.toml` from the root and Suite declarations. Only Config is available until you set `core.chat.toolkit`, `core.chat.agents.omp` and `core.chat.agents.pi` in that file and restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. Only Config is available until you set `core.chat.toolkit`, `core.chat.agents.omp` and `core.chat.agents.pi` in that file and restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
 
 | To use | Set up |
 | --- | --- |
@@ -156,7 +158,7 @@ A Suite author can add `setup.toml` and `setup.md` by hand. Restart to pick up n
 
 For Rust, run `bun run rust:build` in pi-pidgin and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 
-For pstack, run `bun run pstack:build` in pi-pidgin. In `config.local.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
+For pstack, run `bun run pstack:build` in pi-pidgin. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
 
 Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Chat. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.
 

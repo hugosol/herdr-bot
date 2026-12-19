@@ -45,7 +45,7 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 ## 本机 AgentHost 选择
 
-首次启动后，发布版修改 EXE 旁的 `config.toml`，源码版修改仓库根目录的 `config.local.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+首次启动后，两版都修改 `herdr-bot.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
 Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
@@ -601,7 +601,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ### rust-omp
 
-在 pi-pidgin 根目录执行 `bun run rust:build`。在 `config.local.toml` 的 `[core.chat]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
+在 pi-pidgin 根目录执行 `bun run rust:build`。在 `config.toml` 的 `[core.chat]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
 
 `codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-grilling-suite-omp` 相同的本机路径配置：`[features.suite.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.suite.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
 
@@ -615,7 +615,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ### 用 browse-pi 操作 Chrome
 
-1. 在 Windows 上运行 `npm install -g @opencode/browse`。在 `config.local.toml` 的 `[features.suite.mcp]` 下将 `browse` 设为包含 `browse.exe` 的目录，重启后端。
+1. 在 Windows 上运行 `npm install -g @opencode/browse`。在 `config.toml` 的 `[features.suite.mcp]` 下将 `browse` 设为包含 `browse.exe` 的目录，重启后端。
 2. 运行 `browse install --agent none`，在需要复用登录状态的 Chrome 个人资料中确认安装扩展。若未自动配对，运行 `browse pair`，在扩展选项中输入一次性配对码。
 3. 用 `browse status` 确认 Chrome 已连接。用 `browse-pi` Task 发起 Chat，在 Pi 中用 `/mcp` 查看 Browse 连接。只有用户在已有标签页点击扩展按钮后，Browse 才能接管该页。
 

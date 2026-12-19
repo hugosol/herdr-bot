@@ -306,7 +306,7 @@ async fn create_with(
 #[tokio::test(flavor = "multi_thread")]
 async fn config_renders_only_fixed_fields_and_stays_frozen_between_messages() {
     let inputs = input_fixture_with_local("prompt config snapshot", "[core.values]\nrepo = '${core.values.checkout}'\ncheckout = 'D:/first/$literal'\n").await;
-    let path = inputs._storage.path().join("config.local.toml");
+    let path = inputs._storage.path().join("config.toml");
     let raw = "repo=${core.values.repo}; escaped=$${missing}";
     let user = "user ${missing} $${core.values.repo}";
     let saved = save_task(&inputs.server, input_task(None, raw)).await;

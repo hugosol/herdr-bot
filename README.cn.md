@@ -122,13 +122,15 @@ npm --prefix pi-durable run build
 
 旧部署先[在停服副本迁移配置与随包 Task](./docs/usage.md#在停服副本迁移配置与随包-task)，按需将[普通 Chat 历史迁入 SQLite](./docs/usage.md#普通-chat-历史迁入-sqlite)。服务启动不会自动导入 JSON。
 
+旧源码版使用 `config.local.toml` 时，停服备份后将它重命名为 `config.toml`。若目标已存在，先核对两份文件，不要覆盖。
+
 在仓库根目录执行：
 
 ```powershell
 .\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
 ```
 
-打开 [Config](http://127.0.0.1:18787/)。首次启动按部署根与 Suite 声明生成 `config.local.toml`。核心项未填时只能访问 Config。按[填写说明](./setup.md)设置 `core.chat.toolkit`、`core.chat.agents.omp` 和 `core.chat.agents.pi`，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [herdr-bot.toml](./herdr-bot.toml) 中的共享默认值，在本机文件覆盖对应键。
+打开 [Config](http://127.0.0.1:18787/)。首次启动按部署根与 Suite 声明生成 `config.toml`。核心项未填时只能访问 Config。按[填写说明](./setup.md)设置 `core.chat.toolkit`、`core.chat.agents.omp` 和 `core.chat.agents.pi`，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [herdr-bot.toml](./herdr-bot.toml) 中的共享默认值，在本机文件覆盖对应键。
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
@@ -156,7 +158,7 @@ npm --prefix pi-durable run build
 
 要用 Rust，在 pi-pidgin 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Chat 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
 
-要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.local.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-omp/dap.json) 的路径。将 `features.suite.dap.codelldb` 指向 VSIX 解压目录。使用带 grilling 的版本还要准备 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。
+要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-omp/dap.json) 的路径。将 `features.suite.dap.codelldb` 指向 VSIX 解压目录。使用带 grilling 的版本还要准备 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。
 
 修改 TOML 后重启后端。给一个 OMP Task 选择名为 **pstack** 的 Suite，发起新 Chat。需要给 pstack 的角色分配模型时，在 OMP 中使用 `/skill:setup-pstack`。
 

@@ -4,7 +4,7 @@
 # 客户端只能请求执行“启动”这个固定操作，无法替换命令、脚本路径或工作目录。
 
 # 共享默认值由本机配置逐项覆盖。首次启动按 setup.toml 生成本机文件，填写方法见 setup.md。
-local_file = "config.local.toml"
+local_file = "config.toml"
 static_directory = "${core.roots.project}/backend/static"
 
 [core]

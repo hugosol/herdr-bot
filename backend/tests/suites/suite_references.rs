@@ -153,7 +153,7 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     let bot = config.scheduler.bot_directory.join("worker.json");
     fs::write(&bot, json!({"id":"worker","name":"Worker","when":"","description":"",
         "input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
-    let local = root.path().join("config.local.toml");
+    let local = root.path().join("config.toml");
     config.local_file = Some(local.clone());
     fs::write(&local, "[features.suite.mcp]\nsearch = 'controlled-search'\n").unwrap();
     fs::write(package.join("setup.toml"), "[features.suite.mcp]\nsearch = '/*unset*/'\n").unwrap();

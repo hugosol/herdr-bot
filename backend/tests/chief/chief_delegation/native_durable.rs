@@ -66,7 +66,7 @@ impl Chief {
         fs::write(&cli, PEER).unwrap();
         fs::write(root.join("auth.json"), "{}").unwrap();
         let quote = |path: PathBuf| toml::Value::String(path.to_str().unwrap().into()).to_string();
-        let local = root.join("config.local.toml");
+        let local = root.join("config.toml");
         fs::write(&local, format!(r#"
             core.roots.project = {}
             core.node = {}

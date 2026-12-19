@@ -17,7 +17,7 @@
 | 部署根的 `setup.toml` | 产品自身需要初始化的 `core` 和 `features` 键。 |
 | `<suites.directory>/<suite-id>/setup.toml` | Suite 及随包 Task 的 `features` 需求。作者按需手建，创建、读取和升级 Suite 都不自动补建。 |
 | 同目录 `setup.md` | 可选的填写说明、安装方法和示例。程序不解析、不执行。 |
-| 本机 TOML | 保存初始化结果、本机选择和对产品默认值的显式覆盖。源码版默认 `config.local.toml`，发布版默认 `config.toml`。 |
+| 本机 TOML | 保存初始化结果、本机选择和对产品默认值的显式覆盖。源码版和发布版默认都用 `config.toml`。 |
 
 产品开发者保证共享默认值和根声明不重复。**配置编译只对照本机文件；运行配置加载才合并共享设置与本机覆盖。** 没有 `local_file` 的隔离部署不向主配置回写。相对的 `local_file` 从主配置所在目录定位。
 
@@ -145,7 +145,7 @@ A、B 并存时始终报告**配置声明冲突**，即使用户已填入其中�
 | `scrapling-pi` | GitHub Trending 推荐 |
 | `codebase-exploration-omp` | 概要规划、概要方案转 Map、Task 创建者、prompt优化者——Map维度、Bot 需求对齐者、Bot 整体分层设计与创建者、创建task-script type |
 
-源码版和发布版均由首次启动生成本机文件。安装包带产品声明、说明及初始定义，升级包更新产品文件，不覆盖本机文件和用户维护的定义。先将 [发布脚本](../../scripts/release.mjs)、安装说明和两份 README 切换到新流程，完成新装和升级验收后再移除 `config.example.toml` 及复制流程。
+源码版和发布版均由首次启动生成本机文件。旧源码部署在停服后将 `config.local.toml` 重命名为 `config.toml`，不在启动时探测或合并两个文件。安装包带产品声明、说明及初始定义，升级包更新产品文件，不覆盖本机文件和用户维护的定义。先将 [发布脚本](../../scripts/release.mjs)、安装说明和两份 README 切换到新流程，完成新装和升级验收后再移除 `config.example.toml` 及复制流程。
 
 ## 验收场景
 

@@ -38,7 +38,7 @@ test('standalone Windows install and in-place upgrade', async t => {
         'meta-data', 'migrate-distributed-configuration.exe', 'setup.md', 'setup.toml', 'static',
     ]);
     const system = read('herdr-bot.toml');
-    assert.match(system, /^local_file = "config.toml"/m);
+    assert.match(system, /^local_file = "config\.toml"$/m);
     assert.match(system, /^static_directory = "\$\{core\.roots\.project\}\/static"/m);
     assert.match(system, /^active = 'direct'/m);
     assert.match(system, /^listen_addr = '127\.0\.0\.1:18787'/m);

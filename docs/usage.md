@@ -92,7 +92,9 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ## 本机根目录与解析规则
 
-源码版首次启动自动生成 `config.local.toml`。打开 **Config**，按[本机填写说明](../setup.md)填写 toolkit、OMP 和 Pi 目录后重启。发布版的本机文件是安装目录中的 `config.toml`。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
+源码版和发布版首次启动时都在 `herdr-bot.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)填写 toolkit、OMP 和 Pi 目录后重启。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
+
+旧源码版如果只需更改文件名，停服备份后将 `config.local.toml` 重命名为 `config.toml`，再启动新版。若两个文件都存在，先核对并合并设置，不要直接覆盖。服务只读取 `local_file` 指定的文件，不自动查找旧名。
 
 两份文件在启动时合并。同名表逐项合并，本机标量和数组覆盖共享值；缺省项使用服务默认值。提示词直接引用同一份已加载配置，例如 `${core.roots.project}`，仅供提示词使用的文字可放在 `[core.values]`。修改这两份文件后均须重启，页面和提示词不会提前使用尚未生效的内容。不要在普通参考值中保存凭据。
 
@@ -121,7 +123,7 @@ skills = "${features.translate.repository}/skills"
 以下迁移步骤适用于旧源码部署。发布版升级请使用[升级包](GETTING-STARTED.md#升级并保留数据)。
 
 1. 按[本机填写说明](../setup.md)将本机设置移入 `core` / `features`。旧顶层 `listen_addr`、`proxy`、`herdr`、`roots`、`values` 不再接受：监听地址改为 `core.server.listen_addr`，代理改为 `features.server.proxy`，宿主设置改为 `core.agent_host`，提示词文字改为 `core.values`。原来的路径根按用途归类，并同步更新 Task、Bot、Map、Suite 和工具定义中的完整引用名称。
-2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.local.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${core.roots.project}`、`${herdr-bot-api-url}` 改为 `${core.values.api_url}`、`${local-temp-path}` 改为 `${features.cleanup.temp}`。
+2. 将服务 TOML 的 `paths_file`、`prompts_file` 替换为 `local_file = 'config.toml'`。更新定义中的引用，例如 `${herdr-bot-path}` 改为 `${core.roots.project}`、`${herdr-bot-api-url}` 改为 `${core.values.api_url}`、`${local-temp-path}` 改为 `${features.cleanup.temp}`。
 3. 保留旧本机文件的离线备份后重启，打开 Config 核对各文件的原值。新服务不接受旧字段、不读取旧词典，也不自动改写用户定义或历史。
 
 只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin herdr-paths -- --config herdr-bot.toml`。它输出 JSON，不启动服务或创建业务目录。`--paths` 仍用于隔离验收的独立依赖根清单，不是服务的第二套配置源。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
@@ -270,7 +272,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
    & $tool @paths
    ```
 
-5. 核对后将已迁移的本机配置和变动的定义按原位置部署，保留新版产品主配置及根声明。手工核对旧主配置中的本机定制。仍有 `core.herdr` 的部署先显式设置 `core.agent_host`；仍有 `core.chat.pi-durable.node` 的部署把命令移到本机 `core.node`，避免与新版共享值重复。升级不会把新安装包的 Suite 声明写进已有包。需要时先比较再按需合并。
+5. 核对后按新版 `herdr-bot.toml` 的 `local_file` 部署已迁移的本机配置。默认文件名为 `config.toml`，旧源码版的 `config.local.toml` 在部署时改名，不要改动回退副本中的文件名。变动的定义按原位置部署，保留新版产品主配置及根声明。手工核对旧主配置中的本机定制。仍有 `core.herdr` 的部署先显式设置 `core.agent_host`；仍有 `core.chat.pi-durable.node` 的部署把命令移到本机 `core.node`，避免与新版共享值重复。升级不会把新安装包的 Suite 声明写进已有包。需要时先比较再按需合并。
 6. 回退副本时保持停服，执行 `& $tool @paths --restore $revision --confirm-stopped`。清单标记的新增文件会被移除，原文件按备份字节还原。核对原版本及其配套文件后再恢复旧服务。迁移不保证多文件事务。若中断，先核对备份和现场；备份或目标已被改动时拒绝覆盖，另用停服前的完整备份人工恢复。重新演练请用新副本和新备份目录。
 
 ### 从集中清单迁移 Suite 包

@@ -25,7 +25,7 @@ const targetDirectory = process.env.CARGO_TARGET_DIR
 const binary = path.join(targetDirectory, 'debug', 'herdr-bot.exe')
 const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
-const localConfigName = 'config.local.toml'
+const localConfigName = 'config.toml'
 
 export type TaskView = {
   id: string

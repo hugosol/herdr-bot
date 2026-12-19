@@ -24,8 +24,7 @@ function replace(text, pattern, value) {
 
 function configurePortable(dir) {
     const path = join(dir, 'herdr-bot.toml');
-    let system = replace(readFileSync(path, 'utf8'), /^local_file = .*$/m, 'local_file = "config.toml"');
-    system = replace(system, /^static_directory = .*$/m, 'static_directory = "${core.roots.project}/static"');
+    let system = replace(readFileSync(path, 'utf8'), /^static_directory = .*$/m, 'static_directory = "${core.roots.project}/static"');
     system = replace(system, /^active = .*$/m, "active = 'direct' # direct、app 或 tui");
     writeFileSync(path, system);
 }

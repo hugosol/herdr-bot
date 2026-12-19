@@ -25,14 +25,14 @@ it.each([
 it('shows read-only key/value pairs under their file paths, including when another file fails', async () => {
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [
     { path: 'C:/bot/herdr-bot.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
-    { path: 'C:/bot/config.local.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
+    { path: 'C:/bot/config.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
     { path: 'C:/bot/task-options.toml', entries: [], error: 'Task 目录无法读取' },
   ] })))
   const { container } = render(<ConfigPanel />)
   const main = within(await screen.findByRole('region', { name: 'C:/bot/herdr-bot.toml' }))
   expect(main.getAllByRole('term').map(term => term.textContent)).toEqual(['enabled', 'limit'])
   expect(main.getAllByRole('definition').map(value => value.textContent)).toEqual(['false', '0'])
-  const local = within(screen.getByRole('region', { name: 'C:/bot/config.local.toml' }))
+  const local = within(screen.getByRole('region', { name: 'C:/bot/config.toml' }))
   expect(local.getAllByRole('term').map(term => term.textContent)).toEqual(['project', 'note', '[0]', 'nested', 'empty'])
   expect(local.getAllByRole('definition').map(value => value.textContent)).toEqual(['C:/work/project with spaces', 'first line\nsecond line', 'one', 'true', '{}'])
   expect(within(screen.getByRole('region', { name: 'C:/bot/task-options.toml' })).getByRole('alert')).toHaveTextContent('Task 目录无法读取')
@@ -91,7 +91,7 @@ it('places root values before groups without reordering mixed array members', as
       { key: 'core.agent_host.active', value: 'app' },
       { key: 'core.roots.data', value: 'state' },
       { key: 'core.values.mixed[0].id', value: 'first' },
-      { key: 'local_file', value: 'config.local.toml' },
+      { key: 'local_file', value: 'config.toml' },
       { key: 'core.values.mixed[1]', value: 'second' },
       { key: 'core.server.listen_addr', value: '127.0.0.1:18787' },
     ],
@@ -312,7 +312,7 @@ it('replaces loading feedback with a request error', async () => {
 
 it.each([
   { files: [], message: '尚无配置文件。' },
-  { files: [{ path: 'C:/bot/config.local.toml', entries: [], error: null }], message: '此文件没有配置项。' },
+  { files: [{ path: 'C:/bot/config.toml', entries: [], error: null }], message: '此文件没有配置项。' },
 ])('reports an empty result as "$message"', async ({ files, message }) => {
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], files, diagnostics: [] })))
   render(<ConfigPanel />)
