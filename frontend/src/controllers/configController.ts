@@ -1,4 +1,4 @@
-import { configTree, type ConfigEntry, type ConfigNodes } from '../config/configTree'
+import { configLabel, configTree, pathSegments, type ConfigEntry, type ConfigNodes } from '../config/configTree'
 import { isTaskIssue, type TaskIssue } from './taskController'
 
 type ConfigDocument = { path: string; entries: ConfigEntry[]; error: string | null }
@@ -19,7 +19,27 @@ export type ConfigDiagnostic = {
   sources: [source: string, value: string][]
   comparison?: SourceComparison
 }
-export type ConfigSnapshot = { files: ConfigFile[]; diagnostics: ConfigDiagnostic[]; taskIssues: TaskIssue[] }
+export type SourceTree = Map<string, { item?: ConfigDiagnostic; children?: SourceTree }>
+export type ConfigSnapshot = {
+  files: ConfigFile[]
+  blockers: ConfigDiagnostic[]
+  diagnostics: ConfigDiagnostic[]
+  sources: SourceTree
+  sourceCount: number
+  taskIssues: TaskIssue[]
+}
+
+// A conflicting declaration can be both a value and the parent of other keys.
+function addSource(tree: SourceTree, item: ConfigDiagnostic) {
+  const path = pathSegments(item.key)
+  for (const [index, key] of path.entries()) {
+    const label = configLabel(key)
+    const node = tree.get(label) ?? {}
+    tree.set(label, node)
+    if (index === path.length - 1) node.item = item
+    else tree = node.children ??= new Map()
+  }
+}
 
 function isEntry(value: unknown): value is ConfigEntry {
   return value !== null && typeof value === 'object' &&
@@ -83,9 +103,20 @@ export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
     !Array.isArray(value.taskIssues) || !value.taskIssues.every(isTaskIssue)) {
     throw new Error('配置响应无效。')
   }
+  const blockers: ConfigDiagnostic[] = []
+  const diagnostics: ConfigDiagnostic[] = []
+  const sources: SourceTree = new Map()
+  let sourceCount = 0
+  for (const item of value.diagnostics) {
+    if (item.kind === 'required') blockers.push(item)
+    else if (item.kind === 'source') {
+      addSource(sources, item)
+      sourceCount++
+    } else diagnostics.push(item)
+  }
   return {
     files: value.files.map(file => ({ path: file.path, nodes: configTree(file.entries), error: file.error })),
-    diagnostics: value.diagnostics,
+    blockers, diagnostics, sources, sourceCount,
     taskIssues: value.taskIssues,
   }
 }

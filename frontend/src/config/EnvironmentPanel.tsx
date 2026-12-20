@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
+import { DetailList } from './DetailList'
 import { needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
 
 const labels: Record<CheckState, string> = {
@@ -31,15 +32,12 @@ function Command({ dependency: { entry, probe } }: { dependency: Dependency }) {
 function DependencyRow({ dependency, states }: { dependency: Dependency; states: Map<string, CheckState> }) {
   const { key, state, message, probe, sources, expectPattern, requires, stdout, stderr } = dependency
   const showOutput = probe !== null && state !== 'unchecked' && state !== 'invalid'
-  return <details aria-label={key} className="environment-dependency">
-    <summary>
-      <Status state={state} /> <code>{key}</code>
-      {dependency.thirdParty && <span className="environment-origin">第三方</span>}
-      <Command dependency={dependency} />
-      {showOutput && <span className="config-badge config-badge--info">探测输出</span>}
-      {message && <span className="environment-message">{message}</span>}
-    </summary>
+  return <details aria-label={key} className="config-detail environment-dependency">
+    <summary><code>{key.slice(key.indexOf('.') + 1)}</code><Status state={state} /></summary>
     <dl>
+      {message && <><dt>检测说明</dt><dd className="environment-message">{message}</dd></>}
+      <dt>依赖键</dt><dd><code>{key}</code>{dependency.thirdParty && <span className="environment-origin">第三方</span>}</dd>
+      <dt>验证方式</dt><dd><Command dependency={dependency} /></dd>
       <dt>声明来源</dt><dd>{sources.join('\n')}</dd>
       {requires.length > 0 && <><dt>所需依赖</dt><dd><Requirements keys={requires} states={states} /></dd></>}
       {expectPattern !== null && <><dt>预期输出</dt><dd><code>{expectPattern}</code></dd></>}
@@ -58,11 +56,16 @@ function Results({ snapshot: { dependencies, suites, errors } }: { snapshot: Env
       <strong>环境声明错误</strong>
       {errors.map((error, index) => <div key={index}>{error}</div>)}
     </div>}
-    <details className="environment-group" aria-label="依赖清单" open>
-      <summary>依赖清单 · {dependencies.length}</summary>
+    <DetailList title="依赖清单" count={dependencies.length}>
       {dependencies.length === 0 && <p className="inspector-note">没有环境依赖声明。</p>}
-      {dependencies.map(item => <DependencyRow key={item.key} dependency={item} states={states} />)}
-    </details>
+      {['core', 'features'].map(scope => {
+        const items = dependencies.filter(item => item.key.startsWith(`${scope}.`))
+        return items.length > 0 && <details key={scope} className="config-branch" open>
+          <summary>{scope} <span>{items.length}</span></summary>
+          {items.map(item => <DependencyRow key={item.key} dependency={item} states={states} />)}
+        </details>
+      })}
+    </DetailList>
     {suites.length > 0 && <details className="environment-group" aria-label="Suite 检查">
       <summary>Suite 检查 · {suites.length}</summary>
       <p className="inspector-note">检查结果仅供诊断，不限制发起操作，也不保证实际运行成功。</p>
@@ -165,7 +168,7 @@ export function EnvironmentPanel() {
     </div>
     {state.kind === 'error' && <p role="alert" className="inspector-note">{state.message}</p>}
     {snapshot && <>
-      <p className="inspector-note">按本次启动的声明检查所有依赖。查看不会执行命令。安装工具后可重新检查，修改声明或入口后需重启。</p>
+      <p className="inspector-note">查看不会执行命令。安装工具后可重新检查，修改声明或入口后需重启。</p>
       <Results snapshot={snapshot} />
       {state.kind === 'confirming' && <ConfirmProbes dependencies={snapshot.dependencies}
         cancel={() => setState({ kind: 'ready', snapshot })} approve={() => check(snapshot)} />}

@@ -16,6 +16,12 @@ function mockConfig(...responses: Promise<Response>[]) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+async function openFiles() {
+  const user = userEvent.setup()
+  await user.click(await screen.findByText('配置浏览'))
+  return user
+}
+
 it.each([
   { body: 'normal', status: 200 },
   { body: { mode: 'unknown' }, status: 200 },
@@ -32,12 +38,17 @@ it('shows read-only key/value pairs under their file paths, including when anoth
     { path: 'C:/bot/task-options.toml', entries: [], error: 'Task 目录无法读取' },
   ] })))
   const { container } = render(<ConfigPanel />)
+  expect(await screen.findByRole('group', { name: '配置浏览' })).not.toHaveAttribute('open')
+  const user = await openFiles()
   const main = within(await screen.findByRole('region', { name: 'C:/bot/herdr-bot.toml' }))
   expect(main.getAllByRole('term').map(term => term.textContent)).toEqual(['enabled', 'limit'])
   expect(main.getAllByRole('definition').map(value => value.textContent)).toEqual(['false', '0'])
+  await user.click(screen.getByRole('button', { name: 'config.toml' }))
+  expect(screen.queryByRole('region', { name: 'C:/bot/herdr-bot.toml' })).not.toBeInTheDocument()
   const local = within(screen.getByRole('region', { name: 'C:/bot/config.toml' }))
   expect(local.getAllByRole('term').map(term => term.textContent)).toEqual(['project', 'note', '[0]', 'nested', 'empty'])
   expect(local.getAllByRole('definition').map(value => value.textContent)).toEqual(['C:/work/project with spaces', 'first line\nsecond line', 'one', 'true', '{}'])
+  await user.click(screen.getByRole('button', { name: 'task-options.toml' }))
   expect(within(screen.getByRole('region', { name: 'C:/bot/task-options.toml' })).getByRole('alert')).toHaveTextContent('Task 目录无法读取')
   expect(container.querySelector('input, textarea, [contenteditable="true"]')).not.toBeInTheDocument()
 })
@@ -62,6 +73,7 @@ it('keeps array members and nested lists together and distinguishes literal keys
   ]
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{ path: 'task-options.toml', entries, error: null }] })))
   render(<ConfigPanel />)
+  await openFiles()
   const file = within(await screen.findByRole('region', { name: 'task-options.toml' }))
   const agentsSummary = file.getByText('agents', { exact: true })
   const agents = within(agentsSummary.closest('details')!)
@@ -100,6 +112,7 @@ it('places root values before groups without reordering mixed array members', as
     ],
   }] })))
   render(<ConfigPanel />)
+  await openFiles()
   const file = await screen.findByRole('region', { name: 'herdr-bot.toml' })
   const root = file.querySelector(':scope > .config-panel__tree')!
   expect(Array.from(root.children, child => child.firstElementChild?.textContent)).toEqual([
@@ -131,7 +144,9 @@ it('shows startup blockers, differences by key and successful writes above the r
   const group = (name: string) => within(panel.getByRole('group', { name }))
   expect(screen.getByText('仅配置模式')).toBeVisible()
   expect(screen.getByText(/本次启动快照/)).toHaveTextContent('重启 herdr-bot')
-  expect(group('阻止正常启动').getByText('core.chat.toolkit')).toBeVisible()
+  const blockers = screen.getByRole('group', { name: '阻止正常启动' })
+  expect(within(blockers).getByText('core.chat.toolkit')).toBeVisible()
+  expect(blockers.compareDocumentPosition(screen.getByRole('region', { name: '环境依赖' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(group('配置错误').getByText('broken/setup.toml')).toBeVisible()
   expect(group('配置错误').getByText('声明格式错误')).toBeVisible()
   const conflict = group('配置声明冲突')
@@ -143,11 +158,15 @@ it('shows startup blockers, differences by key and successful writes above the r
   expect(group('引用依赖').getByText('依赖 features.docs.root')).toBeVisible()
   expect(group('本机覆盖').getByText('local.toml').nextElementSibling).toHaveTextContent('custom')
   expect(group('本机覆盖').getByText('setup.toml').nextElementSibling).toHaveTextContent('default')
-  for (const [name, detail] of [['本次新增', '已创建占位符'], ['本次填充', '已填入初始值'], ['声明来源', 'docs/setup.toml']]) {
+  for (const [name, detail] of [['本次新增', '已创建占位符'], ['本次填充', '已填入初始值']]) {
     await user.click(group(name).getByText(name))
     expect(group(name).getByText(detail)).toBeVisible()
   }
-  expect(within(screen.getByRole('region', { name: 'local.toml' })).getByRole('definition')).toHaveTextContent('custom')
+  const sources = group('声明来源')
+  await user.click(sources.getByText('root'))
+  expect(sources.getByText('docs/setup.toml')).toBeVisible()
+  await openFiles()
+  expect(within(await screen.findByRole('region', { name: 'local.toml' })).getByRole('definition')).toHaveTextContent('custom')
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 })
 
@@ -165,24 +184,49 @@ async function openSources(diagnostics: unknown[], configOnly = false) {
   const user = userEvent.setup()
   render(<ConfigPanel configOnly={configOnly} />)
   const group = within(await screen.findByRole('group', { name: '声明来源' }))
-  await user.click(group.getByText('声明来源'))
+  expect(group.getByText('output')).toBeVisible()
+  expect(group.getByText('docs/setup.toml')).not.toBeVisible()
+  await user.click(group.getByText('output'))
   return group
 }
 
 it('compares all declarations with one local expression and one resolved startup value', async () => {
   const group = await openSources([{ ...source, comparison }])
-  const row = within(group.getByRole('listitem'))
+  const row = within(group.getByRole('group', { name: source.key }))
+  expect(row.getByText('"D:/work/output"')).toBeVisible()
   expect(row.getByText('features.docs.output')).toBeVisible()
   expect(row.getByText('本机覆盖')).toBeVisible()
   expect(row.queryByText('声明冲突')).not.toBeInTheDocument()
   expect(row.getAllByRole('term').map(term => term.textContent)).toEqual([
-    'docs/setup.toml', 'notes/setup.toml', '本机值 · station.toml', '当前生效值',
+    'docs/setup.toml', 'notes/setup.toml', '本机值 · station.toml',
   ])
   expect(row.getByText('本机值 · station.toml')).toHaveAttribute('title', 'C:\\bot\\station.toml')
   expect(row.getAllByRole('definition').map(value => value.textContent)).toEqual([
-    '"out"', '"out"', '"${features.docs.root}/output"', '"D:/work/output"',
+    '"out"', '"out"', '"${features.docs.root}/output"',
   ])
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => url !== '/api/config/environment')).toHaveLength(1)
+})
+
+it('expands closed ancestors without merging literal dots or dropping a conflicting parent value', async () => {
+  const diagnostics = ['features.docs', 'features.docs.output', 'features["docs.output"]'].map((key, index) => ({
+    ...source, key, comparison: { ...comparison, conflict: index === 0, effective: String(index) },
+  }))
+  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics })))
+  const user = userEvent.setup()
+  render(<ConfigPanel />)
+  const group = within(await screen.findByRole('group', { name: '声明来源' }))
+  expect(group.getByText('"docs.output"')).toBeVisible()
+  await user.click(group.getByText('features'))
+  expect(group.getByText('output')).not.toBeVisible()
+  await user.click(group.getByRole('button', { name: '展开全部' }))
+  for (const { key, comparison } of diagnostics) {
+    const row = within(group.getByRole('group', { name: key }))
+    expect(row.getByText(comparison.effective)).toBeVisible()
+    expect(row.getByText('docs/setup.toml')).toBeVisible()
+  }
+  await user.click(group.getByRole('button', { name: '收起全部' }))
+  expect(group.getByText('output')).toBeVisible()
+  expect(group.getByText('声明冲突')).not.toBeVisible()
 })
 
 it('keeps a valid local value in effect despite conflicting declarations', async () => {
@@ -193,13 +237,13 @@ it('keeps a valid local value in effect despite conflicting declarations', async
   expect(group.getByText('声明冲突')).toBeVisible()
   expect(group.queryByText('本机覆盖')).not.toBeInTheDocument()
   expect(group.getByText('本机值 · config.toml').nextElementSibling).toHaveTextContent('"${features.docs.root}/output"')
-  expect(group.getByText('当前生效值').nextElementSibling).toHaveTextContent('"D:/work/output"')
+  expect(group.getByText('output').nextElementSibling).toHaveTextContent('"D:/work/output"')
 })
 
 it.each(['""', 'false', '0', '[]', '[redacted]'])('preserves %s as a displayed value, not an unset key', async value => {
   const group = await openSources([{ ...source, comparison: { ...comparison, local: value, effective: value } }])
   expect(group.getByText('本机值 · station.toml').nextElementSibling?.textContent).toBe(value)
-  expect(group.getByText('当前生效值').nextElementSibling?.textContent).toBe(value)
+  expect(group.getByText('output').nextElementSibling?.textContent).toBe(value)
   expect(group.queryByText('未填写')).not.toBeInTheDocument()
 })
 
@@ -214,7 +258,7 @@ it.each([
     ...source, comparison: { ...comparison, state, local, effective: null, overridden: state === 'dependency' },
   }], state === 'inactive')
   expect(group.getByText('本机值 · station.toml').nextElementSibling?.textContent).toBe(local ?? '无本机值')
-  expect(group.getByText('当前生效值').nextElementSibling?.textContent).toBe(label)
+  expect(group.getByText('output').nextElementSibling?.textContent).toBe(label)
   if (state === 'dependency') expect(group.getByText('本机覆盖')).toBeVisible()
 })
 
@@ -272,7 +316,8 @@ it.each([false, true])('rereads Task definitions without losing startup diagnost
   expect(tasks.queryByRole('alert')).not.toBeInTheDocument()
   expect(tasks.queryByRole('list')).not.toBeInTheDocument()
   expect(screen.getByText('需要填写')).toBeVisible()
-  expect(screen.getByText('/*unset*/')).toBeVisible()
+  await openFiles()
+  expect(await screen.findByText('/*unset*/')).toBeVisible()
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => url !== '/api/config/environment')).toHaveLength(3)
 })
 
@@ -319,6 +364,7 @@ it.each([
 ])('reports an empty result as "$message"', async ({ files, message }) => {
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], files, diagnostics: [] })))
   render(<ConfigPanel />)
+  await openFiles()
   expect(await screen.findByText(message)).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })

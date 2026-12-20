@@ -1,7 +1,8 @@
-import { useEffect, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { DetailList } from './DetailList'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
-import { loadConfig, type ConfigDiagnostic, type ConfigSnapshot } from '../controllers/configController'
+import { loadConfig, type ConfigDiagnostic, type ConfigSnapshot, type SourceTree } from '../controllers/configController'
 import { configLabel, type ConfigNodes } from './configTree'
 import { EnvironmentPanel } from './EnvironmentPanel'
 import './configPanel.css'
@@ -24,8 +25,36 @@ function ConfigTree({ nodes, nested = false }: { nodes: ConfigNodes; nested?: bo
   </div>
 }
 
+function ConfigBrowser({ files }: { files: ConfigSnapshot['files'] }) {
+  const heading = useId()
+  const title = useRef<HTMLHeadingElement>(null)
+  const [opened, setOpened] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  const file = files.find(item => item.path === selected) ?? files[0]
+  return <details className="inspector-sheet config-browser" aria-label="配置浏览"
+    onToggle={event => { if (event.target === event.currentTarget && event.currentTarget.open) setOpened(true) }}>
+    <summary>配置浏览 <span>{files.length} 个文件</span></summary>
+    {opened && (!file ? <p className="inspector-note">尚无配置文件。</p> : <>
+      {files.length > 1 && <nav className="config-index" aria-label="定位配置文件">
+        {files.map(item => <NierButton key={item.path} title={item.path} aria-pressed={item === file}
+          onClick={() => {
+            setSelected(item.path)
+            title.current?.focus()
+          }}>
+          {item.path.split(/[\\/]/).at(-1)}
+        </NierButton>)}
+      </nav>}
+      <section className="config-panel__file" aria-labelledby={heading}>
+        <h2 id={heading} ref={title} className="config-panel__path" tabIndex={-1}>{file.path}</h2>
+        {file.error !== null && <p className="inspector-note" role="alert">{file.error}</p>}
+        {file.nodes.size > 0 ? <ConfigTree key={file.path} nodes={file.nodes} />
+          : file.error === null && <p className="inspector-note">此文件没有配置项。</p>}
+      </section>
+    </>)}
+  </details>
+}
+
 const diagnosticLabels = new Map([
-  ['required', '阻止正常启动'],
   ['error', '配置错误'],
   ['conflict', '配置声明冲突'],
   ['unset', '待填项'],
@@ -33,7 +62,6 @@ const diagnosticLabels = new Map([
   ['override', '本机覆盖'],
   ['added', '本次新增'],
   ['filled', '本次填充'],
-  ['source', '声明来源'],
 ])
 
 const unavailableLabels = {
@@ -44,9 +72,9 @@ const unavailableLabels = {
   missing: '缺少配置',
 }
 
-function DiagnosticItem({ item }: { item: ConfigDiagnostic }) {
+function DiagnosticInfo({ item }: { item: ConfigDiagnostic }) {
   const { key, message, sources, comparison } = item
-  return <li>
+  return <>
     {key && <code>{key}</code>}
     {comparison?.overridden && <span className="config-badge config-badge--info">本机覆盖</span>}
     {comparison?.conflict && <span className="config-badge">声明冲突</span>}
@@ -60,17 +88,43 @@ function DiagnosticItem({ item }: { item: ConfigDiagnostic }) {
           <dt title={comparison.localFile}>本机值 · {comparison.localFile.split(/[\\/]/).at(-1)}</dt>
           <dd>{comparison.local ?? '无本机值'}</dd>
         </div>
-        <div className="config-source__effective">
-          <dt>当前生效值</dt>
-          <dd>{comparison.state === 'effective' ? comparison.effective
-            : <span className="config-badge">{unavailableLabels[comparison.state]}</span>}</dd>
-        </div>
       </>}
     </dl>}
-  </li>
+  </>
 }
 
-function ConfigDiagnostics({ diagnostics }: { diagnostics: ConfigDiagnostic[] }) {
+function DeclarationTree({ tree }: { tree: SourceTree }) {
+  return <div className="config-sources">
+    {Array.from(tree, ([label, { item, children }]) => {
+      const comparison = item?.comparison
+      return <Fragment key={label}>
+        {item && <details className="config-detail" aria-label={item.key}>
+          <summary>
+            <code>{label}</code>
+            <span className="config-effective">
+              {!comparison ? '—' : comparison.state === 'effective' ? comparison.effective
+                : <span className="config-badge">{unavailableLabels[comparison.state]}</span>}
+            </span>
+          </summary>
+          <div className="config-comparison"><DiagnosticInfo item={item} /></div>
+        </details>}
+        {children && <details open className="config-branch">
+          <summary>{label}</summary>
+          <DeclarationTree tree={children} />
+        </details>}
+      </Fragment>
+    })}
+  </div>
+}
+
+function DiagnosticGroup({ kind, label, items }: { kind: string; label: string; items: ConfigDiagnostic[] }) {
+  return <details aria-label={label} data-kind={kind} open={kind !== 'added' && kind !== 'filled'}>
+    <summary>{label} <span>{items.length}</span></summary>
+    <ul>{items.map((item, index) => <li key={index}><DiagnosticInfo item={item} /></li>)}</ul>
+  </details>
+}
+
+function ConfigDiagnostics({ snapshot: { diagnostics, sources, sourceCount } }: { snapshot: ConfigSnapshot }) {
   const groups = new Map<string, ConfigDiagnostic[]>()
   for (const kind of diagnosticLabels.keys()) groups.set(kind, [])
   for (const diagnostic of diagnostics) {
@@ -83,12 +137,12 @@ function ConfigDiagnostics({ diagnostics }: { diagnostics: ConfigDiagnostic[] })
     {Array.from(groups, ([kind, items]) => {
       if (!items.length) return null
       const label = diagnosticLabels.get(kind) ?? kind
-      return <details key={kind} aria-label={label} data-kind={kind}
-        open={kind !== 'source' && kind !== 'added' && kind !== 'filled'}>
-        <summary>{label} <span>{items.length}</span></summary>
-        <ul>{items.map((item, index) => <DiagnosticItem key={index} item={item} />)}</ul>
-      </details>
+      return <DiagnosticGroup key={kind} kind={kind} label={label} items={items} />
     })}
+    {sourceCount > 0 && <DetailList title="声明来源" count={sourceCount}>
+      <div className="config-source-head"><span>配置项</span><span>当前生效值</span></div>
+      <DeclarationTree tree={sources} />
+    </DetailList>}
   </section>
 }
 
@@ -114,7 +168,6 @@ type ConfigState =
 export function ConfigPanel({ configOnly = false }: { configOnly?: boolean }) {
   const [state, setState] = useState<ConfigState>({ kind: 'loading' })
   const { snapshot } = state
-  const fileId = useId()
 
   useEffect(() => {
     if (state.kind !== 'loading') return
@@ -127,25 +180,12 @@ export function ConfigPanel({ configOnly = false }: { configOnly?: boolean }) {
     return () => abort.abort()
   }, [state])
 
-  function jumpToFile(id: string) {
-    const heading = document.getElementById(id)
-    heading?.focus({ preventScroll: true })
-    heading?.scrollIntoView({ block: 'start' })
-  }
-
   return <div className="inspector config-panel">
-    <InspectorHeading title="Config" meta="只读配置">
-      {snapshot && snapshot.files.length > 1 && <nav className="config-index" aria-label="定位配置文件">
-        {snapshot.files.map((file, index) => <NierButton key={index} title={file.path}
-          onClick={() => jumpToFile(`${fileId}-${index}`)}>
-          {file.path.split(/[\\/]/).at(-1)}
-        </NierButton>)}
-      </nav>}
-    </InspectorHeading>
-    <p className="config-panel__snapshot">
-      {configOnly && <strong>仅配置模式</strong>}
-      配置诊断、主配置和本机配置为本次启动快照。修改配置后，请重启 herdr-bot。
-    </p>
+    <InspectorHeading title="Config" meta={configOnly ? <strong>仅配置模式</strong> : '只读配置'} />
+    <p className="config-panel__snapshot">配置诊断、主配置和本机配置为本次启动快照。修改后请重启 herdr-bot。</p>
+    {snapshot && snapshot.blockers.length > 0 && <div className="inspector-sheet config-diagnostics">
+      <DiagnosticGroup kind="required" label="阻止正常启动" items={snapshot.blockers} />
+    </div>}
     {snapshot ? <section className="inspector-sheet config-diagnostics config-tasks" aria-label="Task 定义">
       <div className="inspector-bar">
         <h2>Task 定义</h2>
@@ -164,18 +204,10 @@ export function ConfigPanel({ configOnly = false }: { configOnly?: boolean }) {
     </section> : state.kind === 'error' ? <div className="inspector-note" role="alert">
       {state.message} <NierButton onClick={() => setState({ kind: 'loading' })}>重试读取配置</NierButton>
     </div> : <p className="inspector-note" role="status">正在读取配置……</p>}
-    <EnvironmentPanel />
-    {snapshot && snapshot.diagnostics.length > 0 && <ConfigDiagnostics diagnostics={snapshot.diagnostics} />}
-    {snapshot && (snapshot.files.length === 0
-      ? <p className="inspector-note">尚无配置文件。</p>
-      : snapshot.files.map((file, index) => {
-        const heading = `${fileId}-${index}`
-        return <section key={index} className="inspector-sheet config-panel__file" aria-labelledby={heading}>
-          <h2 id={heading} className="inspector-bar config-panel__path" tabIndex={-1}>{file.path}</h2>
-          {file.error !== null && <p className="inspector-note" role="alert">{file.error}</p>}
-          {file.nodes.size > 0 ? <ConfigTree nodes={file.nodes} />
-            : file.error === null && <p className="inspector-note">此文件没有配置项。</p>}
-        </section>
-      }))}
+    <div className="config-columns">
+      <EnvironmentPanel />
+      {snapshot && (snapshot.diagnostics.length > 0 || snapshot.sourceCount > 0) && <ConfigDiagnostics snapshot={snapshot} />}
+    </div>
+    {snapshot && <ConfigBrowser files={snapshot.files} />}
   </div>
 }
