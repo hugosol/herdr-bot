@@ -95,6 +95,7 @@ it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进�
   rerender(<TasksPanel {...props} detailRequest={{ id: TASK.id }} />)
   await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'))
   expect(screen.getByRole('searchbox', { name: '搜索 Task' })).toHaveValue('')
+  await screen.findByRole('button', { name: '切换到卡片视图' })
   const target = (await screen.findByRole('heading', { name: TASK.name })).closest('li')!
   await vi.waitFor(() => expect(target.querySelector('details')).toHaveAttribute('open'))
   expect(within(target).queryByTestId('task-create-chat')).not.toBeInTheDocument()
@@ -102,7 +103,64 @@ it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进�
   rerender(<TasksPanel {...props} />)
   await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'))
   await screen.findByRole('heading', { name: SECOND_TASK.name })
+  expect(screen.getByRole('button', { name: '切换到列表视图' })).toBeEnabled()
   expect(screen.queryByRole('heading', { name: TASK.name })).not.toBeInTheDocument()
+})
+
+it.each([
+  { action: '编辑', dialog: '编辑 Task' },
+  { action: '删除', dialog: '是否删除 Task「审查」？' },
+  { action: 'group：审查（未分组）', dialog: '审查 · group' },
+])('可发起 Chat 的 Task 卡片点击「$action」只打开管理弹窗', async ({ action, dialog }) => {
+  const user = userEvent.setup()
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK], options: OPTIONS }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  const card = (await screen.findByRole('button', { name: '发起 Chat：审查' })).closest('li')!
+  await user.hover(card)
+  await user.click(within(card).getByRole('button', { name: action }))
+  expect(await screen.findByRole('dialog', { name: dialog })).toBeVisible()
+  expect(screen.queryByTestId('chat-creation-dialog')).not.toBeInTheDocument()
+})
+
+it('manager 卡片不提供独立 Chat 入口，仍可管理并打开编辑器', async () => {
+  const user = userEvent.setup()
+  const manager = { ...TASK, id: 'manager', name: '流程管理', agent: 'pi-durable', taskType: 'manager' }
+  const options = { ...OPTIONS, agents: [...OPTIONS.agents, 'pi-durable'],
+    thinking: { ...OPTIONS.thinking, 'pi-durable': { default: [] } } }
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, manager], options }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  await screen.findByRole('button', { name: '发起 Chat：审查' })
+  const card = screen.getByRole('heading', { name: manager.name }).closest('li')!
+  await user.hover(card)
+  const actions = within(card)
+  expect(actions.queryByRole('button', { name: /发起 Chat/ })).not.toBeInTheDocument()
+  expect(actions.getByRole('button', { name: /group：流程管理/ })).toBeEnabled()
+  expect(actions.getByRole('button', { name: '删除' })).toBeEnabled()
+  await user.click(actions.getByRole('button', { name: '编辑' }))
+  const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
+  expect(editor.getByTestId('task-type')).toHaveValue('manager')
+})
+
+it('切换 Task 视图保留搜索、Agent、可见性和分组折叠状态', async () => {
+  const user = userEvent.setup()
+  const tasks = [{ ...TASK, group: '开发' }, SECOND_TASK, { ...TASK, id: 'pi-review', agent: 'pi', name: '代码审查' }]
+  mockTaskFetch(() => jsonResponse(200, { tasks, options: OPTIONS }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  await user.type(await screen.findByRole('searchbox', { name: '搜索 Task' }), '审查')
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'omp')
+  await user.click(screen.getByRole('button', { name: '仅显示 visible Task' }))
+  await user.click(screen.getByText('组：开发', { selector: 'summary' }))
+
+  for (const name of ['切换到列表视图', '切换到卡片视图']) {
+    await user.click(screen.getByRole('button', { name }))
+    expect(screen.getByRole('searchbox', { name: '搜索 Task' })).toHaveValue('审查')
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('omp')
+    expect(screen.getByRole('button', { name: '仅显示 visible Task' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('显示 1 / 3 个 Task')).toBeVisible()
+    expect(screen.getByText('组：开发', { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
+  }
+  await user.click(screen.getByText('组：开发', { selector: 'summary' }))
+  expect(screen.getByRole('button', { name: '发起 Chat：审查' })).toBeEnabled()
 })
 
 it('组合搜索、Agent 和可见性后可用键盘清除空结果，且不开放隐藏 Task 的发起入口', async () => {
@@ -219,9 +277,7 @@ async function openTaskLaunch(
 
   render(<App />)
   await openTasks(user)
-  const list = await screen.findByTestId('task-list')
-  const row = within(list).getByRole('heading', { name: TASK.name }).closest('li')!
-  await user.click(within(row).getByTestId('task-create-chat'))
+  await user.click(await screen.findByRole('button', { name: `发起 Chat：${TASK.name}` }))
   const dialog = within(screen.getByTestId('chat-creation-dialog'))
   return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : zonesReply) }
 }
@@ -261,7 +317,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('从 Task 列表发起 Chat：默认 zone', () => {
+describe('从 Task 卡片发起 Chat：默认 zone', () => {
   it.each([
     { name: 'Task 先返回', delayed: 'zones', manual: false },
     { name: 'zone 先返回', delayed: 'tasks', manual: false },
@@ -372,7 +428,7 @@ describe('Task tab：读取与展示', () => {
       name: '审查（修订）', defaultZone: 'test/retired',
     })
   })
-  it('进入 task 入口显示共享 Task 字段与 chat-name 示例', async () => {
+  it('默认显示 Task 卡片，切换列表可查看共享字段与 chat-name 示例，离开再返回仍显示列表', async () => {
     const user = userEvent.setup()
     const literal = { id: 'tpl-literal-1',
     name: '发布检查',
@@ -392,7 +448,18 @@ describe('Task tab：读取与展示', () => {
     render(<App />)
 
     await openTasks(user)
+    const card = await screen.findByTestId('task-item')
+    expect(within(card).getByRole('heading', { name: literal.name })).toBeVisible()
+    expect(card).toHaveAttribute('title', literal.name)
+    expect(within(card).getByRole('button', { name: '发起 Chat：发布检查' })).toBeEnabled()
+    expect(card).not.toHaveTextContent('第一行：检查登录')
+    expect(within(card).queryByText('查看配置与提示词')).not.toBeInTheDocument()
+    expect(within(card).queryByTestId('task-linked-bot')).not.toBeInTheDocument()
+    await user.hover(card)
+    expect(card).toHaveTextContent('deepseek-flash')
+    expect(card).toHaveTextContent('max')
 
+    await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const list = await screen.findByTestId('task-list')
     const row = within(list).getByTestId('task-item')
     expect(row).toHaveTextContent('发布检查')
@@ -413,6 +480,9 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByTestId('server-back'))
     await user.click(screen.getByTestId('tab-files'))
     expect(screen.getByTestId('panel-files')).toBeVisible()
+    await openTasks(user)
+    expect(await screen.findByRole('button', { name: '切换到卡片视图' })).toBeEnabled()
+    expect(await screen.findByText('查看配置与提示词')).toBeVisible()
   })
 
   it('按 agent/model 能力限制 thinking，并在切换时保留或重置', async () => {
@@ -646,6 +716,7 @@ describe('Task tab：读取与展示', () => {
     model: 'deepseek-flash',
     thinking: 'max',
     skill: 'code-review', prompt, suite: null, defaultZone: null })
+    await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const row = screen.getByTestId('task-item')
     expect(row).toHaveTextContent('审查')
     expect(row).toHaveTextContent('alpha · 审查 · pi · a7f3c2')
@@ -740,6 +811,7 @@ describe('Task tab：读取与展示', () => {
 
     render(<App />)
     await openTasks(user)
+    await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
     const list = await screen.findByTestId('task-list')
     const rows = within(list).getAllByTestId('task-item')
     expect(rows.map((row) => row.getAttribute('data-task-id'))).toEqual(['tpl-a', 'tpl-b'])

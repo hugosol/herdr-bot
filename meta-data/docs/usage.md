@@ -528,11 +528,17 @@ OMP 按服务名合并配置。项目 `.omp/lsp.json` 中的同名字段优先�
 
 Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置或会话历史。使用同一原生 agent 目录的 Pi 会话共用该目录的认证，由 Pi 负责协调写入和 OAuth 刷新。不同用户或不同 agent 目录不一定共享认证。原生配置中的 `headers`、`env` 和 URL 仍可能携带密钥，不要写入待分享的包。
 
+### Task 卡片和列表
+
+进入 **task** 默认按组显示卡片。点击卡片打开 **发起 Chat**，确认后才启动。鼠标悬停或在触屏上点右上角的翻转按钮，可查看模型和思考强度，调整分组、编辑或删除 Task。暗色且没有流光的卡片不能发起 Chat，仍可翻转和管理。
+
+点 **列表视图** 可查看完整配置、提示词和关联 Bot，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Bot 跳转查看 Task 详情时临时使用列表。
+
 ### Task 默认 zone
 
 Task 编辑第一步的 **默认 zone** 可选择当前已登记的 zone，也可清空为“未配置”。配置保存为可选的 `defaultZone`，值是 `hugosol/herdr-bot` 这样的 zone ID，不是目录路径；省略或 `null` 表示未配置。
 
-仅从 task 列表选择 Task 发起 Chat 时，弹窗初始化会预选已登记的默认 zone。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
+仅从 task 入口的卡片或列表选择 Task 发起 Chat 时，弹窗初始化会预选已登记的默认 zone。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
 
 默认值只应用一次。弹窗打开后可更换或清空 zone，切换 Task 不再次覆盖选择。zone 入口、chief、Retro、会话恢复与 workflow 不使用该默认值，后端不会据此补全发起请求的 zone。
 
@@ -708,7 +714,7 @@ pi-durable chief Task 经 `POST /api/chats/orchestrate`（`purpose=chief`）发�
 
 ## Task 类型与固定角色扩展
 
-在 task 入口新增或编辑 Task 时，pi/omp 只允许普通（`normal`）Task；流程管理者（`manager`）和需求分流者（`chief`）只允许 `pi-durable`。普通 Task 可从 zone 或 Task 列表独立发起 Chat，也可经 node → Bot → Task 用于节点执行。pi-durable manager 只通过 Map 发起；pi-durable chief 只通过 `chief bot` 入口发起。
+在 task 入口新增或编辑 Task 时，pi/omp 只允许普通（`normal`）Task；流程管理者（`manager`）和需求分流者（`chief`）只允许 `pi-durable`。普通 Task 可从 zone 或 task 入口独立发起 Chat，也可经 node → Bot → Task 用于节点执行。pi-durable manager 只通过 Map 发起；pi-durable chief 只通过 `chief bot` 入口发起。
 
 随仓 `meta-data/tasks.json` 提供默认预设：稳定 ID 与初始名称均为 `durable-chief-bot`，`taskType: "chief"`、`agent: "pi-durable"`，Chat 名称规则为 `chat with durable chief bot`，默认 GPT-6.1-Sol / medium，不选择 Suite 或初始 Skill，固定 prompt 为空。通过既有 `GET /api/tasks`、`GET /api/tasks/{id}`、`POST /api/tasks` 和 `PUT /api/tasks/{id}` 管理，沿用当前模型、思考级别、Suite 与持久化校验。编辑名称不改变其 ID 或用途。该预设是可编辑的定义数据，不是在发起 Chat 时生成的新 Task；自定义或空的存储文件也不会被运行时隐式补入默认预设。定义保存成功不表示 chief 原生扩展、唯一会话权威或模型职责已验收。
 

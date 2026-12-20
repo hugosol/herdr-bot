@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { fixtureChatId, startServer } from '../support/support'
-import { jsonPost } from '../support/ui'
+import { jsonPost, switchToTaskList } from '../support/ui'
 
 // Exercise the shipped package through the editors, public HTTP and the Herdr CLI.
 // The controlled host records delivery, not OMP's execution of the resources.
@@ -65,6 +65,7 @@ codelldb = '${codelldb}'
     await expect(page.getByTestId('task-dialog')).toBeHidden()
     const { tasks: [task] } = await server.getTasks()
     expect(task).toMatchObject({ agent: 'omp', suite: 'rust-omp', skill: 'code-review' })
+    await switchToTaskList(page)
     await page.getByTestId('task-edit').click()
     await page.getByTestId('task-agent').selectOption('pi')
     await page.getByTestId('task-next').click()

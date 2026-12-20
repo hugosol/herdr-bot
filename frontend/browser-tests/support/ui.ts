@@ -55,6 +55,10 @@ export async function activate(locator: Locator, touch: boolean) {
   }
 }
 
+export async function switchToTaskList(page: Page, touch = false) {
+  await activate(page.getByRole('button', { name: '切换到列表视图', exact: true }), touch)
+}
+
 /** 从 Task 预设逐步确认，再明确保存；每一步均操作真实页面。 */
 export async function saveTask(page: Page, touch = false) {
   await activate(page.getByTestId('task-next'), touch)

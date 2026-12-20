@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
-import { jsonPost, saveTask, serializedChatRule } from '../support/ui'
+import { jsonPost, saveTask, serializedChatRule, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -62,6 +62,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await page.setViewportSize({ width: 1440, height: 1500 })
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
   const list = page.getByTestId('task-list')
   const headings = list.getByRole('heading')
   const row = (name: string) => list.getByTestId('task-item').filter({ has: page.getByRole('heading', { name, exact: true }) })
@@ -154,6 +155,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   fs.writeFileSync(beta, betaAfter)
   await page.reload()
   await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
   await expect(headings).toHaveText(remaining)
   await expect(row('Lower').getByTestId('task-prompt-view')).toHaveText('Still writable')
   await list.screenshot({ path: testInfo.outputPath('bundle-task-recovered.png') })
@@ -189,6 +191,7 @@ test('Task default zone persists and is used only while registered', async ({ pa
   await expect(editor).toBeHidden()
   expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultZone: preferred })
 
+  await switchToTaskList(page)
   const row = page.getByTestId('task-item')
   await row.getByTestId('task-edit').click()
   await expect(defaultZone.locator('option', { hasText: alternative })).toHaveCount(1)
@@ -281,6 +284,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await saveTask(page)
 
   await expect(page.getByTestId('task-dialog')).toBeHidden()
+  await switchToTaskList(page)
   const row = page.getByTestId('task-item')
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('发布检查')

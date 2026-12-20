@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectDialogInsideViewport, jsonPost, zoneRowFor } from '../support/ui'
+import { expectDialogInsideViewport, jsonPost, switchToTaskList, zoneRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -39,6 +39,7 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
   expect(saved).toHaveLength(1)
   expect(saved[0]).toMatchObject({ name: 'Browser source', suite: 'shared-omp' })
   const taskURL = `${server.baseURL}/api/tasks/${saved[0].id}`
+  await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-agent').selectOption('pi')
   await page.getByTestId('task-next').click()
@@ -139,6 +140,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   const taskURL = `${baseURL}/api/tasks/${id}`
   const persisted = fs.readFileSync(server.storageFile, 'utf8')
 
+  await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-agent').selectOption('pi')
   await page.getByTestId('task-next').click()
@@ -340,6 +342,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   expect(options).not.toHaveProperty('mcp')
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-next').click()
   const picker = page.getByTestId('task-suite')

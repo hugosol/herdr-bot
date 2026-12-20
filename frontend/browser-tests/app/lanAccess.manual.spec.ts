@@ -12,6 +12,7 @@ import {
   jsonPost,
   saveTask,
   scrollToDialogAction,
+  switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
 
@@ -123,6 +124,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   expect(taskFields(saved.tasks[0])).toEqual(TASK)
 
   // 编辑：同一局域网路径保存后，独立客户端读到新值。
+  await switchToTaskList(page, true)
   const row = page.getByTestId('task-item')
   await activate(row.getByTestId('task-edit'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()

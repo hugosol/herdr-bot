@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 
 import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
-import { zoneRowFor } from '../../support/ui'
+import { switchToTaskList, zoneRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -200,6 +200,7 @@ test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', 
     await expect(list.getByRole('heading', { name: entry.name, exact: true })).toHaveCount(entry.shown ? 1 : 0)
   }
   await page.screenshot({ path: testInfo.outputPath('task-visible-default.png'), fullPage: true })
+  await switchToTaskList(page)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   for (const entry of cases) {

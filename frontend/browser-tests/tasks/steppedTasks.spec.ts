@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { serializedChatRule } from '../support/ui'
+import { serializedChatRule, switchToTaskList } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -68,6 +68,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   const saved = (await server.getTasks()).tasks[0]
   expect(saved).toEqual({ id: expect.any(String), ...PRESET })
+  await switchToTaskList(page)
   await expect(page.getByTestId('task-item')).not.toContainText('固定扩展')
   await expect(page.getByTestId('task-item')).toContainText('不选 Suite')
 
@@ -168,6 +169,7 @@ test('真实磁盘写入故障明确失败且重读和重启保留旧 Task 与�
   const saved = (await server.getTasks()).tasks[0]
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
   await page.getByTestId('task-name').fill('不应保存的名字')
   await page.getByTestId('task-prompt').fill('失败首行\n失败次行')

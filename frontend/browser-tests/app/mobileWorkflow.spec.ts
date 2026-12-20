@@ -14,6 +14,7 @@ import {
   saveTask,
   scrollToDialogAction,
   serializedChatRule,
+  switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
 
@@ -305,6 +306,7 @@ for (const profile of PROFILES) {
       expect(taskFields(shared.tasks[0])).toEqual(TASK)
 
       // 编辑：带回已保存值，保存后独立客户端读到新字面值。
+      await switchToTaskList(page, profile.hasTouch)
       const row = page.getByTestId('task-item')
       await activate(row.getByTestId('task-edit'), profile.hasTouch)
       const editDialog = page.getByTestId('task-dialog')

@@ -11,7 +11,7 @@ connect-bot 的身份词义采用已接受的 [ADR 0022](docs/adr/0022-session-i
 _Avoid_: Bot, bot-template, 模板, 对话实例
 
 **Task 默认 zone**:
-Task 为用户从 task 列表发起 Chat 提供的初始工作位置选择，不是强制执行位置，也不是其他发起入口的后备位置。
+Task 为用户从 task 入口发起 Chat 提供的初始工作位置选择，不是强制执行位置，也不是其他发起入口的后备位置。
 _Avoid_: 固定工作目录, 全局默认 zone, 动态 zone
 
 **Suite（场景工具集）**:
