@@ -1,0 +1,22 @@
+/* From Uiverse.io by ElSombrero2 - https://uiverse.io/ElSombrero2/tricky-robin-67
+ * MIT License, Copyright (c) ElSombrero2 (Rakotondrasoa Nirilala)
+ */
+.task-card [data-style='lights'] { background: #151515; }
+.task-card__front[data-style='lights'] .task-card__art { opacity: .65; }
+.task-card__front[data-style='lights'] h2 { text-shadow: 0 1px 4px #000; }
+.task-card [data-style='lights'] .task-card__art {
+  &::before, &::after, & span {
+    content: '';
+    position: absolute;
+    width: 44%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #ffbb66;
+    filter: blur(15px);
+    animation: task-card-floating 2600ms infinite linear var(--task-card-motion);
+  }
+  &::before { left: -5%; top: -20%; }
+  &::after { background: #ff8866; width: 74%; left: 28%; top: 48%; animation-delay: -800ms; }
+  & span { background: #ff2233; width: 20%; right: 0; top: 5%; animation-delay: -1800ms; }
+}
+@keyframes task-card-floating { 50% { transform: translateY(10px); } }

@@ -537,7 +537,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
         facts: Facts {
             request,
             bot,
-            task,
+            task: task.into_launch(),
             cwd,
             name,
             materials,

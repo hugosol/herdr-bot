@@ -534,6 +534,10 @@ Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置�
 
 点 **列表视图** 可查看完整配置、提示词和关联 Bot，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Bot 跳转查看 Task 详情时临时使用列表。
 
+新增或编辑 Task 时，在第一步分别选择 **正面样式** 和 **背面样式**。预览显示正在选择的一面，不能发起 Chat。正反面都可以选择默认（浅色流光边框）、星空或浮光，也可以两面用同一种样式。不能发起 Chat 的卡片仍用灰色正面和浮光背面，不清除已选样式。系统启用减少动态效果时，卡面保持静止。
+
+例如，`"cardStyle": { "front": "lights", "back": "default" }` 表示正面浮光、背面浅色。星空的标识是 `starfield`。省略或无法识别某一面的标识时，正面用默认样式，背面用浮光。编辑其他设置时保留未知标识。随包 Task 也可以引用内置样式，主界面不从 Suite 包加载 CSS。
+
 ### Task 默认 zone
 
 Task 编辑第一步的 **默认 zone** 可选择当前已登记的 zone，也可清空为“未配置”。配置保存为可选的 `defaultZone`，值是 `hugosol/herdr-bot` 这样的 zone ID，不是目录路径；省略或 `null` 表示未配置。
@@ -749,7 +753,7 @@ Task 配置分为两组：
 
 创建 normal Task 前，用 `GET /api/tasks` 读取已有 `tasks` 与当前 `options`，按本次需求选择合法执行配置。
 
-`POST /api/tasks` 接收 `name`、`chatName`、`agent`、`taskType`、`model`、`thinking`、`skill`、`prompt`、`suite`，可选 `group`；创建普通 Task 时 `taskType` 为 `normal`，无初始 Skill 或 Suite 时对应值为 null。ID 由服务分配，不提交 `id` 或已退役的 `extensions`。字段校验以当前 `backend/src/tasks/mod.rs` 的 `TaskInput` 为准。
+`POST /api/tasks` 接收 `name`、`chatName`、`agent`、`taskType`、`model`、`thinking`、`skill`、`prompt`、`suite`，可选 `group`、`defaultZone`、[卡面样式 `cardStyle`](#task-卡片和列表)；创建普通 Task 时 `taskType` 为 `normal`，无初始 Skill 或 Suite 时对应值为 null。ID 由服务分配，不提交 `id` 或已退役的 `extensions`。字段校验以当前 `backend/src/tasks/mod.rs` 的 `TaskInput` 为准。
 
 创建成功返回保存后的 `tasks/options`，不是单个 Task。核实新增对象的真实 ID，再以 `GET /api/tasks/{URL编码ID}` 从响应 `task` 完整读回；配置由服务持久化，不绕过接口写底层配置文件。此接口只创建定义，不启动 Chat 或执行目标业务。
 

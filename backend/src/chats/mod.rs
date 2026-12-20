@@ -987,6 +987,7 @@ mod tests {
         Task {
             id: "tpl-literal".to_string(),
             group: None,
+            card_style: None,
             default_zone: None,
             task_type: crate::tasks::TaskType::Normal,
             name: "审查".to_string(),

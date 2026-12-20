@@ -128,7 +128,7 @@ pub(crate) async fn inspect(
     }
     let config = durable_manager(state, task, run.zone_bindings[&options.zone].clone())?;
     let manager = Manager::Durable { config, input };
-    Ok(Checked { run, task: task.clone(), manager, parameters })
+    Ok(Checked { run, task: task.clone().into_launch(), manager, parameters })
 }
 
 pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {

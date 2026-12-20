@@ -85,7 +85,7 @@ impl PreparedTask {
         if skill_args.is_some() && preset.trigger.native_skill.is_none() {
             return Err("skill_args requires an initial Skill on the node Task".into());
         }
-        Ok(Self { task, preset, prompt, title, skill_args })
+        Ok(Self { task: task.into_launch(), preset, prompt, title, skill_args })
     }
 
     fn text(&self, purpose: Purpose, background: Option<&str>, request: &DurableInput, output_rule: &[OutputRule]) -> String {

@@ -78,6 +78,33 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
 }
 
 #[tokio::test]
+async fn task_card_style_round_trips_independent_faces_and_opaque_ids() {
+    let dir = TempDir::new("task card style HTTP");
+    let storage = dir.path().join("tasks.json");
+    let config = config_with_tasks(&storage);
+    let server = TestServer::start(&config).await;
+    let mut input = json!({
+        "name":"Review", "chatName":"{task.name}", "agent":"pi",
+        "cardStyle":{"back":"future-pack/Aurora"}
+    });
+    let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
+    let route = format!("/api/tasks/{}", created[0]["id"].as_str().unwrap());
+    assert_eq!(created[0]["cardStyle"], json!({"back":"future-pack/Aurora"}));
+    drop(server);
+
+    let server = TestServer::start(&config).await;
+    let restored = ok_body(&get_over_tcp(server.addr(), &route).await);
+    assert_eq!(restored["task"]["cardStyle"], json!({"back":"future-pack/Aurora"}));
+    for style in [json!({"front":"default", "back":"starfield"}), json!({"front":"starfield"})] {
+        input["cardStyle"] = style;
+        let updated = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&input.to_string())).await;
+        assert_eq!(tasks_of(&updated)[0]["cardStyle"], input["cardStyle"]);
+        let persisted: Value = serde_json::from_slice(&std::fs::read(&storage).unwrap()).unwrap();
+        assert_eq!(persisted["tasks"][0]["cardStyle"], input["cardStyle"]);
+    }
+}
+
+#[tokio::test]
 async fn task_default_zone_survives_reload_and_can_be_updated_and_cleared() {
     let dir = TempDir::new("task default zone HTTP");
     let config = config_with_tasks(&dir.path().join("tasks.json"));

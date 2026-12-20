@@ -15,6 +15,11 @@
   min-width: 0;
   height: 110px;
   color: white;
+  --task-card-motion: paused;
+  --task-card-front-motion: var(--task-card-motion);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .task-card[data-playing] { --task-card-motion: running; }
 }
 .task-card__launch, .task-card__flip {
   position: absolute;
@@ -33,6 +38,8 @@
   transform: rotateY(var(--task-card-turn, 0deg));
   transform-style: preserve-3d;
   transition: transform 300ms;
+}
+.task-card__content, .task-card--preview {
   border-radius: 5px;
   box-shadow: 0 0 10px 1px #0009;
 }
@@ -40,20 +47,12 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
+  isolation: isolate;
   backface-visibility: hidden;
   border-radius: inherit;
-  background: #151515;
 }
+.task-card__art { position: absolute; inset: 0; z-index: -1; }
 .task-card__front { display: grid; place-items: center; }
-.task-card__front::before {
-  content: '';
-  position: absolute;
-  width: 80%;
-  height: 240%;
-  background: linear-gradient(90deg, transparent, #ff9966 20% 80%, transparent);
-  animation: task-card-rotation 5s infinite linear;
-}
-.task-card__front::after { content: ''; position: absolute; inset: 1px; border-radius: inherit; background: #151515; }
 .task-card__front h2 {
   position: relative;
   z-index: 1;
@@ -68,11 +67,8 @@
   font-size: 17px;
   line-height: 1.3;
 }
-.task-card:not(:has(.task-card__launch)) .task-card__front { color: #aaa; background: #373737; }
-.task-card:not(:has(.task-card__launch)) .task-card__front::before,
-.task-card:not(:has(.task-card__launch)) .task-card__front::after { content: none; }
+.task-card__front:not([data-style]) { color: #aaa; background: #373737; }
 .task-card__back {
-  transform: rotateY(180deg);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -80,20 +76,8 @@
   padding: 6px;
   line-height: 1.25;
 }
-.task-card__lights { position: absolute; inset: 0; z-index: -1; }
-.task-card__lights::before, .task-card__lights::after, .task-card__lights span {
-  content: '';
-  position: absolute;
-  width: 44%;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #ffbb66;
-  filter: blur(15px);
-  animation: task-card-floating 2600ms infinite linear var(--task-card-motion, paused);
-}
-.task-card__lights::before { left: -5%; top: -20%; }
-.task-card__lights::after { background: #ff8866; width: 74%; left: 28%; top: 48%; animation-delay: -800ms; }
-.task-card__lights span { background: #ff2233; width: 20%; right: 0; top: 5%; animation-delay: -1800ms; }
+.task-card__content .task-card__front { --task-card-motion: var(--task-card-front-motion); }
+.task-card__content .task-card__back { transform: rotateY(180deg); --task-card-motion: var(--task-card-back-motion, paused); }
 .task-card__back strong, .task-card__info > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card__back strong {
   align-self: flex-start;
@@ -122,17 +106,18 @@
   color: white;
   cursor: pointer;
 }
-.tasks .task-card .task-card__actions button[data-variant='danger'] { color: #ff8883; }
-.tasks .task-card__actions button:enabled:is(:hover, :focus-visible) { color: white; background: #514337; }
+.tasks .task-card__actions button[data-variant='danger'] { color: #ff8883; }
+.tasks .task-card__actions .nier-button:enabled:is(:hover, :focus-visible) { color: white; background: #514337; }
 .tasks .task-card__actions button[data-variant='danger']:enabled:is(:hover, :focus-visible) { background: #aa2929; }
 .tasks .task-card__actions button:disabled { opacity: .6; cursor: not-allowed; }
 .tasks .task-card__actions button:focus-visible, .tasks .task-card__flip:focus-visible { outline: 2px solid white; outline-offset: -2px; }
 @media (hover: hover) {
-  .task-card:hover { --task-card-turn: 180deg; --task-card-motion: running; }
+  .task-card:hover { --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion); }
 }
 .task-card:has(.task-card__actions :focus-visible, .task-card__flip[aria-pressed='true']) {
   --task-card-turn: 180deg;
-  --task-card-motion: running;
+  --task-card-front-motion: paused;
+  --task-card-back-motion: var(--task-card-motion);
 }
 @media (hover: none), (any-pointer: coarse) {
   .task-card { height: 124px; }
@@ -141,9 +126,6 @@
   .task-card__back strong { max-width: calc(100% - 32px); }
   .tasks .task-card .task-card__actions button:is(.entity-group-button, .nier-button) { height: 44px; }
 }
-@keyframes task-card-rotation { from { transform: rotate(360deg); } to { transform: rotate(0); } }
-@keyframes task-card-floating { 50% { transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) {
   .task-card__content { transition: none; }
-  .task-card__front::before, .task-card__lights::before, .task-card__lights::after, .task-card__lights span { animation: none; }
 }

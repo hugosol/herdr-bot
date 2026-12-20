@@ -44,6 +44,7 @@ async fn writes_follow_the_source_file_not_the_selected_suite() {
     write_tasks(&package(&config, "invalid.id"), &[task("root", "Invalid Suite ID")]);
     let first = task("root", "Root");
     let mut target = task("second", "Second");
+    target["cardStyle"] = json!({"front":"future-pack/Aurora", "back":"starfield"});
     let sibling = task("first", "First");
     let last = task("last", "Last");
     write_tasks(&root, std::slice::from_ref(&first));

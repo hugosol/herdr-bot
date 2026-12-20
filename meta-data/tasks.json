@@ -132,6 +132,9 @@
       "id": "task-18eab7d1e9b2052c-0",
       "name": "pstack",
       "group": "developer",
+      "cardStyle": {
+        "front": "lights"
+      },
       "chatName": "[pstack] {zone.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
@@ -172,6 +175,10 @@
       "id": "task-18eb4e193a411cd4-1",
       "name": "taste-skill页面重构",
       "group": "developer",
+      "cardStyle": {
+        "front": "starfield",
+        "back": "lights"
+      },
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
@@ -250,6 +257,9 @@
       "id": "task-18edbca69cdf1910-0",
       "name": "ModernWeb指南",
       "group": "developer",
+      "cardStyle": {
+        "front": "starfield"
+      },
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
@@ -276,6 +286,9 @@
       "id": "ok-use-pi",
       "name": "ok-use-pi",
       "group": "computer-use",
+      "cardStyle": {
+        "front": "starfield"
+      },
       "defaultZone": "default/bot-playground",
       "chatName": "{task.name} · {chat.no}",
       "agent": "pi",
@@ -304,6 +317,9 @@
       "id": "browse-pi",
       "name": "browse-pi",
       "group": "computer-use",
+      "cardStyle": {
+        "front": "lights"
+      },
       "defaultZone": "default/bot-playground",
       "chatName": "{task.name} · {chat.no}",
       "agent": "pi",
@@ -318,6 +334,9 @@
       "id": "task-18f1fd36adadaa0c-0",
       "name": "Rust-skill",
       "group": "developer",
+      "cardStyle": {
+        "front": "lights"
+      },
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",

@@ -258,6 +258,10 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     assert_eq!(rejection["issues"][0]["code"], "run-input-invalid");
 
     let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await);
+    let tasks = setup.fixture.path("meta-data/tasks.json");
+    let mut document: Value = serde_json::from_slice(&fs::read(&tasks).unwrap()).unwrap();
+    document["tasks"][0]["cardStyle"] = json!({"front":"starfield"});
+    fs::write(&tasks, document.to_string()).unwrap();
     let result = approve(&server, &commit).await;
     let manager = &result["chat"];
     let process = OwnedNode::open(manager);

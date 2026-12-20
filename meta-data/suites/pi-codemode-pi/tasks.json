@@ -3,6 +3,9 @@
     {
       "id": "tpl-18e104e3c5eaca34-0",
       "name": "C盘清理大师",
+      "cardStyle": {
+        "front": "lights"
+      },
       "defaultZone": "default/bot-playground",
       "chatName": " {task.name} · {chat.no}",
       "agent": "pi",

@@ -402,6 +402,38 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
 })
 
 describe('Task tab：读取与展示', () => {
+  it('切换步骤并更改背面样式时保留不可用的正面样式', async () => {
+    const user = userEvent.setup()
+    const original = { ...TASK, cardStyle: { front: 'future/aurora' } }
+    const { calls } = mockTaskFetch((url, method, body) => {
+      if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: [original], options: OPTIONS })
+      if (url === `/api/tasks/${TASK.id}` && method === 'PUT') {
+        return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
+      }
+      return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
+    })
+    render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+    await user.click(await screen.findByTestId('task-edit'))
+    const dialog = await screen.findByRole('dialog', { name: '编辑 Task' })
+    const editor = within(dialog)
+    const front = editor.getByRole('combobox', { name: '正面样式' })
+    const back = editor.getByRole('combobox', { name: '背面样式' })
+    expect(front).toHaveDisplayValue('future/aurora（不可用）')
+    expect(back).toHaveDisplayValue('浮光')
+    await user.selectOptions(back, '星空')
+    expect(editor.getByText('背面预览')).toBeVisible()
+    await user.click(front)
+    expect(editor.getByText('正面预览')).toBeVisible()
+    await user.click(editor.getByRole('button', { name: '下一步' }))
+    await user.click(editor.getByRole('button', { name: '上一步' }))
+    expect(editor.getByRole('combobox', { name: '背面样式' })).toHaveDisplayValue('星空')
+    expect(editor.getByRole('combobox', { name: '正面样式' })).toHaveValue('future/aurora')
+    await saveTask(user, dialog)
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!).cardStyle).toEqual({
+      front: 'future/aurora', back: 'starfield',
+    })
+  })
+
   it('编辑其他字段时保留未登记的默认 zone', async () => {
     const user = userEvent.setup()
     const original = { ...TASK, defaultZone: 'test/retired' }

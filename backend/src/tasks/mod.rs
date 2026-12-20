@@ -66,6 +66,8 @@ pub struct Task {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_style: Option<TaskCardStyle>,
     /// Task 列表发起 Chat 时的初始 zone ID；允许保留未登记的 ID。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_zone: Option<String>,
@@ -79,6 +81,22 @@ pub struct Task {
     pub trigger: TriggerConfig,
     #[serde(flatten)]
     pub env: EnvConfig,
+}
+
+impl Task {
+    pub(crate) fn into_launch(mut self) -> Self {
+        self.card_style = None;
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCardStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub front: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +123,7 @@ pub struct TaskInput {
     name: Option<String>,
     #[serde(default, deserialize_with = "nullable_change")]
     group: Option<Option<String>>,
+    card_style: Option<TaskCardStyle>,
     default_zone: Option<String>,
     chat_name: Option<String>,
     agent: Option<String>,
@@ -122,6 +141,7 @@ pub struct TaskInput {
 struct TaskFields {
     name: String,
     group: Option<Option<String>>,
+    card_style: Option<TaskCardStyle>,
     default_zone: Option<String>,
     chat_name: String,
     agent: Agent,
@@ -213,6 +233,7 @@ impl TaskInput {
         Ok(TaskFields {
             name,
             group: self.group,
+            card_style: self.card_style,
             default_zone: self.default_zone,
             chat_name,
             agent,
@@ -463,6 +484,7 @@ impl Tasks {
                 id,
                 name: fields.name,
                 group: fields.group.flatten(),
+                card_style: fields.card_style,
                 default_zone: fields.default_zone,
                 chat_name: fields.chat_name,
                 agent: fields.agent,
@@ -496,6 +518,7 @@ impl Tasks {
             }
             target.name = fields.name;
             if let Some(group) = fields.group { target.group = group; }
+            if let Some(style) = fields.card_style { target.card_style = Some(style); }
             target.default_zone = fields.default_zone;
             target.chat_name = fields.chat_name;
             target.agent = fields.agent;

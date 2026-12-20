@@ -10,6 +10,10 @@ connect-bot 的身份词义采用已接受的 [ADR 0022](docs/adr/0022-session-i
 用于发起 Chat 的可复用预设，包含目标 agent、模型与思考级别、Suite 选择、Chat 命名规则及固定初始指示；同一个 Task 可以用于多次发起 Chat。
 _Avoid_: Bot, bot-template, 模板, 对话实例
 
+**Task 卡面样式**:
+随单个 Task 保存的卡片外观，正面与背面的样式可独立选择。卡面样式不决定卡片的翻转方式、展示的信息、可用操作或发起 Chat 的资格。
+_Avoid_: 分组主题, Chat 主题, Task 类型
+
 **Task 默认 zone**:
 Task 为用户从 task 入口发起 Chat 提供的初始工作位置选择，不是强制执行位置，也不是其他发起入口的后备位置。
 _Avoid_: 固定工作目录, 全局默认 zone, 动态 zone

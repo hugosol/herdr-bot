@@ -1,0 +1,30 @@
+/* From Uiverse.io by ElSombrero2 - https://uiverse.io/ElSombrero2/tricky-robin-67
+ * MIT License, Copyright (c) ElSombrero2 (Rakotondrasoa Nirilala)
+ */
+.task-card [data-style='default'] {
+  background: var(--nier-surface);
+  color: var(--nier-ink);
+  box-shadow: inset 0 0 0 1px var(--nier-line);
+}
+.task-card [data-style='default']::before,
+.task-card [data-style='default']::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+}
+.task-card [data-style='default']::before {
+  inset: -70% 10%;
+  background: linear-gradient(90deg, transparent, #cf7643 20% 80%, transparent);
+  animation: task-card-rotation 5s infinite linear var(--task-card-motion);
+}
+.task-card [data-style='default']::after {
+  inset: 1px;
+  border-radius: inherit;
+  background: var(--nier-surface);
+}
+.task-card__back[data-style='default'] strong { background: var(--nier-control); }
+.task-card__back[data-style='default'] .task-card__info { background: var(--nier-raised); box-shadow: none; }
+.task-card__back[data-style='default'] .task-card__info > div + div { color: var(--nier-muted); }
+.task-card:has(.task-card__front[data-style='default']) .task-card__flip[aria-pressed='false'],
+.task-card:has(.task-card__back[data-style='default']) .task-card__flip[aria-pressed='true'] { color: var(--nier-ink); }
+@keyframes task-card-rotation { from { transform: rotate(360deg); } to { transform: rotate(0); } }

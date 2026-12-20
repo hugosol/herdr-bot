@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { ChatNameRuleEditor } from './ChatNameRuleEditor'
-import { TaskCard } from './TaskCard'
+import { TaskCard, TaskCardPreview, cardStyles, defaultCardStyle } from './TaskCard'
 import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
@@ -29,6 +29,11 @@ import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { INITIAL_CHAT_NAME, renderChatNameExample } from './chatNaming'
 import { suiteOption } from '../controllers/suiteController'
+
+const cardFaces = [
+  { id: 'front', label: '正面' },
+  { id: 'back', label: '背面' },
+] as const
 
 type Feedback = {
   kind: 'success' | 'error'
@@ -92,6 +97,7 @@ function draftFrom(task: Task): TaskInput {
     prompt: task.prompt,
     suite: task.suite ?? null,
     defaultZone: task.defaultZone ?? null,
+    ...(task.cardStyle && { cardStyle: task.cardStyle }),
   }
 }
 
@@ -117,6 +123,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [draft, setDraft] = useState<TaskInput>(emptyDraft)
+  const [previewFace, setPreviewFace] = useState<typeof cardFaces[number]>(cardFaces[0])
   const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
   const [zoneError, setZoneError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -293,6 +300,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     setDialog(current ? { kind: 'edit', id: current.id } : { kind: 'create' })
     setStep(1)
     setDraft(current ? draftFrom(current) : { ...emptyDraft(), agent: result.options.agents[0] })
+    setPreviewFace(cardFaces[0])
     setFormError(null)
     setNotice(null)
   }
@@ -668,6 +676,30 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   必填；只是 Task 的显示名，不是新 Chat 的固定名字。
                 </p>
 
+                <div className="task-card-styles">
+                  {cardFaces.map(face => {
+                    const selected = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
+                    return <label key={face.id} className="zone-form__label">
+                      {face.label}样式
+                      <select className="zone-form__input zone-form__select" disabled={saving} value={selected}
+                        onFocus={() => setPreviewFace(face)}
+                        onChange={event => {
+                          const id = event.currentTarget.value
+                          setPreviewFace(face)
+                          setDraft(current => ({ ...current, cardStyle: { ...current.cardStyle, [face.id]: id } }))
+                        }}>
+                        {!cardStyles.some(style => style.id === selected) &&
+                          <option value={selected} disabled>{selected}（不可用）</option>}
+                        {cardStyles.map(style => <option key={style.id} value={style.id}>{style.label}</option>)}
+                      </select>
+                    </label>
+                  })}
+                  <figure className="task-card-styles__preview">
+                    <TaskCardPreview task={draft} model={modelLabel(draft)} thinking={thinkingLabel(draft)} face={previewFace.id} />
+                    <figcaption>{previewFace.label}预览</figcaption>
+                  </figure>
+                </div>
+
                 <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
                 <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
                   value={draft.defaultZone ?? ''} disabled={saving}
@@ -732,6 +764,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <div><dt>chat-name 命名规则</dt><dd data-testid="summary-chatName">{draft.chatName}</dd></div>
                 <div><dt>Chat 名称示例</dt><dd>{renderChatNameExample(draft.chatName, draft.name, draft.agent)}</dd></div>
                 <div><dt>Task 类型</dt><dd data-testid="summary-taskType">{draft.taskType}</dd></div>
+                {cardFaces.map(face => {
+                  const id = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
+                  return <div key={face.id}><dt>{face.label}样式</dt><dd>{cardStyles.find(style => style.id === id)?.label ?? `${id}（不可用）`}</dd></div>
+                })}
                 <div><dt>默认 zone</dt><dd data-testid="summary-defaultZone">{draft.defaultZone ?? '未配置'}</dd></div>
                 <div><dt>Suite</dt><dd data-testid="summary-suite">{suiteLabel(draft, data.options)}</dd></div>
                 <div><dt>agent</dt><dd data-testid="summary-agent">{data.options.labels?.agents?.[draft.agent] ?? draft.agent}</dd></div>
