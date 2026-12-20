@@ -7,9 +7,6 @@
 local_file = "config.toml"
 static_directory = "${core.roots.project}/backend/static"
 
-[core]
-node = 'node'
-
 [core.server]
 listen_addr = '127.0.0.1:18787'
 

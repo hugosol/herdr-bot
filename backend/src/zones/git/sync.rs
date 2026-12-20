@@ -16,14 +16,14 @@
 //!   嵌套仓库的内容。
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use super::WorktreeKey;
-use super::runner::GitRunner;
+use super::runner::GitCommand;
 use super::scheduler::{GitScheduler, WriteOutcome};
 use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones;
@@ -66,6 +66,7 @@ struct CheckRecord {
 
 /// 本实例成功检查远端的记录；按实际仓库、upstream 与观察到的远端引用区分。
 pub struct SyncState {
+    program: Result<PathBuf, GitError>,
     checks: StdMutex<HashMap<String, CheckRecord>>,
     remote: StdMutex<HashMap<WorktreeKey, (bool, Option<String>)>>,
     pub(crate) cache: crate::zones::git::status_cache::StatusCache,
@@ -83,13 +84,27 @@ impl SyncState {
         Self::default()
     }
 
+    pub(crate) fn configured(config: &crate::Config) -> Self {
+        Self::from_entry(config.git.status_cache_ttl_seconds.duration(), config.roots.environment_entry("core.git"))
+    }
+
     pub fn with_ttl(ttl: Duration) -> Self {
+        Self::from_entry(ttl, Ok(None))
+    }
+
+    fn from_entry(ttl: Duration, entry: anyhow::Result<Option<PathBuf>>) -> Self {
         Self {
+            program: entry.map(|path| path.unwrap_or_else(|| "git".into()))
+                .map_err(|error| GitError::GitUnavailable(error.to_string())),
             checks: StdMutex::new(HashMap::new()),
             remote: StdMutex::new(HashMap::new()),
             cache: crate::zones::git::status_cache::StatusCache::new(ttl),
             summary_cache: crate::zones::git::status_cache::SummaryCache::new(ttl),
         }
+    }
+
+    pub(crate) fn command(&self, timeout: Duration) -> GitCommand<'_> {
+        GitCommand { program: self.program.as_deref(), timeout }
     }
 
     pub(crate) fn remote_checking(&self, key: &WorktreeKey) -> bool {
@@ -236,16 +251,15 @@ pub(crate) fn facts_from_parts(
 fn resolve_upstream(
     root: &Path,
     branch: &str,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<Option<UpstreamRef>, GitError> {
-    let output = GitRunner::run(
+    let output = command.run(
         root,
         &[
             "for-each-ref",
             "--format=%(upstream:short)",
             &format!("refs/heads/{branch}"),
         ],
-        timeout,
     )?;
     if !output.status.success() {
         return Err(command_failed("git for-each-ref", &output));
@@ -274,13 +288,12 @@ pub(crate) fn upstream_ref(short: &str) -> Option<UpstreamRef> {
 pub(crate) fn remote_tracking_oid(
     root: &Path,
     upstream: &UpstreamRef,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<Option<String>, GitError> {
     let reference = format!("refs/remotes/{}", upstream.short);
-    let output = GitRunner::run(
+    let output = command.run(
         root,
         &["rev-parse", "--verify", "--quiet", &reference],
-        timeout,
     )?;
     if output.status.success() {
         let oid = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -309,11 +322,11 @@ impl SyncRefs {
         root: &Path,
         branch: &str,
         upstream: &UpstreamRef,
-        timeout: Duration,
+        command: GitCommand<'_>,
     ) -> Result<Self, GitError> {
         let local = format!("refs/heads/{branch}");
         let remote = format!("refs/remotes/{}", upstream.short);
-        let output = GitRunner::run(
+        let output = command.run(
             root,
             &[
                 "for-each-ref",
@@ -321,7 +334,6 @@ impl SyncRefs {
                 &local,
                 &remote,
             ],
-            timeout,
         )?;
         if !output.status.success() {
             return Err(command_failed("git for-each-ref", &output));
@@ -355,15 +367,14 @@ impl SyncRefs {
         })
     }
 
-    fn ahead_behind(&self, root: &Path, timeout: Duration) -> Result<(u64, u64), GitError> {
+    fn ahead_behind(&self, root: &Path, command: GitCommand<'_>) -> Result<(u64, u64), GitError> {
         if self.head == self.tracking {
             return Ok((0, 0));
         }
         let range = format!("{}...{}", self.head, self.tracking);
-        let output = GitRunner::run(
+        let output = command.run(
             root,
             &["rev-list", "--left-right", "--count", &range],
-            timeout,
         )?;
         if !output.status.success() {
             return Err(command_failed("git rev-list --left-right --count", &output));
@@ -426,7 +437,8 @@ fn check_impl(
 ) -> CheckOutcome {
     let key = WorktreeKey::registered(registered_root);
     state.invalidate(&key);
-    let root = match git::worktree_root(registered_root, timeout) {
+    let command = state.command(timeout);
+    let root = match git::worktree_root(registered_root, command) {
         Ok(Some(root)) => root,
         Ok(None) => return CheckOutcome::NotRepository,
         Err(error) => return CheckOutcome::Failed(error),
@@ -439,7 +451,7 @@ fn check_impl(
         return CheckOutcome::Busy;
     }
     state.invalidate(&key);
-    let mut outcome = check_locked(registered_root, &key, &root, timeout, state);
+    let mut outcome = check_locked(registered_root, &key, &root, command, state);
     if !background {
         let error = match &outcome {
             CheckOutcome::Checked(_) => None,
@@ -466,10 +478,10 @@ fn check_locked(
     registered_root: &str,
     key: &WorktreeKey,
     root: &Path,
-    timeout: Duration,
+    command: GitCommand<'_>,
     state: &SyncState,
 ) -> CheckOutcome {
-    let (branch, detached) = match git::current_branch(root, timeout) {
+    let (branch, detached) = match git::current_branch(root, command) {
         Ok(current) => current,
         Err(error) => return CheckOutcome::Failed(error),
     };
@@ -484,23 +496,23 @@ fn check_locked(
             "当前处于 detached HEAD：无法确定 upstream，远端检查不可用。".to_string(),
         );
     }
-    let upstream = match resolve_upstream(root, &branch, timeout) {
+    let upstream = match resolve_upstream(root, &branch, command) {
         Ok(Some(upstream)) => upstream,
         Ok(None) => return CheckOutcome::NoUpstream,
         Err(error) => return CheckOutcome::Failed(error),
     };
 
-    if let Err(error) = fetch(root, &upstream, timeout) {
+    if let Err(error) = fetch(root, &upstream, command) {
         return CheckOutcome::Failed(error);
     }
-    match remote_tracking_oid(root, &upstream, timeout) {
+    match remote_tracking_oid(root, &upstream, command) {
         Ok(Some(oid)) => state.record(root, &upstream, oid),
         Ok(None) => return CheckOutcome::Failed(missing_tracking_ref()),
         Err(error) => return CheckOutcome::Failed(error),
     };
 
     state.invalidate(key);
-    match state.status_for_key(key, registered_root, timeout, true) {
+    match state.status_for_key(key, registered_root, command.timeout, true) {
         Ok(status) => CheckOutcome::Checked(status),
         Err(error) => CheckOutcome::Failed(error),
     }
@@ -566,7 +578,8 @@ pub fn execute(
 ) -> SyncOutcome {
     let key = WorktreeKey::registered(registered_root);
     state.invalidate(&key);
-    let root = match git::worktree_root(registered_root, timeout) {
+    let command = state.command(timeout);
+    let root = match git::worktree_root(registered_root, command) {
         Ok(Some(root)) => root,
         Ok(None) => return SyncOutcome::NotRepository,
         Err(error) => {
@@ -585,7 +598,7 @@ pub fn execute(
         return SyncOutcome::Busy;
     }
     state.invalidate(&key);
-    let outcome = execute_locked(registered_root, &root, timeout, state);
+    let outcome = execute_locked(registered_root, &root, command, state);
     state.invalidate(&key);
     permit.finish(outcome)
 }
@@ -593,12 +606,12 @@ pub fn execute(
 fn execute_locked(
     registered_root: &str,
     root: &Path,
-    timeout: Duration,
+    command: GitCommand<'_>,
     state: &SyncState,
 ) -> SyncOutcome {
     // 执行时重新核对当前分支、工作树与阻塞状态；页面展示的内容不能替代这次检查。
     let snapshot =
-        match GitSnapshot::for_write(registered_root, root, timeout, Inspection::SyncPreflight) {
+        match GitSnapshot::for_write(registered_root, root, command, Inspection::SyncPreflight) {
             Ok((_, Some(reason))) => return SyncOutcome::Blocked(reason),
             Ok((snapshot, None)) => snapshot,
             Err(error) => {
@@ -621,11 +634,11 @@ fn execute_locked(
         return SyncOutcome::NoUpstream;
     };
 
-    let read_refs = || SyncRefs::read(root, &branch, &upstream, timeout);
+    let read_refs = || SyncRefs::read(root, &branch, &upstream, command);
     let mut completed = Vec::with_capacity(3);
 
     // 1. fetch 成功且跟踪引用可读就记录检查，即使后续 pull 失败也保留该事实。
-    let after_fetch = match fetch(root, &upstream, timeout).and_then(|()| read_refs()) {
+    let after_fetch = match fetch(root, &upstream, command).and_then(|()| read_refs()) {
         Ok(refs) => refs,
         Err(error) => {
             return SyncOutcome::Failed {
@@ -636,7 +649,7 @@ fn execute_locked(
         }
     };
     completed.push("fetch");
-    let counts = after_fetch.ahead_behind(root, timeout);
+    let counts = after_fetch.ahead_behind(root, command);
     state.record(root, &upstream, after_fetch.tracking);
     let pulled = match counts {
         Ok((_, behind)) => behind,
@@ -650,7 +663,7 @@ fn execute_locked(
     };
 
     // 2. 遵守仓库已有 pull 配置；不附加 strategy、不 stash、不隐式提交。
-    if let Err(error) = run_command(root, &["pull"], timeout) {
+    if let Err(error) = run_command(root, &["pull"], command) {
         return SyncOutcome::Failed {
             step: "pull",
             error,
@@ -660,7 +673,7 @@ fn execute_locked(
     completed.push("pull");
     let observe = || {
         let refs = read_refs()?;
-        let (ahead, behind) = refs.ahead_behind(root, timeout)?;
+        let (ahead, behind) = refs.ahead_behind(root, command)?;
         Ok((ahead, behind, refs.tracking))
     };
     let after_pull = match observe() {
@@ -677,7 +690,7 @@ fn execute_locked(
     // 3. 跳过 push 时没有新的写入，pull 后的观察就是最终状态。
     let (pushed, _, _) = after_pull;
     let (ahead, behind, tracking) = if pushed > 0 {
-        if let Err(error) = run_command(root, &["push"], timeout) {
+        if let Err(error) = run_command(root, &["push"], command) {
             return SyncOutcome::Failed {
                 step: "push",
                 error,
@@ -728,13 +741,13 @@ fn execute_locked(
     })
 }
 
-fn fetch(root: &Path, upstream: &UpstreamRef, timeout: Duration) -> Result<(), GitError> {
-    run_command(root, &["fetch", &upstream.remote], timeout)
+fn fetch(root: &Path, upstream: &UpstreamRef, command: GitCommand<'_>) -> Result<(), GitError> {
+    run_command(root, &["fetch", &upstream.remote], command)
 }
 
 /// 运行一条同步命令；输出只在失败时保留，避免把成功输出伪装成页面事实。
-fn run_command(root: &Path, args: &[&str], timeout: Duration) -> Result<(), GitError> {
-    let output = GitRunner::run(root, args, timeout)?;
+fn run_command(root: &Path, args: &[&str], command: GitCommand<'_>) -> Result<(), GitError> {
+    let output = command.run(root, args)?;
     if output.status.success() {
         Ok(())
     } else {

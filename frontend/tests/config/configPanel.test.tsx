@@ -6,6 +6,9 @@ import { loadConfigMode } from '../../src/controllers/configController'
 
 function mockConfig(...responses: Promise<Response>[]) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+    if (url === '/api/config/environment' && (init?.method ?? 'GET') === 'GET') return Promise.resolve(Response.json({
+      running: false, checkedAt: null, confirmation: null, dependencies: [], suites: [], errors: [],
+    }))
     if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET' && responses.length) return responses.shift()
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
   }))
@@ -179,7 +182,7 @@ it('compares all declarations with one local expression and one resolved startup
   expect(row.getAllByRole('definition').map(value => value.textContent)).toEqual([
     '"out"', '"out"', '"${features.docs.root}/output"', '"D:/work/output"',
   ])
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url !== '/api/config/environment')).toHaveLength(1)
 })
 
 it('keeps a valid local value in effect despite conflicting declarations', async () => {
@@ -270,7 +273,7 @@ it.each([false, true])('rereads Task definitions without losing startup diagnost
   expect(tasks.queryByRole('list')).not.toBeInTheDocument()
   expect(screen.getByText('需要填写')).toBeVisible()
   expect(screen.getByText('/*unset*/')).toBeVisible()
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url !== '/api/config/environment')).toHaveLength(3)
 })
 
 it.each([

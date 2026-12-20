@@ -1,5 +1,13 @@
 //! Collect every declaration before deciding which local keys can be written.
 mod discovery;
+pub(crate) use discovery::read;
+
+pub(crate) struct Manifest {
+    pub path: std::path::PathBuf,
+    pub suite: Option<String>,
+    pub config: toml::Table,
+    pub environment: toml::Table,
+}
 mod edit;
 #[cfg(test)]
 mod tests;
@@ -38,17 +46,22 @@ struct Change<'a> {
     fill: bool,
 }
 
-pub(super) fn compile(
+#[cfg(test)]
+fn compile(
     main_dir: &Path,
     suites: Option<&Path>,
     local_path: &Path,
     original: Option<&str>,
     report: &mut Vec<Diagnostic>,
 ) -> Result<String> {
-    let files = discovery::read(main_dir, suites, report);
+    let files = read(main_dir, suites, report);
+    apply(&files, local_path, original, report)
+}
+
+pub(super) fn apply(files: &[Manifest], local_path: &Path, original: Option<&str>, report: &mut Vec<Diagnostic>) -> Result<String> {
     let mut declarations = Declarations::new();
-    for (file, table) in &files {
-        collect(file, table, &mut Vec::new(), &mut declarations);
+    for file in files {
+        collect(file.path.to_str().unwrap(), &file.config, &mut Vec::new(), &mut declarations);
     }
     let raw = original.unwrap_or_default();
     let local = toml::from_str::<Table>(raw).map(Value::Table).map_err(|_| InvalidLocal);

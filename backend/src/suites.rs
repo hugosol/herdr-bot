@@ -4,6 +4,8 @@ mod assembly;
 mod pi;
 mod mcp_paths;
 mod package;
+#[cfg(test)]
+mod tests;
 
 use std::{collections::HashSet, path::PathBuf};
 
@@ -115,12 +117,16 @@ impl Suite {
             }
         };
         if name.trim().is_empty() { return Err(SuiteError::invalid("suite.json 的名称不能为空。")); }
+        if name.contains("${environment.") { return Err(SuiteError::invalid("suite.json 的名称不支持环境依赖引用。")); }
         validate_entries("skills", self.skills())?;
         validate_entries("extensions", self.extensions())
     }
 }
 
 fn validate_entries(name: &str, entries: &[String]) -> Result<(), SuiteError> {
+    if entries.iter().any(|entry| entry.contains("${environment.")) {
+        return Err(SuiteError::invalid(format!("suite.json 的 {name} 不支持环境依赖引用。")));
+    }
     let mut seen = HashSet::new();
     if entries.iter().any(|value| value.trim().is_empty() || !seen.insert(value)) {
         return Err(SuiteError::invalid(format!("suite.json 的 {name} 声明不能包含空值或重复项。")));
@@ -141,8 +147,39 @@ impl Suites {
     }
 
     pub fn list(&self) -> Result<Vec<Suite>, SuiteError> {
-        self.catalog().map(|(suites, _)| suites)
+        Self::catalog(&self.directory).map(|(suites, _)| suites)
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inspection { References, Resources, Standalone }
+
+pub(crate) fn environment_suites(directory: &std::path::Path, roots: &crate::paths::Roots, check: bool) -> Vec<crate::environment::SuiteStatus> {
+    use crate::environment::{State, SuiteStatus};
+
+    // Directory-level discovery errors belong to the setup manifest scan.
+    let Ok((suites, broken)) = Suites::catalog(&directory.to_path_buf()) else { return Vec::new(); };
+    let mut statuses = Vec::with_capacity(suites.len() + broken.len());
+    for suite in suites {
+        let harness = match suite.definition {
+            Definition::Omp { .. } => "core.omp",
+            Definition::Pi { .. } => "core.pi",
+        };
+        let mut keys = std::collections::BTreeSet::from([harness]);
+        for document in suite.documents() {
+            keys.extend(document.fields().filter_map(|field| field.environment));
+        }
+        let requires = keys.into_iter().map(str::to_owned).collect();
+        let issues = suite.warnings(directory, roots, if check { Inspection::Resources } else { Inspection::References });
+        let (Definition::Omp { name, .. } | Definition::Pi { name, .. }) = suite.definition;
+        statuses.push(SuiteStatus { id: suite.id, name, requires, issues, state: State::Unchecked });
+    }
+    for BrokenSuite { id, message } in broken {
+        statuses.push(SuiteStatus {
+            name: id.clone(), id, requires: Vec::new(), issues: vec![message], state: State::Unchecked,
+        });
+    }
+    statuses
 }
 
 #[derive(Serialize)]
@@ -171,6 +208,6 @@ pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<Sui
         CatalogAction::Save(target, edit) => state.suites.save(target, edit)?,
         CatalogAction::Delete { id, revision } => state.suites.delete(id, revision, &state.tasks)?,
     }
-    let (suites, errors) = state.suites.catalog()?;
+    let (suites, errors) = Suites::catalog(&state.suites.directory)?;
     Ok(SuiteList { suites, errors, fixed_extensions })
 }

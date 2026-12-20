@@ -1,12 +1,28 @@
-[features.suite.skills]
+[config.features.suite.skills]
 wayfinder = "/*unset*/"
 wayfinder_skills = "${features.suite.skills.wayfinder}/skills"
 ui_skills = "/*unset*/"
 
-[features.suite.mcp]
+[config.features.suite.mcp]
 codebase_memory_mcp = "/*unset*/"
 
-[features.suite.lsp]
+[config.features.suite.lsp]
 jdtls = "/*unset*/"
 pyright = "/*unset*/"
 typescript_language_server = "/*unset*/"
+
+[environment.features.codebase-memory-mcp]
+path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[environment.features.jdtls]
+path = "${features.suite.lsp.jdtls}"
+
+[environment.features.pyright-langserver]
+path = "${features.suite.lsp.pyright}"
+
+[environment.features.rust-analyzer]
+probe = ["--version"]
+
+[environment.features.typescript-language-server]
+path = "${features.suite.lsp.typescript_language_server}"
+probe = ["--version"]

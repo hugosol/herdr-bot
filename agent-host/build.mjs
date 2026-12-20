@@ -26,7 +26,7 @@ export default async function buildAgentHost(outputRoot) {
     const source = file => readFile(new URL(file, import.meta.url), 'utf8');
     const types = await source('sdk.d.mts');
     await writeFile(join(lib, 'agent-host-sdk.d.mts'), `${types.replace("'./seams.mjs'", "'../agent-host/seams.mjs'")}
-export function agentCommand(agent: LaunchRequest['agent']): { executable: string; prefixArgs: string[] } | undefined;
+export function agentCommand(agent: LaunchRequest['agent'], entries?: Pick<LaunchRequest, 'agentPath' | 'bunPath'>): { executable: string; prefixArgs: string[] } | undefined;
 `);
     const seams = await source('seams.d.mts');
     await writeFile(join(hosts, 'seams.d.mts'), seams.replace("'./sdk.mjs'", "'../lib/agent-host-sdk.mjs'"));

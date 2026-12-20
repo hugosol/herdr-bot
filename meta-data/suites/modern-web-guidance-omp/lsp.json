@@ -4,7 +4,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "${features.suite.lsp.typescript_language_server}",
+      "command": "${environment.features.typescript-language-server}",
       "fileTypes": [
         ".ts",
         ".tsx",

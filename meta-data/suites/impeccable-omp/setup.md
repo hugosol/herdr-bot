@@ -16,7 +16,7 @@
 - Impeccable 已提交 `.omp/skills/impeccable/SKILL.md`。复制仓库时保留隐藏目录 `.omp`，不需要构建网站。与另一个 UI Suite 共用时，把 `impeccable` 和 `taste-skill` 并排放在同一个 `ui_skills` 目录下。
 - 下载 Windows x64 的 `codebase-memory-mcp-ui-windows-amd64.zip` 并解压。`mcp.json` 传入 `--ui=true --port=9749`，选带 UI 的版本。
 - 在示例目录 `D:/tools/lsp` 中安装语言服务器和 [TypeScript](https://github.com/microsoft/TypeScript)。执行 `npm install pyright typescript-language-server typescript@6`。npm 会在 `node_modules/.bin` 下生成对应的 `.cmd` 文件。`lsp.json` 已传入 `--stdio`。
-- 用 `rustup component add rust-analyzer` 安装 [rust-analyzer](https://github.com/rust-lang/rust-analyzer)。`lsp.json` 从 `PATH` 查找它。
+- 用 `rustup component add rust-analyzer` 安装 [rust-analyzer](https://github.com/rust-lang/rust-analyzer)。默认从 `PATH` 查找它。
 
 ## 准备 Java 启动器
 
@@ -45,3 +45,9 @@ with TemporaryDirectory(prefix='jdtls-') as root:
     jdtls.main(['-data', str(Path(root) / 'workspace'),
                 '-configuration', str(Path(root) / 'config'), *sys.argv[1:]])
 ```
+
+## 检查依赖
+
+确认后，环境检测执行 `rust-analyzer --version` 和 `typescript-language-server --version`。其余工具只检查入口，不启动服务。
+
+如需覆盖 Pyright 入口，在 `config.toml` 的 `[environment.features.pyright-langserver]` 下将 `path` 设为 `pyright-langserver.cmd` 的绝对路径。

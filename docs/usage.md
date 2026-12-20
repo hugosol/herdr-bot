@@ -97,17 +97,39 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ### 随包配置声明
 
-新建或升级 Suite 时不会自动生成声明。作者可在 Suite 目录中手动创建 `setup.toml`，并在 `setup.md` 说明每个键的用途、外部工具及安装方法。它使用本机文件的 TOML 结构，包只能声明 `features`。部署根的声明还可提供 `core`。多个包可以独立声明同一键，不会自动加包名前缀。
+新建或升级 Suite 时不会自动生成声明。作者可在 Suite 目录中手动创建 `setup.toml`，并在 `setup.md` 说明每个键的用途、外部工具及安装方法。本机配置声明放在 `config` 下，环境声明放在 `environment` 下。Suite 只能定义 `features`，部署根还可定义 `core`。多个包可以独立声明同一键，不会自动加包名前缀。
 
 ```toml
-[features.translate]
+[config.features.translate]
 repository = "/*unset*/"
 skills = "${features.translate.repository}/skills"
 ```
 
 启动时汇总全部声明。请在本机文件中把 `repository` 的占位符换成实际目录，保留派生表达式。引用可以是整个值或带相对后缀的前缀，可以逐级传递，不能循环。`core` 不得依赖 `features`。路径相对提供值的文件解析。只有完整字符串 `"/*unset*/"` 表示未填，空字符串、`false`、`0` 和空数组都是已赋值。
 
-声明只补缺键和未填值，不覆盖本机选择。不同声明给出不兼容的值时，服务跳过冲突分支并列出来源；填写本机值不能消除声明冲突。移除 Suite 不会清理本机配置。只使用可信的包，启动不会检查软件是否已安装。
+声明只补缺键和未填值，不覆盖本机选择。不同声明给出不兼容的值时，服务跳过冲突分支并列出来源；填写本机值不能消除声明冲突。移除 Suite 不会清理本机配置。只使用可信的包，启动不批量执行探测命令。
+
+### 环境依赖
+
+升级时把旧 `setup.toml` 的顶层配置表移到 `config` 下，引用不改。本机 TOML 不加该前缀。旧 Node.js 配置的替换方法见[本机填写说明](../setup.md)。
+
+```toml
+[environment]
+requires = ["core.git"]
+
+[environment.features.rust-analyzer]
+probe = ["--version"]
+expect_pattern = '^rust-analyzer'
+
+[environment.features.codelldb]
+path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+```
+
+例如把 DAP 的 `command` 写为 `${environment.features.codelldb}` 才会采用本机入口覆盖。普通配置引用仍只替换配置值。每个包自行声明所引用的功能环境依赖。Pi 或 OMP 随宿主自动加入；直接引用 `${environment.core.git}` 时也不必再写 `requires`。不要在普通配置中引用环境依赖。
+
+依赖键的末段是命令名。省略 `path` 时查找 PATH。无 `probe` 时只查入口；空数组表示无参数执行。给出参数时逐项填写，不要拼接 Shell 命令。成功退出后，任一输出流匹配可选的 `expect_pattern` 即通过。无论是否匹配，都会显示两个输出流。超过 5 秒或合计超过 64 KiB 时终止并说明原因。
+
+本机在 Config 点击「检查依赖」才会全量检测。核对第三方程序和参数后确认执行。所有本机页面共享最近一次结果；重启后清空。检查无权替代真实业务验收，也不阻止发起操作。
 
 共享文件中的 `[sessions]`、`[scheduler]`、`[tasks]` 等业务段保持原名，只更新其中的引用，例如 `${core.roots.meta_data}/tasks.json`。Config 页面按原始 TOML 层级显示这些分组。
 

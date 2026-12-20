@@ -23,7 +23,6 @@ export default {
 fn configure_host(root: &Path, selection: &str) {
     fs::write(root.join("herdr-bot.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
-        core.node = 'node'
         mdns.enabled = false
         operations.start = {{script='unused.bat', working_directory='.'}}
         operations.stop = {{script='unused.bat', working_directory='.'}}

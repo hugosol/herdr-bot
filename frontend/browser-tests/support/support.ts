@@ -250,7 +250,6 @@ function writeConfig(
   fs.writeFileSync(
     configPath,
     [
-      `core.node = '${process.execPath}'`,
       `core.server.listen_addr = "${listenAddr}"`,
       `local_file = '${localConfigName}'`,
       `static_directory = '${path.join(repoRoot, 'backend', 'static')}'`,
@@ -420,14 +419,16 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     fs.mkdirSync(extensionDirectory)
     const localConfigPath = path.join(directory, localConfigName)
     const dataDirectory = path.join(cwd, '.data')
-    const roots = `[core.roots]\ndata = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
-    if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, roots)
+    const roots = `data = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
+    const environment = `[environment.core.node]\npath = '${process.execPath}'\n`
+    const setup = options.firstRunSetup === undefined ? '' : `[config.core.roots]\n${roots}${options.firstRunSetup}`
+    fs.writeFileSync(path.join(directory, 'setup.toml'), environment + setup)
+    if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, `[core.roots]\n${roots}`)
     else {
-      fs.writeFileSync(path.join(directory, 'setup.toml'), roots + options.firstRunSetup)
       const suite = path.join(directory, 'meta-data', 'suites', 'translate')
       fs.mkdirSync(suite, { recursive: true })
       fs.writeFileSync(path.join(suite, 'suite.json'), JSON.stringify({ name: 'Translate', harness: 'omp' }))
-      fs.writeFileSync(path.join(suite, 'setup.toml'), '[features.translate]\nroot = "/*unset*/"\n')
+      fs.writeFileSync(path.join(suite, 'setup.toml'), '[config.features.translate]\nroot = "/*unset*/"\n')
     }
     if (options.history) {
       const { createHistory } = await import('./history')

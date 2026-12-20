@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import tui from './herdr-tui/index.mts';
 
@@ -104,6 +104,31 @@ test('P4/P53: matching cwd wins; a busy Pane remains bound before Pi start is at
     assert.equal(start[start.indexOf('--pane') + 1], 'w2:p2');
     assert.equal(start[start.indexOf('--kind') + 1], 'pi');
     assert.deepEqual(start.slice(start.indexOf('--') + 1), request.args);
+});
+
+test('TUI selects the configured OMP and Bun for one Tab and refuses a missing program', async t => {
+    const calls = cli(t);
+    const path = process.env.PATH;
+    const agentDir = join(process.cwd(), 'custom OMP');
+    const bunDir = join(process.cwd(), 'custom Bun');
+    mkdirSync(agentDir);
+    mkdirSync(bunDir);
+    const agentPath = join(agentDir, 'omp.cmd');
+    const bunPath = join(bunDir, 'bun.exe');
+    const launch = () => tui.launch({ ...request, agent: 'omp', args: [], agentPath, bunPath }, config);
+    writeFileSync(agentPath, '');
+    assert.deepEqual(await launch(), { effect: 'not_started', reason: 'unavailable' });
+    assert.deepEqual(calls(), []);
+    writeFileSync(bunPath, '');
+    writeFileSync(join(agentDir, 'bun.exe'), '');
+    writeFileSync(join(bunDir, 'omp.cmd'), '');
+    assert.deepEqual(await launch(), { effect: 'not_started', reason: 'unavailable' });
+    assert.deepEqual(calls(), []);
+    rmSync(join(bunDir, 'omp.cmd'));
+    await launch();
+    const create = calls().find(([cmd, op]) => cmd === 'tab' && op === 'create');
+    assert.ok(create.includes('PATH=' + [bunDir, agentDir, path].join(delimiter)));
+    assert.equal(process.env.PATH, path);
 });
 
 // Herdr passes PowerShell strings to the npm shim. Windows PowerShell 5.1

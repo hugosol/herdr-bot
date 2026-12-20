@@ -64,7 +64,8 @@ working_directory = '.'
 script = 'unused.cmd'
 working_directory = '.'
 "#, project.display()));
-    fixture.write("setup.toml", r#"[features]
+    fixture.write("setup.toml", r#"[environment.core.node]
+[config.features]
 "a.b" = 10
 a.b = 20
 flag = true
@@ -75,7 +76,7 @@ alias = '${features.secret}'
 chain = ['${features.alias}']
 choice = 'first'
 "#);
-    fixture.write("meta-data/suites/demo/setup.toml", "features.choice = 'second'");
+    fixture.write("meta-data/suites/demo/setup.toml", "config.features.choice = 'second'");
     let local = fixture.write("machine/settings.toml", r#"[features]
 "a.b" = 0
 flag = false
@@ -276,7 +277,6 @@ fn custom_host_settings_are_opaque_and_invalid_optional_proxy_stays_unavailable(
     let fixture = Fixture::new();
     let raw = config(r#"core.roots.checkout = '.'
 core.chat.toolkit = 'tools'
-core.node = 'node'
 core.agent_host.active = 'custom'
 core.agent_host.implementations.custom.entry = 'custom.mjs'
 core.agent_host.implementations.custom.config.executable = 'host/${PRIVATE}'
@@ -303,7 +303,7 @@ features.translate.root = '/*unset*/'
 features.translate.alias = '${features.translate.root}'
 features.translate.skills = '${features.translate.alias}/skills'
 features.translate.bad = 'before/${features.translate.root}'
-features.translate.pair = '${core.node}/${core.node}'
+features.translate.pair = '${core.chat.toolkit}/${core.chat.toolkit}'
 features.translate.a = '${features.translate.b}'
 features.translate.b = '${features.translate.a}'
 features.translate.missing = '${features.absent}'
@@ -358,6 +358,35 @@ fn startup_names_retired_runtime_keys_in_both_configuration_layers() {
             assert!(error.contains(key) && error.contains("core.roots.data"), "{error}");
         }
     }
+}
+
+#[test]
+fn retired_node_keys_require_an_environment_entry_in_either_layer() {
+    let fixture = Fixture::new();
+    for key in ["core.node", "core.chat.pi-durable.node"] {
+        let retired = format!("{key} = 'node'");
+        for (main, local) in [(config(&retired), ""), (config("local_file = 'local.toml'"), retired.as_str())] {
+            let file = fixture.write("main.toml", &main);
+            fixture.write("local.toml", local);
+            for error in [Config::load(&file).unwrap_err(), Config::load_for_startup(&file).unwrap_err()] {
+                let message = format!("{error:#}");
+                assert!(message.contains(key) && message.contains("environment.core.node.path"), "{message}");
+            }
+        }
+    }
+}
+
+#[test]
+fn isolated_node_override_must_name_node_and_cannot_fall_back_to_path() {
+    let fixture = Fixture::new();
+    let main = fixture.write("main.toml", &config(
+        "local_file = 'local.toml'\ncore.roots.checkout = '.'\ncore.chat.toolkit = 'tools'",
+    ));
+    fixture.write("local.toml", "environment.core.node.path = '${core.roots.checkout}/bin/not-node.exe'");
+    let error = format!("{:#}", Config::load(&main).unwrap_err());
+    assert!(error.contains("environment.core.node"), "{error}");
+    fixture.write("local.toml", "environment.core.node.path = '${core.roots.checkout}/bin/node'");
+    assert_eq!(Config::load(&main).unwrap().node.unwrap(), fixture.0.join("bin/node"));
 }
 
 #[test]
@@ -419,7 +448,6 @@ async fn bound_api_url_reaches_each_service_without_changing_local_settings() {
 local_file = 'local.toml'
 core.server.listen_addr = '{configured}'
 core.roots.data = 'instance-{index}'
-core.node = 'node'
 core.agent_host.active = 'isolated'
 core.agent_host.implementations.isolated.entry = 'host.mjs'
 mdns.enabled = false

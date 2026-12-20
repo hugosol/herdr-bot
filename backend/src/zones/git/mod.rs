@@ -36,7 +36,7 @@ use serde::Serialize;
 
 use crate::zones;
 use crate::zones::browse;
-use crate::zones::git::runner::GitRunner;
+use crate::zones::git::runner::GitCommand;
 use crate::zones::git::snapshot::{GitSnapshot, Inspection};
 use crate::zones::git::sync::{SyncFacts, SyncState};
 
@@ -250,15 +250,16 @@ pub fn status(
     timeout: Duration,
     sync_state: &SyncState,
 ) -> Result<GitStatus, GitError> {
-    let Some(root) = worktree_root(registered_root, timeout)? else {
+    let command = sync_state.command(timeout);
+    let Some(root) = worktree_root(registered_root, command)? else {
         return Ok(plain_zone(registered_root));
     };
 
-    let snapshot = GitSnapshot::read(&root, timeout, Inspection::Status)?;
+    let snapshot = GitSnapshot::read(&root, command, Inspection::Status)?;
     let detached = snapshot.head.detached();
-    let review_token = snapshot.review_token(&root, timeout)?;
-    let blocked_reason = blocked_reason(&root, snapshot.conflict, detached, timeout)?;
-    let sync = snapshot.tracking.facts(&root, timeout, sync_state)?;
+    let review_token = snapshot.review_token(&root, command)?;
+    let blocked_reason = blocked_reason(&root, snapshot.conflict, detached, command)?;
+    let sync = snapshot.tracking.facts(&root, command, sync_state)?;
     Ok(GitStatus {
         zone: registered_root.to_string(),
         repository: true,
@@ -282,17 +283,18 @@ pub(crate) fn summary(
     timeout: Duration,
     sync_state: &SyncState,
 ) -> Result<GitSummary, GitError> {
-    let Some(root) = worktree_root(registered_root, timeout)? else {
+    let command = sync_state.command(timeout);
+    let Some(root) = worktree_root(registered_root, command)? else {
         return Ok(plain_summary());
     };
-    let snapshot = GitSnapshot::read(&root, timeout, Inspection::Summary)?;
+    let snapshot = GitSnapshot::read(&root, command, Inspection::Summary)?;
     Ok(GitSummary {
         repository: true,
         detached: snapshot.head.detached(),
         branch: snapshot.head.into_branch(),
         pending_count: snapshot.pending_count,
         conflict: snapshot.conflict,
-        sync: snapshot.tracking.facts(&root, timeout, sync_state)?,
+        sync: snapshot.tracking.facts(&root, command, sync_state)?,
     })
 }
 
@@ -328,7 +330,7 @@ fn plain_zone(registered_root: &str) -> GitStatus {
 /// 处理，不会聚合父仓库或其它仓库的 Git 事实。根被替换、消失或无法访问是明确错误。
 pub(crate) fn worktree_root(
     registered_root: &str,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<Option<PathBuf>, GitError> {
     let root = browse::checked_root(registered_root)
         .map_err(|error| GitError::ZoneUnavailable(error.message()))?;
@@ -344,7 +346,7 @@ pub(crate) fn worktree_root(
         }
     }
 
-    let top_level = GitRunner::run(&root, &["rev-parse", "--show-toplevel"], timeout)?;
+    let top_level = command.run(&root, &["rev-parse", "--show-toplevel"])?;
     if !top_level.status.success() {
         return Err(command_failed("git rev-parse --show-toplevel", &top_level));
     }
@@ -366,12 +368,12 @@ pub(crate) fn worktree_root(
 /// 普通目录返回 `None`，不运行任何 Git 命令。
 pub(crate) fn ignored_paths(
     registered_root: &str,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<Option<HashSet<String>>, GitError> {
-    let Some(root) = worktree_root(registered_root, timeout)? else {
+    let Some(root) = worktree_root(registered_root, command)? else {
         return Ok(None);
     };
-    let output = GitRunner::run(
+    let output = command.run(
         &root,
         &[
             "ls-files",
@@ -381,7 +383,6 @@ pub(crate) fn ignored_paths(
             "--directory",
             "-z",
         ],
-        timeout,
     )?;
     if !output.status.success() {
         return Err(command_failed(
@@ -407,12 +408,11 @@ pub(crate) fn ignored_paths(
 /// 当前分支名；detached HEAD 用 `detached: true` 表示，而不是编造一个分支名。
 pub(crate) fn current_branch(
     root: &Path,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<(Option<String>, bool), GitError> {
-    let output = GitRunner::run(
+    let output = command.run(
         root,
         &["symbolic-ref", "--short", "--quiet", "HEAD"],
-        timeout,
     )?;
     if output.status.success() {
         let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -509,12 +509,12 @@ impl From<GitError> for DiffError {
 ///
 /// 只读（P13）：`git ls-tree` / `git cat-file` 不写索引、不暂存、不改文件。
 /// 限额（P44）：新旧两侧各自在读取完整内容之前应用同一个预览上限。
-pub fn change_diff(
+pub(crate) fn change_diff(
     registered_root: &str,
     path: &str,
     old_path: Option<&str>,
     preview_limit: u64,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<ChangeDiff, DiffError> {
     // 路径写法先于任何读取被校验；旧路径同样不能借历史内容绕过根边界。
     let new_relative = browse::normalize_relative(path)?;
@@ -526,7 +526,7 @@ pub fn change_diff(
         return Err(browse::BrowseError::NotAFile.into());
     }
 
-    let Some(root) = worktree_root(registered_root, timeout)? else {
+    let Some(root) = worktree_root(registered_root, command)? else {
         return Err(DiffError::Git(GitError::Failed(
             "该 zone 不是 Git 工作树根，没有可审查的本地提交差异。".to_string(),
         )));
@@ -536,7 +536,7 @@ pub fn change_diff(
         &root,
         old_relative.as_deref().unwrap_or(&new_relative),
         preview_limit,
-        timeout,
+        command,
     )?;
     let new = worktree_side(registered_root, &new_relative, preview_limit)?;
 
@@ -563,13 +563,13 @@ fn head_side(
     root: &Path,
     path: &str,
     preview_limit: u64,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<DiffSide, DiffError> {
-    let Some(head) = head_oid(root, timeout)? else {
+    let Some(head) = head_oid(root, command)? else {
         return Ok(DiffSide::Absent);
     };
 
-    let listing = GitRunner::run(root, &["ls-tree", "-l", "-z", &head, "--", path], timeout)?;
+    let listing = command.run(root, &["ls-tree", "-l", "-z", &head, "--", path])?;
     if !listing.status.success() {
         return Err(command_failed("git ls-tree HEAD", &listing).into());
     }
@@ -593,7 +593,7 @@ fn head_side(
         });
     }
 
-    let blob = GitRunner::run(root, &["cat-file", "blob", oid], timeout)?;
+    let blob = command.run(root, &["cat-file", "blob", oid])?;
     if !blob.status.success() {
         return Err(command_failed("git cat-file blob", &blob).into());
     }
@@ -697,8 +697,8 @@ fn ls_tree_entry<'a>(output: &'a [u8], expected: &str) -> Result<Option<TreeEntr
 }
 
 /// 当前 HEAD 提交标识；仓库尚无首次提交时为 `None`。
-pub(crate) fn head_oid(root: &Path, timeout: Duration) -> Result<Option<String>, GitError> {
-    let verify = GitRunner::run(root, &["rev-parse", "--verify", "--quiet", "HEAD"], timeout)?;
+pub(crate) fn head_oid(root: &Path, command: GitCommand<'_>) -> Result<Option<String>, GitError> {
+    let verify = command.run(root, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if !verify.status.success() {
         if verify.status.code() == Some(1) {
             return Ok(None);
@@ -719,7 +719,7 @@ fn hash_pending_content(
     root: &Path,
     relative: &str,
     hasher: &mut DefaultHasher,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<(), GitError> {
     let relative = relative.trim_end_matches('/');
     hasher.write(b"path\0");
@@ -749,10 +749,9 @@ fn hash_pending_content(
     if metadata.is_dir() {
         if fs::symlink_metadata(full.join(".git")).is_ok() {
             hasher.write(b"gitlink");
-            let head = GitRunner::run(
+            let head = command.run(
                 &full,
                 &["rev-parse", "--verify", "--quiet", "HEAD"],
-                timeout,
             )?;
             if head.status.success() {
                 hasher.write(&head.stdout);
@@ -794,7 +793,7 @@ fn blocked_reason(
     root: &Path,
     conflict: bool,
     detached: bool,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<Option<String>, GitError> {
     let mut reasons = Vec::new();
     if detached {
@@ -806,7 +805,7 @@ fn blocked_reason(
         reasons.push("存在未解决的冲突文件：请在外部工具解决冲突后再试。".to_string());
     }
 
-    let git_dir = GitRunner::run(root, &["rev-parse", "--absolute-git-dir"], timeout)?;
+    let git_dir = command.run(root, &["rev-parse", "--absolute-git-dir"])?;
     if !git_dir.status.success() {
         return Err(command_failed("git rev-parse --absolute-git-dir", &git_dir));
     }

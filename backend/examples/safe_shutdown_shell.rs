@@ -52,7 +52,7 @@ async fn main() -> anyhow::Result<()> {
         herdr_bot::config::Startup::ConfigOnly(page) => {
             let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
             println!("[herdr-bot] 仅配置模式。监听：http://{}/", listener.local_addr()?);
-            return axum::serve(listener, page.into_router()).await.context("Axum 服务异常退出");
+            return axum::serve(listener, page.into_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
         }
     };
 
@@ -63,7 +63,15 @@ async fn main() -> anyhow::Result<()> {
         calls: AtomicUsize::new(0),
         fails,
     });
-    let (app, state) = herdr_bot::try_app_with_state(&config, power_off, Arc::clone(&sessions))?;
+    let (app, state) = match herdr_bot::try_app_with_state(&config, power_off, Arc::clone(&sessions)) {
+        Ok(app) => app,
+        Err(error) => {
+            let page = config.node_failure_page(error)?;
+            let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
+            println!("[herdr-bot] 仅配置模式。监听：http://{}/", listener.local_addr()?);
+            return axum::serve(listener, page.into_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
+        }
+    };
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;

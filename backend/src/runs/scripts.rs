@@ -193,8 +193,11 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
             .map_err(|error| diagnostic("service-url-unavailable", error))?;
         #[cfg(windows)]
         let job = windows_job::Job::new().map_err(|error| diagnostic("script-process-ownership", error))?;
-        let child = Command::new("bun").args(["--no-install", "--eval", include_str!("script-runner.ts")]).current_dir(invocation.zone).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
-            .map_err(|error| diagnostic("bun-unavailable", format!("无法启动 Bun；请安装 Bun 并确保服务进程 PATH 包含 bun（不自动下载）：{error}")))?;
+        let bun = state.tasks.roots().environment_entry("core.bun")
+            .map_err(|error| diagnostic("bun-unavailable", error.to_string()))?;
+        let bun = bun.as_deref().unwrap_or_else(|| Path::new("bun"));
+        let child = Command::new(bun).args(["--no-install", "--eval", include_str!("script-runner.ts")]).current_dir(invocation.zone).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+            .map_err(|error| diagnostic("bun-unavailable", format!("无法启动 Bun（{}）：{error}", bun.display())))?;
         let mut child = ReapOnDrop(child);
         pid = Some(child.0.id());
         #[cfg(windows)]

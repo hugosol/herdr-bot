@@ -47,11 +47,12 @@ async function launchCommand(spec, request, config, bind) {
         get command() { return (plan ??= terminalPlan()).command; },
         get executable() {
             executableRequested = true;
-            program ??= agentCommand(request.agent);
+            program ??= agentCommand(request.agent, request);
             return program ? [program.executable, ...program.prefixArgs] : [];
         },
     };
-    const input = { cwd: request.cwd, title: request.title, env: request.env, config, agent, bind };
+    const { cwd, title, env, agentPath, bunPath, nodePath } = request;
+    const input = { cwd, title, env, agentPath, bunPath, nodePath, config, agent, bind };
     const preparation = await spec.prepare?.(input);
     if (preparation?.effect === 'not_started') return preparation;
     input.prepared = preparation?.prepared;
@@ -62,7 +63,7 @@ async function launchCommand(spec, request, config, bind) {
         return launchInTerminal(request, executable, prefixArgs);
     }
     if (!plan) return dispatchLaunch(spec, input, command);
-    program ??= agentCommand(request.agent);
+    program ??= agentCommand(request.agent, request);
     if (!program) return { effect: 'not_started', reason: 'unavailable' };
     return plan.run(request, program, spec.captureEnv ?? [], binding => dispatchLaunch(spec, input, command, binding));
 }

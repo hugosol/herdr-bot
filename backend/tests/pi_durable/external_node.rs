@@ -64,10 +64,8 @@ await lines.return();
 async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     let setup = SchedulerFixture::with_driver(SPLIT);
     let path = |name: &str| setup.fixture.path(name);
-    let local = path("local/override.toml");
-    fs::write(&local, fs::read_to_string(&local).unwrap().replace("core.chat.pi-durable.node", "core.node")).unwrap();
     let config = fs::read_to_string(&setup.source).unwrap().lines()
-        .filter(|line| !line.trim_start().starts_with("core.agent_host.") && !line.contains("core.chat.pi-durable.node"))
+        .filter(|line| !line.trim_start().starts_with("core.agent_host."))
         .collect::<Vec<_>>().join("\n");
     fs::write(&setup.source, format!("{config}\ncore.agent_host.active='own'\ncore.agent_host.implementations.own.entry='host.mts'\n")).unwrap();
     fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), path("sdk.mjs")).unwrap();

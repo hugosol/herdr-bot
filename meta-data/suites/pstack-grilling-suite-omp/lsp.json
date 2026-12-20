@@ -2,7 +2,7 @@
   "servers": {
     "jdtls": {
       "args": [],
-      "command": "${features.suite.lsp.jdtls}",
+      "command": "${environment.features.jdtls}",
       "fileTypes": [
         ".java"
       ],
@@ -18,7 +18,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "${features.suite.lsp.pyright}",
+      "command": "${environment.features.pyright-langserver}",
       "fileTypes": [
         ".py",
         ".pyi"
@@ -34,7 +34,7 @@
     },
     "rust-analyzer": {
       "args": [],
-      "command": "rust-analyzer",
+      "command": "${environment.features.rust-analyzer}",
       "fileTypes": [
         ".rs"
       ],
@@ -47,7 +47,7 @@
       "args": [
         "--stdio"
       ],
-      "command": "${features.suite.lsp.typescript_language_server}",
+      "command": "${environment.features.typescript-language-server}",
       "fileTypes": [
         ".ts",
         ".tsx",

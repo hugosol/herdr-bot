@@ -1,8 +1,10 @@
-[features.suite.extensions]
+[config.features.suite.extensions]
 pi_extensions = "/*unset*/"
 
-[features.roots]
+[config.features.roots]
 myhub = "/*unset*/"
 
-[features.server]
+[config.features.server]
 proxy = "/*unset*/"
+
+[environment.features.scrapling-mcp]

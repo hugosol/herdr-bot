@@ -223,12 +223,15 @@ invalid = '/*unset*/'
 async fn dap_and_lsp_are_reloaded_per_launch_without_mutating_earlier_native_plugins() {
     let root = TempDir::new("native DAP publication");
     let herdr = HerdrFixture::new("native DAP Herdr");
-    let mut config = config(&root, &herdr);
-    let roots_file = root.path().join("paths.toml");
-    fs::write(&roots_file, "[core.roots]\nadapters = 'owned programs'\n").unwrap();
-    config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
+    let config = config(&root, &herdr);
     let package = write_suite(&config.suites.directory, "debug", json!({"name":"Debug", "harness":"omp"}));
+    fs::write(package.join("setup.toml"), "[environment.features.codelldb]\npath = '${core.roots.adapters}/codelldb.exe'\n").unwrap();
+    let config = common::load_local_config(config, root.path(), r#"
+        core.roots.adapters = 'owned programs'
+        environment.features.codelldb.path = '${core.roots.adapters}/selected/codelldb.exe'
+    "#);
     let dap = json!({"adapters":{
+        "selected":{"command":"${environment.features.codelldb}"},
         "rooted":{"command":"${core.roots.adapters}/codelldb.exe", "languages":["rust"],
             "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
             "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},
@@ -261,6 +264,7 @@ async fn dap_and_lsp_are_reloaded_per_launch_without_mutating_earlier_native_plu
     for (output, command) in outputs.iter().zip(["codelldb.exe", "updated.exe"]) {
         let delivered: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
         assert_eq!(delivered, json!({"adapters":{
+            "selected":{"command":root.path().join("owned programs").join("selected").join("codelldb.exe")},
             "rooted":{"command":root.path().join("owned programs").join(command), "languages":["rust"],
                 "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
                 "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},

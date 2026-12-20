@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { win32 } from 'node:path';
+import { statSync } from 'node:fs';
+import { delimiter, dirname, join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runJson, type WorkspaceFailure } from '../sdk.mjs';
 import type { AgentHostSeams } from '../seams.mjs';
@@ -16,11 +17,29 @@ export const seams = {
     },
 
     launch: {
-        async prepare({ agent, config, cwd, title, env, bind }) {
+        async prepare({ agent, config, cwd, title, env, bind, agentPath, bunPath, nodePath }) {
+            // Herdr starts an agent by kind inside the new Tab, not by executable.
+            const entries = [agentPath, agent.kind === 'omp' ? bunPath : nodePath].filter((path): path is string => !!path);
+            if (entries.some(path => path.includes(delimiter) || !statSync(path, { throwIfNoEntry: false })?.isFile())) {
+                return { effect: 'not_started', reason: 'unavailable' };
+            }
+            const directories = [...new Set(entries.map(dirname))];
+            if (directories.length === 2) {
+                const hasCommand = (dir: string, name: string) => ['', '.exe', '.com', '.cmd', '.bat', '.ps1']
+                    .some(ext => statSync(join(dir, name + ext), { throwIfNoEntry: false })?.isFile());
+                if (hasCommand(directories[0], agent.kind === 'omp' ? 'bun' : 'node')) {
+                    if (hasCommand(directories[1], agent.kind)) return { effect: 'not_started', reason: 'unavailable' };
+                    directories.reverse();
+                }
+            }
             const workspace = await placement(config, cwd);
             if ('issue' in workspace) return { effect: 'not_started', reason: workspace };
             const create = ['tab', 'create', '--workspace', workspace.workspace_id, '--cwd', cwd, '--label', title, '--no-focus'];
             for (const [key, value] of Object.entries(env)) create.push('--env', key + '=' + value);
+            if (directories.length) {
+                const search = [...directories, process.env.PATH].filter(Boolean);
+                create.push('--env', 'PATH=' + search.join(delimiter));
+            }
             const created = await command(config, create, 20_000).catch(() => undefined);
             if (!created) return { effect: 'not_started', reason: 'unavailable' };
             const { tab, root_pane: pane } = created;

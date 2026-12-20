@@ -2,14 +2,14 @@ use std::{io, path::Path};
 
 use toml::Table;
 
-use super::Diagnostic;
+use super::{Diagnostic, Manifest};
 use crate::{
     files::{FileAccess, FileStore},
     suites::valid_id,
     zones::browse::is_link_like,
 };
 
-pub(super) fn read(main_dir: &Path, suites: Option<&Path>, report: &mut Vec<Diagnostic>) -> Vec<(String, Table)> {
+pub(crate) fn read(main_dir: &Path, suites: Option<&Path>, report: &mut Vec<Diagnostic>) -> Vec<Manifest> {
     let mut files = Vec::new();
     let root = FileStore
         .with(&[main_dir.to_path_buf()], |access| {
@@ -60,7 +60,7 @@ fn manifest(
     access: &FileAccess,
     directory: &Path,
     root: bool,
-    files: &mut Vec<(String, Table)>,
+    files: &mut Vec<Manifest>,
     report: &mut Vec<Diagnostic>,
 ) {
     let path = directory.join("setup.toml");
@@ -74,7 +74,7 @@ fn manifest(
         Ok(raw) => raw,
         Err(error) => return problem(report, &path, format!("无法读取配置声明：{error}")),
     };
-    let table = match toml::from_str::<Table>(&raw) {
+    let mut table = match toml::from_str::<Table>(&raw) {
         Ok(table) => table,
         Err(error) => {
             let line =
@@ -83,11 +83,24 @@ fn manifest(
             return problem(report, &path, format!("配置声明{location} TOML 格式错误，已忽略整份文件。"));
         }
     };
-    if table.iter().any(|(name, value)| !value.is_table() || !(name == "features" || root && name == "core")) {
+    if table.iter().any(|(name, value)| !value.is_table() || !matches!(name.as_str(), "config" | "environment")) {
+        return problem(report, &path, "只允许 config 和 environment 表。请给原声明添加 config. 前缀，引用保持不变。");
+    }
+    let mut section = |name: &str| match table.remove(name) {
+        Some(toml::Value::Table(items)) => items,
+        _ => Table::new(),
+    };
+    let config = section("config");
+    if config.iter().any(|(name, value)| !value.is_table() || !(name == "features" || root && name == "core")) {
         let allowed = if root { "core 和 features" } else { "features" };
         return problem(report, &path, format!("只允许声明 {allowed} 表，已忽略整份文件。"));
     }
-    files.push((path.to_string_lossy().into_owned(), table));
+    files.push(Manifest {
+        path,
+        suite: (!root).then(|| directory.file_name().unwrap().to_string_lossy().into_owned()),
+        config,
+        environment: section("environment"),
+    });
 }
 
 fn problem(report: &mut Vec<Diagnostic>, path: &Path, message: impl Into<String>) {

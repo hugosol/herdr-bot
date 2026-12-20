@@ -126,7 +126,7 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     let script = fixtures.join("operations/success.bat");
     let operations = fixtures.join("operations");
     let mut config = format!(
-        "core.server.listen_addr = '127.0.0.1:0'\ncore.node = 'node'\n\n\
+        "core.server.listen_addr = '127.0.0.1:0'\n\n\
          [operations.start]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [operations.stop]\nscript = '{}'\nworking_directory = '{}'\n\n\
          [mdns]\nenabled = false\n\n\
@@ -156,7 +156,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
     let local = json!({
         "core": {
             "server": {"listen_addr": "127.0.0.1:0"},
-            "node":"node", "agent_host":common::tui(herdr.executable()),
+            "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
         "features": {"roots": {"zone_parent": root}},

@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use tokio::sync::Mutex;
-use crate::{Config, config::AgentHostConfig, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
+use crate::{Config, config::{AgentHostConfig, NodeStartupError}, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
 use super::{
     HerdrError, NativeSession, herdr_host::{AgentHost, AgentLaunchEffect, AgentTarget, LaunchProof,
         LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError},
@@ -47,6 +47,8 @@ pub(super) struct Worker {
 }
 
 struct Settings {
+    host_entry_error: Option<String>,
+    roots: crate::paths::Roots,
     node: std::path::PathBuf,
     minimum_node: semver::Version,
     cwd: std::path::PathBuf,
@@ -133,9 +135,10 @@ impl std::fmt::Debug for Worker {
 
 impl Worker {
     pub(super) fn start(config: &Config, host: &AgentHostConfig) -> Result<Self> {
-        let node = config.node.as_deref().and_then(resolve_node).context("AgentHost 需要可执行的 core.node")?;
+        let node = config.node.as_deref().and_then(resolve_node).context(NodeStartupError("AgentHost 需要可执行的 environment.core.node"))?;
         let settings = Arc::new(Settings {
-            node, minimum_node: config.toolchain.node.minimum_version.clone(),
+            host_entry_error: config.source.host_entry_error.clone(),
+            roots: config.roots.clone(), node, minimum_node: config.toolchain.node.minimum_version.clone(),
             cwd: config.base_directory.clone(), active: host.active.clone(),
             init: serde_json::to_vec(&host.implementations[&host.active])?,
         });
@@ -187,7 +190,7 @@ impl Settings {
     fn spawn(self: &Arc<Self>) -> Result<Generation> {
         let args = ["--input-type=module", "--eval", include_str!("worker.mjs")].map(OsStr::new);
         let mut process = WindowsOwnedRuntime::spawn(&self.node, &self.cwd, &args)
-            .context("无法启动 core.node AgentHost Worker")?;
+            .context(NodeStartupError("无法启动 environment.core.node AgentHost Worker"))?;
         let mut stderr = process.stderr.take().unwrap();
         thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
         let mut input = process.stdin.take().unwrap();
@@ -222,14 +225,14 @@ impl Settings {
             }
         });
         let (input, line) = rx.recv_timeout(Duration::from_secs(10))
-            .context("core.node AgentHost Worker 初始化未完成")?
-            .context("core.node AgentHost Worker 初始化响应无效")?;
+            .context("environment.core.node AgentHost Worker 初始化未完成")?
+            .context("environment.core.node AgentHost Worker 初始化响应无效")?;
         match line.as_str() {
-            "typescript" => bail!("core.node: TypeScript 原生类型擦除不可用"),
+            "typescript" => Err(NodeStartupError("environment.core.node: TypeScript 原生类型擦除不可用").into()),
             "ready" => Ok(Generation { input, next_id: 1, session }),
             phase @ ("entry" | "default export" | "launch" | "config" | "focus" | "close") =>
                 bail!("AgentHost {}: {phase} 验证或加载失败", self.active),
-            _ => bail!("core.node AgentHost Worker 初始化响应无效"),
+            _ => bail!("environment.core.node AgentHost Worker 初始化响应无效"),
         }
     }
 
@@ -328,14 +331,28 @@ impl AgentTarget for Target {
 impl AgentHost for Worker {
     fn launch<'a>(self: Arc<Self>, request: LaunchRequest<'a>) -> BoxFuture<'a, LaunchResult> {
         Box::pin(async move {
+            if let Some(message) = &self.settings.host_entry_error {
+                return Err((StartError::Agent(HerdrError::NotStarted(message.clone())), AgentLaunchEffect::NotStarted));
+            }
             let bootstrap = request.bootstrap;
-            let bytes = serde_json::to_vec(&serde_json::json!({
+            let mut payload = serde_json::json!({
                 "agent":request.kind, "args":request.args, "cwd":request.cwd, "title":request.title,
                 "env":{
                     (LAUNCH_ID_ENV):bootstrap.launch_id,
                     (CONNECT_BOT_ENTRYPOINT_ENV):bootstrap.connect_bot_entrypoint,
                 },
-            })).expect("launch fields are strings");
+            });
+            let entry = |key| self.settings.roots.environment_entry(key)
+                .map(|path| path.filter(|p| p.is_absolute()))
+                .map_err(|error| (StartError::Agent(HerdrError::NotStarted(error.to_string())), AgentLaunchEffect::NotStarted));
+            let omp = request.kind == "omp";
+            if let Some(path) = entry(if omp { "core.omp" } else { "core.pi" })? {
+                payload["agentPath"] = serde_json::json!(path);
+            }
+            if let Some(path) = entry(if omp { "core.bun" } else { "core.node" })? {
+                payload[if omp { "bunPath" } else { "nodePath" }] = serde_json::json!(path);
+            }
+            let bytes = serde_json::to_vec(&payload).expect("launch fields are strings");
             let issued = std::time::SystemTime::now();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let exchange = tokio::time::timeout(Duration::from_secs(30), self.request(bytes, None, Some(tx)));

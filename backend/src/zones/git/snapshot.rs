@@ -1,9 +1,8 @@
 //! 单次工作树观察。写操作不能复用页面缓存，也不能跨 fetch、pull 或 push 复用快照。
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
-use std::time::Duration;
 
-use super::runner::GitRunner;
+use super::runner::GitCommand;
 use super::sync::{self, SyncFacts, SyncState, UpstreamRef};
 use super::{ChangeKind, GitChange, GitError, command_failed};
 
@@ -55,14 +54,14 @@ impl Tracking {
     pub(super) fn facts(
         self,
         root: &Path,
-        timeout: Duration,
+        command: GitCommand<'_>,
         state: &SyncState,
     ) -> Result<SyncFacts, GitError> {
         let Some(upstream) = self.upstream else {
             return Ok(SyncFacts::default());
         };
         // V2 没有提供跟踪引用的 OID，仍需据此确认最近一次检查是否有效。
-        let oid = sync::remote_tracking_oid(root, &upstream, timeout)?;
+        let oid = sync::remote_tracking_oid(root, &upstream, command)?;
         let (ahead, behind) = self.divergence.filter(|_| oid.is_some()).unzip();
         Ok(sync::facts_from_parts(
             root,
@@ -87,10 +86,10 @@ pub(super) struct GitSnapshot {
 impl GitSnapshot {
     pub(super) fn read(
         root: &Path,
-        timeout: Duration,
+        command: GitCommand<'_>,
         purpose: Inspection,
     ) -> Result<Self, GitError> {
-        let output = GitRunner::run(
+        let output = command.run(
             root,
             &[
                 "status",
@@ -106,7 +105,6 @@ impl GitSnapshot {
                 "--ignored=no",
                 "--ignore-submodules=dirty",
             ],
-            timeout,
         )?;
         if !output.status.success() {
             return Err(command_failed("git status", &output));
@@ -118,31 +116,31 @@ impl GitSnapshot {
     pub(super) fn for_write(
         registered_root: &str,
         root: &Path,
-        timeout: Duration,
+        command: GitCommand<'_>,
         purpose: Inspection,
     ) -> Result<(Self, Option<String>), GitError> {
-        if super::worktree_root(registered_root, timeout)?.as_deref() != Some(root) {
+        if super::worktree_root(registered_root, command)?.as_deref() != Some(root) {
             return Err(GitError::ZoneUnavailable(
                 "Git 工作树根已变化，请重新确认操作目标。".to_string(),
             ));
         }
-        let snapshot = Self::read(root, timeout, purpose)?;
+        let snapshot = Self::read(root, command, purpose)?;
         let blocked =
-            super::blocked_reason(root, snapshot.conflict, snapshot.head.detached(), timeout)?;
+            super::blocked_reason(root, snapshot.conflict, snapshot.head.detached(), command)?;
         Ok((snapshot, blocked))
     }
 
     /// 只绑定本地 HEAD、变更记录、完整索引和最终内容；远端检查不能使审查失效。
-    pub(super) fn review_token(&self, root: &Path, timeout: Duration) -> Result<String, GitError> {
+    pub(super) fn review_token(&self, root: &Path, command: GitCommand<'_>) -> Result<String, GitError> {
         let mut hasher = self.local_records.clone();
         self.head.hash(&mut hasher);
-        let index = GitRunner::run(root, &["ls-files", "--stage", "-z"], timeout)?;
+        let index = command.run(root, &["ls-files", "--stage", "-z"])?;
         if !index.status.success() {
             return Err(command_failed("git ls-files --stage", &index));
         }
         index.stdout.hash(&mut hasher);
         for change in &self.changes {
-            super::hash_pending_content(root, &change.path, &mut hasher, timeout)?;
+            super::hash_pending_content(root, &change.path, &mut hasher, command)?;
         }
         Ok(format!("{:016x}", hasher.finish()))
     }

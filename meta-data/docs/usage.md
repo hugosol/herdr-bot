@@ -47,13 +47,13 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 首次启动后，两版都修改 `herdr-bot.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
-Direct 使用 `core.node`（未设置时沿用已配置的 pi-durable Node，否则在 PATH 查找 `node.exe`）。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
+Direct 使用 `environment.core.node`，默认在 PATH 查找 `node.exe`。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
 已有部署升级前请将 `[core.herdr]` 的选择、命令和工作区显式写入 `core.agent_host`，避免被新版共享默认值取代。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
 
 ```toml
-[core]
-node = 'node'
+[environment.core.node]
+path = 'D:/Tools/nodejs/node.exe'
 
 [core.agent_host]
 active = 'local'
@@ -103,7 +103,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。新版主配置已提供 `core.node`。升级时若有 `core.chat.pi-durable.node`，请将需要保留的命令改为本机 `core.node` 并删除旧字段，不要同时配置两处。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Chat 使用公共 `environment.core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。升级时删除 `core.node` 和 `core.chat.pi-durable.node`，需要保留的路径改填本机 `environment.core.node.path`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 

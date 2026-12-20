@@ -84,11 +84,13 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 
 ## 管理 Suite 和 Task
 
-将可信的 Suite 放在 `meta-data/suites/<id>/`。创建 Suite 不会生成声明。作者可手建 `setup.toml`，只声明该包和随包 Task 需要的 `features` 键，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
+将可信的 Suite 放在 `meta-data/suites/<id>/`。创建 Suite 不会生成声明。作者可手建 `setup.toml`，在 `config.features` 声明本机配置，在 `environment.features` 声明程序依赖，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
 
 新建 Task 写入 `meta-data/tasks.json`。包内 `tasks.json` 与根文件统一分组，编辑和删除只改来源文件。运行时选择的 Suite 不决定存放位置。ID 重复或文件损坏时，按 **Config** 的路径和位置修复，重新读取 Task 即可。
 
 删除 Suite 前核对预览。取消不会改文件。确认会移除包内 Task、声明和受管定义，保留包外引用者、本机配置与历史。包外引用失效后需改选 Suite 或恢复包。
+
+在本机进入 **Config → 检查依赖**，确认第三方程序和参数后再执行。检查结果不代表功能已经实际调用成功。服务不会安装或修复程序。指定非默认程序的方法见安装目录中的 `setup.md`。
 
 ## 自定义终端宿主
 
@@ -138,7 +140,7 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 ## 升级并保留数据
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
-2. 确认本机配置、Suite 包和普通 Chat 历史已使用当前格式。升级包不转换旧配置键、集中式 Suite 清单或历史 JSON，也不搬移 Task。若仍需转换，先用含迁移工具的历史版本在独立副本中完成并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。不要先启动新版写入历史。
+2. 旧 Suite 的 `setup.toml` 把 `[features.…]` 改为 `[config.features.…]`，原引用不变。移除 `core.node` 和 `core.chat.pi-durable.node`；自定义路径改填本机 `environment.core.node.path`。确认本机配置、Suite 包和普通 Chat 历史已使用当前格式。升级包不转换旧配置键、集中式 Suite 清单或历史 JSON，也不搬移 Task。若仍需转换，先用含迁移工具的历史版本在独立副本中完成并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。不要先启动新版写入历史。
 3. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
 4. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。
 5. 重启后核对 **Config**、Task、Bot 引用、Zone 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。

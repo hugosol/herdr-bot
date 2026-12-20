@@ -52,7 +52,8 @@ pub(crate) async fn diff(state: &AppState, zone: &str, path: String, old_path: O
     let registered = zones::registered_zone(state, zone).await.map_err(Error::Lookup)?;
     let limit = state.preview_limit_bytes;
     let timeout = state.git_timeout;
-    state.git_scheduler.read(move || git::change_diff(&registered, &path, old_path.as_deref(), limit, timeout))
+    let sync_state = Arc::clone(&state.sync_state);
+    state.git_scheduler.read(move || git::change_diff(&registered, &path, old_path.as_deref(), limit, sync_state.command(timeout)))
         .await.map_err(|_| Error::TaskFailed(Operation::Diff))?.map_err(Error::Diff)
 }
 

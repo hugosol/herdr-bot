@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::WorktreeKey;
-use super::runner::GitRunner;
+use super::runner::GitCommand;
 use super::scheduler::{GitScheduler, WriteOutcome};
 use super::snapshot::{GitSnapshot, Inspection};
 use crate::zones::git::{self, GitError, command_failed};
@@ -56,7 +56,8 @@ pub fn execute(
 ) -> CommitOutcome {
     let key = WorktreeKey::registered(registered_root);
     sync_state.invalidate(&key);
-    let root = match git::worktree_root(registered_root, timeout) {
+    let command = sync_state.command(timeout);
+    let root = match git::worktree_root(registered_root, command) {
         Ok(Some(root)) => root,
         Ok(None) => return CommitOutcome::NotRepository,
         Err(error) => return CommitOutcome::Failed(error),
@@ -69,7 +70,7 @@ pub fn execute(
         return CommitOutcome::Busy;
     }
     sync_state.invalidate(&key);
-    let outcome = execute_locked(&root, registered_root, message, review_token, timeout);
+    let outcome = execute_locked(&root, registered_root, message, review_token, command);
     if matches!(&outcome, CommitOutcome::Committed { .. }) {
         sync_state.begin_remote_check(&key);
     }
@@ -88,15 +89,15 @@ fn execute_locked(
     registered_root: &str,
     message: &str,
     review_token: &str,
-    timeout: Duration,
+    command: GitCommand<'_>,
 ) -> CommitOutcome {
     let snapshot =
-        match GitSnapshot::for_write(registered_root, root, timeout, Inspection::CommitReview) {
+        match GitSnapshot::for_write(registered_root, root, command, Inspection::CommitReview) {
             Ok((_, Some(reason))) => return CommitOutcome::Blocked(reason),
             Ok((snapshot, None)) => snapshot,
             Err(error) => return CommitOutcome::Failed(error),
         };
-    match snapshot.review_token(root, timeout) {
+    match snapshot.review_token(root, command) {
         Ok(current) if current == review_token => {}
         Ok(_) => {
             return CommitOutcome::ReviewInvalid(
@@ -111,7 +112,7 @@ fn execute_locked(
     }
     let branch = snapshot.head.into_branch();
 
-    let staged = match GitRunner::run(root, &["add", "--all"], timeout) {
+    let staged = match command.run(root, &["add", "--all"]) {
         Ok(output) => output,
         Err(error) => return CommitOutcome::Failed(error),
     };
@@ -119,7 +120,7 @@ fn execute_locked(
         return CommitOutcome::Failed(command_failed("git add --all", &staged));
     }
 
-    let committed = match GitRunner::run(root, &["commit", "-m", message], timeout) {
+    let committed = match command.run(root, &["commit", "-m", message]) {
         Ok(output) => output,
         Err(error) => return CommitOutcome::Failed(error),
     };
@@ -127,7 +128,7 @@ fn execute_locked(
         return CommitOutcome::Failed(command_failed("git commit", &committed));
     }
 
-    match git::head_oid(root, timeout) {
+    match git::head_oid(root, command) {
         Ok(Some(commit)) => CommitOutcome::Committed {
             commit,
             branch,

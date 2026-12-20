@@ -1,7 +1,7 @@
 {
   "adapters": {
     "codelldb": {
-      "command": "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe",
+      "command": "${environment.features.codelldb}",
       "args": [],
       "connectMode": "stdio",
       "languages": [

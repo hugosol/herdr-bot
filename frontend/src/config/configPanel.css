@@ -2,9 +2,40 @@
 .config-index .nier-button { font-size: 13px; }
 .config-panel__snapshot { margin: 0; color: var(--nier-muted); }
 .config-panel__snapshot strong { margin-right: 12px; color: var(--nier-negative); }
-.config-tasks h2 { margin: 0; font: inherit; }
-.config-tasks .inspector-bar > span { color: var(--nier-muted); font-weight: 400; }
-.config-tasks .nier-button { margin-left: auto; }
+:is(.config-tasks, .config-environment) .inspector-bar h2 { margin: 0; font: inherit; }
+:is(.config-tasks, .config-environment) .inspector-bar > span { color: var(--nier-muted); font-weight: 400; }
+:is(.config-tasks, .config-environment) .inspector-bar .nier-button { margin-left: auto; }
+.config-environment .config-badge[data-state='unchecked'] { background: var(--nier-surface); color: var(--nier-muted); }
+.config-environment .config-badge[data-state='passed'] { background: var(--nier-positive-bg); color: var(--nier-positive); }
+.config-environment :is([data-state='failed'], [data-state='invalid']) { background: var(--nier-negative-bg); color: var(--nier-negative); }
+.environment-group summary, .environment-suite, .environment-confirm li { border-top: var(--nier-panel-edge); padding: 8px 16px; }
+.environment-group summary { box-sizing: border-box; min-height: var(--inspector-row-height); font-weight: 600; cursor: pointer; }
+.environment-group summary:hover { background: var(--nier-surface); }
+.environment-dependency, .environment-suite { margin-left: var(--inspector-indent); }
+.environment-dependency summary { font-weight: 400; }
+.environment-dependency summary > code { font-weight: 600; }
+.environment-dependency .config-badge--info { margin-inline: 8px; }
+.environment-command, .environment-origin { margin-left: 8px; color: var(--nier-muted); }
+.environment-command code { font: 14px/1.5 var(--nier-code-font); white-space: pre-wrap; }
+.environment-origin { color: var(--nier-warning); }
+.environment-message { display: block; margin: 4px 0 0; color: var(--nier-negative); white-space: pre-wrap; }
+.environment-dependency dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 4px 16px 12px; }
+.environment-dependency dt { color: var(--nier-detail-label); }
+.environment-dependency dd { margin: 0; white-space: pre-wrap; }
+.environment-dependency pre { margin: 0; padding: 8px 12px; max-height: 20rem; overflow: auto; white-space: pre-wrap; background: var(--nier-surface); font: 14px/1.5 var(--nier-code-font); }
+.environment-dependency pre:empty::before { content: '无输出'; color: var(--nier-muted); }
+.environment-suite h3 { margin: 0 0 4px; font-size: inherit; }
+.environment-requires { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.zone-dialog.environment-confirm { width: min(44rem, calc(100% - 2rem)); color: var(--nier-ink); }
+.environment-confirm ul { overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
+.environment-confirm li { padding-inline: 0; color: var(--nier-muted); }
+.environment-confirm .environment-command { display: block; margin: 4px 0; color: var(--nier-ink); }
+.config-environment [tabindex='0']:focus-visible { outline: 2px solid var(--nier-info); outline-offset: -2px; }
+@media (max-width: 720px) {
+  .environment-group summary, .environment-suite, .environment-dependency dl { padding-inline: 12px; }
+  .environment-command { display: block; margin: 4px 0 0; }
+  .environment-dependency dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 .config-tasks li strong { color: var(--nier-negative); }
 .config-diagnostics summary {
   box-sizing: border-box;

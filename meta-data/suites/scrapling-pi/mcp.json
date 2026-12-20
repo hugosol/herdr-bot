@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "scrapling": {
-      "command": "scrapling-mcp"
+      "command": "${environment.features.scrapling-mcp}"
     }
   }
 }

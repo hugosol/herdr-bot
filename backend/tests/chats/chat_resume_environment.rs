@@ -40,7 +40,6 @@ fn configure(root: &Path, herdr: &HerdrFixture) -> PathBuf {
     let data_directory = root.join("runtime");
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":root.file_name().unwrap().to_str().unwrap()}]));
     fs::write(root.join("panel.toml"), format!(r#"core.server.listen_addr = '127.0.0.1:0'
-core.node = 'node'
 core.roots.data = '{}'
 [operations.start]
 script = 'unused.bat'

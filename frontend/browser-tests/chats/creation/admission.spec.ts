@@ -30,7 +30,7 @@ for (const controls of [true, false]) {
           }
         }
       `)
-      fs.writeFileSync(server.localConfigPath, [`core.node = '${process.execPath}'`, "core.agent_host.active = 'owned'",
+      fs.writeFileSync(server.localConfigPath, ["core.agent_host.active = 'owned'",
         `core.agent_host.implementations.owned.entry = '${file('host.mts')}'`, fs.readFileSync(server.localConfigPath, 'utf8')].join('\n'))
       await server.restart()
       const post = async (route: string, data: object) => {

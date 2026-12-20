@@ -52,10 +52,32 @@ fn definition(text: &str) -> Result<Definition, SuiteError> {
 fn native(part: Part, key: &str, text: Option<&String>) -> Result<Option<Value>, SuiteError> {
     let Some(text) = text else { return Ok(None) };
     let value: Value = serde_json::from_str(text).map_err(|e| SuiteError::invalid(format!("{}：{e}", part.name())))?;
-    if !value.get(key).and_then(Value::as_object).is_some_and(|map| map.values().all(Value::is_object)) {
+    let Some(entries) = value.get(key).and_then(Value::as_object).filter(|map| map.values().all(Value::is_object)) else {
         return Err(SuiteError::invalid(format!("{} 的 {key} 必须是由配置对象组成的对象。", part.name())));
+    };
+    for (field, item) in value.as_object().unwrap() {
+        if field != key && references_environment(item) {
+            return Err(SuiteError::invalid(format!("{} 的 {field} 不支持环境依赖引用。", part.name())));
+        }
+    }
+    for (id, entry) in entries {
+        for (field, item) in entry.as_object().unwrap() {
+            if field == "command" && item.as_str().and_then(super::mcp_paths::environment_key).is_some() { continue; }
+            if references_environment(item) {
+                return Err(SuiteError::invalid(format!("{} 的 {id}.{field}：环境依赖引用只能作为 command 的完整值。", part.name())));
+            }
+        }
     }
     Ok(Some(value))
+}
+
+fn references_environment(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains("${environment."),
+        Value::Array(items) => items.iter().any(references_environment),
+        Value::Object(items) => items.values().any(references_environment),
+        _ => false,
+    }
 }
 
 #[derive(Default)]
@@ -139,10 +161,10 @@ impl Suites {
         self.source(access, id)?.parse(id)
     }
 
-    pub(super) fn catalog(&self) -> Result<(Vec<Suite>, Vec<BrokenSuite>), SuiteError> {
-        self.files.with(std::slice::from_ref(&self.directory), |access| {
-            access.check_directory_path(&self.directory).map_err(SuiteError::storage)?;
-            let mut entries = match access.read_dir(&self.directory) {
+    pub(super) fn catalog(directory: &std::path::PathBuf) -> Result<(Vec<Suite>, Vec<BrokenSuite>), SuiteError> {
+        crate::files::FileStore.with(std::slice::from_ref(directory), |access| {
+            access.check_directory_path(directory).map_err(SuiteError::storage)?;
+            let mut entries = match access.read_dir(directory) {
                 Ok(entries) => entries,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], vec![])),
                 Err(e) => return Err(SuiteError::storage(e)),
@@ -249,7 +271,7 @@ impl Suites {
     pub(crate) fn check(&self, id: &str, roots: &crate::paths::Roots) -> Result<Vec<String>, SuiteError> {
         let suite = self.files.with(std::slice::from_ref(&self.directory), |access| self.load(access, id)).map_err(SuiteError::storage)?;
         match suite {
-            Ok(suite) => Ok(self.warnings(&suite, roots)),
+            Ok(suite) => Ok(suite.warnings(&self.directory, roots, super::Inspection::Standalone)),
             Err(error) if matches!(error.kind, SuiteErrorKind::Invalid) => Ok(vec![error.message]),
             Err(error) => Err(error),
         }

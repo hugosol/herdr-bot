@@ -21,7 +21,11 @@
 ## 准备依赖
 
 - Suite 直接加载 `entrypoints/omp-auto/codebase-tools.ts`，无需单独编译。
-- 解压 Windows x64 的 `codebase-memory-mcp` 发布包。本包未要求 `--ui`，无需专门构建 UI。
-- 用 `rustup component add rust-analyzer` 安装 [rust-analyzer](https://github.com/rust-lang/rust-analyzer)。`lsp.json` 从 `PATH` 查找它。
+- 下载 Windows x64 的 `codebase-memory-mcp-ui-windows-amd64.zip` 并解压。`mcp.json` 传入 `--ui=true --port=9749`，选带 UI 的版本。
+- 用 `rustup component add rust-analyzer` 安装 [rust-analyzer](https://github.com/rust-lang/rust-analyzer)。默认从 `PATH` 查找它。
 - 把 `codelldb-win32-x64.vsix` 当作 ZIP 完整解压。确认 `extension/adapter/codelldb.exe` 存在。不要选 `codelldb-bootstrap.vsix`，也不要只复制 EXE。
-- 用 `npm install -g @actionbookdev/mcp` 安装 [Actionbook](https://github.com/actionbook/actionbook)，确保服务能从 `PATH` 找到 `actionbook-mcp`。查询文档还需 [agent-browser](https://github.com/vercel-labs/agent-browser) 和浏览器。
+- 用 `npm install -g @actionbookdev/mcp` 安装 [Actionbook](https://github.com/actionbook/actionbook)，默认从服务进程的 `PATH` 查找 `actionbook-mcp`。查询文档还需 [agent-browser](https://github.com/vercel-labs/agent-browser) 和浏览器。
+
+## 检查依赖
+
+确认后，环境检测执行 `rust-analyzer --version`。其余工具只检查入口，不启动服务。

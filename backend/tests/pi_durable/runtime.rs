@@ -58,7 +58,7 @@ impl Fixture {
         fs::write(self.path("local/override.toml"), format!(r#"
             core.roots.project = {}
             core.roots.runtime = {}
-            core.chat.pi-durable.node = '${{core.roots.runtime}}/node.exe'
+            environment.core.node.path = '${{core.roots.runtime}}/node.exe'
             core.roots.data = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
@@ -74,7 +74,6 @@ impl Fixture {
             core.agent_host.implementations.app.config.core_executable = 'missing-hc.exe'
             core.agent_host.implementations.tui.entry = '{}'
             core.agent_host.implementations.tui.config.workspace_name = 'absent'
-            core.chat.pi-durable.node = './wrong-node.exe'
             core.roots.data = 'wrong-storage'
             core.chat.pi-durable.auth_file = 'auth.json'
             core.chat.agents.omp = 'owned-omp'
@@ -181,6 +180,7 @@ async fn initializes_real_conversation_without_herdr_or_session_registration() {
     let executable = fixture.path("node.exe");
     fs::copy(node(), &executable).unwrap();
     let source = fixture.config_source(&executable);
+    fs::write(fixture.path("setup.toml"), "[environment.core.node]\npath = '${core.roots.runtime}/wrong/node.exe'\n").unwrap();
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
@@ -396,13 +396,13 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     // P33/P43: PATH contains a working Node, but the explicit configuration
     // is authoritative. Falling back would wrongly accept this launch.
     let fixture = Fixture::new();
-    let source = fixture.config_source(&fixture.path("node.exe"));
-    // The shared Node runtime is required before binding the HTTP server.
+    let source = fixture.config_source(&fixture.path("missing/node.exe"));
+    // A business router requires the shared Node runtime.
     let config = Config::load(&source).unwrap();
     let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
     let Err(error) = herdr_bot::try_app_with_state(&config, std::sync::Arc::new(herdr_bot::SystemPowerOff), std::sync::Arc::new(sessions))
         else { panic!("missing configured Node must prevent startup"); };
-    assert!(error.to_string().contains("core.node"), "{error:#}");
+    assert!(error.to_string().contains("environment.core.node"), "{error:#}");
     assert!(!fixture.path("workers").exists());
     assert!(!fixture.durable_root().exists());
     fixture.close().await;

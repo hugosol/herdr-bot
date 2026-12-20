@@ -26,4 +26,8 @@ out.write_text(skill.render(sys.executable, current_version()), encoding='utf-8'
 '@ | .\.venv\Scripts\python.exe -
 ```
 
-`mcp.json` 用 `.venv/Scripts/python.exe -m ok_use` 启动服务。`suite.json` 加载刚生成的技能。技能里写有解释器绝对路径和版本，移动仓库或升级后要重新生成。Pi 和 OMP 可以共用同一份目录。
+`mcp.json` 默认用 `.venv/Scripts/python.exe -m ok_use` 启动服务。`suite.json` 加载刚生成的技能。技能里写有解释器绝对路径和版本，移动仓库或升级后要重新生成。Pi 和 OMP 可以共用同一份目录。
+
+## 检查依赖
+
+确认后，环境检测对 `features.ok-use.python` 指向的解释器执行 `--version`，不加载 `ok_use`。若在 `config.toml` 中覆盖这个入口，请用同一个解释器重新生成技能。

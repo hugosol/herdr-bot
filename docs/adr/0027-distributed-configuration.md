@@ -1,6 +1,6 @@
 # 分布式配置按键补缺，Task 可随 Suite 包分享
 
-- 状态：accepted（设计已确定，尚未实施）
+- 状态：accepted（声明层级及仅配置模式由 [ADR 0028](0028-environment-checks.md) 调整。下文示例是调整前的格式。）
 - 日期：2026-12-19
 - 术语：[核心配置、功能配置、配置编译、仅配置模式](../../GLOSSARY.md#主界面与外部系统)、[Suite 包、随包 Task](../../GLOSSARY.md#task-与-chat)
 - 部分取代 [ADR 0026](0026-distributed-setup-manifests.md) 的声明、编译、引导和交付方案，以及 [ADR 0024](0024-portable-suite-packages.md) 的删除引用保护。沿用 [ADR 0017](0017-portable-zones-and-prompt-dictionary.md) 的启动快照和 [ADR 0016](0016-unified-file-persistence.md) 的文件协调。

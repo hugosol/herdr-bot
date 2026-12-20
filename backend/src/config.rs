@@ -7,10 +7,10 @@
 
 pub(crate) mod keys;
 mod migration;
-mod setup;
+pub(crate) mod setup;
 mod startup;
 mod view;
-pub use startup::{ConfigOnly, Startup};
+pub use startup::{ConfigOnly, NodeStartupError, Startup};
 pub(crate) use startup::Diagnostic;
 pub(crate) use view::{ConfigFile, StartupView};
 
@@ -79,7 +79,7 @@ pub struct Config {
     pub suites: SuitesConfig,
     #[serde(default)]
     pub toolchain: ToolchainConfig,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub node: Option<PathBuf>,
     #[serde(default = "direct", deserialize_with = "deserialize_agent_host")]
     pub agent_host: AgentHostConfig,
@@ -152,6 +152,7 @@ pub struct HostImplementation {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PiDurableConfig {
+    #[serde(skip)]
     pub node: PathBuf,
     pub auth_file: PathBuf,
     #[serde(skip)]
@@ -168,6 +169,7 @@ pub struct NativeWorkflowConfig {
 
 #[derive(Debug, Clone, Default)]
 pub struct ConfigSource {
+    pub(crate) host_entry_error: Option<String>,
     files: Arc<[ConfigFile]>,
     local_keys: BTreeSet<String>,
     extra: Arc<toml::Table>,
@@ -828,12 +830,16 @@ impl Config {
         let local = local_file.as_deref().map(|path| {
             FileStore.read_to_string(path).with_context(|| format!("读取本机配置文件失败：{}", path.display()))
         }).transpose()?;
-        Self::parse_sources(raw, &source, main, local_file, local.as_deref(), None)
+        let deployment = startup::Deployment { source: &source, main: &main, local: local_file.as_deref() };
+        let directory = deployment.suites(local.as_deref()).ok();
+        let mut diagnostics = Vec::new();
+        let files = setup::read(source.parent().unwrap(), directory.as_deref(), &mut diagnostics);
+        Self::parse_sources(raw, &source, main, local_file, local.as_deref(), &files, None)
     }
 
     fn parse_sources(
         raw: &str, source: &Path, merged: toml::Table, local_file: Option<PathBuf>, local_raw: Option<&str>,
-        mut startup: Option<&mut [Diagnostic]>,
+        manifests: &[setup::Manifest], mut startup: Option<&mut [Diagnostic]>,
     ) -> anyhow::Result<Config> {
         let base = source.parent().context("配置文件没有父目录")?;
         let mut main = migration::Source { path: source, original: raw, table: merged };
@@ -859,9 +865,10 @@ impl Config {
             merge_local(&mut merged, local.table, "", &mut local_keys);
         }
         let local_base = local_file.as_deref().and_then(Path::parent).unwrap_or(base);
-        let (roots, diagnostics) = keys::snapshot(&mut merged, |key| {
+        let (mut roots, diagnostics) = keys::snapshot(&mut merged, |key| {
             if local_keys.contains(key) { local_base } else { base }
         });
+        roots.1 = crate::environment::Catalog::build(manifests, &roots, merged.get("environment"), local_base).into();
         let (merged, extra) = keys::into_runtime(merged)?;
         let implicit_direct = !merged.contains_key("agent_host");
         let mut config = keys::deserialize(merged)?;
@@ -892,9 +899,10 @@ impl Config {
         if roots.0.get("zones.create_parent_directory").is_some_and(|setting| setting.value.is_err()) {
             config.zones.create_parent_directory = None;
         }
-        if let Some(node) = &mut config.node {
-            *node = roots.command(node, base_for("core.node")).context("解析 core.node 失败")?;
-        }
+        config.node = Some(roots.environment_entry("core.node")
+            .context(NodeStartupError("environment.core.node：Node.js 入口无效"))?
+            .context(NodeStartupError("environment.core.node：缺少 Node.js 声明"))?);
+        let mut host_entry_error = None;
         {
             let host = &mut config.agent_host;
             migration::upgrade_entries(host);
@@ -909,6 +917,19 @@ impl Config {
             };
             for field in HOST_COMMANDS {
                 if selected.entry.ends_with(APP_ENTRY) || selected.entry.ends_with(TUI_ENTRY) {
+                    if (selected.entry.ends_with(TUI_ENTRY)) != (field == "executable") { continue; }
+                    let dependency = match field {
+                        "app_executable" => "core.herdr-app",
+                        "core_executable" => "core.hc",
+                        _ => "core.herdr",
+                    };
+                    match roots.environment_entry(dependency) {
+                        Ok(Some(path)) if path.is_absolute() => {
+                            selected.config.insert(field.into(), toml::Value::try_from(path)?);
+                        }
+                        Err(reason) => host_entry_error = Some(reason.to_string()),
+                        _ => {}
+                    }
                     if let Some(toml::Value::String(value)) = selected.config.get_mut(field) {
                         anyhow::ensure!(!value.trim().is_empty(), "{key}.config.{field} 不能为空");
                         let name = format!("{key}.config.{field}");
@@ -919,11 +940,7 @@ impl Config {
             }
         }
         if let Some(durable) = &mut config.pi_durable {
-            let key = "core.chat.pi-durable.node";
-            durable.node = match &config.node {
-                Some(node) => node.clone(),
-                None => roots.command(&durable.node, base_for(key)).with_context(|| format!("解析配置路径 {key} 失败"))?,
-            };
+            durable.node = config.node.clone().unwrap();
             durable.native_workflow = roots.0.get(keys::NATIVE_MODULE)
                 .and_then(|setting| setting.value.as_ref().ok()?.as_str())
                 .map(|module| NativeWorkflowConfig { module: module.into() });
@@ -932,16 +949,12 @@ impl Config {
             durable.auth_file = roots.resolve(&durable.auth_file, base_for(key))
                 .with_context(|| format!("解析配置路径 {key} 失败"))?;
         }
-        if config.node.is_none() && let Some(durable) = &config.pi_durable {
-            config.node = Some(durable.node.clone());
-        }
-        if implicit_direct && config.node.is_none() { config.node = Some("node".into()); }
         if startup.is_some() {
             migration::publish(&changes, &sources).context("迁移 core.herdr 失败")?;
         }
         config.local_file = local_file;
         config.base_directory = base.to_path_buf();
-        config.source = ConfigSource { files: files.into(), local_keys, extra: Arc::new(extra), diagnostics };
+        config.source = ConfigSource { host_entry_error, files: files.into(), local_keys, extra: Arc::new(extra), diagnostics };
         Ok(config)
     }
 
@@ -997,7 +1010,7 @@ working_directory = 'C:\work'
     #[test]
     fn native_workflow_resolves_optional_module_without_blocking_other_chats() {
         let source = std::env::current_dir().unwrap().join("owned/bot.toml");
-        let raw = format!("{LEGACY_CONFIG}\n[core.chat.pi-durable]\nnode = 'node'\nauth_file = 'auth.json'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[core.chat.pi-durable]\nauth_file = 'auth.json'\n");
         let config = Config::from_toml_at(&raw, &source).unwrap().pi_durable.unwrap();
         assert!(config.native_workflow.is_none());
 

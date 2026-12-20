@@ -132,7 +132,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
         assert!(!package.join(file).exists(), "created {file} without a declaration");
     }
     fs::write(package.join("tasks.json"), r#"{"tasks":[]}"#).unwrap();
-    fs::write(package.join("setup.toml"), "[features.suite.dap]\ndebug = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[config.features.suite.dap]\ndebug = '/*unset*/'\n").unwrap();
     fs::write(package.join("setup.md"), "Install the debugger.").unwrap();
     let preview = get(&server, "/api/suites/tools/removal").await;
     assert_eq!(preview["removed"], json!([]));

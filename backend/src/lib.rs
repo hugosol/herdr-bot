@@ -48,6 +48,7 @@ mod chief_reports;
 mod chief_topology;
 pub mod clock;
 pub mod config;
+mod environment;
 mod database;
 pub mod paths;
 pub mod mdns;
@@ -302,15 +303,24 @@ pub fn try_app_with_state(
     power_off: Arc<dyn PowerOff>,
     sessions: Arc<sessions::SessionsState>,
 ) -> anyhow::Result<(Router, AppState)> {
+    try_prepared_app(config, power_off, sessions, |_| Ok(()))
+}
+
+/// Do not prepare business data if the selected Node runtime cannot load the host.
+pub fn try_prepared_app(
+    config: &Config,
+    power_off: Arc<dyn PowerOff>,
+    sessions: Arc<sessions::SessionsState>,
+    prepare: impl FnOnce(&Config) -> anyhow::Result<()>,
+) -> anyhow::Result<(Router, AppState)> {
     let herdr = Arc::new(herdr::HerdrClient::configured(config)?);
+    prepare(config)?;
     let shutdown = shutdown::ShutdownState::new(
         Arc::clone(&sessions),
         Arc::clone(&power_off),
         config.shutdown.countdown_seconds.duration(),
     );
-    let sync_state = Arc::new(sync::SyncState::with_ttl(
-        config.git.status_cache_ttl_seconds.duration(),
-    ));
+    let sync_state = Arc::new(sync::SyncState::configured(config));
     let suites = Arc::new(suites::Suites::new(
         config.suites.directory.clone(),
         config.suites.generated_directory.clone(),
@@ -513,7 +523,8 @@ pub fn try_app_with_state(
         // 既不交给静态页面，也不执行任何脚本。
         .route("/api/{*path}", any(controllers::server_controller::unknown_api_request))
         .fallback_service(page)
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .merge(environment::routes(config.roots.clone(), Some(config.suites.directory.clone())));
 
     Ok((router, state))
 }

@@ -21,3 +21,7 @@
 
 - 下载 Windows x64 的 `codebase-memory-mcp-ui-windows-amd64.zip` 并解压。`mcp.json` 传入 `--ui=true --port=9749`，选带 UI 的版本。
 - 在示例目录 `D:/tools/lsp` 中安装语言服务器和 [TypeScript](https://github.com/microsoft/TypeScript)。执行 `npm install typescript-language-server typescript@6`。npm 会在 `node_modules/.bin` 下生成对应的 `.cmd` 文件。`lsp.json` 已传入 `--stdio`。
+
+## 检查依赖
+
+确认后，环境检测执行 `typescript-language-server --version`。其余工具只检查入口，不启动服务。

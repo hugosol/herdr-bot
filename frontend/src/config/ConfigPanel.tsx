@@ -3,6 +3,7 @@ import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
 import { loadConfig, type ConfigDiagnostic, type ConfigSnapshot } from '../controllers/configController'
 import { configLabel, type ConfigNodes } from './configTree'
+import { EnvironmentPanel } from './EnvironmentPanel'
 import './configPanel.css'
 
 function ConfigTree({ nodes, nested = false }: { nodes: ConfigNodes; nested?: boolean }) {
@@ -163,6 +164,7 @@ export function ConfigPanel({ configOnly = false }: { configOnly?: boolean }) {
     </section> : state.kind === 'error' ? <div className="inspector-note" role="alert">
       {state.message} <NierButton onClick={() => setState({ kind: 'loading' })}>重试读取配置</NierButton>
     </div> : <p className="inspector-note" role="status">正在读取配置……</p>}
+    <EnvironmentPanel />
     {snapshot && snapshot.diagnostics.length > 0 && <ConfigDiagnostics diagnostics={snapshot.diagnostics} />}
     {snapshot && (snapshot.files.length === 0
       ? <p className="inspector-note">尚无配置文件。</p>

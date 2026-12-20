@@ -6,9 +6,8 @@ use toml::{Table, Value};
 use super::{Config, Diagnostic, view};
 use crate::paths::{self, Roots, Setting};
 
-const FIELDS: [(&str, &str); 6] = [
+const FIELDS: [(&str, &str); 5] = [
     ("listen_addr", "core.server.listen_addr"),
-    ("node", "core.node"),
     ("agent_host", "core.agent_host"),
     ("pi_durable", "core.chat.pi-durable"),
     ("values", "core.values"),
@@ -34,6 +33,14 @@ pub(crate) fn core_path(key: &str) -> bool {
 /// Check each source before merging so an override cannot hide a retired key.
 pub(crate) fn parse(raw: &str) -> Result<Table> {
     let table: Table = toml::from_str(raw).map_err(|_| anyhow::anyhow!("配置 TOML 语法无效"))?;
+    for key in ["core.node", "core.chat.pi-durable.node"] {
+        let mut parts = key.split('.');
+        if let Some(root) = table.get(parts.next().unwrap())
+            && parts.try_fold(root, |value, name| value.get(name)).is_some()
+        {
+            bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.path");
+        }
+    }
     for key in [
         "data_directory",
         "sessions.history_file",
@@ -96,7 +103,9 @@ impl<'a> Inputs<'a> {
     fn new(table: &'a Table) -> Self {
         let mut inputs = Self::default();
         for (name, value) in table {
-            inputs.add(view::field_key("", name), value, view::sensitive_key(name));
+            if name != "environment" {
+                inputs.add(view::field_key("", name), value, view::sensitive_key(name));
+            }
         }
         // Only product-owned executable fields are interpreted inside a host's
         // private settings. Other implementations own their strings verbatim.
@@ -241,8 +250,7 @@ fn diagnostic(key: &str, kind: &'static str, message: String) -> Diagnostic {
 
 fn validate(key: &str, value: &Value, base: &Path) -> Result<()> {
     let implementation = key.starts_with("core.agent_host.implementations");
-    let command = matches!(key, "core.node" | "core.chat.pi-durable.node") ||
-        (implementation && key.contains(".config.") && key.rsplit('.').next().is_some_and(|field| super::HOST_COMMANDS.contains(&field)));
+    let command = implementation && key.contains(".config.") && key.rsplit('.').next().is_some_and(|field| super::HOST_COMMANDS.contains(&field));
     if command || (implementation && key.ends_with(".entry")) ||
         key == "core.chat.pi-durable.auth_file"
     {
@@ -294,7 +302,7 @@ pub(super) fn snapshot<'a>(table: &mut Table, base_for: impl Fn(&str) -> &'a Pat
         }
         settings.insert(key.clone(), setting);
     }
-    let roots = Roots(settings.into());
+    let roots = Roots(settings.into(), Default::default());
     apply(table, "", &roots);
     (roots, diagnostics)
 }
@@ -373,6 +381,7 @@ pub(super) fn deserialize(table: Table) -> Result<Config, Diagnostic> {
 
 fn take_extra(table: &mut Table) -> Result<Table> {
     let mut extra = Table::new();
+    if let Some(value) = table.remove("environment") { extra.insert("environment".into(), value); }
     for key in PATH_GROUPS.into_iter().chain([TOOLKIT]) {
         if let Some(value) = take(table, key)? {
             if PATH_GROUPS.contains(&key) {
@@ -422,22 +431,10 @@ pub(super) fn into_runtime(mut table: Table) -> Result<(Table, Table)> {
         }
         return Err(diagnostic(&key, "error", "未知核心配置键，请检查拼写和层级。".into()).into());
     }
-    if let Some(node) = table.get("node").cloned()
-        && let Some(Value::Table(durable)) = table.get_mut("pi_durable")
-    {
-        if durable.contains_key("node") {
-            return Err(diagnostic("core.chat.pi-durable.node", "error",
-                "配置 core.node 后请移除 core.chat.pi-durable.node，避免选择两个 Node 运行时".into()).into());
-        }
-        durable.insert("node".into(), node);
-    }
     Ok((table, extra))
 }
 
 pub(super) fn from_runtime(mut table: Table, extra: &Table, data_directory: Value) -> Table {
-    if table.contains_key("node") && let Some(Value::Table(durable)) = table.get_mut("pi_durable") {
-        durable.remove("node");
-    }
     table.extend(extra.clone());
     for (field, key) in FIELDS {
         if let Some(value) = table.remove(field) { put(&mut table, key, value); }

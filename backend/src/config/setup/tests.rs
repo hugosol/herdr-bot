@@ -48,7 +48,7 @@ fn keys<'a>(report: &'a [Diagnostic], kind: &str) -> Vec<&'a str> {
 #[test]
 fn setup_never_creates_or_fills_the_listener_url() {
     let deployment = Deployment::new();
-    deployment.write("setup.toml", "core.values.api_url = '/*unset*/'\ncore.values.label = 'local'\n");
+    deployment.write("setup.toml", "config.core.values.api_url = '/*unset*/'\nconfig.core.values.label = 'local'\n");
     let (raw, report) = deployment.run();
     assert_eq!(keys(&report, "added"), ["core.values.label"]);
     assert!(!raw.contains("api_url"));
@@ -56,7 +56,7 @@ fn setup_never_creates_or_fills_the_listener_url() {
 
     let original = "core.values.api_url = '/*unset*/' # retained until migration\n";
     deployment.write("local.toml", original);
-    deployment.write("setup.toml", "core.values.api_url = 'http://127.0.0.1:1'\n");
+    deployment.write("setup.toml", "config.core.values.api_url = 'http://127.0.0.1:1'\n");
     let (raw, report) = deployment.run();
     assert_eq!(raw, original);
     assert!(report.is_empty());
@@ -121,18 +121,27 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
             assert_eq!(value.as_str(), Some(expected), "{id}: {key}");
             if expected == "/*unset*/" {
                 assert!(unset.contains(&key), "{id}: {key}");
-                *value = if key == "features.server.proxy" { "http://127.0.0.1:8080" } else { "tools" }.into();
+                *value = match key {
+                    "features.server.proxy" => "http://127.0.0.1:8080",
+                    "features.suite.lsp.jdtls" => "tools/jdtls.cmd",
+                    "features.suite.lsp.pyright" => "tools/pyright-langserver.cmd",
+                    "features.suite.lsp.typescript_language_server" => "tools/typescript-language-server.cmd",
+                    _ => "tools",
+                }
+                .into();
             }
         }
+        assert!(local.get("environment").is_none(), "{id}: {raw}");
+        single.write("setup.toml", include_str!("../../../../setup.toml"));
         single
             .write("filled.toml", &format!("core.chat.toolkit = 'toolkit'\n{}", toml::to_string(&local).unwrap()));
-        let roots = Roots::load(&single.0.join("filled.toml")).unwrap();
         let directory = single.0.join("suites");
         for file in ["suite.json", "mcp.json", "lsp.json", "dap.json"] {
             if source.join(file).is_file() {
                 fs::copy(source.join(file), directory.join(id).join(file)).unwrap();
             }
         }
+        let roots = Roots::load_with_suites(&single.0.join("filled.toml"), &directory).unwrap();
         let suites = Suites::new(directory, single.0.join("generated"));
         let list = suites.list().unwrap();
         let [suite] = list.as_slice() else { panic!("无法加载 {id}") };
@@ -162,9 +171,9 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     d.write(
         "setup.toml",
         r#"
-        [core.chat]
+        [config.core.chat]
         toolkit = "/*unset*/"
-        [features]
+        [config.features]
         missing = 0
         unknown = "/*unset*/"
         keep = "/*unset*/"
@@ -180,7 +189,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     d.write(
         "suites/one/setup.toml",
         r#"
-        [features]
+        [config.features]
         fill = "/*unset*/"
         missing = 0
         unknown = "/*unset*/"
@@ -235,7 +244,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
 #[test]
 fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure() {
     let d = Deployment::new();
-    let a = r#"[features]
+    let a = r#"[config.features]
         missing = false
         placeholder = 12
         assigned = 12
@@ -246,10 +255,10 @@ fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure
         blocked.nested = 'no'
         local_table = 1
         good = true
-        [[features.steps]]
+        [[config.features.steps]]
         name = 'a'
     "#;
-    let b = r#"[features]
+    let b = r#"[config.features]
         missing = 0
         placeholder = 12.0
         assigned = 15
@@ -258,7 +267,7 @@ fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure
         expr = '${core.b}'
         rows = [{ y = 2, x = 1 }]
         good = '/*unset*/'
-        [[features.steps]]
+        [[config.features.steps]]
         name = 'b'
     "#;
     let original = "[features]\nplaceholder = '/*unset*/'\nassigned = 12\nblocked = 0\nlocal_table = { x = 2 }\n";
@@ -306,13 +315,13 @@ fn retains_dotted_inline_and_implicit_table_layout_and_literal_segments() {
     d.write(
         "setup.toml",
         r#"
-        features.'a.b' = 1
-        features.a.b = 2
-        features.a.c = 3
-        features.extra.other = true
-        features.extra.child.obj = { sub.x = 4, sub.y = 5, new = 6 }
-        features.extra.child.empty = { one = 1, two = 2 }
-        core.item = 7
+        config.features.'a.b' = 1
+        config.features.a.b = 2
+        config.features.a.c = 3
+        config.features.extra.other = true
+        config.features.extra.child.obj = { sub.x = 4, sub.y = 5, new = 6 }
+        config.features.extra.child.empty = { one = 1, two = 2 }
+        config.core.item = 7
     "#,
     );
     let (raw, report) = d.run();
@@ -333,21 +342,22 @@ fn retains_dotted_inline_and_implicit_table_layout_and_literal_segments() {
 #[test]
 fn isolates_invalid_sources_and_recomputes_without_removing_local_choices() {
     let d = Deployment::new();
-    d.write("setup.toml", "features.bad = 1\nextra = 'not allowed'");
-    d.write("suites/bad/setup.toml", "features.api_token = 'broken-secret' ]");
-    d.write("suites/over/setup.toml", "features.bad = 2\ncore.bad = true");
-    d.write("suites/bad.id/setup.toml", "features.bad = 3");
-    d.write("suites/other/nested/setup.toml", "features.bad = 4");
+    d.write("setup.toml", "config.features.bad = 1\nextra = 'not allowed'");
+    d.write("suites/bad/setup.toml", "config.features.api_token = 'broken-secret' ]");
+    d.write("suites/over/setup.toml", "config.features.bad = 2\nconfig.core.bad = true");
+    d.write("suites/bad.id/setup.toml", "config.features.bad = 3");
+    d.write("suites/other/nested/setup.toml", "config.features.bad = 4");
     d.write("suites/empty/setup.toml", "");
-    d.write("suites/good/setup.md", "features.bad = 5");
-    d.write("suites/good/setup.toml", "features.api_token = 'private-value'");
+    d.write("suites/legacy/setup.toml", "[features]\nbad = 6");
+    d.write("suites/good/setup.md", "config.features.bad = 5");
+    d.write("suites/good/setup.toml", "config.features.api_token = 'private-value'");
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(result["features"]["api_token"].as_str(), Some("private-value"));
     assert!(result.get("core").is_none() && result["features"].get("bad").is_none());
     let serialized = serde_json::to_string(&report).unwrap();
     assert!(!serialized.contains("broken-secret") && !serialized.contains("private-value"));
-    for path in ["setup.toml", "suites/bad/setup.toml", "suites/over/setup.toml", "suites/bad.id"] {
+    for path in ["setup.toml", "suites/bad/setup.toml", "suites/over/setup.toml", "suites/legacy/setup.toml", "suites/bad.id"] {
         assert!(
             report
                 .iter()
@@ -372,7 +382,7 @@ fn empty_manifests_need_no_file_and_failed_creation_reports_no_additions() {
     assert!(raw.is_empty() && report.is_empty());
     assert!(!local.exists());
 
-    d.write("setup.toml", "features.x = '/*unset*/'");
+    d.write("setup.toml", "config.features.x = '/*unset*/'");
     d.write("not-a-directory", "keep");
     let mut report = Vec::new();
     let target = d.0.join("not-a-directory/local.toml");
@@ -392,7 +402,7 @@ fn linked_package_directory_and_linked_manifest_cannot_supply_values() {
     fs::create_dir(d.0.join("suites/linkedfile")).unwrap();
     symlink(d.0.join("outside"), d.0.join("suites/linkeddir")).unwrap();
     symlink(d.0.join("outside/setup.toml"), d.0.join("suites/linkedfile/setup.toml")).unwrap();
-    d.write("suites/valid/setup.toml", "features.good = 1");
+    d.write("suites/valid/setup.toml", "config.features.good = 1");
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(result["features"]["good"].as_integer(), Some(1));
@@ -409,7 +419,7 @@ fn linked_package_directory_and_linked_manifest_cannot_supply_values() {
 #[test]
 fn invalid_local_or_changed_revision_never_publishes_planned_values() {
     let d = Deployment::new();
-    d.write("setup.toml", "core.path = 'new'\nfeatures.unset = '/*unset*/'");
+    d.write("setup.toml", "config.core.path = 'new'\nconfig.features.unset = '/*unset*/'");
     let local = d.0.join("local.toml");
     for (observed, disk, malformed) in [
         (None, "external = true", false),

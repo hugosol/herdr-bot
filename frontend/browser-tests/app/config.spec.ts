@@ -7,14 +7,15 @@ for (const mode of ['normal', 'config-only']) {
   test(`Config rereads Suite Task issues without changing the startup snapshot (${mode})`, async ({ page }, testInfo) => {
     const configOnly = mode === 'config-only'
     const server = await startServer({ separateCwd: true, firstRunSetup: `
-[features.diagnostics]
+[config.features.diagnostics]
 workspace_note = 'startup-note'
-${configOnly ? '[core.chat]\ntoolkit = "/*unset*/"' : ''}
+${configOnly ? '[config.core.chat]\ntoolkit = "/*unset*/"' : ''}
 ` })
     try {
       const sourceRequests: string[] = []
       page.on('request', request => {
         const { pathname } = new URL(request.url())
+        if (pathname === '/api/config/environment' && request.method() === 'GET') return
         if (pathname === '/api/config/source' || pathname === '/api/config' ||
           (configOnly && pathname.startsWith('/api/') && pathname !== '/api/config/mode')) {
           sourceRequests.push(`${request.method()} ${pathname}`)
@@ -107,14 +108,14 @@ test('Config compares Suite declarations with local and effective startup values
   const server = await startServer({ separateCwd: true })
   try {
     const setup = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'setup.toml')
-    fs.writeFileSync(setup('alpha'), `[features]
+    fs.writeFileSync(setup('alpha'), `[config.features]
 label = 'default'
 choice = 'first'
 api_token = 'PRIVATE-INITIAL'
 pending = '/*unset*/'
 derived = '\${features.pending}'
 `)
-    fs.writeFileSync(setup('beta'), `[features]
+    fs.writeFileSync(setup('beta'), `[config.features]
 label = '/*unset*/'
 choice = 'second'
 `)
@@ -162,7 +163,7 @@ api_token = 'PRIVATE-LOCAL'
 
 test('first launch stays in Config until core is filled and the service restarts', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true, firstRunSetup: `
-[core.chat]
+[config.core.chat]
 toolkit = "/*unset*/"
 ` })
   try {
@@ -173,6 +174,7 @@ toolkit = "/*unset*/"
     const requests: string[] = []
     page.on('request', request => {
       const pathname = new URL(request.url()).pathname
+      if (pathname === '/api/config/environment' && request.method() === 'GET') return
       if (pathname.startsWith('/api/')) requests.push(`${request.method()} ${pathname}`)
     })
     await page.goto(`${server.baseURL}?layout=expanded`)

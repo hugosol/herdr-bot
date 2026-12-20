@@ -20,7 +20,7 @@ pub(crate) struct Setting {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Roots(pub(crate) Arc<BTreeMap<String, Setting>>);
+pub struct Roots(pub(crate) Arc<BTreeMap<String, Setting>>, pub(crate) Arc<crate::environment::Catalog>);
 
 // herdr-paths prints only path inputs, never the private service configuration.
 impl Serialize for Roots {
@@ -46,6 +46,24 @@ impl Roots {
         let table = keys::parse(&raw).with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
         let base = path.parent().context("路径根配置没有父目录")?;
         keys::load_roots(table, base).with_context(|| format!("路径根配置 {}", path.display()))
+    }
+
+    pub fn load_with_suites(path: &Path, directory: &Path) -> Result<Self> {
+        let mut roots = Self::load(path)?;
+        let base = path.parent().context("路径根配置没有父目录")?;
+        let mut diagnostics = Vec::new();
+        let files = crate::config::setup::read(base, Some(directory), &mut diagnostics);
+        if let Some(error) = diagnostics.first() { bail!("{error}"); }
+        roots.1 = crate::environment::Catalog::build(&files, &roots, None, base).into();
+        Ok(roots)
+    }
+
+    pub(crate) fn environment_entry(&self, key: &str) -> Result<Option<PathBuf>> {
+        self.1.entry(key)
+    }
+
+    pub(crate) fn environment_command(&self, suite_id: &str, key: &str) -> Result<PathBuf> {
+        self.1.command(suite_id, key)
     }
 
     pub(crate) fn base<'a>(&'a self, key: &str, fallback: &'a Path) -> &'a Path {

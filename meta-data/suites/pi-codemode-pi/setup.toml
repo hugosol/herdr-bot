@@ -1,2 +1,2 @@
-[features.cleanup]
+[config.features.cleanup]
 temp = "/*unset*/"

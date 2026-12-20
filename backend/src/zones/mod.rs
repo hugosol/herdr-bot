@@ -312,7 +312,8 @@ pub(crate) async fn create_zone(state: &crate::AppState, id: String, name: Strin
     if zones.iter().any(|zone| zone.id == id.trim()) { return Err(CreationError::Registry(ZoneError::AlreadyRegistered)); }
     let parent = state.create_parent_directory.clone().map_err(CreationError::NotConfigured)?;
     let timeout = state.git_timeout;
-    let created = tokio::task::spawn_blocking(move || create::create_and_init(&parent, &name, timeout)).await
+    let sync_state = state.sync_state.clone();
+    let created = tokio::task::spawn_blocking(move || create::create_and_init(&parent, &name, sync_state.command(timeout))).await
         .map_err(|_| CreationError::TaskFailed)?.map_err(CreationError::Create)?;
     let path = display_path(&created);
     let zones = state.zones.register(&id, &path).await.map_err(|error| CreationError::Registration { path, error })?;

@@ -41,6 +41,8 @@ test('Direct hands the original request and native runtime to the system termina
     process.env.PATH = root;
     t.after(() => { process.env.PATH = path; });
     const bun = join(root, process.platform === 'win32' ? 'bun.exe' : 'bun');
+    const selected = join(root, 'custom installation');
+    mkdirSync(selected);
     writeFileSync(bun, '');
     for (const [agent, scope, executable] of [['pi', '@earendil-works', process.execPath], ['omp', '@oh-my-pi', bun]]) {
         const pkg = join(root, 'node_modules', scope, 'pi-coding-agent');
@@ -52,6 +54,32 @@ test('Direct hands the original request and native runtime to the system termina
         const result = await direct.launch(request, {});
         assert.equal(result.request, request);
         assert.deepEqual(result.terminal, { executable, prefixArgs: [entry] });
+
+        const agentPath = join(selected, `${agent}.cmd`);
+        const bunPath = join(selected, 'bun.exe');
+        const custom = { ...request, agentPath, ...(agent === 'omp' && { bunPath }) };
+        writeFileSync(agentPath, '');
+        const unavailable = { effect: 'not_started', reason: 'unavailable' };
+        assert.deepEqual(await direct.launch(custom, {}), unavailable);
+        const customPackage = join(selected, 'node_modules', scope, 'pi-coding-agent');
+        mkdirSync(customPackage, { recursive: true });
+        writeFileSync(join(customPackage, 'package.json'), JSON.stringify({ bin: { [agent]: 'selected.js' } }));
+        const cli = join(customPackage, 'selected.js');
+        writeFileSync(cli, '');
+        if (agent === 'omp') {
+            assert.deepEqual(await direct.launch(custom, {}), unavailable);
+            writeFileSync(bunPath, '');
+        }
+        assert.deepEqual((await direct.launch(custom, {})).terminal, {
+            executable: agent === 'pi' ? process.execPath : bunPath, prefixArgs: [cli],
+        });
+        rmSync(agentPath);
+        assert.deepEqual(await direct.launch(custom, {}), unavailable);
+        const native = join(selected, `${agent}.exe`);
+        writeFileSync(native, '');
+        assert.deepEqual((await direct.launch({ ...request, agentPath: native }, {})).terminal, {
+            executable: native, prefixArgs: [],
+        });
     }
 });
 

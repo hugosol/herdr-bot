@@ -42,6 +42,14 @@ impl Diagnostic {
 }
 
 #[derive(Debug)]
+pub struct NodeStartupError(pub &'static str);
+
+impl std::fmt::Display for NodeStartupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
+}
+impl std::error::Error for NodeStartupError {}
+
+#[derive(Debug)]
 pub enum Startup {
     Normal(Box<Config>),
     ConfigOnly(ConfigOnly),
@@ -51,9 +59,10 @@ pub enum Startup {
 pub struct ConfigOnly {
     pub listen_addr: SocketAddr,
     pub(crate) static_directory: PathBuf,
-    pub(crate) files: Vec<ConfigFile>,
+    pub(crate) files: std::sync::Arc<[ConfigFile]>,
     pub(crate) task_file: Option<PathBuf>,
     pub(crate) suite_directory: Option<PathBuf>,
+    pub(crate) roots: Roots,
     pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
@@ -102,14 +111,14 @@ fn extend_report(report: &mut Vec<Diagnostic>, mut runtime: Vec<Diagnostic>) {
     report.append(&mut runtime);
 }
 
-struct Deployment<'a> {
-    source: &'a Path,
-    main: &'a Table,
-    local: Option<&'a Path>,
+pub(super) struct Deployment<'a> {
+    pub source: &'a Path,
+    pub main: &'a Table,
+    pub local: Option<&'a Path>,
 }
 
 impl Deployment<'_> {
-    fn suites(&self, original: Option<&str>) -> Result<PathBuf> {
+    pub(super) fn suites(&self, original: Option<&str>) -> Result<PathBuf> {
         let base = self.source.parent().unwrap();
         let mut merged = self.main.clone();
         let mut local_keys = BTreeSet::new();
@@ -124,7 +133,7 @@ impl Deployment<'_> {
         })
     }
 
-    fn restricted(&self, local: Option<&Table>, mut diagnostics: Vec<Diagnostic>) -> Result<Startup> {
+    fn restricted(&self, local: Option<&Table>, mut diagnostics: Vec<Diagnostic>, manifests: &[setup::Manifest]) -> Result<Startup> {
         // Never take a static directory from a rejected local configuration.
         let base = self.source.parent().unwrap();
         let static_directory =
@@ -177,10 +186,13 @@ impl Deployment<'_> {
                 problem.kind = "required";
             }
         }
+        let (mut roots, _) = keys::snapshot(&mut merged, |key| if local_keys.contains(key) { local_base } else { base });
+        roots.1 = crate::environment::Catalog::build(manifests, &roots, merged.get("environment"), local_base).into();
         Ok(Startup::ConfigOnly(ConfigOnly {
+            roots,
             listen_addr,
             static_directory,
-            files,
+            files: files.into(),
             diagnostics,
             task_file,
             suite_directory,
@@ -188,7 +200,30 @@ impl Deployment<'_> {
     }
 }
 
+fn node_problem(error: &anyhow::Error) -> Diagnostic {
+    Diagnostic {
+        kind: "required", key: "environment.core.node".into(),
+        message: format!("{error:#}。请检查 Node.js 入口和运行能力，修正后重启。"),
+        sources: Vec::new(), comparison: None,
+    }
+}
+
 impl Config {
+    pub fn node_failure_page(&self, error: anyhow::Error) -> Result<ConfigOnly> {
+        if !error.is::<NodeStartupError>() || !self.static_directory.join("index.html").is_file() {
+            return Err(error);
+        }
+        let mut listen_addr: SocketAddr = self.listen_addr.parse()?;
+        listen_addr.set_ip(if listen_addr.is_ipv6() { IpAddr::V6(Ipv6Addr::LOCALHOST) } else { IpAddr::V4(Ipv4Addr::LOCALHOST) });
+        let mut diagnostics = self.source.diagnostics.clone();
+        diagnostics.push(node_problem(&error));
+        Ok(ConfigOnly {
+            listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
+            task_file: Some(self.tasks.storage_file.clone()), suite_directory: Some(self.suites.directory.clone()),
+            roots: self.roots.clone(), diagnostics,
+        })
+    }
+
     pub fn load_for_startup(path: &Path) -> Result<Startup> {
         let raw =
             FileStore.read_to_string(path).with_context(|| format!("读取配置文件失败：{}", path.display()))?;
@@ -196,6 +231,7 @@ impl Config {
             locations(path, &raw).with_context(|| format!("解析配置文件失败：{}", path.display()))?;
         let deployment = Deployment { source: &source, main: &main, local: local_file.as_deref() };
         let mut report = Vec::new();
+        let manifests;
         let local_raw = if let Some(local) = &local_file {
             let original = match FileStore.read_to_string(local) {
                 Ok(raw) => Some(raw),
@@ -204,6 +240,7 @@ impl Config {
                     return deployment.restricted(
                         None,
                         vec![Diagnostic::problem("local_file", "本机配置不可读，未写入。请检查文件权限。", local)],
+                        &setup::read(source.parent().unwrap(), deployment.suites(None).ok().as_deref(), &mut report),
                     );
                 }
             };
@@ -218,9 +255,9 @@ impl Config {
                     None
                 }
             };
-            match setup::compile(
-                source.parent().unwrap(),
-                suites.as_deref(),
+            manifests = setup::read(source.parent().unwrap(), suites.as_deref(), &mut report);
+            match setup::apply(
+                &manifests,
                 local,
                 original.as_deref(),
                 &mut report,
@@ -228,7 +265,7 @@ impl Config {
                 Ok(published) => Some(published),
                 Err(error) if error.is::<setup::InvalidLocal>() => {
                     report.push(Diagnostic::problem("local_file", "本机 TOML 格式错误，未修改文件。", local));
-                    return deployment.restricted(None, report);
+                    return deployment.restricted(None, report, &manifests);
                 }
                 Err(_) => {
                     report.push(Diagnostic::problem(
@@ -238,25 +275,25 @@ impl Config {
                     ));
                     // A concurrent writer might have changed both the values and their validity.
                     let Ok(current) = FileStore.read_to_string(local) else {
-                        return deployment.restricted(None, report);
+                        return deployment.restricted(None, report, &manifests);
                     };
                     let Ok(actual) = keys::parse(&current) else {
-                        return deployment.restricted(None, report);
+                        return deployment.restricted(None, report, &manifests);
                     };
                     if report.iter().any(|item| {
                         item.kind == "source" && core(&item.key) && !declared_value_present(&actual, &item.key)
                     }) {
-                        return deployment.restricted(Some(&actual), report);
+                        return deployment.restricted(Some(&actual), report, &manifests);
                     }
                     Some(current)
                 }
             }
         } else {
+            manifests = setup::read(source.parent().unwrap(), deployment.suites(None).ok().as_deref(), &mut report);
             None
         };
 
-        let parsed =
-            Self::parse_sources(&raw, &source, main.clone(), local_file.clone(), local_raw.as_deref(), Some(&mut report));
+        let parsed = Self::parse_sources(&raw, &source, main.clone(), local_file.clone(), local_raw.as_deref(), &manifests, Some(&mut report));
         match parsed {
             Ok(mut config) => {
                 if main.contains_key("static_directory") || config.source.local_keys.contains("static_directory") {
@@ -269,6 +306,10 @@ impl Config {
             }
             Err(error) => {
                 let local = local_raw.as_deref().map(keys::parse).transpose()?;
+                if error.is::<NodeStartupError>() {
+                    report.push(node_problem(&error));
+                    return deployment.restricted(local.as_ref(), report, &manifests);
+                }
                 let mut merged = main.clone();
                 if let Some(table) = &local {
                     merge_local(&mut merged, table.clone(), "", &mut BTreeSet::new());
@@ -278,7 +319,7 @@ impl Config {
                     return Err(error).with_context(|| format!("解析配置文件失败：{}", path.display()));
                 }
                 extend_report(&mut report, issues);
-                deployment.restricted(local.as_ref(), report)
+                deployment.restricted(local.as_ref(), report, &manifests)
             }
         }
     }

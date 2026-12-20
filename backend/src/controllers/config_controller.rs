@@ -65,6 +65,7 @@ fn readback(
 impl ConfigOnly {
     pub fn into_router(self) -> Router {
         let page = ServeDir::new(&self.static_directory);
+        let checks = crate::environment::routes(self.roots.clone(), self.suite_directory.clone());
         Router::new()
             .route("/api/config/mode", route_get(|| async { mode("config-only") }))
             .route(
@@ -84,5 +85,6 @@ impl ConfigOnly {
             .route("/api/{*path}", any(|| async { StatusCode::NOT_FOUND }))
             .fallback_service(page)
             .with_state(Arc::new(self))
+            .merge(checks)
     }
 }

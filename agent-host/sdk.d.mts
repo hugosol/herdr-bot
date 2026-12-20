@@ -2,6 +2,10 @@ import type { AgentHostSeams, Launch, Control } from './seams.mjs';
 
 export interface LaunchRequest {
     readonly agent: 'pi' | 'omp';
+    /** Explicit entry for this agent. Omitted for default package discovery. */
+    readonly agentPath?: string;
+    readonly bunPath?: string;
+    readonly nodePath?: string;
     readonly args: readonly string[];
     /** Overlay for the inherited process environment. Forward without inspecting. */
     readonly env: Readonly<Record<string, string>>;

@@ -28,7 +28,7 @@ impl TestServer {
             "core": {
                 "server": {"listen_addr":"127.0.0.1:0"},
                 "roots":{"data":config.data_directory},
-                "agent_host":config.agent_host,"node":config.node
+                "agent_host":config.agent_host
             },
             "tasks":{"storage_file":config.tasks.storage_file,"metadata_file":config.tasks.metadata_file},
             "scheduler":{"bot_directory":config.scheduler.bot_directory,"map_directory":config.scheduler.map_directory,

@@ -18,6 +18,9 @@ const STARTUP_DEADLINE: Duration = Duration::from_secs(20);
 /// 一份除 `[core.herdr]` 外可启动的配置；`herdr_section` 为空表示整段缺失。
 fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
     let path = dir.path().join("herdr-bot.toml");
+    let page = dir.path().join("page");
+    std::fs::create_dir_all(&page).unwrap();
+    std::fs::write(page.join("index.html"), "owned page").unwrap();
     std::fs::write(
         &path,
         format!(
@@ -28,7 +31,7 @@ fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
              [operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n\n\
              [mdns]\nenabled = false\n\n\
              {herdr_section}",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("static").display(),
+            page.display(),
             common::test_metadata_file().display(),
         ),
     )
@@ -101,12 +104,15 @@ working_directory = '.'
 script = 'unused.cmd'
 working_directory = '.'
 "#).unwrap();
-    fs::write(root.join("setup.toml"), "core.chat.toolkit = '/*unset*/'\nfeatures.share.temp = '/*unset*/'\n").unwrap();
+    fs::write(root.join("setup.toml"), r#"config.core.chat.toolkit = '/*unset*/'
+config.features.share.temp = '/*unset*/'
+[environment.core.node]
+"#).unwrap();
     for (id, source) in [
-        ("a", "features.share.token = 'hide-alpha'\nfeatures.share.temp = '/*unset*/'"),
-        ("b", "features.share.token = 'hide-beta'\nfeatures.share.tool = '${features.share.temp}/tool'"),
-        ("c", "features.share.password = 'hide-parser-error"),
-        ("d", "core.chat.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
+        ("a", "config.features.share.token = 'hide-alpha'\nconfig.features.share.temp = '/*unset*/'"),
+        ("b", "config.features.share.token = 'hide-beta'\nconfig.features.share.tool = '${features.share.temp}/tool'"),
+        ("c", "config.features.share.password = 'hide-parser-error"),
+        ("d", "config.core.chat.toolkit = 'unauthorized'\nconfig.features.share.other = 'ignored'"),
     ] {
         let package = root.join("packages").join(id);
         fs::create_dir_all(&package).unwrap();
@@ -189,7 +195,6 @@ working_directory = '.'
         "core.chat.toolkit = '${features.share.temp}'",
         "core.chat.toolkit = ''",
         "core.chat.toolkit = 'tools'\ncore.chat.teh_toolkit = 'typo'",
-        "core.chat.toolkit = 'tools'\ncore.node = 'node'\ncore.chat.pi-durable.node = 'second'",
         "core.chat.toolkit = 'hide-parser-error",
     ] {
         fs::write(&machine, invalid).unwrap();
@@ -338,11 +343,32 @@ implementations.app.config = {{ workspace_name = 'existing' }}
 implementations.tui.entry = '${{core.roots.project}}/agent-host/tui.mts'
 implementations.tui.config = {{ workspace_name = 'existing', executable = 'herdr' }}
 "#, project.display()));
-        let original = format!("core.node = 'node'\n{}", std::fs::read_to_string(&path).unwrap());
-        std::fs::write(&path, &original).unwrap();
+        let original = std::fs::read_to_string(&path).unwrap();
         start(&path, active);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     }
+}
+
+fn wait_for_listener(child: &mut Child) -> String {
+    let stdout = child.stdout.take().expect("stdout");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() { break; }
+        }
+    });
+    let deadline = Instant::now() + STARTUP_DEADLINE;
+    let mut log = String::new();
+    while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        log.push_str(&line);
+        if line.contains("监听：http://127.0.0.1:") { return log; }
+        log.push('\n');
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+    panic!("服务未开始监听：\n{log}\n{stderr}");
 }
 
 fn start(config_path: &Path, active: &str) {
@@ -361,44 +387,8 @@ fn start(config_path: &Path, active: &str) {
         .spawn()
         .expect("启动真实二进制");
 
-    let stdout = child.stdout.take().expect("stdout");
-    let (tx, rx) = mpsc::channel::<String>();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-
-    let deadline = Instant::now() + STARTUP_DEADLINE;
-    let mut log = Vec::new();
-    let mut started = false;
-    while Instant::now() < deadline {
-        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(line) => {
-                log.push(line.clone());
-                if line.contains("监听：http://127.0.0.1:") {
-                    started = true;
-                    break;
-                }
-            }
-            Err(_) => break,
-        }
-    }
-
     let guard = KillOnDrop(&mut child);
-    let joined = log.join("\n");
-    if !started {
-        let _ = guard.0.kill();
-        let _ = guard.0.wait();
-        let mut stderr = String::new();
-        if let Some(mut stream) = guard.0.stderr.take() {
-            std::io::Read::read_to_string(&mut stream, &mut stderr).ok();
-        }
-        panic!("合法显式配置必须真正开始监听：\n{joined}\n{stderr}");
-    }
+    let joined = wait_for_listener(guard.0);
     let imports = std::fs::read_to_string(observed).unwrap();
     let loaded: Vec<_> = imports.lines().filter_map(|line| line.rsplit_once("/agent-host/"))
         .map(|(_, entry)| entry).filter(|entry| entry.ends_with("/index.mts")).collect();

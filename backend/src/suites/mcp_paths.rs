@@ -11,7 +11,14 @@ pub(super) fn uses_plugin_root(text: &str) -> bool {
     text.contains("${OMP_PLUGIN_ROOT}") || text.contains("${CLAUDE_PLUGIN_ROOT}")
 }
 
+pub(super) fn environment_key(text: &str) -> Option<&str> {
+    let key = text.strip_prefix("${environment.")?.strip_suffix('}')?;
+    let (scope, _) = key.split_once('.')?;
+    (matches!(scope, "core" | "features") && crate::environment::valid_key(key)).then_some(key)
+}
+
 pub(super) struct Document<'a> {
+    suite_id: &'a str,
     pub file: &'static str,
     group: &'static str,
     value: &'a Value,
@@ -25,19 +32,24 @@ impl Suite {
             ("lsp.json", "servers", &self.native.lsp),
             ("dap.json", "adapters", &self.native.dap),
         ].into_iter().filter_map(|(file, group, value)| Some(Document {
-            file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Agent::Omp,
+            suite_id: self.id(), file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Agent::Omp,
         }))
     }
 }
 
 pub(super) struct Field<'a> {
+    suite_id: &'a str,
     pub id: &'a str,
     pub key: &'static str,
     pub text: &'a str,
+    pub environment: Option<&'a str>,
 }
 
 impl Field<'_> {
     pub fn resolve(&self, roots: &Roots, base: &Path) -> Result<PathBuf> {
+        if let Some(key) = self.environment {
+            return roots.environment_command(self.suite_id, key);
+        }
         let path = Path::new(self.text);
         if self.key == "command" { roots.command(path, base) } else { roots.resolve(path, base) }
     }
@@ -50,7 +62,8 @@ impl<'a> Document<'a> {
             keys.iter().filter_map(move |&key| {
                 let text = config.get(key)?.as_str()?;
                 if self.plugin && uses_plugin_root(text) { return None; }
-                Some(Field { id, key, text })
+                let environment = if key == "command" { environment_key(text) } else { None };
+                Some(Field { suite_id: self.suite_id, id, key, text, environment })
             })
         })
     }

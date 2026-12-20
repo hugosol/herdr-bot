@@ -1,2 +1,6 @@
-[features.suite.repositories]
+[config.features.suite.repositories]
 ok_use = "/*unset*/"
+
+[environment.features.ok-use.python]
+path = "${features.suite.repositories.ok_use}/.venv/Scripts/python.exe"
+probe = ["--version"]

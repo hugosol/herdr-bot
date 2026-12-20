@@ -20,9 +20,6 @@ async fn main() -> anyhow::Result<()> {
             return serve(listener, page.into_router()).await;
         }
     };
-    herdr_bot::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
-        .map_err(|error| anyhow::anyhow!(error.message()))?;
-    runtime_data::prepare(&config)?;
 
     let static_dir = &config.static_directory;
     if !static_dir.join("index.html").is_file() {
@@ -35,11 +32,20 @@ async fn main() -> anyhow::Result<()> {
     let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
         config.sessions.policy(),
     ));
-    let (app, state) = herdr_bot::try_app_with_state(
-        &config,
-        Arc::new(herdr_bot::SystemPowerOff),
-        Arc::clone(&sessions),
-    )?;
+    let (app, state) = match herdr_bot::try_prepared_app(
+        &config, Arc::new(herdr_bot::SystemPowerOff), Arc::clone(&sessions), |config| {
+            herdr_bot::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
+                .map_err(|error| anyhow::anyhow!(error.message()))?;
+            runtime_data::prepare(config)
+        },
+    ) {
+        Ok(app) => app,
+        Err(error) if error.is::<herdr_bot::config::NodeStartupError>() => {
+            eprintln!("[herdr-bot] {error:#}");
+            return serve_config(config.node_failure_page(error)?).await;
+        }
+        Err(error) => return Err(error),
+    };
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
@@ -105,6 +111,12 @@ async fn main() -> anyhow::Result<()> {
         println!("[herdr-bot] mDNS 发布已关闭");
     }
     result
+}
+
+async fn serve_config(page: herdr_bot::config::ConfigOnly) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
+    println!("[herdr-bot] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
+    serve(listener, page.into_router()).await
 }
 
 async fn serve(listener: tokio::net::TcpListener, app: axum::Router) -> anyhow::Result<()> {

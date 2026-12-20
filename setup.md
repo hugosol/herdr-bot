@@ -21,7 +21,20 @@ pi = 'D:/Agents/pi/agent'
 
 `toolkit` 指向 pi-pidgin 根目录，`omp` 和 `pi` 指向各自的 agent 目录。`core.chat.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.chat.agents.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
 
-保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、Node、宿主或数据目录，只需在本机文件覆盖 `herdr-bot.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
+保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `herdr-bot.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
+
+## 检查环境
+
+在本机打开 **Config**，点击「检查依赖」。页面显示本次启动时的声明，查看不会执行命令。请核对第三方程序和参数再确认。安装工具后可复检；修改声明、配置或服务的 PATH 后请重启。探测结果只保留在本次服务运行期间。
+
+默认按命令名查找程序。要指定 Node.js，删除旧的 `core.node` 或 `core.chat.pi-durable.node`，在本机文件填写：
+
+```toml
+[environment.core.node]
+path = 'D:/Tools/nodejs/node.exe'
+```
+
+同样可以指定其他已声明依赖的同名程序。只能覆盖 `path`。指定的程序无效时不会改用 PATH 中的其他版本。找不到 Node.js 或缺少所需运行能力时只能访问 Config。
 
 ## 按需启用功能
 
