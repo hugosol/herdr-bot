@@ -83,6 +83,55 @@ pub(crate) async fn zone_git_history(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct RevisionQuery {
+    zone: String,
+    id: String,
+}
+
+pub(crate) async fn zone_git_revision(
+    State(state): State<AppState>,
+    query: Result<Query<RevisionQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(q)) = query else {
+        return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "选择提交需要 zone 和提交 ID。".into());
+    };
+    match operations::revision(&state, &q.zone, q.id).await {
+        Ok(revision) => Json(revision).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordsQuery {
+    zone: String,
+    source: Option<String>,
+    target: Option<String>,
+    merge: Option<String>,
+    #[serde(default)]
+    offset: usize,
+}
+
+pub(crate) async fn zone_git_records(
+    State(state): State<AppState>,
+    query: Result<Query<RecordsQuery>, QueryRejection>,
+) -> Response {
+    use git::history::RecordRange;
+    let invalid = || rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "提交记录需要一对源和目标，或单个合并提交 ID。".into());
+    let Ok(Query(q)) = query else { return invalid() };
+    let range = match (q.source, q.target, q.merge) {
+        (Some(source), Some(target), None) => RecordRange::Mainline { source, target },
+        (None, None, Some(id)) => RecordRange::Merge(id),
+        _ => return invalid(),
+    };
+    match operations::records(&state, &q.zone, range, q.offset).await {
+        Ok(records) => Json(records).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct CompareQuery {
     zone: String,
     source: String,

@@ -100,6 +100,10 @@ fn git_stdout(root: &Path, args: &[&str]) -> String {
 fn init_repository(root: &Path) {
     fs::create_dir_all(root).expect("创建仓库目录");
     git(root, &["init", "--quiet", "--initial-branch=main"]);
+    configure_identity(root);
+}
+
+fn configure_identity(root: &Path) {
     git(root, &["config", "user.name", "zone-diff-test"]);
     git(root, &["config", "user.email", "diff@example.test"]);
 }
@@ -630,10 +634,33 @@ async fn get_json(server: &TestServer, url: &str) -> Value {
     body(&response)
 }
 
+fn revision_url(root: &Path, id: &str) -> String {
+    format!("/api/zones/git-revision?zone={}&id={}", encode(&root.to_string_lossy()), encode(id))
+}
+
+fn records_url(root: &Path, source: &str, target: &str, offset: usize) -> String {
+    format!(
+        "/api/zones/git-records?zone={}&source={}&target={}&offset={offset}",
+        encode(&root.to_string_lossy()), encode(source), encode(target)
+    )
+}
+
+fn merged_url(root: &Path, id: &str, offset: usize) -> String {
+    format!(
+        "/api/zones/git-records?zone={}&merge={}&offset={offset}",
+        encode(&root.to_string_lossy()), encode(id)
+    )
+}
+
+fn record_ids(page: &Value) -> Vec<&str> {
+    page["commits"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect()
+}
+
 async fn assert_invalid_revision(server: &TestServer, root: &Path, source: &str, target: &str) {
     for url in [
         comparison_url(root, source, target),
         revision_diff_url(root, source, target, "edit.txt", None),
+        records_url(root, source, target, 0),
     ] {
         let response = get_over_tcp(server.addr(), &url).await;
         assert_rejected(&response, 400, "invalid-revision");
@@ -708,6 +735,9 @@ async fn selected_commits_compare_directly_across_branches_in_both_directions() 
     git(&root, &["branch", "-D", "left"]);
     assert_invalid_revision(&server, &root, left, right).await;
     assert_invalid_revision(&server, &root, right, left).await;
+    for url in [revision_url(&root, left), merged_url(&root, left, 0)] {
+        assert_rejected(&get_over_tcp(server.addr(), &url).await, 400, "invalid-revision");
+    }
 }
 
 #[tokio::test]
@@ -820,6 +850,161 @@ async fn custom_comparisons_reject_missing_head_short_ids_and_git_expressions() 
     ] {
         assert_invalid_revision(&server, &root, source, target).await;
     }
+    for id in ["main", "HEAD~1", "empty", &head[..12]] {
+        for url in [revision_url(&root, id), merged_url(&root, id, 0)] {
+            assert_rejected(&get_over_tcp(server.addr(), &url).await, 400, "invalid-revision");
+        }
+    }
+    for url in [
+        records_url(&root, head, "HEAD", 0),
+        records_url(&root, "HEAD", head, 0),
+        merged_url(&root, "HEAD", 0),
+    ] {
+        assert_rejected(&get_over_tcp(server.addr(), &url).await, 400, "invalid-revision");
+    }
+    let prefix = format!("/api/zones/git-records?zone={}", encode(&root.to_string_lossy()));
+    for args in ["source=a", "merge=a&source=b&target=c", "merge=a&offset=-1", "merge=a&extra=b"] {
+        let response = get_over_tcp(server.addr(), &format!("{prefix}&{args}")).await;
+        assert_rejected(&response, 400, "invalid-query");
+    }
     assert!(!root.join("leak.txt").exists());
+}
+
+#[tokio::test]
+async fn selected_head_pins_a_sha256_root_and_preserves_its_message_and_files() {
+    let dir = TempDir::new("zone root revision");
+    let root = dir.path().join("repository");
+    fs::create_dir_all(root.join("nested")).unwrap();
+    git(&root, &["init", "--quiet", "--initial-branch=main", "--object-format=sha256"]);
+    configure_identity(&root);
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    let head_url = revision_url(&root, "HEAD");
+    assert_rejected(&get_over_tcp(server.addr(), &head_url).await, 400, "invalid-revision");
+    let file = "nested/首个文件.txt";
+    let text = "初始内容\n";
+    let message = "第一段\n保留换行\n\n    第二段";
+    fs::write(root.join(file), text).unwrap();
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "根提交", "-m", message]);
+    let first = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let first = first.trim();
+    let pinned = get_json(&server, &head_url).await;
+    assert_eq!(pinned, json!({"id": first, "parent": null}));
+    fs::write(root.join(file), "另一个版本\n").unwrap();
+    git(&root, &["commit", "--quiet", "-am", "下一次提交"]);
+    let second = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let second = second.trim();
+    assert_eq!(get_json(&server, &head_url).await, json!({"id": second, "parent": first}));
+    assert_eq!(get_json(&server, &revision_url(&root, first)).await, pinned);
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let result = get_json(&server, &comparison_url(&root, "empty", first)).await;
+    assert_eq!(result, json!({"changes": [{"path": file, "kind": "added"}], "head": null}));
+    let diff = get_json(&server, &revision_diff_url(&root, "empty", first, file, None)).await;
+    assert_absent_side(&diff, "old");
+    assert_text_side(&diff, "new", text, text.len());
+    let page = get_json(&server, &records_url(&root, "empty", first, 0)).await;
+    assert_eq!(page["total"], 1);
+    assert_eq!(record_ids(&page), [first]);
+    let entry = &page["commits"][0];
+    assert_eq!(entry["parents"], json!([]));
+    assert_eq!(entry["subject"], "根提交");
+    assert_eq!(entry["body"], message);
+    assert_eq!(entry["author"], "zone-diff-test");
+    let date = git_stdout(&root, &["show", "-s", "--format=%aI", first]);
+    assert_eq!(entry["date"], date.trim());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    for (source, target) in [("empty", second), ("empty", "worktree"), ("empty", &first[..40]), (first, "empty")] {
+        assert_invalid_revision(&server, &root, source, target).await;
+    }
+
+    // 浅克隆的边界不是根提交，即使 git log 已不再沿着该父提交回溯。
+    fs::write(root.join(".git/shallow"), format!("{second}\n")).unwrap();
+    assert_eq!(get_json(&server, &head_url).await, json!({"id": second, "parent": first}));
+    assert_invalid_revision(&server, &root, "empty", second).await;
+}
+
+fn commit_tree(root: &Path, tree: &str, parents: &[&str], subject: &str) -> String {
+    let mut args = vec!["commit-tree", tree, "-m", subject];
+    for &parent in parents {
+        args.extend(["-p", parent]);
+    }
+    git_stdout(root, &args).trim().to_owned()
+}
+
+#[tokio::test]
+async fn comparison_mainline_and_nested_merge_records_follow_actual_parents_with_no_net_changes() {
+    let dir = TempDir::new("zone merge records");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    let tree = git_stdout(&root, &["write-tree"]);
+    let commit = |parents: &[&str], subject: &str| commit_tree(&root, tree.trim(), parents, subject);
+    let base = commit(&[], "根");
+    let left = commit(&[&base], "主线\n第二行\n第三行");
+    let included = commit(&[&base], "已合入");
+    let previous = commit(&[&left, &included], "上次合并");
+    let shared = commit(&[&included], "两个分支共享");
+    let inner = commit(&[&shared], "嵌套合入");
+    let nested = commit(&[&shared, &inner], "嵌套合并");
+    let sibling = commit(&[&shared], "另一分支");
+    let outer = commit(&[&previous, &nested, &sibling], "合并两个分支");
+    git(&root, &["update-ref", "refs/heads/main", &outer]);
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    let revision = get_json(&server, &revision_url(&root, &outer)).await;
+    assert_eq!(revision, json!({"id": outer, "parent": previous}));
+    for (source, target) in [("empty", base.as_str()), (base.as_str(), outer.as_str())] {
+        let result = get_json(&server, &comparison_url(&root, source, target)).await;
+        assert_eq!(result["changes"], json!([]));
+    }
+    let first = get_json(&server, &records_url(&root, "empty", &base, 0)).await;
+    assert_eq!(record_ids(&first), [base.as_str()]);
+    let mainline = get_json(&server, &records_url(&root, &base, &outer, 0)).await;
+    assert_eq!(mainline["total"], 3);
+    assert_eq!(mainline["commits"][0]["subject"], "主线");
+    assert_eq!(mainline["commits"][0]["body"], "第二行\n第三行");
+    assert_eq!(record_ids(&mainline), [left.as_str(), previous.as_str(), outer.as_str()]);
+    assert_eq!(mainline["commits"][2]["parents"], json!([previous, nested, sibling]));
+    let merged = get_json(&server, &merged_url(&root, &outer, 0)).await;
+    assert_eq!(merged["total"], 3, "{merged}");
+    let ids = record_ids(&merged);
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0], shared);
+    assert!(ids.contains(&nested.as_str()) && ids.contains(&sibling.as_str()), "{merged}");
+    let children = get_json(&server, &merged_url(&root, &nested, 0)).await;
+    assert_eq!(children["total"], 1);
+    assert_eq!(record_ids(&children), [inner.as_str()]);
+    for (source, target) in [(&outer, &base), (&left, &shared), (&nested, &outer), (&outer, &outer)] {
+        let page = get_json(&server, &records_url(&root, source, target, 0)).await;
+        assert_eq!(page, json!({"total": 0, "commits": []}));
+    }
+}
+
+#[tokio::test]
+async fn mainline_and_merged_pages_load_the_latest_twenty_then_older_commits_in_order() {
+    let dir = TempDir::new("zone record pages");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    let tree = git_stdout(&root, &["write-tree"]);
+    let tree = tree.trim();
+    let base = commit_tree(&root, tree, &[], "base");
+    let mut chain = Vec::<String>::new();
+    for n in 1..=22 {
+        let parent = chain.last().unwrap_or(&base);
+        let next = commit_tree(&root, tree, &[parent], &format!("commit {n}"));
+        chain.push(next);
+    }
+    let tip = chain.last().unwrap();
+    let merge = commit_tree(&root, tree, &[&base, tip], "merge");
+    git(&root, &["update-ref", "refs/heads/main", &merge]);
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    for (offset, expected) in [(0, &chain[2..]), (20, &chain[..2]), (22, &chain[0..0])] {
+        for url in [records_url(&root, &base, tip, offset), merged_url(&root, &merge, offset)] {
+            let page = get_json(&server, &url).await;
+            assert_eq!(page["total"], 22, "{url}");
+            assert_eq!(record_ids(&page), expected, "{url}");
+        }
+    }
 }
 

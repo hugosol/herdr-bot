@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::{
-    ChangeKind, GitChange, GitCommand, GitError, command_failed, head_oid, history, worktree_root,
+    ChangeKind, GitChange, GitCommand, GitError, command_failed, history, worktree_root,
 };
 use crate::zones::browse;
 
@@ -17,7 +17,8 @@ pub(crate) struct Comparison {
 }
 
 pub(super) struct Resolved {
-    pub(super) source: String,
+    /// 仅根提交的源为空树。
+    pub(super) source: Option<String>,
     /// 只有目标允许选工作树，此时不传第二个提交给 git diff。
     pub(super) target: Option<String>,
     head: Option<String>,
@@ -29,37 +30,25 @@ pub(super) fn resolve(
     target: &str,
     command: GitCommand<'_>,
 ) -> Result<Resolved, GitError> {
-    let mut head = None;
-    let mut commit = |id: &str| {
-        if id == "HEAD" {
-            let oid = head_oid(root, command)?.ok_or_else(|| {
-                GitError::InvalidRevision("当前工作树还没有 HEAD 提交，无法比较所选版本。".into())
-            })?;
-            head = Some(oid.clone());
-            return Ok(oid);
-        }
-        let invalid = || GitError::InvalidRevision("请选择完整的本地提交 ID。".into());
-        if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(invalid());
-        }
-        let oid = history::resolve_commit(root, id, command)?;
-        // 在 SHA-256 仓库中，40 位仍可能只是一个唯一前缀。
-        if !oid.eq_ignore_ascii_case(id) {
-            return Err(invalid());
-        }
-        Ok(oid)
-    };
-    let from = commit(source)?;
+    if source == "empty" {
+        return Ok(Resolved {
+            source: None,
+            target: Some(history::root_commit(root, target, command)?),
+            head: None,
+        });
+    }
+    let from = history::resolve_revision(root, source, command)?;
     let to = match target {
         "worktree" => None,
         _ if target == source => Some(from.clone()),
-        _ => Some(commit(target)?),
+        _ => Some(history::resolve_revision(root, target, command)?),
     };
-    Ok(Resolved {
-        source: from,
-        target: to,
-        head,
-    })
+    let head = match (source, target) {
+        ("HEAD", _) => Some(from.clone()),
+        (_, "HEAD") => to.clone(),
+        _ => None,
+    };
+    Ok(Resolved { source: Some(from), target: to, head })
 }
 
 pub(crate) fn compare(
@@ -72,27 +61,23 @@ pub(crate) fn compare(
         GitError::Failed("该 zone 不是 Git 工作树根，没有可审查的本地提交差异。".into())
     })?;
     let Resolved { source, target, head } = resolve(&root, source, target, command)?;
-    if target.as_deref() == Some(source.as_str()) {
+    if target == source {
         return Ok(Comparison {
             changes: Vec::new(),
             head,
         });
     }
 
-    // 禁止 diff 自动刷新索引。保留原始模式与完整 blob ID，用于核对工作树的最终内容。
-    let mut args = vec![
-        "-c",
-        "diff.autoRefreshIndex=false",
-        "diff",
-        "--raw",
-        "--no-abbrev",
-        "-z",
-        "--find-renames",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--ignore-submodules=dirty",
-        &source,
-    ];
+    let mut args = if let Some(oid) = source.as_deref() {
+        // 禁止 diff 自动刷新索引。保留原始模式与完整 blob ID，用于核对工作树的最终内容。
+        vec![
+            "-c", "diff.autoRefreshIndex=false", "diff", "--raw", "--no-abbrev", "-z",
+            "--find-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", oid,
+        ]
+    } else {
+        // Git 按本仓库的对象格式比较空树，不必写入空树对象。
+        vec!["diff-tree", "--root", "--no-commit-id", "-r", "--raw", "--no-abbrev", "-z"]
+    };
     args.extend(target.as_deref());
     args.push("--");
     let diff = command.run(&root, &args)?;

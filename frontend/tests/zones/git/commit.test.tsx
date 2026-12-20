@@ -397,18 +397,10 @@ describe('经审查复核的整仓 Commit', () => {
   it('响应中断显示未确认，不把写入当成功也不自动重试，并按实际状态刷新', async () => {
     const user = userEvent.setup()
     let status = gitStatus()
-    let statusReads = 0
     const requests = mockFetch((url, init) => {
       if (url.pathname === '/api/zones/commit') {
+        status = gitStatus({ changes: [], pendingCount: 0, reviewToken: 'token-2' })
         return Promise.reject(new TypeError('连接中断'))
-      }
-      if (url.pathname === '/api/zones/git-status') {
-        statusReads += 1
-        // 实际仓库可能已经提交：刷新后显示干净状态。
-        if (statusReads > 1) {
-          status = gitStatus({ changes: [], pendingCount: 0, reviewToken: 'token-2' })
-        }
-        return jsonResponse(200, status)
       }
       return standardHandler(
         () => status,
@@ -426,7 +418,7 @@ describe('经审查复核的整仓 Commit', () => {
     expect(feedback).toHaveTextContent('未确认')
     expect(feedback).toHaveTextContent('不会自动重试')
     expect(requests.commits).toHaveLength(1)
-    await waitFor(() => expect(statusReads).toBeGreaterThan(1))
+    expect(await screen.findByTestId('changes-empty')).toHaveTextContent('没有待提交变更')
     expect(screen.getByTestId('commit-message')).toHaveValue('maybe committed')
   })
 

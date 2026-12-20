@@ -1,8 +1,13 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::{GitCommand, GitError, command_failed, worktree_root};
+use super::{GitCommand, GitError, command_failed, head_oid, worktree_root};
+
+const LOG: &[&str] = &[
+    "log", "--no-show-signature", "--no-notes", "--no-decorate", "--no-color", "--encoding=UTF-8",
+];
+const RECORD_PAGE_SIZE: usize = 20;
 
 const PAGE_SIZE: usize = 30;
 const MIN_PREFIX: usize = 4;
@@ -24,6 +29,11 @@ struct Commit {
     date: String,
 }
 
+fn history_root(registered_root: &str, command: GitCommand<'_>) -> Result<PathBuf, GitError> {
+    worktree_root(registered_root, command)?
+        .ok_or_else(|| GitError::Failed("该 zone 不是 Git 工作树。".to_string()))
+}
+
 pub(crate) fn history(
     registered_root: &str,
     branch: Option<&str>,
@@ -31,8 +41,7 @@ pub(crate) fn history(
     offset: usize,
     command: GitCommand<'_>,
 ) -> Result<History, GitError> {
-    let root = worktree_root(registered_root, command)?
-        .ok_or_else(|| GitError::Failed("该 zone 不是 Git 工作树。".to_string()))?;
+    let root = history_root(registered_root, command)?;
     let refs = git(
         &root,
         command,
@@ -72,17 +81,8 @@ pub(crate) fn history(
 
     let limit = format!("--max-count={}", PAGE_SIZE + 1);
     let skip = format!("--skip={offset}");
-    let mut args = vec![
-        "log",
-        "--no-show-signature",
-        "--no-notes",
-        "--no-decorate",
-        "--no-color",
-        "--encoding=UTF-8",
-        "--format=%H%x00%an%x00%aI%x00%s",
-        &limit,
-        &skip,
-    ];
+    let mut args = LOG.to_vec();
+    args.extend(["--format=%H%x00%an%x00%aI%x00%s", &limit, &skip]);
     let id;
     let grep;
     if query.len() >= MIN_PREFIX && query.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -123,8 +123,69 @@ pub(crate) fn history(
     Ok(page)
 }
 
+#[derive(Serialize)]
+pub(crate) struct Revision {
+    id: String,
+    parent: Option<String>,
+}
+
+pub(crate) fn revision(
+    registered_root: &str,
+    id: &str,
+    command: GitCommand<'_>,
+) -> Result<Revision, GitError> {
+    let root = history_root(registered_root, command)?;
+    let id = resolve_revision(&root, id, command)?;
+    let parent = parents(&root, &id, command)?.into_iter().next();
+    Ok(Revision { id, parent })
+}
+
+pub(super) fn resolve_revision(
+    root: &Path,
+    id: &str,
+    command: GitCommand<'_>,
+) -> Result<String, GitError> {
+    if id == "HEAD" {
+        return head_oid(root, command)?.ok_or_else(|| {
+            GitError::InvalidRevision("当前工作树还没有 HEAD 提交，无法比较所选版本。".into())
+        });
+    }
+    fixed_commit(root, id, command)
+}
+
+fn fixed_commit(root: &Path, id: &str, command: GitCommand<'_>) -> Result<String, GitError> {
+    let invalid = || GitError::InvalidRevision("请选择完整的本地提交 ID。".into());
+    if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    let oid = resolve_commit(root, id, command)?;
+    // 在 SHA-256 仓库中，40 位仍可能只是一个唯一前缀。
+    if !oid.eq_ignore_ascii_case(id) {
+        return Err(invalid());
+    }
+    Ok(oid)
+}
+
+pub(super) fn root_commit(root: &Path, id: &str, command: GitCommand<'_>) -> Result<String, GitError> {
+    let id = fixed_commit(root, id, command)?;
+    if !parents(root, &id, command)?.is_empty() {
+        return Err(GitError::InvalidRevision("只有根提交可以与空树比较。".into()));
+    }
+    Ok(id)
+}
+
+// 浅克隆边界的日志会省略父提交，只有原始提交头能区分边界与真正的根提交。
+fn parents(root: &Path, id: &str, command: GitCommand<'_>) -> Result<Vec<String>, GitError> {
+    let raw = git(root, command, &["cat-file", "commit", id])?;
+    raw.split(|&b| b == b'\n')
+        .skip(1) // tree
+        .map_while(|line| line.strip_prefix(b"parent "))
+        .map(|oid| std::str::from_utf8(oid).map(str::to_owned).map_err(|_| invalid_record()))
+        .collect()
+}
+
 /// 只在本地分支可达的提交中判断短 ID 是否唯一。分支名、标签及其指向的提交不能替代对象本身。
-pub(super) fn resolve_commit(
+fn resolve_commit(
     root: &Path,
     id: &str,
     command: GitCommand<'_>,
@@ -163,6 +224,138 @@ pub(super) fn resolve_commit(
     found.map(str::to_owned).ok_or_else(|| {
         GitError::InvalidRevision("在本地分支历史中找不到该提交，请重新选择。".to_string())
     })
+}
+
+pub(crate) enum RecordRange {
+    Mainline { source: String, target: String },
+    Merge(String),
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct Records {
+    commits: Vec<Record>,
+    total: usize,
+}
+
+#[derive(Serialize)]
+struct Record {
+    #[serde(flatten)]
+    commit: Commit,
+    parents: Vec<String>,
+    body: String,
+}
+
+pub(crate) fn records(
+    registered_root: &str,
+    range: RecordRange,
+    offset: usize,
+    command: GitCommand<'_>,
+) -> Result<Records, GitError> {
+    if offset > i32::MAX as usize {
+        return Err(GitError::InvalidRevision("提交记录的分页位置无效。".into()));
+    }
+    let root = history_root(registered_root, command)?;
+    match range {
+        RecordRange::Mainline { source, target } if source == "empty" => {
+            let target = root_commit(&root, &target, command)?;
+            record_page(&root, &[&target], 1, offset, command)
+        }
+        RecordRange::Mainline { source, target } => {
+            let target = fixed_commit(&root, &target, command)?;
+            if source.eq_ignore_ascii_case(&target) {
+                return Ok(Records::default());
+            }
+            let source = fixed_commit(&root, &source, command)?;
+            let range = format!("{source}..{target}");
+            let total = record_count(&root, &[&range], command)?;
+            if total == 0 {
+                return Ok(Records::default());
+            }
+            // A..B 也能列出分叉后的提交。沿 B 的第一父链恰好走 total 步必须到达 A。
+            let boundary = git(&root, command, &[
+                "rev-list", "--first-parent", "-1", &format!("--skip={total}"), &target, "--",
+            ])?;
+            if boundary.trim_ascii() != source.as_bytes() {
+                return Ok(Records::default());
+            }
+            record_page(&root, &[&range], total, offset, command)
+        }
+        RecordRange::Merge(id) => {
+            let id = fixed_commit(&root, &id, command)?;
+            if parents(&root, &id, command)?.len() < 2 {
+                return Ok(Records::default());
+            }
+            // 一次遍历所有父提交的第一父链，同层去重。排除第一父提交的全部可达历史。
+            let tips = format!("{id}^@");
+            let exclude = format!("^{id}^1");
+            let range = ["--topo-order", tips.as_str(), exclude.as_str()];
+            let total = record_count(&root, &range, command)?;
+            record_page(&root, &range, total, offset, command)
+        }
+    }
+}
+
+fn invalid_record() -> GitError {
+    GitError::Failed("无法解析 Git 的提交记录。".into())
+}
+
+fn record_count(root: &Path, range: &[&str], command: GitCommand<'_>) -> Result<usize, GitError> {
+    let mut args = vec!["rev-list", "--first-parent", "--count"];
+    args.extend_from_slice(range);
+    args.push("--");
+    let bytes = git(root, command, &args)?;
+    std::str::from_utf8(&bytes).map_err(|_| invalid_record())?
+        .trim().parse().map_err(|_| invalid_record())
+}
+
+fn record_page(
+    root: &Path,
+    range: &[&str],
+    total: usize,
+    offset: usize,
+    command: GitCommand<'_>,
+) -> Result<Records, GitError> {
+    let size = total.saturating_sub(offset).min(RECORD_PAGE_SIZE);
+    if size == 0 {
+        return Ok(Records { commits: Vec::new(), total });
+    }
+    let mut args = LOG.to_vec();
+    let limit = format!("--max-count={size}");
+    let skip = format!("--skip={offset}");
+    args.extend([
+        "--first-parent", "-z", "--format=%H%x00%P%x00%an%x00%aI%x00%B", &limit, &skip,
+    ]);
+    args.extend_from_slice(range);
+    args.push("--");
+    let log = git(root, command, &args)?;
+    let text = String::from_utf8_lossy(&log);
+    let mut fields = text.split_terminator('\0');
+    let mut commits = Vec::with_capacity(size);
+    for _ in 0..size {
+        let id = fields.next().ok_or_else(invalid_record)?;
+        let parent_ids = fields.next().ok_or_else(invalid_record)?;
+        let author = fields.next().ok_or_else(invalid_record)?;
+        let date = fields.next().ok_or_else(invalid_record)?;
+        let message = fields.next().ok_or_else(invalid_record)?;
+        let (subject, body) = message.split_once('\n').unwrap_or((message, ""));
+        let body = body.strip_prefix('\n').unwrap_or(body);
+        commits.push(Record {
+            commit: Commit {
+                id: id.to_owned(),
+                subject: subject.to_owned(),
+                author: author.to_owned(),
+                date: date.to_owned(),
+            },
+            parents: if parent_ids.is_empty() {
+                parents(root, id, command)?
+            } else {
+                parent_ids.split_ascii_whitespace().map(str::to_owned).collect()
+            },
+            body: body.strip_suffix('\n').unwrap_or(body).to_owned(),
+        });
+    }
+    commits.reverse();
+    Ok(Records { commits, total })
 }
 
 fn git(root: &Path, command: GitCommand<'_>, args: &[&str]) -> Result<Vec<u8>, GitError> {

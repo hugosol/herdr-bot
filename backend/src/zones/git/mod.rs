@@ -543,12 +543,12 @@ pub(crate) fn change_diff(
         Some(range) => {
             let pair = comparison::resolve(&root, &range.source, &range.target, command)?;
             if let Some(expected) = &range.expected_head {
-                let actual = if range.source == "HEAD" { Some(&pair.source) } else { pair.target.as_ref() };
+                let actual = if range.source == "HEAD" { pair.source.as_ref() } else { pair.target.as_ref() };
                 if actual != Some(expected) {
                     return Err(GitError::InvalidRevision("HEAD 已变化，请刷新比较结果。".into()).into());
                 }
             }
-            (Some(pair.source), pair.target)
+            (pair.source, pair.target)
         }
         None => (head_oid(&root, command)?, None),
     };

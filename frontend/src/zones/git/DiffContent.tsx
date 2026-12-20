@@ -1,10 +1,15 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type Dispatch, type SetStateAction } from 'react'
 import { diffRows, sideBySideRows, type DiffRow } from './diff'
 import type { ChangeDiff } from '../../controllers/zoneGitController'
 
 /** 同一份行分段同时用于宽屏对照和窄屏统一展示，行号始终来自完整 diff。 */
-export function DiffContent({ diff, narrow }: { diff: ChangeDiff; narrow: boolean }) {
-  const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
+export function DiffContent({ diff, narrow, context }: {
+  diff: ChangeDiff
+  narrow: boolean
+  context?: [Set<number>, Dispatch<SetStateAction<Set<number>>>]
+}) {
+  const localContext = useState<Set<number>>(() => new Set())
+  const [expanded, setExpanded] = context ?? localContext
   const oldText = diff.old.kind === 'text' ? diff.old.content : ''
   const newText = diff.new.kind === 'text' ? diff.new.content : ''
   const rows = diffRows(oldText, newText)

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   DEFAULT_COMPARISON,
   fetchChangeDiff,
   fetchComparison,
   type ChangeDiff,
+  type CommitRecord,
   type GitChange,
   type GitComparison,
   type GitResult,
@@ -11,18 +12,51 @@ import {
   type ComparedChanges,
 } from '../../controllers/zoneGitController'
 
+// 整体比较与单次预览各保留一份阅读位置。连续预览只替换后一份。
 export function useChangeReview(zone: string, status: GitStatus | null) {
-  const [comparison, setComparison] = useState(DEFAULT_COMPARISON)
+  const overall = useReviewRange(zone, status, DEFAULT_COMPARISON)
+  const single = useReviewRange<GitComparison | null>(zone, status, null)
+  const active = single.comparison ? single : overall
+
+  function changeComparison(next: GitComparison) {
+    single.open(null)
+    overall.open(next)
+  }
+
+  function previewCommit(record: CommitRecord) {
+    if (record.id !== single.comparison?.target) {
+      single.open({ source: record.parents[0] ?? 'empty', target: record.id })
+    }
+  }
+
+  return {
+    ...active,
+    comparison: overall.comparison,
+    single: single.comparison,
+    changeComparison,
+    previewCommit,
+    returnToComparison: () => single.open(null),
+    refreshComparison() {
+      overall.refresh()
+      if (single.comparison) single.refresh()
+    },
+  }
+}
+
+function useReviewRange<T extends GitComparison | null>(zone: string, status: GitStatus | null, initial: T) {
+  const [comparison, setComparison] = useState(initial)
   const [custom, setCustom] = useState<GitResult<ComparedChanges> | null>(null)
   const [selected, select] = useState<GitChange | null>(null)
   const [preview, setPreview] = useState<GitResult<ChangeDiff> | null>(null)
   const [revision, setRevision] = useState(0)
-  const isDefault = comparison.source === 'HEAD' && comparison.target === 'worktree'
-  const range = isDefault ? undefined : comparison
+  const [changesShowingDiff, setChangesShowingDiff] = useState(false)
+  const [collapsedChanges, setCollapsedChanges] = useState<Set<string>>(() => new Set())
+  const context = useState<Set<number>>(() => new Set())
+  const position = useRef({ list: 0, detail: 0 })
+  const isDefault = comparison === DEFAULT_COMPARISON
+  const range = isDefault ? null : comparison
   const repository = status?.repository === true
-  // 文件事件不能打断两个固定提交间的阅读。手动刷新仍重新检查本地分支可达性。
-  const observedHead = comparison.source === 'HEAD' || comparison.target === 'HEAD' ? status?.head : null
-  const observedWorktree = comparison.target === 'worktree' ? status?.reviewToken : null
+  const observedWorktree = range?.target === 'worktree' ? status?.reviewToken : null
 
   useEffect(() => {
     if (!range || !repository) return
@@ -31,17 +65,16 @@ export function useChangeReview(zone: string, status: GitStatus | null) {
       if (!request.signal.aborted) setCustom(result)
     })
     return () => request.abort()
-  }, [zone, repository, range, observedHead, observedWorktree, revision])
+  }, [zone, repository, range, observedWorktree, revision])
 
   const changes = isDefault ? status?.changes : custom?.kind === 'ok' ? custom.value.changes : undefined
-  const error = !isDefault && custom && custom.kind !== 'ok'
+  const error = custom && custom.kind !== 'ok'
     ? custom.kind === 'rejected' ? custom.message : '无法读取比较结果，请刷新重试。'
     : null
   const selectedChange = selected && changes?.some(change =>
     change.path === selected.path && change.oldPath === selected.oldPath && change.kind === selected.kind,
   ) ? selected : null
   const snapshot = isDefault ? status?.reviewToken : custom
-  const expectedHead = custom?.kind === 'ok' ? custom.value.head : null
   const manualRefresh = isDefault ? revision : null
 
   useEffect(() => {
@@ -50,38 +83,43 @@ export function useChangeReview(zone: string, status: GitStatus | null) {
       setPreview(null)
       return
     }
-    let current = true
+    const request = new AbortController()
     const { path, oldPath } = selectedChange
     setPreview(null)
-    void fetchChangeDiff(zone, path, oldPath, range, expectedHead).then(result => {
-      if (!current) return
+    void fetchChangeDiff(zone, path, oldPath, range ?? undefined, request.signal).then(result => {
+      if (request.signal.aborted) return
       if (range && result.kind === 'rejected' && result.code === 'invalid-revision') {
         setCustom(result)
       } else {
         setPreview(result)
       }
     })
-    return () => { current = false }
-  }, [zone, range, selectedChange, snapshot, manualRefresh, expectedHead])
+    return () => request.abort()
+  }, [zone, range, selectedChange, snapshot, manualRefresh])
 
-  function changeComparison(next: GitComparison) {
-    if (next.source === comparison.source && next.target === comparison.target) return
+  function open(next: T) {
+    if (next === comparison) return
     setComparison(next)
     setCustom(null)
     select(null)
     setPreview(null)
+    setChangesShowingDiff(false)
+    setCollapsedChanges(new Set())
+    position.current = { list: 0, detail: 0 }
   }
 
   function selectChange(change: GitChange) {
+    setChangesShowingDiff(true)
     if (change === selectedChange) return
-    setPreview(null)
+    position.current.detail = 0
+    context[1](new Set())
     select(change)
+    setPreview(null)
   }
 
   return {
-    comparison, isDefault, changeComparison, changes, error,
-    selectedChange, selectChange, preview,
-    head: expectedHead,
-    refreshComparison: () => setRevision(value => value + 1),
+    comparison, isDefault, open, changes, error, selectedChange, selectChange, preview,
+    changesShowingDiff, setChangesShowingDiff, collapsedChanges, setCollapsedChanges, position, context,
+    refresh: () => setRevision(value => value + 1),
   }
 }

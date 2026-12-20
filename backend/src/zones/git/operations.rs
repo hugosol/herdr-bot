@@ -71,6 +71,22 @@ pub(crate) async fn history(
     }).await
 }
 
+pub(crate) async fn revision(
+    state: &AppState, zone: &str, id: String,
+) -> Result<git::history::Revision, Error> {
+    review(state, zone, move |root, command| {
+        git::history::revision(root, &id, command).map_err(Error::Git)
+    }).await
+}
+
+pub(crate) async fn records(
+    state: &AppState, zone: &str, range: git::history::RecordRange, offset: usize,
+) -> Result<git::history::Records, Error> {
+    review(state, zone, move |root, command| {
+        git::history::records(root, range, offset, command).map_err(Error::Git)
+    }).await
+}
+
 pub(crate) async fn compare(
     state: &AppState, zone: &str, range: git::Revisions,
 ) -> Result<git::comparison::Comparison, Error> {

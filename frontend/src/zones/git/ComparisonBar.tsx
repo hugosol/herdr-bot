@@ -4,6 +4,7 @@ import { NierButton } from '../../app/NierButton'
 import {
   DEFAULT_COMPARISON,
   fetchGitHistory,
+  fetchGitRevision,
   type GitComparison,
   type GitHistory,
 } from '../../controllers/zoneGitController'
@@ -11,39 +12,42 @@ import './comparisonBar.css'
 
 const labels = { source: '源', target: '目标' }
 
-function revisionLabel(value: string) {
+export function revisionLabel(value: string) {
+  if (value === 'empty') return '空树'
   return value === 'worktree' ? '当前工作树' : value.slice(0, 8)
 }
 
-export function ComparisonBar({ zone, comparison, onChange, disabled }: {
+export function ComparisonBar({ zone, comparison, head, onChange, disabled }: {
   zone: string
+  head: string | null
   comparison: GitComparison
   onChange: (value: GitComparison) => void
   disabled: boolean
 }) {
   const [side, setSide] = useState<keyof GitComparison | null>(null)
-  const { source, target } = comparison
-  const isDefault = source === DEFAULT_COMPARISON.source && target === DEFAULT_COMPARISON.target
+  const isDefault = comparison === DEFAULT_COMPARISON
+  const source = isDefault ? head ?? 'empty' : comparison.source
+  const { target } = comparison
 
   return (
     <div className="comparison-bar" role="group" aria-label="比较版本">
-      {(['source', 'target'] as const).map(key => (
-        <NierButton key={key} aria-haspopup="dialog" disabled={disabled}
-          title={comparison[key] === 'worktree' ? '当前工作树' : comparison[key]}
-          onClick={() => setSide(key)}>
-          {labels[key]} <strong>{revisionLabel(comparison[key])}</strong>
-        </NierButton>
-      ))}
-      <NierButton variant="quiet" disabled={disabled || target === 'worktree' || source === target}
-        onClick={() => onChange({ source: target, target: source })}>交换源和目标</NierButton>
-      <NierButton variant="quiet" disabled={disabled || isDefault}
+      <NierButton aria-haspopup="dialog" disabled={disabled} onClick={() => setSide('source')}
+        title={source === 'empty' ? '空树' : source}>
+        源 <strong>{revisionLabel(source)}</strong>
+      </NierButton>
+      <span className="comparison-bar__arrow" aria-hidden="true">→</span>
+      <NierButton className="comparison-bar__target" variant="primary" aria-haspopup="dialog" disabled={disabled}
+        title={target === 'worktree' ? '当前工作树' : target} onClick={() => setSide('target')}>
+        目标 <strong>{revisionLabel(target)}</strong>
+      </NierButton>
+      <NierButton className="comparison-bar__reset" variant="quiet" disabled={disabled || isDefault}
         onClick={() => onChange(DEFAULT_COMPARISON)}>恢复默认</NierButton>
       {side !== null && (
-        <RevisionPicker key={zone} zone={zone} side={side} selected={comparison[side]} disabled={disabled}
+        <RevisionPicker key={zone} zone={zone} side={side} comparison={comparison} hasHead={head !== null} disabled={disabled}
           onCancel={() => setSide(null)}
-          onSelect={value => {
+          onSelect={next => {
             setSide(null)
-            if (value !== comparison[side]) onChange({ ...comparison, [side]: value })
+            onChange(next)
           }} />
       )}
     </div>
@@ -52,15 +56,47 @@ export function ComparisonBar({ zone, comparison, onChange, disabled }: {
 
 type HistoryRequest = { branch: string | undefined; query: string; offset: number }
 
-function RevisionPicker({ zone, side, selected, disabled, onCancel, onSelect }: {
+function RevisionPicker({ zone, side, comparison, hasHead, disabled, onCancel, onSelect }: {
   zone: string
   side: keyof GitComparison
-  selected: string
+  comparison: GitComparison
+  hasHead: boolean
   disabled: boolean
   onCancel: () => void
-  onSelect: (value: string) => void
+  onSelect: (value: GitComparison) => void
 }) {
+  const selected = comparison[side]
   const dialog = useRef<HTMLDialogElement>(null)
+  const resolution = useRef<AbortController | null>(null)
+  const [resolving, setResolving] = useState(false)
+  const [problem, setProblem] = useState('')
+
+  async function choose(value: string) {
+    if (value === 'worktree' || (side === 'source' && value === 'HEAD' && comparison.target === 'worktree')) {
+      onSelect(DEFAULT_COMPARISON)
+      return
+    }
+    if (side === 'source' && value !== 'HEAD') {
+      onSelect({ source: value, target: comparison.target })
+      return
+    }
+    const controller = new AbortController()
+    resolution.current = controller
+    setProblem('')
+    setResolving(true)
+    const result = await fetchGitRevision(zone, value, controller.signal)
+    if (controller.signal.aborted) return
+    setResolving(false)
+    if (result.kind !== 'ok') {
+      setProblem(result.kind === 'rejected' ? result.message : '无法读取所选提交，请重试。')
+      return
+    }
+    const { id, parent } = result.value
+    onSelect(side === 'target'
+      ? { source: parent ?? 'empty', target: id }
+      : { source: id, target: comparison.target })
+  }
+
   const [request, setRequest] = useState<HistoryRequest>({ branch: undefined, query: '', offset: 0 })
   const [history, setHistory] = useState<GitHistory>()
   const [status, setStatus] = useState<'loading' | 'ready' | { error: string }>('loading')
@@ -70,7 +106,10 @@ function RevisionPicker({ zone, side, selected, disabled, onCancel, onSelect }: 
   useLayoutEffect(() => {
     const element = dialog.current!
     element.showModal()
-    return () => element.close()
+    return () => {
+      resolution.current?.abort()
+      element.close()
+    }
   }, [])
 
   function load(branch: string | undefined, query: string, offset = 0) {
@@ -108,13 +147,15 @@ function RevisionPicker({ zone, side, selected, disabled, onCancel, onSelect }: 
         <NierButton variant="quiet" onClick={onCancel}>取消</NierButton>
       </div>
       <div className="revision-picker__choices">
-        <NierButton aria-current={selected === 'HEAD'} disabled={disabled}
-          onClick={() => onSelect('HEAD')}>HEAD（动态）</NierButton>
+        <NierButton aria-current={selected === 'HEAD'} disabled={disabled || resolving || !hasHead}
+          onClick={() => void choose('HEAD')}>HEAD</NierButton>
         {side === 'target' && (
-          <NierButton aria-current={selected === 'worktree'} disabled={disabled}
-            onClick={() => onSelect('worktree')}>当前工作树</NierButton>
+          <NierButton aria-current={selected === 'worktree'} disabled={disabled || resolving}
+            onClick={() => void choose('worktree')}>当前工作树</NierButton>
         )}
       </div>
+      {resolving && <p className="browser-loading" role="status">正在读取所选提交……</p>}
+      {problem && <p className="browser-error" role="alert">{problem}</p>}
       <div className="revision-picker__filters nier-form">
         <select className="zone-form__select" aria-label="本地分支" value={branch ?? ''}
           disabled={!history?.branches.length} onChange={event => load(event.target.value, request.query)}>
@@ -128,7 +169,7 @@ function RevisionPicker({ zone, side, selected, disabled, onCancel, onSelect }: 
       <div className="revision-picker__history">
         {(status === 'ready' || request.offset > 0) && history?.commits.map(commit => (
           <NierButton key={commit.id} className="revision-picker__commit" variant="quiet" title={commit.id}
-            aria-current={selected === commit.id} disabled={disabled} onClick={() => onSelect(commit.id)}>
+            aria-current={selected === commit.id} disabled={disabled || resolving} onClick={() => void choose(commit.id)}>
             <code>{revisionLabel(commit.id)}</code>
             <span>{commit.subject || '（无提交信息）'}</span>
             <span className="revision-picker__meta">{commit.author} · <time dateTime={commit.date}>

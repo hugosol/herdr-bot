@@ -24,9 +24,11 @@ import './zoneBrowser.css'
 import { GitAheadIndicator } from '../git/GitAheadIndicator'
 import { isHtmlPath } from '../reader/htmlReader'
 import { DiffContent } from '../git/DiffContent'
-import { ComparisonBar } from '../git/ComparisonBar'
+import { ComparisonBar, revisionLabel } from '../git/ComparisonBar'
+import { CommitRecords } from '../git/CommitRecords'
 import { useChangeReview } from '../git/useChangeReview'
 import {
+  DEFAULT_COMPARISON,
   type GitComparison,
   type ChangeDiff,
   type DiffSide,
@@ -250,10 +252,11 @@ export function ZoneBrowser({
   const [gitError, setGitError] = useState<string | null>(null)
   const [view, setView] = useState<'browse' | 'changes'>('browse')
   const review = useChangeReview(zone, gitStatus)
-  const { changes, selectedChange, isDefault, comparison } = review
-  const [changesShowingDiff, setChangesShowingDiff] = useState(false)
+  const {
+    changes, selectedChange, isDefault, comparison, single, position,
+    changesShowingDiff, setChangesShowingDiff, collapsedChanges, setCollapsedChanges,
+  } = review
   const [changesDisplay, setChangesDisplay] = useState<'tree' | 'list'>('tree')
-  const [collapsedChanges, setCollapsedChanges] = useState<Set<string>>(() => new Set())
   const changeTree = useMemo(() => buildChangeTree(changes ?? []), [changes])
   // 提交信息属于当前页面：内部视图与顶层 tab 往返都保持，整页刷新才丢弃。
   const [commitMessage, setCommitMessage] = useState('')
@@ -288,7 +291,8 @@ export function ZoneBrowser({
   const contentRef = useRef<HTMLDivElement>(null)
   const mobileListRef = useRef<HTMLDivElement>(null)
   const changesListRef = useRef<HTMLDivElement>(null)
-  const changesScrollPosition = useRef(0)
+  const detailRef = useRef<HTMLDivElement>(null)
+  const overallPageScroll = useRef<number | null>(null)
   const scrollPositions = useRef(new Map<string, number>())
   const activePreviously = useRef(active)
   const seenWatchGeneration = useRef(watchGeneration)
@@ -443,7 +447,6 @@ export function ZoneBrowser({
     setRemoteChecking(false)
     setSyncRunning(false)
     setSyncFeedback(null)
-    changesScrollPosition.current = 0
     scrollPositions.current = new Map()
     void loadEntireTree()
     void loadGitStatus()
@@ -497,26 +500,33 @@ export function ZoneBrowser({
     if (view !== 'changes') return
     if (narrow && changesShowingDiff) return
     const list = changesListRef.current
-    if (list) list.scrollTop = changesScrollPosition.current
-  }, [view, narrow, changesShowingDiff, changes])
+    if (list !== null) list.scrollTop = position.current.list
+  }, [view, narrow, changesShowingDiff, changes, position])
+
+  useLayoutEffect(() => {
+    if (view !== 'changes') return
+    if (detailRef.current) detailRef.current.scrollTop = position.current.detail
+    if (!single && overallPageScroll.current !== null) {
+      document.scrollingElement?.scrollTo(0, overallPageScroll.current)
+      overallPageScroll.current = null
+    }
+  }, [view, single, position, review.preview])
 
   function changeComparison(next: GitComparison) {
+    overallPageScroll.current = null
     review.changeComparison(next)
     setConfirmation(null)
-    setChangesShowingDiff(false)
-    setCollapsedChanges(new Set())
-    changesScrollPosition.current = 0
+    if (next === DEFAULT_COMPARISON) void loadGitStatus()
   }
 
   function rememberChangesScroll() {
     const list = changesListRef.current
-    if (list) changesScrollPosition.current = list.scrollTop
+    if (list) position.current.list = list.scrollTop
   }
 
   function selectChange(change: GitChange) {
     rememberChangesScroll()
     review.selectChange(change)
-    setChangesShowingDiff(true)
   }
 
   function rememberMobileScroll() {
@@ -978,8 +988,9 @@ export function ZoneBrowser({
   }
 
   function diffBody(diff: ChangeDiff): ReactNode {
-    // 路径或两侧内容变化时创建全新的展开状态。
-    return <DiffContent key={JSON.stringify(diff)} diff={diff} narrow={narrow} />
+    // 固定版本的上下文随阅读位置保留，工作树的内容则可能随时变化。
+    return <DiffContent key={diff.path} diff={diff} narrow={narrow}
+      context={comparison.target === 'worktree' ? undefined : review.context} />
   }
 
   function diffPane(): ReactNode {
@@ -1006,8 +1017,7 @@ export function ZoneBrowser({
       )
     }
     const changeDiff = preview.value
-    const label = (value: string) => value === 'worktree' ? '当前工作树'
-      : value === 'HEAD' ? 'HEAD ' + (review.head?.slice(0, 8) ?? '') : value.slice(0, 8)
+    const basis = single ?? comparison
 
     return (
       <section className="diff" data-testid="diff-pane">
@@ -1024,7 +1034,7 @@ export function ZoneBrowser({
             )}
           </code>
           <span className="file-view__size" data-testid="diff-basis">
-            {isDefault ? '最新本地提交 → 最终本地内容' : label(comparison.source) + ' → ' + label(comparison.target)}
+            {isDefault ? '最新本地提交 → 最终本地内容' : revisionLabel(basis.source) + ' → ' + revisionLabel(basis.target)}
           </span>
         </header>
         {changeDiff.complete ? (
@@ -1093,7 +1103,8 @@ export function ZoneBrowser({
           >
             {changesList()}
           </div>
-          <div className="changes-detail" data-testid="changes-detail">
+          <div className="changes-detail" data-testid="changes-detail" ref={detailRef}
+            onScroll={event => { position.current.detail = event.currentTarget.scrollTop }}>
             {diffPane()}
           </div>
         </div>
@@ -1441,7 +1452,10 @@ export function ZoneBrowser({
             className={view === 'changes' ? 'browser-view is-active' : 'browser-view'}
             aria-selected={view === 'changes'}
             data-testid="browser-view-changes"
-            onClick={() => setView('changes')}
+            onClick={() => {
+              if (view !== 'changes' && isDefault) void loadGitStatus()
+              setView('changes')
+            }}
           >
             变更{changes ? `（${changes.length}）` : ''}
           </button>
@@ -1509,8 +1523,23 @@ export function ZoneBrowser({
 
       {gitStatus?.repository && (
         <div className="browser-pane" hidden={view !== 'changes'}>
-          <ComparisonBar zone={zone} comparison={comparison} onChange={changeComparison}
+          <ComparisonBar zone={zone} comparison={comparison} head={gitStatus.head ?? null} onChange={changeComparison}
             disabled={commitRunning || syncRunning || confirmation !== null} />
+          <CommitRecords zone={zone} comparison={comparison} previewId={single?.target ?? null}
+            onPreview={record => {
+              if (!single) {
+                rememberChangesScroll()
+                if (detailRef.current) position.current.detail = detailRef.current.scrollTop
+                overallPageScroll.current = document.scrollingElement?.scrollTop ?? null
+              }
+              review.previewCommit(record)
+            }} />
+          {single && (
+            <div className="commit-preview">
+              <span>正在预览　<code>{revisionLabel(single.source)} → {revisionLabel(single.target)}</code></span>
+              <NierButton variant="quiet" onClick={review.returnToComparison}>返回整体比较</NierButton>
+            </div>
+          )}
           {changesView()}
         </div>
       )}

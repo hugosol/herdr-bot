@@ -458,7 +458,7 @@ describe('自定义比较', () => {
     expect(screen.getByTestId('commit-bar')).toBeVisible()
   })
 
-  it('HEAD 随当前提交更新，固定比较不会被工作树变化打断，工作树目标读取最终内容', async () => {
+  it('点击时固定 HEAD 和父提交，返回默认后才跟随最新提交，工作树仍展示最终内容', async () => {
     const user = userEvent.setup()
     const next = 'a'.repeat(40)
     const path = 'src/modified.txt'
@@ -467,10 +467,15 @@ describe('自定义比较', () => {
     mockFetch(url => {
       if (url.pathname === '/api/zones/git-status') return jsonResponse(200, gitStatus({ head, reviewToken: head + local }))
       if (url.pathname === '/api/zones/git-history') return jsonResponse(200, history)
-      const source = url.searchParams.get('source') === 'HEAD' ? head : url.searchParams.get('source')
+      if (url.pathname === '/api/zones/git-revision') return jsonResponse(200, {
+        id: url.searchParams.get('id') === 'HEAD' ? head : url.searchParams.get('id'), parent: id,
+      })
+      if (url.pathname === '/api/zones/git-records') return jsonResponse(200, {
+        total: 1, commits: [{ ...history.commits[0], id: next, parents: [id], subject: '新提交', body: '完整正文' }],
+      })
+      const source = url.searchParams.get('source')
       const target = url.searchParams.get('target') === 'worktree' ? local : url.searchParams.get('target')
       if (url.pathname === '/api/zones/git-compare') return jsonResponse(200, {
-        head: url.searchParams.get('source') === 'HEAD' ? head : null,
         changes: source === target ? [] : [{ path, kind: 'modified' }],
       })
       if (url.pathname === '/api/zones/diff') return jsonResponse(200, {
@@ -489,24 +494,85 @@ describe('自定义比较', () => {
       await user.click(screen.getByTestId('tab-sessions'))
       await user.click(screen.getByTestId('tab-files'))
     }
-    await choose(/^目标/, '固定版本')
-    expect(await screen.findByTestId('changes-empty')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /^目标/ }))
     head = next
-    await returnToZone()
-    await user.click(await screen.findByTestId(`change:${path}`))
-    expect(await screen.findByTestId('diff-old-removed')).toHaveTextContent(next)
-    await choose(/^源/, '固定版本')
-    const unchanged = await screen.findByTestId('changes-empty')
+    await user.click(within(screen.getByRole('dialog')).getByText('HEAD'))
+    await screen.findByText('完整正文')
+    expect(screen.queryByRole('button', { name: '预览 新提交' })).toBeNull()
+    head = 'b'.repeat(40)
     local = 'updated file'
     await returnToZone()
-    expect(screen.getByTestId('changes-empty')).toBe(unchanged)
+    await user.click(await screen.findByTestId(`change:${path}`))
+    expect(await screen.findByTestId('diff-old-removed')).toHaveTextContent(id)
+    expect(screen.getByTestId('diff-new-added')).toHaveTextContent(next)
+    await choose(/^源/, 'HEAD')
+    await user.click(await screen.findByTestId(`change:${path}`))
+    expect(await screen.findByTestId('diff-old-removed')).toHaveTextContent(head)
     await choose(/^目标/, '当前工作树')
+    expect(await screen.findByTestId('commit-bar')).toBeVisible()
+    expect(screen.getByRole('button', { name: /^源/ })).toHaveTextContent(head.slice(0, 8))
+    await choose(/^源/, '固定版本')
     await user.click(await screen.findByTestId(`change:${path}`))
     expect(await screen.findByTestId('diff-new-added')).toHaveTextContent(local)
     local = 'final version'
     await returnToZone()
     await waitFor(() => expect(screen.getByTestId('diff-new-added')).toHaveTextContent(local))
     expect(screen.getByTestId('diff-old-removed')).toHaveTextContent(id)
+    await choose(/^源/, 'HEAD')
+    expect(await screen.findByTestId('commit-bar')).toBeVisible()
+  })
+
+  it('记录读取失败不影响空差异，重试后可向上翻页、预览和重置比较', async () => {
+    const user = userEvent.setup()
+    const records = Array.from({ length: 21 }, (_, index) => ({
+      ...history.commits[0], id: (index + 1).toString(16).padStart(40, '0'),
+      parents: [index === 0 ? id : index.toString(16).padStart(40, '0')],
+      subject: `版本 ${index + 1}`, body: '',
+    }))
+    const last = records[20]
+    const response = Promise.withResolvers<Response>()
+    let fail = true
+    mockFetch(url => {
+      if (url.pathname === '/api/zones/git-status') return jsonResponse(200, gitStatus({ head: last.id }))
+      if (url.pathname === '/api/zones/git-history') return jsonResponse(200, history)
+      if (url.pathname === '/api/zones/git-revision') return jsonResponse(200, { id: last.id, parent: last.parents[0] })
+      if (url.pathname === '/api/zones/git-compare') return jsonResponse(200, { changes: [] })
+      if (url.pathname === '/api/zones/git-records') {
+        if (url.searchParams.get('source') !== id) return jsonResponse(200, { commits: [last], total: 1 })
+        if (fail) return response.promise
+        const end = records.length - Number(url.searchParams.get('offset'))
+        return jsonResponse(200, { commits: records.slice(Math.max(0, end - 20), end), total: records.length })
+      }
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openChanges(user)
+    await user.click(screen.getByRole('button', { name: /^目标/ }))
+    await user.click(within(screen.getByRole('dialog')).getByText('HEAD'))
+    await screen.findByText('版本 21')
+    await user.click(screen.getByRole('button', { name: /^源/ }))
+    await user.click(await screen.findByText('固定版本'))
+    expect(await screen.findByText(/正在读取提交记录/)).toBeVisible()
+    expect(await screen.findByTestId('changes-empty')).toBeVisible()
+    response.resolve(jsonResponse(500, { code: 'git-command-failed', message: '读取历史超时' }))
+    expect(await screen.findByText('读取历史超时')).toBeVisible()
+    fail = false
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    const older = await screen.findByRole('button', { name: '加载更早的提交记录' })
+    expect(screen.queryByText('版本 1')).toBeNull()
+    await user.click(older)
+    await user.click(await screen.findByRole('button', { name: '预览 版本 1' }))
+    const toggle = screen.getByRole('button', { name: '提交记录' })
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: '返回整体比较' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: /^目标/ }))
+    await user.click(within(screen.getByRole('dialog')).getByText('HEAD'))
+    expect(screen.queryByRole('button', { name: '返回整体比较' })).toBeNull()
+    const reset = screen.getByRole('button', { name: '提交记录' })
+    expect(reset).toHaveAttribute('aria-expanded', 'false')
+    await user.click(reset)
+    expect(await screen.findByText('版本 21')).toBeVisible()
+    expect(screen.queryByText('版本 1')).toBeNull()
   })
 
   it('选中版本失效时保留选择器，不把失败显示成零差异', async () => {
