@@ -12,7 +12,7 @@ When you find a good way to work with an agent, save it as a **Task**. The next 
 
 ### Bring pstack into one OMP session
 
-Select the [pstack Suite](./meta-data/suites/pstack-omp/) for an OMP Task. Once you've [set up the tools](#use-a-suite), that one choice loads pstack's skills, its OMP extensions and the `codebase-memory-mcp` server. Use `/poteto-mode` to toggle pstack's engineering rules in the session. Your other Tasks can keep their own toolsets.
+Select the [pstack Suite](./meta-data/suites/pstack-grilling-suite-omp/) for an OMP Task. Once you've [set up the tools](#use-a-suite), that one choice loads pstack's skills, its OMP extensions and the `codebase-memory-mcp` server. Use `/poteto-mode` to toggle pstack's engineering rules in the session. Your other Tasks can keep their own toolsets.
 
 Two [Tasks in this repository](./meta-data/tasks.json) use the same [pstack-grilling-suite](./meta-data/suites/pstack-grilling-suite-omp/suite.json) but start very different conversations:
 
@@ -69,7 +69,7 @@ You can work on herdr-bot itself, too. Register its checkout as a Zone and run *
 
 ## Share your workflows
 
-To share a Suite, copy its directory, such as [`pstack-omp/`](./meta-data/suites/pstack-omp/), into `meta-data/suites/` on the other machine. Keep the directory name so existing Tasks can find it. The recipient supplies the tools and sets their local paths.
+To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Keep the directory name so existing Tasks can find it. The recipient supplies the tools and sets their local paths.
 
 For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Zone IDs and dependencies they'll need to configure.
 
@@ -158,7 +158,9 @@ A Suite author can add `setup.toml` and `setup.md` by hand. Restart to pick up n
 
 For Rust, run `bun run rust:build` in pi-pidgin and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 
-For pstack, run `bun run pstack:build` in pi-pidgin. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-omp/mcp.json), the [language servers](./meta-data/suites/pstack-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory. The grilling variant also needs [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder).
+For pstack, run `bun run pstack:build` in pi-pidgin. In `config.toml`, set the paths for [codebase-memory-mcp](./meta-data/suites/pstack-grilling-suite-omp/mcp.json), the [language servers](./meta-data/suites/pstack-grilling-suite-omp/lsp.json) and [CodeLLDB](./meta-data/suites/pstack-grilling-suite-omp/dap.json). Set `features.suite.dap.codelldb` to the extracted VSIX directory.
+
+The pstack Suite also requires [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder). In `config.toml`, set `features.suite.skills.matt_pocock` and `features.suite.skills.wayfinder` to their respective repository roots.
 
 Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Chat. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.
 
