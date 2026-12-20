@@ -96,6 +96,10 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
         assert_eq!(history["working"], false);
         assert!(history.get("pid").is_none());
         assert_eq!(transcript(&history), expected);
+        for index in 0..expected.len() {
+            let timestamp = before["messages"][index]["timestamp"].as_u64().unwrap();
+            assert_eq!(history["messages"][index]["timestamp"], timestamp);
+        }
         assert!(requests.try_recv().is_err(), "viewing committed history used the provider");
     }
     drop(provider);

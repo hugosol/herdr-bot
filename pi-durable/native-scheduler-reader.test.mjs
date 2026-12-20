@@ -93,7 +93,8 @@ test('native manager history reads the visible conversation and rejects mismatch
   const { database, receipt } = await fixture(t);
   const ids = { conversationId: receipt.anchorConversationId, managerConversationId: receipt.conversationId };
   const frames = read('--history', database, ids);
-  assert.deepEqual(frames.flatMap(frame => frame.messages ?? []).map(({ role, text }) => ({ role, text })), [{ role: 'user', text: requestText }]);
+  assert.deepEqual(frames.flatMap(frame => frame.messages ?? []).map(({ role, text, timestamp }) => ({ role, text, timestamp })),
+    [{ role: 'user', text: requestText, timestamp: 1 }]);
   assert.equal(frames.at(-1).type, 'historyEnd');
   assert.equal(frames.at(-1).conversationId, ids.managerConversationId);
   for (const [fields, chatId] of [[ids, 'wrong-launch'], [{ conversationId: ids.conversationId }, launchId],

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { OrchestrateNodeExecution, OrchestrateWorkflow } from '../controllers/chatController'
-import { callStatusLabel, type Branch, type FailureLocation } from './SessionTree'
+import { callStatusLabel, duplicateTitles, type Branch, type FailureLocation } from './SessionTree'
 import { ScriptOutput } from './ScriptOutput'
 import './map-details.css'
 
@@ -26,6 +26,9 @@ function NodeCounts({ nodes }: { nodes: WorkflowNode[] }) {
     <div className="map-counts">
       <span>已完成 {counts.completed ?? 0}</span>
       <span>执行中 {running}</span>
+      {counts.succeeded && <span>执行成功 {counts.succeeded}</span>}
+      {counts.pending && <span>待执行 {counts.pending}</span>}
+      {counts.unknown && <span>未知 {counts.unknown}</span>}
       <span data-status={counts.failed && 'failed'}>失败 {counts.failed ?? 0}</span>
     </div>
     {nodes.length > 0 && <div className="map-distribution" role="group" aria-label="节点状态分布">
@@ -43,26 +46,20 @@ function WorkflowOutputs({ outputs, title }: { outputs: WorkflowCall['outputs'];
   </div>
 }
 
-function LatestReport({ nodeId, body }: { nodeId: string; body: string }) {
-  return <div className="map-report">
-    <strong>最新报告</strong>
-    {body.length > 240 ? <details data-disclosure={`report:${nodeId}`}>
-      <summary>
-        <span>展开全文</span><span>收起全文</span>
-        <span className="map-report-preview" aria-hidden="true">{body.slice(0, 120)}…</span>
-      </summary>
-      <p>{body}</p>
-    </details> : <p>{body}</p>}
-  </div>
+function nodeName(node: WorkflowNode) {
+  return node.title?.trim() || node.nodeId
 }
 
 type SeenFailures = Map<string, string | undefined>
 
-function NodeDetails({ node, seen, location }: { node: WorkflowNode; seen: SeenFailures; location?: FailureLocation }) {
+function NodeDetails({ node, duplicate, seen, location }: {
+  node: WorkflowNode; duplicate: boolean; seen: SeenFailures; location?: FailureLocation
+}) {
   const { nodeId, status, execution, approved, collected, latestReportBody, outputs, attemptId } = node
   const chatId = execution?.kind === 'external' || execution?.kind === 'end' ? execution.chatId : undefined
   const pid = execution?.kind === 'script' ? execution.pid : undefined
-  const hasTechnicalDetails = attemptId || chatId || pid !== undefined
+  const name = nodeName(node)
+  const identity = name === nodeId ? nodeId : `${name} ${nodeId}`
   const [expanded, setExpanded] = useState(false)
   const details = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -74,29 +71,27 @@ function NodeDetails({ node, seen, location }: { node: WorkflowNode; seen: SeenF
   }, [status, nodeId, attemptId, seen, location])
   return <details ref={details} className="map-node" data-disclosure={`node:${nodeId}`}
     onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary aria-label={`节点 ${nodeId} ${statusLabels[status]}`}>
-      <strong>{nodeId}</strong>
-      {execution && <span className="map-node-kind">{executionLabels[execution.kind]}</span>}
+    <summary aria-label={`节点 ${identity} ${statusLabels[status]}`} title={identity}>
+      <strong>{name}</strong>
+      {duplicate && name !== nodeId && <span className="orchestrate-node-id">{nodeId}</span>}
       <span data-status={status}>{statusLabels[status]}</span>
     </summary>
     <div className="map-node-body" role="group" aria-label={`节点 ${nodeId} 的详情`}>
-      {(approved || collected !== undefined) && <div className="map-node-facts">
+      <div className="map-node-facts">
+        <strong>{name}</strong>
+        {execution && <span>{executionLabels[execution.kind]}</span>}
         {approved && <span>{approved === 'manual' ? '人工批准' : '自动批准'}</span>}
         {collected !== undefined && <span>{collected ? '已收集' : '未收集'}</span>}
-      </div>}
+      </div>
       {expanded && execution?.kind === 'script' && attemptId && <ScriptOutput attemptId={attemptId} known node />}
-      {latestReportBody && <LatestReport nodeId={nodeId} body={latestReportBody} />}
+      {latestReportBody && <div className="map-report"><strong>最新报告</strong><p>{latestReportBody}</p></div>}
       <WorkflowOutputs outputs={outputs} title="输出文件" />
-      {hasTechnicalDetails && <details data-disclosure={`technical:${nodeId}`}>
-        <summary>技术详情</summary>
-        <dl>
-          {attemptId && <><dt>attemptId</dt><dd>{attemptId}</dd></>}
-          {chatId && <><dt>chatId</dt><dd>{chatId}</dd></>}
-          {pid !== undefined && <><dt>pid</dt><dd>{pid}</dd></>}
-        </dl>
-      </details>}
-      {!approved && collected === undefined && !latestReportBody && !outputs?.length && !hasTechnicalDetails &&
-        <span>暂无执行详情</span>}
+      <dl>
+        {name !== nodeId && <><dt>nodeId</dt><dd>{nodeId}</dd></>}
+        {attemptId && <><dt>attemptId</dt><dd>{attemptId}</dd></>}
+        {chatId && <><dt>chatId</dt><dd>{chatId}</dd></>}
+        {pid !== undefined && <><dt>pid</dt><dd>{pid}</dd></>}
+      </dl>
     </div>
   </details>
 }
@@ -139,18 +134,27 @@ function CallDetails({ call, readings, branches, disabled, onFocus, location }: 
     }
   }, [call.callId, readings, seen])
 
-  const parent = branches.get(call.callId)?.parent
+  const branch = branches.get(call.callId)
+  const parent = branch?.parent
+  const duplicates = duplicateTitles(call.nodes, nodeName)
   return <section ref={viewport} className="orchestrate-map-details" aria-label="执行详情">
     {parent && <button type="button" className="map-navigation" disabled={disabled || parent.conversationId === undefined}
       onClick={() => { if (parent.conversationId !== undefined) onFocus(parent.conversationId) }}>
       <span aria-hidden="true">‹ </span>返回父 Manager
     </button>}
-    <h3>{call.mapTitle} · {callStatusLabel(call.status)}</h3>
-    <NodeCounts nodes={call.nodes} />
-    <p className="map-notice">会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
+    <div className="map-overview">
+      <h3 title={call.mapTitle}><span>{call.mapTitle}</span> · {callStatusLabel(call.status)}</h3>
+      <NodeCounts nodes={call.nodes} />
+    </div>
     <details className="map-call-info" data-disclosure="call">
       <summary>调用信息</summary>
+      <p className="map-notice">会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
       <dl>
+        <dt>Map</dt><dd>{call.mapTitle}</dd>
+        {branch?.source && <>
+          {branch.source.title && <><dt>节点</dt><dd>{branch.source.title}</dd></>}
+          <dt>nodeId</dt><dd>{branch.source.nodeId}</dd>
+        </>}
         <dt>callId</dt><dd>{call.callId}</dd>
         {call.parentCallId && <><dt>parentCallId</dt><dd>{call.parentCallId}</dd></>}
       </dl>
@@ -158,7 +162,7 @@ function CallDetails({ call, readings, branches, disabled, onFocus, location }: 
     {call.nodes.map(node => {
       const child = node.attemptId ? branches.get(node.attemptId)?.call : undefined
       return <div className="map-node-row" key={node.nodeId}>
-        <NodeDetails node={node} seen={seen}
+        <NodeDetails node={node} duplicate={duplicates.has(nodeName(node))} seen={seen}
           location={location?.callId === call.callId && location.nodeId === node.nodeId ? location : undefined} />
         {child && <button type="button" className="map-navigation" aria-label={`进入子 Map ${child.mapTitle}`}
           title={child.mapTitle} disabled={disabled || child.conversationId === undefined}

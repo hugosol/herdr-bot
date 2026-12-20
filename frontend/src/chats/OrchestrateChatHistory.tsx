@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
-import { OrchestrateTranscriptRows } from './OrchestrateChatWorkspace'
+import { OrchestrateTranscriptRows, ToolToggle } from './OrchestrateChatWorkspace'
 import { ScriptPreviews } from './ScriptOutput'
 import { fetchOrchestrateHistory, fetchOrchestrateTranscript, resumeOrchestrateChat, type OrchestrateChat,
   type OrchestrateHistoryItem, type OrchestrateHistoryTranscript } from '../controllers/chatController'
@@ -17,6 +17,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
   const [list, setList] = useState<OrchestrateHistoryItem[] | null>(null)
   const [listError, setListError] = useState<string>()
   const [selectedId, setSelectedId] = useState<string>()
+  const [showTools, setShowTools] = useState(false)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
   const search = query.trim().toLocaleLowerCase()
@@ -43,6 +44,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
   }, [active])
 
   useEffect(() => {
+    setShowTools(false)
     if (!active || !selectedId) return
     let current = true
     void fetchOrchestrateTranscript(selectedId).then(result => {
@@ -109,6 +111,7 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
                   <article id={detailId} aria-label={`${item.name} 的历史正文`}>
                     <div className="orchestrate-history-detail-heading">
                       <h3>历史正文</h3>
+                      {!!detail?.tools?.length && <ToolToggle visible={showTools} onChange={setShowTools} />}
                       <NierButton onClick={() => {
                         setSelectedId(undefined)
                         document.getElementById(`orchestrate-history-name-${item.chatId}`)?.focus()
@@ -118,10 +121,10 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
                     {!detailError && !detail && <p role="status">正在读取历史正文…</p>}
                     {detail && <>
                       <p>{STATUS[detail.status]} · 只读历史</p>
-                      {detail.messages.length === 0 && !detail.tools?.length && <p>此 Chat 暂无历史正文。</p>}
+                      {detail.messages.length === 0 && !(showTools && detail.tools?.length) && <p>此 Chat 暂无历史正文。</p>}
                       <ol className="orchestrate-transcript" role="list" aria-label="历史对话正文">
-                        <ScriptPreviews chatId={item.chatId} tools={detail.tools} active={active} historical>
-                          <OrchestrateTranscriptRows transcript={detail} historical />
+                        <ScriptPreviews chatId={item.chatId} tools={showTools ? detail.tools : undefined} active={active} historical>
+                          <OrchestrateTranscriptRows transcript={detail} showTools={showTools} historical />
                         </ScriptPreviews>
                       </ol>
                     </>}

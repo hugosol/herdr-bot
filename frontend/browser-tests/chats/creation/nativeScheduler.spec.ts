@@ -124,15 +124,15 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     function writeBot(id: string, target: object) {
       fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
     }
-    function writeMap(file: string, title: string, nodeId: string, botId: string, input: string, managerTaskId?: string) {
+    function writeMap(file: string, title: string, nodeId: string, nodeTitle: string, botId: string, input: string, managerTaskId?: string) {
       fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', map_output_rule: { files: [{ id: 'result' }] },
-        nodes: { [nodeId]: { title: nodeId, bot_id: botId, input, zone: 'scheduler-zone', blocked_by: [],
+        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input, zone: 'scheduler-zone', blocked_by: [],
           auto_approved: true, output_rule: [{ id: 'result' }], ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
     writeBot('scheduler-nested', { map_file: childMap })
     writeBot('scheduler-external', { task_id: leaf })
-    writeMap(rootMap, mapTitle, 'nested', 'scheduler-nested', '', manager)
-    writeMap(childMap, 'Native scheduler child', 'worker', 'scheduler-external', 'External scheduler leaf input.')
+    writeMap(rootMap, mapTitle, 'nested', 'Gather results', 'scheduler-nested', '', manager)
+    writeMap(childMap, 'Native scheduler child', 'worker', 'Prepare file', 'scheduler-external', 'External scheduler leaf input.')
 
     await page.goto(endpoint + '?layout=expanded')
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
@@ -191,17 +191,20 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
     const transcript = page.getByRole('list', { name: '对话正文' })
     const details = page.getByRole('region', { name: '执行详情' })
-    const nested = details.getByLabel('节点 nested 已完成', { exact: true })
-    const worker = details.getByLabel('节点 worker 已完成', { exact: true })
+    const nested = details.getByLabel('节点 Gather results nested 已完成', { exact: true })
+    const worker = details.getByLabel('节点 Prepare file worker 已完成', { exact: true })
+    const showTools = page.getByRole('button', { name: '显示工具详情', exact: true })
+    const dispatch = transcript.locator('summary').filter({ hasText: /dispatch.*done/ })
     async function observeCompletedRoot() {
       await expect(rootEdge).toHaveAttribute('aria-current', 'true')
-      await expect(rootEdge).toContainText(rootMap)
+      await expect(rootEdge).toContainText('根')
       await expect(rootEdge).toContainText('已结束')
-      await expect(childEdge.getByText(childMap, { exact: true })).toBeVisible()
+      await expect(childEdge.getByText('Gather results', { exact: true })).toBeVisible()
       await expect(childEdge).toContainText('已结束')
-      await expect(tree.getByText(/nested|worker/)).toHaveCount(0)
+      await expect(tree.getByText(/nested|worker|Prepare file/)).toHaveCount(0)
       await expect(details.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toBeVisible()
+      await expect(nested).toContainText('Gather results')
       await expect(worker).toHaveCount(0)
     }
     async function observeCompletedChild() {
@@ -209,8 +212,10 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       await expect(transcript).toContainText('"role":"manager and node"')
       await expect(details.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toHaveCount(0)
-      await expect(worker).toContainText('Task')
+      await expect(worker).toContainText('Prepare file')
       await expect(worker).toContainText('已完成')
+      await expect(showTools).toBeVisible()
+      await expect(dispatch).toBeHidden()
       const historyBefore = historyReads.length
       await worker.focus()
       await expect(worker).toBeFocused()
@@ -220,7 +225,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
       await expect(workerDetails).toContainText('自动批准')
       await expect(workerDetails).toContainText('已收集')
       await expect(workerDetails.getByText(reportBody, { exact: true })).toBeVisible()
-      await workerDetails.getByText('技术详情', { exact: true }).click()
+      await expect(workerDetails).toContainText('Task')
+      await expect(workerDetails.getByText('worker', { exact: true })).toBeVisible()
       await expect(workerDetails.getByText('chatId', { exact: true })).toBeVisible()
       await expect(workerDetails.getByText(context!.chatId, { exact: true })).toBeVisible()
       await expect(workerDetails).not.toContainText('Task 名称')
@@ -257,6 +263,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // Conversation focus is a page behavior over the live run: the selected
     // edge replaces the body, while the full root path and run-level actions
     // stay. Only the selected conversation's history is read.
+    await showTools.click()
+    await expect(dispatch).toBeVisible()
     const childConversationId = childCall.conversationId
     expect(historyReads.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
     const childHistory = page.waitForResponse(response => response.url() ===
@@ -273,6 +281,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     // retained root path is the root edge plus the child conversation edge.
     await expect(rootEdge).toBeVisible()
     await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
+    await showTools.click()
+    await expect(dispatch).toBeVisible()
 
     // P6: a real page refresh restores the focused conversation while the run
     // lives; the page does not fall back to the root body.
@@ -283,6 +293,8 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     await expect(transcript).toContainText('"role":"manager and node"')
     await expect(transcript).not.toContainText('"request":"' + requestText + '"')
 
+    await expect(showTools).toBeVisible()
+    await expect(dispatch).toBeHidden()
     const rootHistory = page.waitForResponse(response => response.url() ===
       `${endpoint}/api/chats/orchestrate/history/${identity.chatId}`)
     await rootEdge.click()

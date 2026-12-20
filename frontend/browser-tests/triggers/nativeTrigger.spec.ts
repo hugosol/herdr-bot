@@ -126,6 +126,14 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     expect((await chats()).map(chat => chat.chatId).sort()).toEqual(initialChats.map(chat => chat.chatId).sort())
     expect(server.herdrCalls()).toEqual([])
     await page.goto(server.baseURL)
+    for (const { name } of initialChats) {
+      await page.getByRole('tab', { name, exact: true }).click()
+      const panel = page.getByRole('tabpanel', { name, exact: true })
+      const body = panel.getByRole('list', { name: '对话正文', exact: true })
+      await expect(body).toContainText(name === chief.name ? fallback : 'MAP-TRIGGER-INPUT')
+      await expect(body).toContainText('TRIGGER-NATIVE-RECEIVED')
+      await expect(panel.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
+    }
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     await expect(page.getByRole('button', { name: 'chief-occupied', exact: true })).toContainText('调用 Bot')
     await page.getByRole('button', { name: 'chief-occupied', exact: true }).click()

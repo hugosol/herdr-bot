@@ -27,8 +27,10 @@ function projectCall(call, { calls, roles }) {
     callId: call.id, parentCallId: roles[call.conversationId]?.parent?.callId,
     mapTitle: call.map, conversationId: call.conversationId, status: call.status, outputs: call.outputs,
     nodes: Object.keys(call.definition.nodes).map(nodeId => {
+      const frozenTitle = call.definition.nodes[nodeId].target?.title;
+      const title = typeof frozenTitle === 'string' && frozenTitle.trim() ? frozenTitle : undefined;
       const node = call.nodes[nodeId];
-      if (!node) return { nodeId, status: 'pending' };
+      if (!node) return { nodeId, title, status: 'pending' };
       const latest = call.reports[node.latestReportIndex];
       const report = latest?.attemptId === node.attemptId ? latest : undefined;
       // Only scripts send a single terminal receipt. Other reports can describe progress.
@@ -36,7 +38,7 @@ function projectCall(call, { calls, roles }) {
         : node.execution.kind === 'script' && report?.canComplete === false ? 'failed'
         : node.execution.kind === 'native' && calls[node.execution.childCallId]?.status === 'active' ? 'waiting-child' : 'launched';
       return {
-        nodeId, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
+        nodeId, title, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
         collected: node.collected, outputs: node.outputs, latestReportBody: report?.body,
       };
     }),

@@ -378,7 +378,13 @@ struct View {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Message { entry_id: u64, role: Role, text: String }
+struct Message {
+    entry_id: u64,
+    role: Role,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamp: Option<u64>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

@@ -337,6 +337,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await expect(root).toHaveAttribute('aria-current', 'true')
     await expect(details).toHaveCount(0)
     await expect(innerManager).toBeVisible()
+    await expect(innerManager).toContainText('Nested')
     await page.screenshot({ path: info.outputPath('07-chief-tree.png') })
     const inspect = page.getByRole('button', { name: '执行详情', exact: true })
     await activate(outerManager, touch)
@@ -345,7 +346,7 @@ export function createNativeWorkflow(sdk, context, options) {
       await inspect.tap()
     }
     await expect(details.getByRole('heading', { name: 'outer.json · 已结束' })).toBeVisible()
-    await expect(details.getByLabel('节点 nested 已完成')).toBeVisible()
+    await expect(details.getByLabel('节点 Nested nested 已完成', { exact: true })).toBeVisible()
     if (touch) {
       await expect(tree).toBeHidden()
       await close.tap()
@@ -363,7 +364,7 @@ export function createNativeWorkflow(sdk, context, options) {
     }
     await expect(details.getByRole('heading', { name: 'inner.json · 已结束' })).toBeVisible()
     if (touch) await expect(drawer.getByRole('button', { name: '切换至半屏' })).toBeVisible()
-    await activate(details.getByLabel('节点 worker 已完成'), touch)
+    await activate(details.getByLabel('节点 Native fixture leaf worker 已完成', { exact: true }), touch)
     const worker = details.getByRole('group', { name: '节点 worker 的详情' })
     await expect(worker).toContainText('人工批准')
     await expect(worker).toContainText('已收集')
