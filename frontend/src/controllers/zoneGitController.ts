@@ -11,7 +11,47 @@ export type DiffSide =
   | { kind: 'binary'; reason: string; size: number }
   | { kind: 'too-large'; reason: string; size: number; limit: number }
 
-/** 一次变更审查：旧侧是 HEAD，新侧是最终本地内容。 */
+export type GitComparison = { source: string; target: string }
+export const DEFAULT_COMPARISON: GitComparison = { source: 'HEAD', target: 'worktree' }
+
+export type GitHistory = {
+  branches: string[]
+  branch: string | null
+  commits: { id: string; subject: string; author: string; date: string }[]
+  hasMore: boolean
+}
+
+export type ComparedChanges = { changes: GitChange[] }
+export type CommitRecord = GitHistory['commits'][number] & { parents: string[]; body: string }
+export type RecordPage = { commits: CommitRecord[]; total: number }
+
+type GitRevision = { id: string; parent: string | null }
+
+export function fetchGitRevision(zone: string, id: string, signal: AbortSignal): Promise<GitResult<GitRevision>> {
+  const params = new URLSearchParams({ zone, id })
+  return gitRequest(`/api/zones/git-revision?${params}`, payload => {
+    if (typeof payload !== 'object' || payload === null || !('id' in payload) || typeof payload.id !== 'string' ||
+        !('parent' in payload) || (payload.parent !== null && typeof payload.parent !== 'string')) return null
+    return { id: payload.id, parent: payload.parent }
+  }, { signal })
+}
+
+export function fetchCommitRecords(
+  zone: string, range: GitComparison | { merge: string }, offset: number, signal: AbortSignal,
+): Promise<GitResult<RecordPage>> {
+  const params = new URLSearchParams({ zone, ...range, offset: String(offset) })
+  return gitRequest(`/api/zones/git-records?${params}`, payload => {
+    if (typeof payload !== 'object' || payload === null) return null
+    const page = payload as Partial<RecordPage>
+    if (typeof page.total !== 'number' || !Number.isSafeInteger(page.total) || page.total < 0 ||
+        !Array.isArray(page.commits) || !page.commits.every(commit =>
+          typeof commit?.id === 'string' && typeof commit.subject === 'string' && typeof commit.body === 'string' &&
+          typeof commit.author === 'string' && typeof commit.date === 'string' &&
+          Array.isArray(commit.parents) && commit.parents.every(id => typeof id === 'string'))) return null
+    return { commits: page.commits, total: page.total }
+  }, { signal })
+}
+
 export type ChangeDiff = {
   zone: string
   path: string
@@ -20,18 +60,6 @@ export type ChangeDiff = {
   new: DiffSide
   complete: boolean
 }
-
-/**
- * 一次 diff 请求在页面一侧的归宿。
- *
- * - `ok`：后端返回了形状正确的旧新两侧事实。
- * - `rejected`：后端给出明确失败类别（越界、链接、不存在、Git 失败等）。
- * - `unreachable`：没有得到可用响应；不能当成空 diff 或相同内容。
- */
-export type DiffResult<T> =
-  | { kind: 'ok'; value: T }
-  | { kind: 'rejected'; code: string; message: string }
-  | { kind: 'unreachable' }
 
 function isDiffSide(value: unknown): value is DiffSide {
   if (typeof value !== 'object' || value === null || !('kind' in value)) return false
@@ -82,46 +110,53 @@ function isChangeDiff(value: unknown): value is ChangeDiff {
   )
 }
 
-async function diffRequest<T>(
-  url: string,
-  accept: (payload: unknown) => payload is T,
-): Promise<DiffResult<T>> {
-  let response: Response
-  try {
-    response = await fetch(url)
-  } catch {
-    return { kind: 'unreachable' }
-  }
-
-  let payload: unknown
-  try {
-    payload = await response.json()
-  } catch {
-    payload = null
-  }
-
-  if (response.ok) {
-    return accept(payload) ? { kind: 'ok', value: payload } : { kind: 'unreachable' }
-  }
-  return isErrorBody(payload)
-    ? { kind: 'rejected', code: payload.code, message: payload.message }
-    : { kind: 'unreachable' }
+export function fetchGitHistory(
+  zone: string,
+  branch: string | undefined,
+  query: string,
+  offset: number,
+  signal: AbortSignal,
+): Promise<GitResult<GitHistory>> {
+  const params = new URLSearchParams({ zone, query, offset: String(offset) })
+  if (branch !== undefined) params.set('branch', branch)
+  return gitRequest(`/api/zones/git-history?${params}`, (payload) => {
+    if (typeof payload !== 'object' || payload === null) return null
+    const data = payload as Partial<GitHistory>
+    if (!Array.isArray(data.branches) || !data.branches.every(name => typeof name === 'string') ||
+        (data.branch !== null && typeof data.branch !== 'string') || typeof data.hasMore !== 'boolean' ||
+        !Array.isArray(data.commits) || !data.commits.every(commit =>
+          typeof commit?.id === 'string' && typeof commit.subject === 'string' &&
+          typeof commit.author === 'string' && typeof commit.date === 'string')) return null
+    return { branches: data.branches, branch: data.branch, commits: data.commits, hasMore: data.hasMore }
+  }, { signal })
 }
 
-/** 读取一个变更从 HEAD 到最终本地内容的 diff；重命名时带上 Git 的旧路径。 */
+export function fetchComparison(
+  zone: string, comparison: GitComparison, signal: AbortSignal,
+): Promise<GitResult<ComparedChanges>> {
+  const params = new URLSearchParams({ zone, ...comparison })
+  return gitRequest(`/api/zones/git-compare?${params}`, (payload) => {
+    if (typeof payload !== 'object' || payload === null || !('changes' in payload) ||
+        !Array.isArray(payload.changes) || !payload.changes.every(isGitChange)) return null
+    return { changes: payload.changes }
+  }, { signal })
+}
+
 export function fetchChangeDiff(
   zone: string,
   path: string,
   oldPath?: string,
-): Promise<DiffResult<ChangeDiff>> {
-  const params = new URLSearchParams({ zone, path })
+  comparison?: GitComparison,
+  signal?: AbortSignal,
+): Promise<GitResult<ChangeDiff>> {
+  const params = new URLSearchParams({ zone, path, ...comparison })
   if (oldPath !== undefined) params.set('oldPath', oldPath)
-  return diffRequest(`/api/zones/diff?${params.toString()}`, isChangeDiff)
+  return gitRequest(`/api/zones/diff?${params}`, payload => isChangeDiff(payload) ? payload : null, { signal })
 }
 
 export type ChangeKind = 'added' | 'modified' | 'deleted' | 'renamed' | 'conflicted'
 
-/** 待提交变更的一项；重命名带 Git 给出的旧路径。 */
+/** 重命名带 Git 给出的旧路径。 */
 export type GitChange = {
   path: string
   oldPath?: string
@@ -155,6 +190,7 @@ export type GitStatus = {
   zone: string
   repository: boolean
   branch: string | null
+  head?: string | null
   detached: boolean
   changes: GitChange[]
   conflict: boolean
@@ -285,6 +321,7 @@ function isGitStatus(value: unknown): value is GitStatus {
   if (!('branch' in value)) return false
   if (value.branch !== null && typeof value.branch !== 'string') return false
   if (!('detached' in value) || typeof value.detached !== 'boolean') return false
+  if ('head' in value && value.head !== null && typeof value.head !== 'string') return false
   if (!('changes' in value) || !Array.isArray(value.changes)) return false
   if (!value.changes.every(isGitChange)) return false
   if (!('conflict' in value) || typeof value.conflict !== 'boolean') return false

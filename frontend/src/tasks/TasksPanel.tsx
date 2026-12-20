@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { ChatNameRuleEditor } from './ChatNameRuleEditor'
+import { TaskCard, TaskCardPreview, cardStyles, defaultCardStyle } from './TaskCard'
 import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
@@ -13,6 +14,7 @@ import {
   createTask,
   deleteTask,
   fetchTasks,
+  missingTaskReason,
   updateTask,
   updateTaskGroup,
   type Task,
@@ -27,6 +29,11 @@ import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { INITIAL_CHAT_NAME, renderChatNameExample } from './chatNaming'
 import { suiteOption } from '../controllers/suiteController'
+
+const cardFaces = [
+  { id: 'front', label: '正面' },
+  { id: 'back', label: '背面' },
+] as const
 
 type Feedback = {
   kind: 'success' | 'error'
@@ -90,6 +97,7 @@ function draftFrom(task: Task): TaskInput {
     prompt: task.prompt,
     suite: task.suite ?? null,
     defaultZone: task.defaultZone ?? null,
+    ...(task.cardStyle && { cardStyle: task.cardStyle }),
   }
 }
 
@@ -115,6 +123,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [draft, setDraft] = useState<TaskInput>(emptyDraft)
+  const [previewFace, setPreviewFace] = useState<typeof cardFaces[number]>(cardFaces[0])
   const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
   const [zoneError, setZoneError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -134,7 +143,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [botFailure, setBotFailure] = useState<string | null>(null)
   const [botRefresh, setBotRefresh] = useState(0)
   const botsByTask = useMemo(() => indexBotsByTask(bots ?? []), [bots])
+  const [view, setView] = useState<'cards' | 'list'>('cards')
   const [detailId, setDetailId] = useState<string | null>(null)
+  const cards = view === 'cards' && detailId === null
   const [renameContext, setRenameContext] = useState(0)
   const targetDetail = useRef<HTMLDetailsElement>(null)
   const revealDetail = useRef(false)
@@ -168,6 +179,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
   useEffect(() => {
     if (active) setVisibleOnly(true)
+    else setDetailId(null)
   }, [active])
 
   useEffect(() => {
@@ -188,12 +200,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
         setListFailure(describeFailure(result, '详情读取'))
         return
       }
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
       if (result.tasks.some(task => task.id === detailRequest.id)) {
         revealDetail.current = true
         setDetailId(detailRequest.id)
-      } else setFeedback({ kind: 'error', text: '目标 Task 不存在：可能已被删除。' })
+      } else setFeedback({ kind: 'error', text: missingTaskReason(result, detailRequest.id) ?? '目标 Task 不存在：可能已被删除。' })
     })
     return () => { cancelled = true }
   }, [detailRequest])
@@ -250,7 +262,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       if (cancelled) return
       setLoading(false)
       if (result.kind === 'ok') {
-        setData({ tasks: result.tasks, options: result.options })
+        setData(result)
         setListFailure(null)
       } else {
         setData(null)
@@ -279,15 +291,16 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       setFeedback({ kind: 'error', text: describeFailure(result, '选项读取') })
       return
     }
-    setData({ tasks: result.tasks, options: result.options })
+    setData(result)
     const current = taskId === undefined ? undefined : result.tasks.find((entry) => entry.id === taskId)
     if (taskId !== undefined && !current) {
-      setFeedback({ kind: 'error', text: '目标 Task 不存在：可能已被删除。' })
+      setFeedback({ kind: 'error', text: missingTaskReason(result, taskId) ?? '目标 Task 不存在：可能已被删除。' })
       return
     }
     setDialog(current ? { kind: 'edit', id: current.id } : { kind: 'create' })
     setStep(1)
     setDraft(current ? draftFrom(current) : { ...emptyDraft(), agent: result.options.agents[0] })
+    setPreviewFace(cardFaces[0])
     setFormError(null)
     setNotice(null)
   }
@@ -318,7 +331,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     const result = await deleteTask(task.id)
     setDeleting(null)
     if (result.kind === 'ok') {
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
       setFeedback({ kind: 'success', text: `已删除 Task：${task.name}` })
     } else {
@@ -334,10 +347,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       const latest = await fetchTasks()
       if (latest.kind !== 'ok') throw new Error(describeFailure(latest, '名称读取'))
       const current = latest.tasks.find(task => task.id === id)
-      if (!current) throw new Error('目标 Task 不存在：可能已被删除。')
+      if (!current) throw new Error(missingTaskReason(latest, id) ?? '目标 Task 不存在：可能已被删除。')
       const result = await updateTask(id, { ...draftFrom(current), name })
       if (result.kind !== 'ok') throw new Error(describeFailure(result, '名称保存'))
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
     } finally {
       setSaving(false)
@@ -376,7 +389,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     setSaving(false)
 
     if (result.kind === 'ok') {
-      setData({ tasks: result.tasks, options: result.options })
+      setData(result)
       setListFailure(null)
       setDialog(null)
       setFeedback({ kind: 'success', text: `已保存 Task：${draft.name}` })
@@ -401,6 +414,14 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     ...(data && skillUnavailable(draft, data.options) ? [`Skill「${draft.skill}」不可用`] : []),
   ]
 
+  async function changeGroup(id: string, group: string | null) {
+    const result = await updateTaskGroup(id, group)
+    if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存'))
+    setData(result)
+  }
+
+  const groups = useMemo(() => data?.tasks.map(task => task.group) ?? [], [data])
+  const busy = saving || deleting !== null
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleTasks = (data?.tasks ?? []).filter(task =>
     (!visibleOnly || (bots !== null && isTaskVisible(botsByTask.get(task.id)))) &&
@@ -412,6 +433,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   return (
     <section className="tasks workbench" data-testid="tasks" aria-labelledby="tasks-title">
       <WorkbenchHeading id="tasks-title" title="Task" description="可复用的对话预设，连接 Agent 与场景工具集。">
+        <NierButton aria-label={cards ? '切换到列表视图' : '切换到卡片视图'} onClick={() => {
+          setDetailId(null)
+          setView(cards ? 'list' : 'cards')
+        }}>{cards ? '列表视图' : '卡片视图'}</NierButton>
         <NierButton variant="primary" data-testid="task-create-open" disabled={data === null} onClick={openCreate}>新增 Task</NierButton>
       </WorkbenchHeading>
 
@@ -464,13 +489,34 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       {data !== null &&
         (data.tasks.length === 0 ? (
           <p className="zones__empty" data-testid="task-empty">
-            尚未保存任何 Task。
+            {data.issues?.length ? '暂无可用的 Task。' : '尚未保存任何 Task。'}
           </p>
         ) : (
           <div data-testid="task-list">
             {visibleOnly && bots === null && botFailure === null && <p role="status">正在读取关联 Bot……</p>}
             {visibleTasks.length === 0 && (!visibleOnly || bots !== null) && <p className="tasks__empty">没有匹配的 Task。试试其他关键词，或清除筛选。</p>}
-            {<EntityGroups items={visibleTasks} groupOf={task => task.group} summaryClass="work-option" listClass="task-list">{(task) => {
+            <EntityGroups items={visibleTasks} groupOf={task => task.group} summaryClass="work-option" listClass={cards ? 'task-cards' : 'task-list'}>{task => {
+              const linked = botsByTask.get(task.id)
+              const canLaunch = bots !== null && task.taskType === 'normal' && isTaskVisible(linked)
+              const launch = () => setLaunchTaskId(task.id)
+              const actions = <>
+                <GroupButton name={task.name} group={task.group} names={groups} disabled={busy} onSave={group => changeGroup(task.id, group)} />
+                <NierButton className="task-item__edit" data-testid="task-edit" title="编辑" aria-label="编辑"
+                  disabled={busy} onClick={() => openEdit(task)}>
+                  {cards ? <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                    <path d="m4 16 13-13 4 4-13 13-5 1 1-5ZM14 6l4 4" />
+                  </svg> : '编辑'}
+                </NierButton>
+                <NierButton variant="danger" className="work-delete" data-testid="task-delete" title="删除" aria-label="删除"
+                  disabled={busy} onClick={() => setDeleteTarget(task)}>
+                  {cards ? <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                    <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                  </svg> : deleting === task.id ? '删除中…' : '删除'}
+                </NierButton>
+              </>
+              if (cards) return <TaskCard key={task.id} task={task} model={modelLabel(task)} thinking={thinkingLabel(task)}
+                onLaunch={canLaunch && !busy ? launch : undefined}>{actions}</TaskCard>
+
               const { issue } = suiteCompatibility(task, data.options)
               return <li
                 key={task.id}
@@ -496,20 +542,15 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   <div className="task-item__suite"><span className="task-item__label">Suite</span><p>{suiteLabel(task, data.options)}</p></div>
                   <div className="work-actions task-item__actions">
                     {(() => {
-                      const linked = botsByTask.get(task.id) ?? []
-                      const unique = linked.length === 1 ? linked[0] : null
-                      const label = botFailure ? 'Bot 读取失败' : bots === null ? '正在读取 Bot…' : linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Bot'
+                      const unique = linked?.length === 1 ? linked[0] : null
+                      const label = botFailure ? 'Bot 读取失败' : bots === null ? '正在读取 Bot…' : linked && linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Bot'
                       return <NierButton className="task-item__bot" data-testid="task-linked-bot" title={unique ? `打开 Bot：${unique.name}` : label} aria-label={unique ? `打开 Bot：${unique.name}` : label}
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
                         onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
                     })()}
-                    {bots !== null && task.taskType === 'normal' && isTaskVisible(botsByTask.get(task.id)) && <NierButton className="task-item__launch" data-testid="task-create-chat"
-                      disabled={saving || deleting !== null} onClick={() => setLaunchTaskId(task.id)}>发起 Chat</NierButton>}
-                    <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving || deleting !== null} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} />
-                    <NierButton className="task-item__edit" data-testid="task-edit"
-                      disabled={saving || deleting !== null} onClick={() => openEdit(task)}>编辑</NierButton>
-                    <NierButton variant="danger" className="work-delete" data-testid="task-delete"
-                      disabled={saving || deleting !== null} onClick={() => setDeleteTarget(task)}>{deleting === task.id ? '删除中…' : '删除'}</NierButton>
+                    {canLaunch && <NierButton className="task-item__launch" data-testid="task-create-chat"
+                      disabled={busy} onClick={launch}>发起 Chat</NierButton>}
+                    {actions}
                   </div>
                 </div>
                 {issue && <p className="zone-error" role="alert">{issue}</p>}
@@ -544,7 +585,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 </pre>
                 </details>
               </li>
-            }}</EntityGroups>}
+            }}</EntityGroups>
           </div>
         ))}
 
@@ -572,9 +613,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       )}
 
       {dialog !== null && data !== null && (
-        <dialog ref={editorDialog} className="task-editor-shell"
+        <dialog ref={editorDialog} className="task-editor-shell" closedby="none"
           aria-label={dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}
-          onCancel={event => { event.preventDefault(); if (!saving) closeDialog() }}>
+          onCancel={event => event.preventDefault()}>
           <form
             className="zone-dialog task-dialog"
             data-testid="task-dialog"
@@ -582,7 +623,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           >
             <div className="task-dialog-heading">
               <h2 className="zone-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
-              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={data.tasks.map(item => item.group)} disabled={saving} onSave={async group => { const result = await updateTaskGroup(task.id, group); if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存')); setData({ tasks: result.tasks, options: result.options }) }} /> })()}
+              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={groups} disabled={saving} onSave={group => changeGroup(task.id, group)} /> })()}
               <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}</p>
             </div>
             <ol className="task-steps" aria-label="Task 编辑步骤">
@@ -634,6 +675,30 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <p className="task-hint">
                   必填；只是 Task 的显示名，不是新 Chat 的固定名字。
                 </p>
+
+                <div className="task-card-styles">
+                  {cardFaces.map(face => {
+                    const selected = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
+                    return <label key={face.id} className="zone-form__label">
+                      {face.label}样式
+                      <select className="zone-form__input zone-form__select" disabled={saving} value={selected}
+                        onFocus={() => setPreviewFace(face)}
+                        onChange={event => {
+                          const id = event.currentTarget.value
+                          setPreviewFace(face)
+                          setDraft(current => ({ ...current, cardStyle: { ...current.cardStyle, [face.id]: id } }))
+                        }}>
+                        {!cardStyles.some(style => style.id === selected) &&
+                          <option value={selected} disabled>{selected}（不可用）</option>}
+                        {cardStyles.map(style => <option key={style.id} value={style.id}>{style.label}</option>)}
+                      </select>
+                    </label>
+                  })}
+                  <figure className="task-card-styles__preview">
+                    <TaskCardPreview task={draft} model={modelLabel(draft)} thinking={thinkingLabel(draft)} face={previewFace.id} />
+                    <figcaption>{previewFace.label}预览</figcaption>
+                  </figure>
+                </div>
 
                 <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
                 <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
@@ -699,6 +764,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 <div><dt>chat-name 命名规则</dt><dd data-testid="summary-chatName">{draft.chatName}</dd></div>
                 <div><dt>Chat 名称示例</dt><dd>{renderChatNameExample(draft.chatName, draft.name, draft.agent)}</dd></div>
                 <div><dt>Task 类型</dt><dd data-testid="summary-taskType">{draft.taskType}</dd></div>
+                {cardFaces.map(face => {
+                  const id = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
+                  return <div key={face.id}><dt>{face.label}样式</dt><dd>{cardStyles.find(style => style.id === id)?.label ?? `${id}（不可用）`}</dd></div>
+                })}
                 <div><dt>默认 zone</dt><dd data-testid="summary-defaultZone">{draft.defaultZone ?? '未配置'}</dd></div>
                 <div><dt>Suite</dt><dd data-testid="summary-suite">{suiteLabel(draft, data.options)}</dd></div>
                 <div><dt>agent</dt><dd data-testid="summary-agent">{data.options.labels?.agents?.[draft.agent] ?? draft.agent}</dd></div>

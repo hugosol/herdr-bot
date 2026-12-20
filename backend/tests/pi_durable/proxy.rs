@@ -43,8 +43,8 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
         }
     });
     fixture.configure_model("http://owned-model.invalid/v1");
-    let mut config = Config::load(&source).unwrap();
-    config.proxy = Some(format!("http://{addr}"));
+    fixture.append_local(&format!("features.server.proxy = 'http://{addr}'"));
+    let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
@@ -79,15 +79,7 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     fs::create_dir_all(&lib).unwrap();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     fs::copy(repo.join(CLI), lib.join("bundle.mjs")).expect("npm --prefix pi-durable run build");
-    // Change only this child's reported version and HTTP API, not the test runner or AgentHost.
-    fs::write(lib.join("pi-durable.mjs"), r#"
-        import http from 'node:http';
-        import { syncBuiltinESMExports } from 'node:module';
-        Object.defineProperty(process.versions, 'node', {value:'22.19.0'});
-        http.setGlobalProxyFromEnv = undefined;
-        syncBuiltinESMExports();
-        await import('./bundle.mjs');
-    "#).unwrap();
+    fs::copy(repo.join("fixtures/pi-durable/node-without-global-proxy.mjs"), lib.join("pi-durable.mjs")).unwrap();
     let source = fixture.config_source_in(&node(), &project);
     let mut config = Config::load(&source).unwrap();
     let provider = TestServer::start_app(axum::Router::new()).await;
@@ -106,6 +98,20 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     let server = TestServer::start(&config).await;
     expect_launch_failure(&fixture, &server, "proxy-configuration").await;
     drop((server, provider));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn malformed_proxy_is_not_treated_as_disabled() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fixture.append_local("features.server.proxy = 'http://private-value@127.0.0.1:10808'");
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let failed = expect_launch_failure(&fixture, &server, "proxy-configuration").await;
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("features.server.proxy"));
+    assert!(!failed.to_string().contains("private-value"));
+    assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).exists());
+    drop(server);
     fixture.close().await;
 }
 

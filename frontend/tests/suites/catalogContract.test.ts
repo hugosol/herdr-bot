@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkSuite, readSuite, suiteRequest, type Suite } from '../../src/controllers/suiteController'
+import { checkSuite, readSuite, readSuiteRemoval, suiteRequest, type Suite } from '../../src/controllers/suiteController'
 
 const omp = {
   id: 'tools-pi', name: '源入口工具', harness: 'omp',
@@ -43,6 +43,18 @@ describe('Suite package HTTP responses', () => {
   ])('rejects incomplete or obsolete Suite responses: %j', async response => {
     respond(response)
     await expect(suiteRequest()).rejects.toThrow()
+  })
+
+  const origin = { id: 'same', name: 'Task', path: 'tools/tasks.json', index: 0 }
+  const removal = { revision: 'current', removed: [origin], retained: [], unreadable: [] }
+  it.each([
+    { ...removal, revision: '' }, { ...removal, removed: undefined }, { ...removal, retained: null },
+    { ...removal, unreadable: [{ path: 'bad/tasks.json' }] }, { ...removal, unreadable: undefined },
+    { ...removal, removed: [{ ...origin, path: '' }] }, { ...removal, retained: [{ ...origin, name: undefined }] },
+    { ...removal, removed: [{ ...origin, index: -1 }] }, { ...removal, retained: [{ ...origin, index: 0.5 }] },
+  ])('rejects a removal preview without a revision or complete origins: %j', async response => {
+    respond(response)
+    await expect(readSuiteRemoval('tools')).rejects.toThrow()
   })
 
   it('distinguishes a stale edit from an invalid draft and retains the server explanation', async () => {

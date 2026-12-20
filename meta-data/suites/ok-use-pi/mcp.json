@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "ok-use": {
-      "command": "${features.suite.repositories.ok_use}/.venv/Scripts/python.exe",
+      "command": "${environment.features.ok-use.python}",
       "args": [
         "-m",
         "ok_use"

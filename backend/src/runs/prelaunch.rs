@@ -122,9 +122,6 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let task = checked.task;
         let chat_id = crate::herdr::secure_id()
             .map_err(|cause| super::error(FailureKind::Failed, "orchestrate-trigger-id", &cause.to_string()))?;
-        if !crate::pi_durable::native_map_runtime(&state) {
-            return Err(super::error(FailureKind::Failed, "orchestrate-native-required", "未配置原生 pi-durable Map 运行环境。"));
-        }
         let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
         drop(operation);
         let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;

@@ -7,6 +7,7 @@ const send = process.stdout.write.bind(process.stdout);
 process.stdout.write = process.stderr.write.bind(process.stderr);
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const requests = lines[Symbol.asyncIterator]();
+send(JSON.stringify(process.versions.node) + '\n');
 const { entry, config } = JSON.parse((await requests.next()).value);
 function targetJson(key, value) {
     if (typeof value === 'number' && !Number.isFinite(value) ||
@@ -56,7 +57,13 @@ async function launch(host, request, send) {
         if (effect === 'not_started' && boundPid !== undefined) throw new TypeError();
         if (result?.target !== undefined || result?.pid !== undefined) bind(result);
         if (effect === 'not_started' && result.reason !== undefined) {
-            send(['placement', 'ambiguous', 'unavailable'].includes(result.reason) ? result.reason + '\n' : 'unknown\n');
+            const reason = result.reason;
+            if (!hasTarget && reason && typeof reason === 'object') {
+                const { container, name, issue } = reason;
+                send('workspace:' + JSON.stringify({ container, name, issue }) + '\n');
+            } else {
+                send(['placement', 'ambiguous', 'unavailable'].includes(reason) ? reason + '\n' : 'unknown\n');
+            }
         } else {
             send(effect === 'started' || effect === 'not_started' ? effect + '\n' : 'unknown\n');
         }
@@ -82,11 +89,6 @@ async function dispatch(host, line) {
     } catch {
         respond('unknown\n');
     }
-}
-
-const [major, minor] = process.versions.node.split('.', 2).map(Number);
-if (major < 22 || (major === 22 && minor < 19) || process.versions.node.startsWith('22.19.0-')) {
-    send('old-node\n');
 }
 
 let phase = 'typescript';

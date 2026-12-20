@@ -1,0 +1,131 @@
+/* From Uiverse.io by ElSombrero2 - https://uiverse.io/ElSombrero2/tricky-robin-67
+ * MIT License, Copyright (c) ElSombrero2 (Rakotondrasoa Nirilala)
+ */
+.task-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 156px), 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 14px 0 0;
+}
+.task-card {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  height: 110px;
+  color: white;
+  --task-card-motion: paused;
+  --task-card-front-motion: var(--task-card-motion);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .task-card[data-playing] { --task-card-motion: running; }
+}
+.task-card__launch, .task-card__flip {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.task-card__launch { inset: 0; border-radius: 5px; }
+.task-card__flip { display: none; top: 0; right: 0; z-index: 1; width: 36px; height: 36px; place-items: center; }
+/* Leave the launch target stationary throughout the turn. Only the controls intercept it. */
+.task-card__content {
+  height: 100%;
+  pointer-events: none;
+  transform: rotateY(var(--task-card-turn, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 300ms;
+}
+.task-card__content, .task-card--preview {
+  border-radius: 5px;
+  box-shadow: 0 0 10px 1px #0009;
+}
+.task-card__front, .task-card__back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  backface-visibility: hidden;
+  border-radius: inherit;
+}
+.task-card__art { position: absolute; inset: 0; z-index: -1; }
+.task-card__front { display: grid; place-items: center; }
+.task-card__front h2 {
+  position: relative;
+  z-index: 1;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: center;
+  margin: 0 10px;
+  font-weight: 650;
+  font-size: 17px;
+  line-height: 1.3;
+}
+.task-card__front:not([data-style]) { color: #aaa; background: #373737; }
+.task-card__back {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 6px;
+  line-height: 1.25;
+}
+.task-card__content .task-card__front { --task-card-motion: var(--task-card-front-motion); }
+.task-card__content .task-card__back { transform: rotateY(180deg); --task-card-motion: var(--task-card-back-motion, paused); }
+.task-card__back strong, .task-card__info > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card__back strong {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 8px;
+  background: #0009;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.task-card__info { padding: 4px 7px; background: #000a; border-radius: 5px; font-size: 12px; box-shadow: 0 0 10px 5px #0006; }
+.task-card__info > div + div { font-size: 11px; color: #fffd; }
+.task-card__actions { display: flex; justify-content: space-evenly; gap: 4px; }
+.tasks .task-card .task-card__actions button:is(.entity-group-button, .nier-button) {
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 54px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: #151515e6;
+  color: white;
+  cursor: pointer;
+}
+.tasks .task-card__actions button[data-variant='danger'] { color: #ff8883; }
+.tasks .task-card__actions .nier-button:enabled:is(:hover, :focus-visible) { color: white; background: #514337; }
+.tasks .task-card__actions button[data-variant='danger']:enabled:is(:hover, :focus-visible) { background: #aa2929; }
+.tasks .task-card__actions button:disabled { opacity: .6; cursor: not-allowed; }
+.tasks .task-card__actions button:focus-visible, .tasks .task-card__flip:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+@media (hover: hover) {
+  .task-card:hover { --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion); }
+}
+.task-card:has(.task-card__actions :focus-visible, .task-card__flip[aria-pressed='true']) {
+  --task-card-turn: 180deg;
+  --task-card-front-motion: paused;
+  --task-card-back-motion: var(--task-card-motion);
+}
+@media (hover: none), (any-pointer: coarse) {
+  .task-card { height: 124px; }
+  .task-card__flip { display: grid; }
+  .task-card__front h2 { margin-inline: 22px; }
+  .task-card__back strong { max-width: calc(100% - 32px); }
+  .tasks .task-card .task-card__actions button:is(.entity-group-button, .nier-button) { height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-card__content { transition: none; }
+}

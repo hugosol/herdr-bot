@@ -32,12 +32,16 @@ export type OperationResult = {
  * 一次操作请求在页面一侧的可能归宿。
  *
  * - `ended`：脚本调用已结束，带结果类别（完成 / 失败）。
+ * - `unavailable`：固定操作依赖的配置不可用，脚本未执行。
  * - `busy`：请求被拒绝为忙碌（HTTP 409 `operation-in-progress`），本次没有执行脚本，
  *   这不是脚本执行结果，也不会被排队补做。
  *
  * 其余情形（请求没得到可用响应）抛出异常：页面不能把它当成脚本结果。
  */
-export type OperationCall = { kind: 'ended'; result: OperationResult } | { kind: 'busy' }
+export type OperationCall =
+  | { kind: 'ended'; result: OperationResult }
+  | { kind: 'busy'; operation: OperationName }
+  | { kind: 'unavailable'; operation: OperationName; message: string }
 
 /** 忙碌拒绝的机器可读类别码（服务端 409 响应体里的 `code`）。 */
 const BUSY_CODE = 'operation-in-progress'
@@ -49,11 +53,13 @@ export async function runOperation(name: OperationName): Promise<OperationCall> 
     return { kind: 'ended', result: (await response.json()) as OperationResult }
   }
 
-  // 409 + `operation-in-progress` 是拒绝：没有执行脚本，因此不能按结果类别显示。
-  if (response.status === 409) {
-    const rejection = (await response.json().catch(() => null)) as { code?: string } | null
-    if (rejection?.code === BUSY_CODE) {
-      return { kind: 'busy' }
+  if (response.status === 400 || response.status === 409) {
+    const rejection = await response.json()
+    if (response.status === 409 && rejection?.code === BUSY_CODE) {
+      return { kind: 'busy', operation: name }
+    }
+    if (response.status === 400 && rejection?.code === 'operation-not-configured' && typeof rejection.message === 'string') {
+      return { kind: 'unavailable', operation: name, message: rejection.message }
     }
   }
 

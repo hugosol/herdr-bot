@@ -110,39 +110,168 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
     }
 }
 
-// P33: a direct deletion must list every referencing stable Task and leave
-// both the Suite and references readable, including an externally edited Task.
+const SHARED: &str = "/api/suites/shared-omp";
+
+fn stored_task(id: &str, name: &str, suite: &str) -> Value {
+    let mut entry = task(name, json!(suite));
+    entry["id"] = json!(id);
+    entry
+}
+
+async fn removal_preview(server: &TestServer, path: &str) -> Value {
+    let reply = get_over_tcp(server.addr(), &format!("{path}/removal")).await;
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    body(&reply)
+}
+
+fn confirmation(preview: &Value) -> Value {
+    json!({"revision":preview["revision"].as_str().unwrap()})
+}
+
 #[tokio::test]
 async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     let root = TempDir::new("referenced suite deletion");
-    let config = config(&root);
+    let mut config = config(&root);
+    let package = config.suites.directory.join("shared-omp");
+    let bundled = package.join("tasks.json");
+    let other = common::write_suite(&config.suites.directory, "other", json!({"name":"Other","harness":"omp"}));
+    let external = other.join("tasks.json");
+    let root_file = &config.tasks.storage_file;
+    let retained = stored_task("root", "Root reference", "shared-omp");
+    fs::write(root_file, json!({"tasks":[stored_task("unrelated", "Unrelated", "other"), retained]}).to_string()).unwrap();
+    fs::write(&bundled, json!({"tasks":[
+        stored_task("worker", "Uses another Suite", "other"),
+        stored_task("same", "Double association", "shared-omp"),
+        stored_task("same", "Double association", "shared-omp")
+    ]}).to_string()).unwrap();
+    fs::write(&external, json!({"tasks":[
+        stored_task("same", "Another source", "shared-omp"),
+        stored_task("independent", "Own environment", "other")
+    ]}).to_string()).unwrap();
+    config.scheduler.bot_directory = root.path().join("bots");
+    fs::create_dir(&config.scheduler.bot_directory).unwrap();
+    let bot = config.scheduler.bot_directory.join("worker.json");
+    fs::write(&bot, json!({"id":"worker","name":"Worker","when":"","description":"",
+        "input_rule":"","output_rule":"","task_id":"worker"}).to_string()).unwrap();
+    let local = root.path().join("config.toml");
+    config.local_file = Some(local.clone());
+    fs::write(&local, "[features.suite.mcp]\nsearch = 'controlled-search'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[config.features.suite.mcp]\nsearch = '/*unset*/'\n").unwrap();
+    let tool = root.path().join("controlled-search");
+    fs::write(&tool, "installed tool").unwrap();
+    common::seed_history(&config.data_directory, json!({"version":1,
+        "chats":[{"chatId":"past","firstRecordedAt":123}],
+        "sessions":[{"chatId":"past","sessionId":"session","agentType":"omp","cwd":root.path(),
+            "sourceTaskId":"worker","firstRecordedAt":123}]
+    }));
     let server = TestServer::start(&config).await;
-    for name in ["First reference", "Second reference"] {
-        let saved = send(&server, "POST", "/api/tasks", &task(name, json!("shared-omp"))).await;
-        assert_eq!(saved.status, 200, "{}", saved.body);
+    let bots = get_over_tcp(server.addr(), "/api/scheduler/bots").await;
+    assert_eq!(body(&bots)["bots"][0]["task_id"], "worker", "{}", bots.body);
+    let zone = send(&server, "POST", "/api/zones", &json!({"id":"zone", "path":root.path()})).await;
+    assert_eq!(zone.status, 200, "{}", zone.body);
+    let history = common::history_snapshot(&config.data_directory);
+    let outsiders = || [root_file, &external, &bot, &local, &tool].map(|file| fs::read(file).unwrap());
+    let before = outsiders();
+    let bundled_before = fs::read(&bundled).unwrap();
+    let preview = removal_preview(&server, SHARED).await;
+    assert_eq!(preview["removed"], json!([
+        {"id":"worker","name":"Uses another Suite","path":bundled,"index":0},
+        {"id":"same","name":"Double association","path":bundled,"index":1},
+        {"id":"same","name":"Double association","path":bundled,"index":2}
+    ]));
+    assert_eq!(preview["retained"], json!([
+        {"id":"root","name":"Root reference","path":root_file,"index":1},
+        {"id":"same","name":"Another source","path":external,"index":0}
+    ]));
+    assert_eq!(preview["unreadable"], json!([]));
+    assert_eq!(outsiders(), before);
+    assert_eq!(fs::read(&bundled).unwrap(), bundled_before);
+    assert_eq!(common::history_snapshot(&config.data_directory), history);
+
+    let deleted = send(&server, "DELETE", SHARED, &confirmation(&preview)).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+    assert_eq!(body(&deleted), body(&get_over_tcp(server.addr(), "/api/suites").await));
+    assert!(!bundled.exists());
+    assert_eq!(get_over_tcp(server.addr(), "/api/tasks/worker").await.status, 404);
+    assert_eq!(body(&get_over_tcp(server.addr(), "/api/tasks/root").await)["task"], retained);
+    assert_eq!(body(&get_over_tcp(server.addr(), "/api/tasks/same").await)["task"]["name"], "Another source");
+    let rejected = send(&server, "POST", "/api/chats/preview", &json!({"zone":"zone", "taskId":"root"})).await;
+    assert_eq!(rejected.status, 400, "{}", rejected.body);
+    assert_eq!(body(&rejected)["code"], "task-suite-invalid");
+    assert!(rejected.body.contains("shared-omp"));
+    assert_eq!(outsiders(), before);
+    assert_eq!(common::history_snapshot(&config.data_directory), history);
+}
+
+#[tokio::test]
+async fn corrupt_bundled_tasks_can_be_removed_without_rewriting_unreadable_outside_sources() {
+    let root = TempDir::new("damaged Suite Task sources");
+    let config = config(&root);
+    let bundled = config.suites.directory.join("shared-omp").join("tasks.json");
+    let external = config.suites.directory.join("pi-only-pi").join("tasks.json");
+    let healthy = common::write_suite(&config.suites.directory, "healthy", json!({"name":"Healthy","harness":"omp"})).join("tasks.json");
+    let reference = json!({"tasks":[stored_task("safe", "Safe", "shared-omp")]}).to_string();
+    fs::write(&healthy, &reference).unwrap();
+    fs::write(&bundled, "{corrupt").unwrap();
+    fs::write(&external, [0xff, 0xfe]).unwrap();
+    fs::create_dir(&config.tasks.storage_file).unwrap();
+    let server = TestServer::start(&config).await;
+    let preview = removal_preview(&server, SHARED).await;
+    assert_eq!(preview["removed"], json!([]));
+    assert_eq!(preview["retained"], json!([{"id":"safe","name":"Safe","path":healthy,"index":0}]));
+    let unreadable = preview["unreadable"].as_array().unwrap();
+    assert_eq!(unreadable.len(), 3, "{preview}");
+    for file in [&config.tasks.storage_file, &external, &bundled] {
+        assert!(unreadable.contains(&json!(file)), "{preview}");
     }
-    let before = body(&get_over_tcp(server.addr(), "/api/tasks").await)["tasks"].clone();
-    let suite_before = body(&get_over_tcp(server.addr(), "/api/suites/shared-omp").await);
-    let rejected = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/shared-omp", None).await;
-    assert_eq!(rejected.status, 409, "{}", rejected.body);
-    assert_eq!(body(&rejected)["code"], "suite-in-use");
-    for entry in before.as_array().unwrap() {
-        assert!(rejected.body.contains(entry["id"].as_str().unwrap()), "{}", rejected.body);
-        assert!(rejected.body.contains(entry["name"].as_str().unwrap()), "{}", rejected.body);
-        assert_eq!(body(&get_over_tcp(server.addr(), &format!("/api/tasks/{}", entry["id"].as_str().unwrap())).await)["task"], *entry);
+    assert_eq!(fs::read_to_string(&bundled).unwrap(), "{corrupt");
+    let deleted = send(&server, "DELETE", SHARED, &confirmation(&preview)).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.body);
+    assert!(!bundled.exists());
+    assert_eq!(get_over_tcp(server.addr(), SHARED).await.status, 404);
+    assert!(config.tasks.storage_file.is_dir());
+    assert_eq!(fs::read(&external).unwrap(), [0xff, 0xfe]);
+    assert_eq!(fs::read_to_string(&healthy).unwrap(), reference);
+}
+
+#[tokio::test]
+async fn stale_removal_rejects_package_task_and_external_association_changes_before_any_delete() {
+    let root = TempDir::new("stale Suite removal");
+    let config = config(&root);
+    let package = config.suites.directory.join("shared-omp");
+    let suite = package.join("suite.json");
+    let mcp = package.join("mcp.json");
+    let setup = package.join("setup.toml");
+    let instructions = package.join("setup.md");
+    let bundled = package.join("tasks.json");
+    let outside = &config.tasks.storage_file;
+    let mut worker = stored_task("worker", "Worker", "shared-omp");
+    fs::write(&bundled, json!({"tasks":[worker]}).to_string()).unwrap();
+    fs::write(outside, r#"{"tasks":[]}"#).unwrap();
+    fs::write(&setup, "[config.features.suite.mcp]\n").unwrap();
+    fs::write(&instructions, "Install search").unwrap();
+    let server = TestServer::start(&config).await;
+    let files = [&suite, &mcp, &setup, &instructions, &bundled, outside];
+    let contents = || files.map(|file| fs::read(file).unwrap());
+    worker["prompt"] = json!("Changed without changing the preview row");
+    for (file, change) in [
+        (&suite, r#"{"name":"Renamed","harness":"omp"}"#.to_owned()),
+        (&mcp, r#"{"mcpServers":{}}"#.to_owned()),
+        (&setup, "[config.features.suite.mcp]\nsearch = '/*unset*/'\n".to_owned()),
+        (&instructions, "Updated instructions".to_owned()),
+        (&bundled, json!({"tasks":[worker]}).to_string()),
+        (outside, json!({"tasks":[stored_task("new", "New", "shared-omp")]}).to_string()),
+    ] {
+        let original = contents();
+        let preview = removal_preview(&server, SHARED).await;
+        assert_eq!(contents(), original);
+        fs::write(file, change).unwrap();
+        let edited = contents();
+        let rejected = send(&server, "DELETE", SHARED, &confirmation(&preview)).await;
+        assert_eq!(rejected.status, 409, "{}: {}", file.display(), rejected.body);
+        assert_eq!(body(&rejected)["code"], "suite-conflict");
+        assert_eq!(contents(), edited, "{}", file.display());
     }
-    assert_eq!(body(&get_over_tcp(server.addr(), "/api/suites/shared-omp").await), suite_before);
-    for entry in before.as_array().unwrap() {
-        let response = request_json_over_tcp(server.addr(), "DELETE", &format!("/api/tasks/{}", entry["id"].as_str().unwrap()), None).await;
-        assert_eq!(response.status, 200, "{}", response.body);
-    }
-    let mut external = before[0].clone();
-    external["name"] = json!("External reference");
-    fs::write(&config.tasks.storage_file, json!({"tasks":[external]}).to_string()).unwrap();
-    let external_rejected = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/shared-omp", None).await;
-    assert_eq!(external_rejected.status, 409, "{}", external_rejected.body);
-    assert!(external_rejected.body.contains("External reference"));
-    assert_eq!(body(&get_over_tcp(server.addr(), "/api/tasks").await)["tasks"], json!([external]));
 }
 
 // P45: both requests have connected and sent all but their last byte before
@@ -182,9 +311,10 @@ async fn concurrent_delete_and_new_reference_cannot_leave_a_dangling_task() {
             ("PUT", format!("/api/tasks/{id}"))
         };
         let path = format!("/api/suites/race-{round}-omp");
+        let deletion = confirmation(&removal_preview(&server, &path).await).to_string();
         let gate = tokio::sync::Barrier::new(2);
         let (save, delete) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            tokio::join!(gated_request(server.addr(), method, &task_path, &payload, &gate), gated_request(server.addr(), "DELETE", &path, "", &gate))
+            tokio::join!(gated_request(server.addr(), method, &task_path, &payload, &gate), gated_request(server.addr(), "DELETE", &path, &deletion, &gate))
         }).await.expect("overlapping requests complete without deadlock");
         assert!((save == 200 && delete == 409) || (save == 400 && delete == 200), "save={save}, delete={delete}");
         let read = body(&get_over_tcp(server.addr(), "/api/tasks").await)["tasks"].clone();
@@ -235,8 +365,14 @@ async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch
     assert_eq!(fs::read(&config.tasks.storage_file).unwrap(), bytes);
     assert_eq!(fs::read(package.join("suite.json")).unwrap(), definition);
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), "{broken");
-    let delete = request_json_over_tcp(server.addr(), "DELETE", "/api/suites/shared-omp", None).await;
-    assert_eq!(delete.status, 409, "{}", delete.body);
-    assert_eq!(body(&delete)["code"], "suite-in-use");
+    let removal = removal_preview(&server, SHARED).await;
+    assert_eq!(removal["retained"], json!([{
+        "id":id, "name":"MCP source", "path":config.tasks.storage_file, "index":0
+    }]));
+    let delete = send(&server, "DELETE", SHARED, &confirmation(&removal)).await;
+    assert_eq!(delete.status, 200, "{}", delete.body);
+    assert!(!package.join("mcp.json").exists());
+    assert!(!package.join("suite.json").exists());
+    assert_eq!(fs::read(&config.tasks.storage_file).unwrap(), bytes);
 }
 

@@ -1,0 +1,65 @@
+.commit-records {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.commit-records .commit-records__toggle {
+  width: 100%;
+  justify-content: flex-start;
+  background: var(--nier-surface);
+  font-weight: 600;
+}
+.commit-records__count, .commit-records__level, .commit-record__meta {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--nier-muted);
+}
+.commit-records__scroll {
+  position: relative;
+  max-height: min(15rem, 30dvh);
+  overflow: auto;
+  overflow-anchor: none;
+  border-top: var(--nier-panel-edge);
+}
+.commit-records .nier-button:focus-visible { outline-offset: -3px; }
+.commit-records__older { width: 100%; }
+.commit-records .browser-loading { box-sizing: border-box; padding-block: 0; line-height: 44px; }
+.commit-record__line > .nier-button[aria-expanded]:not(.commit-record__merge) { min-width: 36px; }
+.commit-records__list { list-style: none; padding: 0; margin: 0; }
+.commit-record + .commit-record { border-top: var(--nier-panel-edge); }
+.commit-records__branch[data-indent='true'] {
+  margin-left: 16px;
+  border-left: 2px solid var(--nier-border);
+}
+.commit-records__level { padding: 4px 8px; background: var(--nier-surface); }
+.commit-record__line { display: flex; align-items: center; flex-wrap: wrap; }
+.commit-records .commit-record__summary {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 6px 8px;
+  border-left: 3px solid transparent;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.commit-record__summary strong { font-weight: 600; white-space: pre-wrap; }
+.commit-record__line[data-target='true'] strong { color: var(--nier-info); }
+.commit-records .commit-record__summary[aria-current='true'] {
+  border-left-color: currentColor;
+  background: var(--nier-control);
+}
+.commit-record__meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
+.commit-record__meta code { font-family: var(--nier-code-font); }
+.commit-record__body { margin: 0; padding: 4px 12px 12px; white-space: pre-wrap; font-size: 14px; line-height: 1.55; }
+.commit-record__merge { margin-left: auto; }
+@media (max-width: 600px) {
+  .commit-records__branch[data-indent='true'] { margin-left: 6px; }
+  .commit-records .commit-record__summary { flex-basis: 9rem; }
+  .commit-records .commit-record__merge { min-height: 36px; padding-block: 4px; }
+}
+@media (forced-colors: active) {
+  .commit-records .commit-record__summary[aria-current='true'] { border-left-color: Highlight; }
+}

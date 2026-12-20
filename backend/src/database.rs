@@ -1,4 +1,3 @@
-//! The server and offline importer share the same schema, never an import path.
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};

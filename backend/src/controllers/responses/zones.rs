@@ -93,7 +93,7 @@ impl IntoResponse for HttpError<zones::CreationError> {
         match self.0 {
         zones::CreationError::Registry(error) => HttpError(error).into_response(),
         zones::CreationError::Create(error) => HttpError(error).into_response(),
-        zones::CreationError::NotConfigured => rejected_owned(StatusCode::BAD_REQUEST, "create-parent-not-configured", "未配置 [zones] create_parent_directory；本次没有创建任何目录。".to_string()),
+        zones::CreationError::NotConfigured(error) => rejected_owned(StatusCode::BAD_REQUEST, "create-parent-not-configured", error.to_string()),
         zones::CreationError::TaskFailed => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR, "create-task-failed", "新建 zone 的任务异常结束，无法确认目录或 Git 状态。".to_string()),
         zones::CreationError::Registration { path, error } => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR, "zone-registration-failed", format!("目录与 Git 初始化已完成，但 zone 登记失败，目录已保留：{path}；{}", error.message())),
         }

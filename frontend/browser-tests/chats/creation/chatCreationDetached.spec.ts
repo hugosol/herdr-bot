@@ -139,7 +139,10 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   await expect(send).toBeChecked()
   const input = dialog.getByTestId('chat-input')
   const args = '--file "同一 文件"'
-  await dialog.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
+  const parameters = dialog.getByRole('textbox', { name: 'Skill 参数' })
+  await expect(parameters).toBeHidden()
+  await dialog.locator('summary').filter({ hasText: 'Skill 参数' }).click()
+  await parameters.fill(args)
   await input.fill('未发送的草稿')
   await send.uncheck()
   await expect(input).toBeHidden()
@@ -157,6 +160,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await dialog.getByTestId('chat-create-close').click()
   const again = await openChatDialog(page, zone)
+  await again.locator('summary').filter({ hasText: 'Skill 参数' }).click()
   await again.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
   const accepted = await submitAndCapture(page, again, '第二次原文')
   await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
@@ -179,7 +183,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   }
 })
 
-test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', async ({ page }) => {
+test('已受理的创建按 Esc 保持打开，点击关闭只结束观察，不取消或重复投递', async ({ page }) => {
   server = await startServer({ herdr: { behavior: { agent_start_delay_ms: 1_500 } } })
   const zone = await prepareZone(server.baseURL)
   await prepareTask(server.baseURL)
@@ -188,6 +192,9 @@ test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', a
   const accepted = await submitAndCapture(page, dialog, '关闭弹窗后继续的任务')
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在启动')
   await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await dialog.getByTestId('chat-create-close').click()
   await expect(dialog).toHaveCount(0)
   await expect(zoneRowFor(page, zone).getByTestId('zone-create-chat')).toBeFocused()
   const finished = await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')
@@ -216,6 +223,7 @@ test('浏览器断线后，已接受的创建继续完成且页面不假报成�
   // 目标尚未就绪时断开观察：页面失去观察，但创建责任仍在后端。
   await context.setOffline(true)
   await expect(dialog.getByTestId('chat-observation-error')).toBeVisible({ timeout: 10_000 })
+  await expect(dialog.getByRole('progressbar')).toBeHidden()
   await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
 
   // 独立客户端（不经过这个离线页面）查询到同一次创建完成，且只有一次提交。

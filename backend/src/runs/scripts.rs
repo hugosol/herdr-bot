@@ -56,6 +56,7 @@ pub(crate) fn prepare_script(state: &AppState, script: &str) -> Result<PreparedS
 }
 
 fn read_script(state: &AppState, script: &str) -> Result<PreparedScript, String> {
+    if let Err(reason) = &state.proxy { return Err(reason.to_string()); }
     let relative = Path::new(script);
     if relative.extension().and_then(|value| value.to_str()) != Some("ts") || !relative.components().all(|part| matches!(part, Component::Normal(_))) {
         return Err("script 必须是 scripts 目录内的相对 .ts 路径，不得包含父目录。".into());
@@ -187,12 +188,16 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
     let mut exit = None;
     let mut exit_confirmed = false;
     let work = (|| -> Result<(), Value> {
+        let proxy = state.proxy.as_ref().map_err(|reason| diagnostic("proxy-configuration", reason))?;
         let service_url = state.service_origin()
             .map_err(|error| diagnostic("service-url-unavailable", error))?;
         #[cfg(windows)]
         let job = windows_job::Job::new().map_err(|error| diagnostic("script-process-ownership", error))?;
-        let child = Command::new("bun").args(["--no-install", "--eval", include_str!("script-runner.ts")]).current_dir(invocation.zone).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
-            .map_err(|error| diagnostic("bun-unavailable", format!("无法启动 Bun；请安装 Bun 并确保服务进程 PATH 包含 bun（不自动下载）：{error}")))?;
+        let bun = state.tasks.roots().environment_entry("core.bun")
+            .map_err(|error| diagnostic("bun-unavailable", error.to_string()))?;
+        let bun = bun.as_deref().unwrap_or_else(|| Path::new("bun"));
+        let child = Command::new(bun).args(["--no-install", "--eval", include_str!("script-runner.ts")]).current_dir(invocation.zone).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+            .map_err(|error| diagnostic("bun-unavailable", format!("无法启动 Bun（{}）：{error}", bun.display())))?;
         let mut child = ReapOnDrop(child);
         pid = Some(child.0.id());
         #[cfg(windows)]
@@ -247,7 +252,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
         #[derive(serde::Serialize)]
         struct Request<'a> { script: &'a Path, source: &'a str, context: Context<'a> }
         let request = Request { script: &prepared.path, source: &prepared.source, context: Context {
-            service_url, proxy: state.proxy.as_deref(), run_id: invocation.run_id, execution_id: invocation.execution_id,
+            service_url, proxy: proxy.as_deref(), run_id: invocation.run_id, execution_id: invocation.execution_id,
             zone: invocation.zone, input: invocation.input, inputs: invocation.inputs, output_rule: invocation.output_rule,
             output_directory: &invocation.output_directory,
         } };

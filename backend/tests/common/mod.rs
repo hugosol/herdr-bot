@@ -452,7 +452,7 @@ pub fn config(script: &Path, working_directory: &Path) -> herdr_bot::Config {
 }
 
 pub fn load_local_config(mut config: herdr_bot::Config, directory: &Path, local: &str) -> herdr_bot::Config {
-    let local_file = Path::new("config.local.toml");
+    let local_file = Path::new("config.toml");
     std::fs::write(directory.join(local_file), local).unwrap();
     config.local_file = Some(local_file.into());
     let main = directory.join("herdr-bot.toml");
@@ -559,6 +559,7 @@ pub fn config_with_countdown(script: &Path, working_directory: &Path, countdown_
             generated_directory: data_directory.join("suites"),
         },
         data_directory,
+        toolchain: Default::default(),
     }
 }
 

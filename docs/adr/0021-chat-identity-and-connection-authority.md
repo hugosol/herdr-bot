@@ -53,4 +53,4 @@ OMP 的回退编辑会创建新的原生会话身份，而用户仍在延续同�
 
 逐条为 chat-history 分配 `chat_id`，保留原生记录、备忘和来源 Task，不自动合并旧条目。旧 Run、chief 身份、委派及报告相关历史不迁移，升级切换时明确重置，再创建新 chief；不删除 Chat 历史、Task、Map、Bot 定义或 agent 原生文件。重置的实际文件范围须在实施时列明并核对，本文不执行删除。
 
-实施范围和验收见 [改造清单](../chat-identity-migration.md)。
+后续身份与分组规则见 [ADR 0022](0022-session-identity-and-fork-groups.md)。

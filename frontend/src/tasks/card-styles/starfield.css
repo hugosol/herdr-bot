@@ -1,0 +1,27 @@
+/* From Uiverse.io by jaykdoe - https://uiverse.io/jaykdoe/tasty-dragon-12
+ * MIT License, Copyright (c) jaykdoe
+ */
+.task-card [data-style='starfield'] {
+  background: radial-gradient(ellipse at bottom, #1b2735 0%, #090a0f 100%);
+}
+/* One 400px tile per loop keeps the original 2000px / 50s, 100s and 150s speeds. */
+.task-card [data-style='starfield'] .task-card__art {
+  &::before, & span, &::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 -400px;
+    animation: task-card-stars 10s linear infinite var(--task-card-motion);
+  }
+  &::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cpath stroke='white' d='M94 23.5h1M123 33.5h1M171 97.5h1M229 61.5h1M299 18.5h1M374 87.5h1M25 79.5h1M49 145.5h1M148 127.5h1M233 149.5h1M325 152.5h1M163 192.5h1M38 198.5h1M61 223.5h1M234 232.5h1M330 257.5h1M381 220.5h1M117 286.5h1M254 293.5h1M318 311.5h1M29 326.5h1M196 316.5h1M34 382.5h1M115 385.5h1M171 361.5h1M284 370.5h1M351 377.5h1M389 344.5h1'/%3E%3C/svg%3E");
+  }
+  & span {
+    animation-duration: 20s;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cpath stroke='white' stroke-width='2' d='M52 54h2M218 52h2M367 112h2M102 121h2M137 244h2M270 279h2M6 290h2M174 376h2'/%3E%3C/svg%3E");
+  }
+  &::after {
+    animation-duration: 30s;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cpath stroke='white' stroke-width='3' d='M139 78.5h3M341 26.5h3M65 194.5h3M264 297.5h3'/%3E%3C/svg%3E");
+  }
+}
+@keyframes task-card-stars { to { transform: translateY(-400px); } }

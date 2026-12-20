@@ -258,6 +258,10 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     assert_eq!(rejection["issues"][0]["code"], "run-input-invalid");
 
     let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await);
+    let tasks = setup.fixture.path("meta-data/tasks.json");
+    let mut document: Value = serde_json::from_slice(&fs::read(&tasks).unwrap()).unwrap();
+    document["tasks"][0]["cardStyle"] = json!({"front":"starfield"});
+    fs::write(&tasks, document.to_string()).unwrap();
     let result = approve(&server, &commit).await;
     let manager = &result["chat"];
     let process = OwnedNode::open(manager);
@@ -292,7 +296,7 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_pre
     duplicate["tasks"][1]["id"] = "manager".into();
     fs::write(&tasks, duplicate.to_string()).unwrap();
     let rejected = body(post_json_over_tcp(addr, PREVIEW, &request).await, 400);
-    assert_eq!(rejected["issues"][0]["code"], "tasks-corrupt");
+    assert_eq!(rejected["issues"][0]["code"], "task-id-conflict");
     fs::write(&tasks, original).unwrap();
 
     let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &request).await);
@@ -305,6 +309,22 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_pre
     assert_eq!(issues[1]["target"], "node");
     assert_eq!(issues[1]["nodeId"], "work");
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
+async fn native_scheduler_reports_missing_workflow_file_before_launch() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fixture.append_local("features.chat.pi-durable.native_workflow.module = 'missing.mjs'");
+    let setup = SchedulerFixture::configured(fixture, source);
+    fs::write(&setup.map, setup.definition("No launch").to_string()).unwrap();
+    let server = setup.start().await;
+    let rejected = body(post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await, 400);
+    let issue = &rejected["issues"][0];
+    assert_eq!(issue["code"], "durable-workflow-not-configured");
+    assert!(issue["message"].as_str().unwrap().contains("features.chat.pi-durable.native_workflow.module"));
     drop(server);
     setup.fixture.close().await;
 }
@@ -642,8 +662,12 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     setup.fixture.remove_native_workflow();
     let server = Backend::start(&setup.fixture, &setup.source).await;
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
-    assert_eq!(body(response, 400)["code"], "durable-workflow-not-configured");
+    let rejected = body(response, 400);
+    assert_eq!(rejected["code"], "durable-workflow-not-configured");
+    assert!(rejected["message"].as_str().unwrap().contains("features.chat.pi-durable.native_workflow.module"));
     assert_eq!(body(get_over_tcp(server.addr(), CREATE).await, 200)["chats"], json!([]));
+    drop(server);
+    setup.fixture.close().await;
 }
 
 #[tokio::test]

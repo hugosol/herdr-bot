@@ -46,10 +46,13 @@ const ABORT_TIMEOUT: Duration = Duration::from_secs(3);
 type PendingReplies<T> = Mutex<HashMap<u64, oneshot::Sender<T>>>;
 type FocusReplies = Mutex<HashMap<u64, (u64, oneshot::Sender<bool>)>>;
 
+use crate::config::keys::NATIVE_MODULE as NATIVE_WORKFLOW_MODULE;
+
 pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
     cli: PathBuf,
-    proxy: Option<String>,
+    workflow_error: Option<String>,
+    proxy: Result<Option<String>, FailureCode>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
     host: std::sync::OnceLock<std::sync::Weak<AppState>>,
     native_launches: Option<native::Launches>,
@@ -61,10 +64,23 @@ impl Runtime {
         let root = project.as_deref().unwrap_or(&config.base_directory);
         let cli = root.join("lib/pi-durable.mjs");
         let cli = if cli.is_file() { cli } else { root.join("pi-durable/dist/cli.mjs") };
-        Self { config: config.pi_durable.clone(), cli, proxy: config.proxy.clone(), chats: Mutex::default(),
+        let proxy = match config.feature_error("features.server.proxy") {
+            Some(_) => Err(FailureCode::ProxyConfiguration),
+            None => Ok(config.proxy.clone()),
+        };
+        Self { config: config.pi_durable.clone(), cli, proxy, chats: Mutex::default(),
+            workflow_error: config.feature_error(NATIVE_WORKFLOW_MODULE).map(str::to_owned),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
                 .filter(|config| config.native_workflow.is_some()).map(native::Launches::new) }
+    }
+
+    fn missing_workflow(&self) -> String {
+        self.workflow_error.clone().unwrap_or_else(|| format!("请配置 {NATIVE_WORKFLOW_MODULE}。"))
+    }
+
+    fn check_proxy(&self) -> Result<(), (&'static str, String)> {
+        self.proxy.as_ref().map(drop).map_err(|code| ("proxy-configuration", code.failure().message.into()))
     }
 
     pub(crate) fn attach(&self, state: &Arc<AppState>) { let _ = self.host.set(Arc::downgrade(state)); }
@@ -93,13 +109,6 @@ enum RuntimeKind { #[default] Legacy, Native }
 impl RuntimeKind {
     fn selected(purpose: Option<Purpose>, config: &PiDurableConfig) -> Self {
         if purpose.is_some() && config.native_workflow.is_some() { Self::Native } else { Self::Legacy }
-    }
-
-    fn module_path(self, config: &PiDurableConfig) -> Option<&Path> {
-        match self {
-            Self::Native => config.native_workflow.as_ref().map(|native| native.module.as_path()),
-            Self::Legacy => None,
-        }
     }
 
     fn is_legacy(&self) -> bool { *self == Self::Legacy }
@@ -286,10 +295,12 @@ pub(crate) async fn prepare_chief_bot(state: &AppState, chat: chats::BotChat, sn
 }
 
 pub(crate) fn validate_chief_runtime(state: &AppState) -> Result<(), chats::ChatPreparationError> {
-    launch_config(&state.pi_durable, Some(Purpose::Chief)).map(drop).map_err(|error| {
+    let runtime = &state.pi_durable;
+    launch_config(runtime, Some(Purpose::Chief)).map_err(|error| {
         let (code, message) = error.diagnostic();
-        chats::Error::Invalid(code, message.into()).into()
-    })
+        chats::Error::Invalid(code, message)
+    })?;
+    runtime.check_proxy().map_err(|(code, message)| chats::Error::Invalid(code, message).into())
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -367,7 +378,13 @@ struct View {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Message { entry_id: u64, role: Role, text: String }
+struct Message {
+    entry_id: u64,
+    role: Role,
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamp: Option<u64>,
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -490,7 +507,7 @@ impl FailureCode {
             Self::StorageMissing => "找不到原 pi-durable 数据库。",
             Self::StorageCorrupt => "原 pi-durable 对话存储损坏或无法读取。",
             Self::StorageIncomplete => "原 pi-durable 对话存储未完整初始化。",
-            Self::WorkflowIncompatible => "原 pi-durable workflow 与当前 Map 发起格式不兼容；未修改历史存储。",
+            Self::WorkflowIncompatible => "无法加载 features.chat.pi-durable.native_workflow.module 指定的模块，或该模块与原 pi-durable workflow 不兼容；未修改历史存储。",
             Self::StorageOccupied => "此 Chat 的运行存储已被占用，尚不能恢复。",
             Self::CwdUnavailable => "原工作目录不可用；未在其他目录恢复此 Chat。",
             Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
@@ -724,7 +741,7 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
         Err(_) => return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
     };
     if metadata.runtime_kind != RuntimeKind::selected(metadata.purpose, &config) {
-        return (StatusCode::CONFLICT, Json(FailureCode::WorkflowIncompatible.failure())).into_response();
+        return rejected_owned(StatusCode::CONFLICT, "workflow-incompatible", runtime.missing_workflow());
     }
     let original = metadata.anchor_conversation_id.unwrap_or(metadata.conversation_id);
     if let Err(error) = launch_config(&runtime, metadata.purpose) { return error.response(); }
@@ -771,26 +788,30 @@ impl StartError {
     }
 }
 
-enum LaunchConfigError { NotConfigured, WorkflowNotConfigured }
+enum LaunchConfigError { NotConfigured, WorkflowNotConfigured(String) }
 
 impl LaunchConfigError {
-    fn diagnostic(&self) -> (&'static str, &'static str) {
+    fn diagnostic(self) -> (&'static str, String) {
         match self {
-            Self::NotConfigured => ("durable-not-configured", "未配置 pi-durable 运行环境。"),
-            Self::WorkflowNotConfigured => ("durable-workflow-not-configured", "未配置可加载的 pi-durable workflow 模块。"),
+            Self::NotConfigured => ("durable-not-configured", "未配置 pi-durable 运行环境。".into()),
+            Self::WorkflowNotConfigured(message) => ("durable-workflow-not-configured", message),
         }
     }
 
     fn response(self) -> Response {
         let (code, message) = self.diagnostic();
-        rejected(StatusCode::SERVICE_UNAVAILABLE, code, message)
+        rejected_owned(StatusCode::SERVICE_UNAVAILABLE, code, message)
     }
 }
 
 fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurableConfig, LaunchConfigError> {
     let config = runtime.config.as_ref().ok_or(LaunchConfigError::NotConfigured)?;
-    if purpose.is_some() && RuntimeKind::selected(purpose, config).module_path(config).is_none_or(|path| !path.is_file()) {
-        return Err(LaunchConfigError::WorkflowNotConfigured);
+    if purpose.is_some() {
+        let native = config.native_workflow.as_ref()
+            .ok_or_else(|| LaunchConfigError::WorkflowNotConfigured(runtime.missing_workflow()))?;
+        if !native.module.is_file() {
+            return Err(LaunchConfigError::WorkflowNotConfigured(format!("{NATIVE_WORKFLOW_MODULE} 指定的模块文件不存在或不可访问。")));
+        }
     }
     Ok(config)
 }
@@ -805,14 +826,15 @@ fn identity_failed() -> Response {
 
 async fn startup(runtime: Arc<Runtime>, chat: Arc<Chat>, config: PiDurableConfig, initial_input: String, map_start: Option<map::MapStart>) -> watch::Receiver<View> {
     let observer = chat.status.subscribe();
-    let cli = runtime.cli.clone();
-    let proxy = runtime.proxy.clone();
-    let host = runtime.host.get().cloned().unwrap_or_default();
     // Once accepted, startup owns its deadline even if the HTTP caller disconnects.
     let startup = tokio::spawn(async move {
         let mut ready = chat.status.subscribe();
         let job = Arc::clone(&chat);
-        if tokio::task::spawn_blocking(move || job.start(config, &cli, proxy.as_deref(), host, map_start)).await.is_err() {
+        let worker = Arc::clone(&runtime);
+        if tokio::task::spawn_blocking(move || match &worker.proxy {
+            Err(code) => job.fail(code.failure()),
+            Ok(proxy) => job.start(config, &worker.cli, proxy.as_deref(), worker.host.get().cloned().unwrap_or_default(), map_start),
+        }).await.is_err() {
             chat.fail(FailureCode::ProcessExited.failure());
         }
         if tokio::time::timeout(READY_TIMEOUT, ready.wait_for(|view| view.status != Status::Starting)).await.is_err() {

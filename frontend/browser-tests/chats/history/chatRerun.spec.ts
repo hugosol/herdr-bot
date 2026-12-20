@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
+import { serializedChatRule } from '../../support/ui'
 import { registerChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
@@ -48,7 +49,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   await expect(dialog.getByTestId('chat-zone').locator('option').filter({ hasText: zone })).toHaveText(zone)
   await expect(dialog.getByTestId('chat-input')).toHaveValue('Original user input')
   await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
-  await expect(dialog.locator('#chat-name-rule')).toHaveValue(taskInput.chatName)
+  await expect.poll(() => serializedChatRule(dialog.getByRole('textbox', { name: '标题' }))).toBe(taskInput.chatName)
   const prompt = dialog.locator('details').filter({ has: page.locator('summary', { hasText: 'Task prompt' }) })
   await expect(prompt).not.toHaveAttribute('open', '')
   await prompt.locator('summary').click()

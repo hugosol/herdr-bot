@@ -45,8 +45,6 @@ pub(super) fn prepare<'a>(main: &mut Source<'a>, mut local: Option<&mut Source<'
     let sources = || std::iter::once(&*main).chain(local.as_deref());
     if !sources().any(|s| s.has("herdr")) { return Ok(Vec::new()); }
     let explicit = sources().any(|s| s.has("agent_host"));
-    let shared_node = sources().filter_map(Source::core).any(|core| core.contains_key("node") ||
-        core.get("chat").and_then(|v| v.get("pi-durable")).is_some_and(|v| v.get("node").is_some()));
     let project = sources().filter_map(Source::core).any(|core| core.get("roots").is_some_and(|v| v.get("project").is_some()));
     let destination = local.as_deref().filter(|s| s.has("herdr")).map_or(main.path, |s| s.path);
     let base = main.path.parent().context("配置文件没有父目录")?;
@@ -72,7 +70,6 @@ pub(super) fn prepare<'a>(main: &mut Source<'a>, mut local: Option<&mut Source<'
         let core = source.table.get_mut("core").unwrap().as_table_mut().unwrap();
         core.remove("herdr");
         if !explicit && source.path == destination {
-            if !shared_node { core.insert("node".into(), "node".into()); }
             let implementation = |path: &str, config: Table| {
                 let entry = if project { format!("${{core.roots.project}}/{path}").into() }
                     else { base.join(path) };

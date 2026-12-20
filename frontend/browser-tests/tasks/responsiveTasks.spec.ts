@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite } from '../support/support'
-import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, zoneRowFor } from '../support/ui'
+import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, zoneRowFor } from '../support/ui'
 
 // P49 approved seam: production browser UI + public HTTP, real disk and TOML.
 // Source: ticket 07. Plausible violation: navigation loses concrete selections, a
@@ -87,6 +87,8 @@ for (const profile of [
       expect(saved).toEqual({ id: expect.any(String), ...draft })
       actions.push('public GET matches all summary literals; nothing saved before explicit save')
 
+      await switchToTaskList(page)
+      actions.push('click 切换到列表视图')
       await action('task-edit')
       await page.getByTestId('task-name').fill('P49 编辑后巡检')
       await rule.fill('编辑 {zone.name} / {task.name} / {agent} / {chat.no}')

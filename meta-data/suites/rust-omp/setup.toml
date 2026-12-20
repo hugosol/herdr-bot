@@ -1,0 +1,20 @@
+[config.features.suite.skills]
+matt_pocock = "/*unset*/"
+matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
+
+[config.features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[config.features.suite.dap]
+codelldb = "/*unset*/"
+
+[environment.features.codebase-memory-mcp]
+path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[environment.features.actionbook-mcp]
+
+[environment.features.rust-analyzer]
+probe = ["--version"]
+
+[environment.features.codelldb]
+path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"

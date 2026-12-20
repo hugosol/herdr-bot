@@ -112,6 +112,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       await expect(history.getByText('已释放 · 只读历史')).toBeVisible()
       await expect(history.getByText(text)).toBeVisible()
       await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      await expect(history.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
       for (const width of [1440, 768, 390]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
         await expect(history.getByText('Committed browser answer.')).toBeVisible()
@@ -242,7 +243,7 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
       const zone = 'owned-browser-parallel'
       await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
       for (const name of ['Alpha', 'Beta', ...OTHER_CHATS]) await jsonPost(server.baseURL, '/api/tasks', {
-        name, chatName: name, agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
+        name, chatName: '{task.name}', agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
@@ -532,6 +533,10 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
         await expect(panel().getByText(toolReply)).toBeVisible()
         const expectTool = async () => {
           const tool = panel().getByRole('listitem').filter({ hasText: 'owned.txt' })
+          const showTools = panel().getByRole('button', { name: '显示工具详情', exact: true })
+          await expect(showTools).toBeVisible()
+          await expect(tool).toBeHidden()
+          await showTools.click()
           await expect(tool.getByText('done', { exact: true })).toBeVisible()
         }
         await expectTool()

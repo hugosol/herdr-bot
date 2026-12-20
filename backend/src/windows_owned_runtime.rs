@@ -211,7 +211,7 @@ impl AsHandle for WindowsOwnedRuntime {
     }
 }
 
-fn create_job() -> io::Result<OwnedHandle> {
+pub(crate) fn create_job() -> io::Result<OwnedHandle> {
     // SAFETY: Null arguments create an unnamed Job with a non-inheritable handle.
     let raw = unsafe { CreateJobObjectW(null(), null()) };
     if raw.is_null() {

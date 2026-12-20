@@ -7,6 +7,14 @@
 import { expect } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
+export async function expectDraftAfterDoubleEscape(field: Locator, value: string) {
+  const { keyboard } = field.page()
+  await keyboard.press('Escape')
+  await keyboard.press('Escape')
+  await expect(field).toBeVisible()
+  await expect(field).toHaveValue(value)
+}
+
 /** Narrow workspaces show one region at a time; use the same back/directory controls as users. */
 export async function showMapNodes(page: Page) {
   const nodes = page.getByRole('region', { name: '节点列表', exact: true, includeHidden: true })
@@ -53,6 +61,10 @@ export async function activate(locator: Locator, touch: boolean) {
   } else {
     await locator.click()
   }
+}
+
+export async function switchToTaskList(page: Page, touch = false) {
+  await activate(page.getByRole('button', { name: '切换到列表视图', exact: true }), touch)
 }
 
 /** 从 Task 预设逐步确认，再明确保存；每一步均操作真实页面。 */

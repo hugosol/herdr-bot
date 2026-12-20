@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
+import { expectDraftAfterDoubleEscape } from '../support/ui'
 
 test('browses configured Trigger definitions without changing files or executing a rule', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true, herdr: {} })
@@ -133,7 +134,8 @@ test('creates Trigger rules from an empty list using the shared editor without d
       expect(await field.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
     }
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await page.keyboard.press('Escape')
+    await expectDraftAfterDoubleEscape(input, 'first draft')
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
     await expect(launch).toBeFocused()
     await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
     expect(fs.existsSync(triggerFile)).toBe(false)
@@ -246,7 +248,8 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await expect(dialog.getByLabel('发起类型')).toBeFocused()
     await expect(dialog.getByLabel('Task prompt')).toHaveValue('first default')
     await dialog.getByLabel('Task prompt').fill('discard this')
-    await page.keyboard.press('Escape')
+    await expectDraftAfterDoubleEscape(dialog.getByLabel('Task prompt'), 'discard this')
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
     await expect(dialog).toBeHidden()
     await expect(launch).toBeFocused()
     expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)

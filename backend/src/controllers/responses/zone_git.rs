@@ -6,18 +6,21 @@ use crate::zones::git::{self, commit, sync, operations};
 use crate::controllers::rejected_owned;
 use super::HttpError;
 
-impl IntoResponse for HttpError<git::GitError> {
-    fn into_response(self) -> Response {
-        let error = self.0;
-    let status = match &error {
+fn git_error_status(error: &git::GitError) -> StatusCode {
+    match error {
+        git::GitError::InvalidRevision(_) => StatusCode::BAD_REQUEST,
         git::GitError::ZoneUnavailable(_) => StatusCode::NOT_FOUND,
         git::GitError::TimedOut { .. } => StatusCode::GATEWAY_TIMEOUT,
         git::GitError::GitUnavailable(_) | git::GitError::Failed(_) | git::GitError::TerminationUnconfirmed(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
-    };
-    rejected_owned(status, error.code(), error.message())
+    }
+}
 
+impl IntoResponse for HttpError<git::GitError> {
+    fn into_response(self) -> Response {
+        let error = self.0;
+        rejected_owned(git_error_status(&error), error.code(), error.message())
     }
 }
 
@@ -47,7 +50,7 @@ impl IntoResponse for HttpError<operations::Error> {
             let (code, message) = match operation {
                 Operation::Overview => ("git-command-failed", "读取 zone 概览的任务异常结束，无法确认待提交数量。"),
                 Operation::Status => ("git-command-failed", "读取 Git 状态的任务异常结束，无法确认当前分支与待提交变更。"),
-                Operation::Diff => ("git-command-failed", "读取审查 diff 的任务异常结束，无法确认旧新内容。"),
+                Operation::Diff => ("git-command-failed", "读取 Git 历史或差异的任务异常结束。"),
                 Operation::Commit => ("commit-result-unavailable", "提交任务异常结束，无法确认执行结果；请按实际仓库状态核对。"),
                 Operation::Check => ("git-command-failed", "检查远端的任务异常结束，无法确认远端状态。"),
                 Operation::Sync => ("sync-result-unavailable", "同步任务异常结束，无法确认执行结果；请按实际仓库状态核对。"),
@@ -121,16 +124,7 @@ impl IntoResponse for CommitResponse {
             "nothing-to-commit",
             "当前没有待提交变更：本次没有执行 Git 写入。".to_string(),
         ),
-        commit::CommitOutcome::Failed(error) => {
-            let status = match &error {
-                git::GitError::ZoneUnavailable(_) => StatusCode::NOT_FOUND,
-                git::GitError::TimedOut { .. } => StatusCode::GATEWAY_TIMEOUT,
-                git::GitError::GitUnavailable(_) | git::GitError::Failed(_) | git::GitError::TerminationUnconfirmed(_) => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
-            };
-            rejected_owned(status, error.code(), error.message())
-        }
+        commit::CommitOutcome::Failed(error) => HttpError(error).into_response(),
     }
 
     }
@@ -182,14 +176,7 @@ impl IntoResponse for SyncResponse {
                     completed.join(" → ")
                 ));
             }
-            let status = match &error {
-                git::GitError::ZoneUnavailable(_) => StatusCode::NOT_FOUND,
-                git::GitError::TimedOut { .. } => StatusCode::GATEWAY_TIMEOUT,
-                git::GitError::GitUnavailable(_) | git::GitError::Failed(_) | git::GitError::TerminationUnconfirmed(_) => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
-            };
-            rejected_owned(status, error.code(), message)
+            rejected_owned(git_error_status(&error), error.code(), message)
         }
     }
 

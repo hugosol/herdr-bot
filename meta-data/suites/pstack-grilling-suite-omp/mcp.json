@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "codebase-memory-mcp": {
-      "command": "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe",
+      "command": "${environment.features.codebase-memory-mcp}",
       "args": [
         "--ui=true",
         "--port=9749"

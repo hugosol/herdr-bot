@@ -37,11 +37,6 @@ pub(crate) fn default_send_initial_message() -> bool { true }
 
 pub(crate) mod placement_migration;
 
-/// The offline importer must reject snapshots the running service cannot decode.
-pub fn validate_launch_options(json: &str) -> serde_json::Result<()> {
-    serde_json::from_str::<history::LaunchOptions>(json).map(drop)
-}
-
 /// 创建 Chat 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -753,6 +748,7 @@ pub(crate) async fn run_creation(
                 view.admission_timed_out = matches!(error.kind, TaskStartFailure::Admission(HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)));
             }
             let (stage, diagnostic) = match error.kind {
+                TaskStartFailure::Start(StartError::Workspace(error)) => (FailureStage::Workspace, error),
                 TaskStartFailure::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
                 TaskStartFailure::Start(StartError::Agent(error)) | TaskStartFailure::Admission(error) => (FailureStage::Start, error),
             };
@@ -945,7 +941,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: ChatLaunchEffe
         HerdrError::Timeout(_) | HerdrError::Unavailable(_) | HerdrError::UnexpectedResponse { .. }
     );
     match stage {
-        FailureStage::Workspace => format!("{base} 本次没有新建 Tab，也没有启动 agent。"),
+        FailureStage::Workspace => base,
         FailureStage::Tab if effect == ChatLaunchEffect::Started => {
             format!("{base} agent 已启动，但无法确认运行目标；未提交初始指示，不会自动重启。")
         }
@@ -991,6 +987,7 @@ mod tests {
         Task {
             id: "tpl-literal".to_string(),
             group: None,
+            card_style: None,
             default_zone: None,
             task_type: crate::tasks::TaskType::Normal,
             name: "审查".to_string(),

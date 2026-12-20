@@ -1,0 +1,34 @@
+[config.features.suite.skills]
+matt_pocock = "/*unset*/"
+matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
+wayfinder = "/*unset*/"
+
+[config.features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[config.features.suite.lsp]
+jdtls = "/*unset*/"
+pyright = "/*unset*/"
+typescript_language_server = "/*unset*/"
+
+[config.features.suite.dap]
+codelldb = "/*unset*/"
+
+[environment.features.codebase-memory-mcp]
+path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[environment.features.jdtls]
+path = "${features.suite.lsp.jdtls}"
+
+[environment.features.pyright-langserver]
+path = "${features.suite.lsp.pyright}"
+
+[environment.features.rust-analyzer]
+probe = ["--version"]
+
+[environment.features.typescript-language-server]
+path = "${features.suite.lsp.typescript_language_server}"
+probe = ["--version"]
+
+[environment.features.codelldb]
+path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"

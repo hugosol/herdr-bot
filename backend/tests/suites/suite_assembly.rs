@@ -183,15 +183,55 @@ async fn resource_check_failure(locked: bool) {
 }
 
 #[tokio::test]
+async fn suite_feature_references_distinguish_skills_commands_and_native_arguments() {
+    for command in ["translate", "./bin/translate"] {
+        let root = TempDir::new("Suite feature bindings");
+        let herdr = HerdrFixture::new("feature command");
+        let mut config = config(&root, &herdr);
+        let machine = root.path().join("machine");
+        fs::create_dir(&machine).unwrap();
+        let file = machine.join("settings.toml");
+        fs::write(&file, format!(r#"[features.translate]
+base = 'library'
+skills = '${{features.translate.base}}/skills'
+command = '{command}'
+invalid = '/*unset*/'
+"#)).unwrap();
+        config.roots = herdr_bot::paths::Roots::load(&file).unwrap();
+        let package = write_suite(&config.suites.directory, "translation", json!({
+            "name":"Translate", "harness":"omp", "skills":["${features.translate.skills}"]
+        }));
+        let lsp = package.join("lsp.json");
+        fs::write(&lsp, r#"{"servers":{"translator":{"command":"${features.translate.command}","args":["${features.translate.invalid}","${port}"]}}}"#).unwrap();
+        let server = start(&config, &root).await;
+        let task = save_task(&server, "translation", "Translation").await;
+        let body = launch_body(&server, &task).await;
+        let call = launch(&server, &herdr, body.clone()).await;
+        assert_eq!(native_argument(&call, "--skill"), machine.join("library/skills"));
+        let generated = native_argument(&call, "--plugin-dir").join("lsp.json");
+        let delivered: Value = serde_json::from_slice(&fs::read(generated).unwrap()).unwrap();
+        let expected = if command == "translate" { PathBuf::from(command) } else { machine.join("bin").join("translate") };
+        assert_eq!(delivered["servers"]["translator"], json!({"command":expected,"args":["${features.translate.invalid}","${port}"]}));
+        fs::write(lsp, r#"{"servers":{"translator":{"command":"${features.translate.invalid}"}}}"#).unwrap();
+        let response = post(&server, "/api/chats", body).await;
+        assert_eq!(response.status, 400, "{}", response.body);
+        assert!(response.body.contains("features.translate.invalid") && response.body.contains("未设置"), "{}", response.body);
+    }
+}
+
+#[tokio::test]
 async fn dap_and_lsp_are_reloaded_per_launch_without_mutating_earlier_native_plugins() {
     let root = TempDir::new("native DAP publication");
     let herdr = HerdrFixture::new("native DAP Herdr");
-    let mut config = config(&root, &herdr);
-    let roots_file = root.path().join("paths.toml");
-    fs::write(&roots_file, "[core.roots]\nadapters = 'owned programs'\n").unwrap();
-    config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
+    let config = config(&root, &herdr);
     let package = write_suite(&config.suites.directory, "debug", json!({"name":"Debug", "harness":"omp"}));
+    fs::write(package.join("setup.toml"), "[environment.features.codelldb]\npath = '${core.roots.adapters}/codelldb.exe'\n").unwrap();
+    let config = common::load_local_config(config, root.path(), r#"
+        core.roots.adapters = 'owned programs'
+        environment.features.codelldb.path = '${core.roots.adapters}/selected/codelldb.exe'
+    "#);
     let dap = json!({"adapters":{
+        "selected":{"command":"${environment.features.codelldb}"},
         "rooted":{"command":"${core.roots.adapters}/codelldb.exe", "languages":["rust"],
             "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
             "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},
@@ -224,6 +264,7 @@ async fn dap_and_lsp_are_reloaded_per_launch_without_mutating_earlier_native_plu
     for (output, command) in outputs.iter().zip(["codelldb.exe", "updated.exe"]) {
         let delivered: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
         assert_eq!(delivered, json!({"adapters":{
+            "selected":{"command":root.path().join("owned programs").join("selected").join("codelldb.exe")},
             "rooted":{"command":root.path().join("owned programs").join(command), "languages":["rust"],
                 "connectMode":"tcp", "args":["--port", "${port}", "./literal"],
                 "rootMarkers":["Cargo.toml"], "launchDefaults":{"program":"./target/debug/example.exe"}},

@@ -5,16 +5,18 @@ use super::{rejected_owned, MAX_ZONE_REQUEST_BYTES, extractors::{CommandJson, zo
 /// zone 登记列表的响应：当前完整列表（登记与取消登记也返回同一形状）。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ZoneCreationView {
+struct ZoneCreationView<'a> {
     available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    parent_directory: Option<String>,
+    parent_directory: Option<std::borrow::Cow<'a, str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
-struct ZoneListResponse {
+struct ZoneListResponse<'a> {
     zones: Vec<RegisteredZone>,
-    creation: ZoneCreationView,
+    creation: ZoneCreationView<'a>,
 }
 
 
@@ -92,12 +94,11 @@ fn zone_list_response(
 ) -> Response {
     match result {
         Ok(zones) => {
+            let parent = state.create_parent_directory.as_deref().ok();
             let creation = ZoneCreationView {
-                available: state.create_parent_directory.is_some(),
-                parent_directory: state
-                    .create_parent_directory
-                    .as_ref()
-                    .map(|path| path.to_string_lossy().into_owned()),
+                available: parent.is_some(),
+                parent_directory: parent.map(|path| path.to_string_lossy()),
+                reason: state.create_parent_directory.as_ref().err().map(AsRef::as_ref),
             };
             (StatusCode::OK, Json(ZoneListResponse { zones, creation })).into_response()
         }

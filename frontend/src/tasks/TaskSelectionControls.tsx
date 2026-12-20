@@ -74,8 +74,9 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
   </>
 }
 
-export function TaskSuiteControl({ value, options, disabled, prefix, onChange }: ControlProps & {
+export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, onChange }: ControlProps & {
   value: Pick<TaskSelection, 'suite' | 'agent'>
+  prefilled?: boolean
   onChange: (suite: string | null) => void
 }) {
   const { suite, agentMismatch, issue } = suiteCompatibility(value, options)
@@ -83,8 +84,8 @@ export function TaskSuiteControl({ value, options, disabled, prefix, onChange }:
   const id = `${prefix}-suite`
   const issueId = `${id}-issue`
   return <>
-    <label className="zone-form__label" htmlFor={id}>Suite（至多一个）</label>
-    <select id={id} data-testid={id} className="zone-form__input zone-form__select"
+    <label className="zone-form__label" htmlFor={id}>{prefix === 'chat' ? 'Suite' : 'Suite（至多一个）'}</label>
+    <select id={id} data-testid={id} className="zone-form__input zone-form__select" data-prefilled={prefilled || undefined}
       value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null} aria-describedby={issue ? issueId : undefined}
       onChange={event => onChange(event.target.value || null)}>
       <option value="">不选 Suite</option>

@@ -50,7 +50,7 @@ async fn wait_call(herdr: &HerdrFixture, kind: &str, count: usize) {
 #[tokio::test]
 async fn explicit_failures_release_the_permit_without_replaying_resume() {
     for (fault, stage, first_starts) in [
-        ("fail_workspace_list", "tab", 0),
+        ("fail_workspace_list", "workspace", 0),
         ("fail_agent_start", "start", 1),
         ("fail_agent_focus", "focus", 1),
     ] {

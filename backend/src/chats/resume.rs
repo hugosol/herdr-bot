@@ -185,15 +185,15 @@ fn usable(cwd: &str) -> bool {
 
 // A registered repository may still have the deleted linked checkout in its
 // worktree list. Neither a parent directory nor a host label proves ownership.
-fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, timeout: std::time::Duration) -> Option<String> {
-    use crate::zones::{display_path, git::runner::GitRunner, same_path};
-    let deadline = std::time::Instant::now() + timeout;
+fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, mut command: crate::zones::git::runner::GitCommand<'_>) -> Option<String> {
+    use crate::zones::{display_path, same_path};
+    let deadline = std::time::Instant::now() + command.timeout;
     let mut found: Option<String> = None;
     for zone in zones {
         let root = Path::new(&zone.path);
         if !root.is_absolute() || !root.join(".git/worktrees").is_dir() { continue; }
-        let remaining = deadline.checked_duration_since(std::time::Instant::now())?;
-        let output = GitRunner::run(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"], remaining).ok()?;
+        command.timeout = deadline.checked_duration_since(std::time::Instant::now())?;
+        let output = command.run(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"]).ok()?;
         if !output.status.success() { continue; }
         let mut records = std::str::from_utf8(&output.stdout).ok()?.split("\0\0");
         let main = records.next()?;
@@ -224,7 +224,8 @@ async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelect
         if let Some(checkout) = checkout {
             let checkout = checkout.to_owned();
             let timeout = state.git_timeout;
-            if let Ok(Some(root)) = tokio::task::spawn_blocking(move || main_worktree(&zones, &checkout, timeout)).await {
+            let sync_state = state.sync_state.clone();
+            if let Ok(Some(root)) = tokio::task::spawn_blocking(move || main_worktree(&zones, &checkout, sync_state.command(timeout))).await {
                 return Ok((root.into(), Some("主工作树")));
             }
         }
@@ -292,6 +293,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         Err(RestoreError { kind, effect }) => {
             feedback.start = Some(effect);
             let (stage, error) = match kind {
+                RestoreFailure::Start(StartError::Workspace(error)) => ("workspace", error),
                 RestoreFailure::Start(StartError::Tab(error)) => ("tab", error),
                 RestoreFailure::Start(StartError::Agent(error)) => ("start", error),
                 RestoreFailure::Confirm(error) => ("confirm", error),
@@ -578,6 +580,7 @@ mod degradation {
                 ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
+                ("workspace", _) => format!("恢复失败，{detail}").into(),
                 ("tab", _) => "恢复失败，无法创建终端。".into(),
                 ("start", _) if self.start == Some(crate::chats::ChatLaunchEffect::Started) =>
                     "agent 已启动但未就绪。请检查终端和 connect-bot 扩展，避免重复启动。".into(),

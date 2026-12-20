@@ -23,7 +23,6 @@ export default {
 fn configure_host(root: &Path, selection: &str) {
     fs::write(root.join("herdr-bot.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
-        core.node = 'node'
         mdns.enabled = false
         operations.start = {{script='unused.bat', working_directory='.'}}
         operations.stop = {{script='unused.bat', working_directory='.'}}
@@ -599,19 +598,46 @@ fn portable_config_defaults_to_executable_directory_but_respects_relative_overri
     stop(panel, loaded(&cwd, "local.mts").1);
 }
 
+fn node_startup_log(version: &str, overrides: Option<(&str, &str)>) -> String {
+    let dir = TempDir::new("shared Node version");
+    let root = dir.path();
+    fs::write(root.join("one.mts"), HOST).unwrap();
+    configure_host(root, "active='one'\nimplementations.one.entry='one.mts'\n\
+        [core.chat.pi-durable]\nauth_file='owned.json'");
+    if let Some((settings, local)) = overrides {
+        fs::write(root.join("local.toml"), local).unwrap();
+        let path = root.join("herdr-bot.toml");
+        let base = fs::read_to_string(&path).unwrap();
+        fs::write(path, format!("local_file='local.toml'\n{settings}\n{base}")).unwrap();
+    }
+    let options = format!("--import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%22{version}%22%7D)");
+    let panel = Panel::spawn(command(root).env("NODE_OPTIONS", options));
+    stop(panel, loaded(root, "one.mts").1)
+}
+
 #[test]
 fn p54_shared_node_only_warns_below_recommended_version() {
-    for (version, warns) in [("22.9.0", true), ("22.19.0", false), ("24.18.1", false)] {
-        let dir = TempDir::new("shared Node version");
-        let root = dir.path();
-        fs::write(root.join("one.mts"), HOST).unwrap();
-        configure_host(root, "active='one'\nimplementations.one.entry='one.mts'\n\
-            [core.chat.pi-durable]\nauth_file='owned.json'");
-        let options = format!("--import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%22{version}%22%7D)");
-        let panel = Panel::spawn(command(root).env("NODE_OPTIONS", options));
-        let log = stop(panel, loaded(root, "one.mts").1);
-        assert_eq!(log.contains("22.19.0"), warns, "{version}: {log}");
+    for (version, warns) in [
+        ("30.9.20", true), ("30.10.1", true), ("30.10.2-rc.1", true),
+        ("30.10.2", false), ("30.10.3", false), ("41.0.0", false), ("unknown", false),
+    ] {
+        let log = node_startup_log(version, Some((
+            "toolchain.node.minimum_version='18.0.0'\ntoolchain.node.version='40.0.0'",
+            "toolchain.node.minimum_version='30.10.2'\ntoolchain.bun.version='5.1.0'",
+        )));
+        assert_eq!(log.contains("警告：core.node"), warns, "{version}: {log}");
+        if warns { assert!(log.contains(&format!("{version} 低于 30.10.2")), "{log}"); }
     }
+}
+
+#[test]
+fn p54_minimal_config_uses_the_shipped_node_minimum() {
+    let product: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
+    let minimum = product["toolchain"]["node"]["minimum_version"].as_str().unwrap();
+    let log = node_startup_log("1.0.0", None);
+    assert!(log.contains(&format!("1.0.0 低于 {minimum}")), "{log}");
+    let log = node_startup_log(minimum, None);
+    assert!(!log.contains("警告：core.node"), "{log}");
 }
 
 #[tokio::test]

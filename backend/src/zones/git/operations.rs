@@ -48,12 +48,60 @@ pub(crate) async fn status(state: &AppState, zone: &str, refresh: bool) -> Resul
         .await.map_err(|_| Error::TaskFailed(Operation::Status))?.map_err(Error::Git)
 }
 
-pub(crate) async fn diff(state: &AppState, zone: &str, path: String, old_path: Option<String>) -> Result<git::ChangeDiff, Error> {
+async fn review<T: Send + 'static>(
+    state: &AppState,
+    zone: &str,
+    read: impl FnOnce(&str, git::GitCommand<'_>) -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
     let registered = zones::registered_zone(state, zone).await.map_err(Error::Lookup)?;
-    let limit = state.preview_limit_bytes;
     let timeout = state.git_timeout;
-    state.git_scheduler.read(move || git::change_diff(&registered, &path, old_path.as_deref(), limit, timeout))
-        .await.map_err(|_| Error::TaskFailed(Operation::Diff))?.map_err(Error::Diff)
+    let sync_state = Arc::clone(&state.sync_state);
+    state.git_scheduler.read(move || {
+        let mut command = sync_state.command(timeout);
+        command.local_review = true;
+        read(&registered, command)
+    }).await.map_err(|_| Error::TaskFailed(Operation::Diff))?
+}
+
+pub(crate) async fn history(
+    state: &AppState, zone: &str, branch: Option<String>, query: String, offset: usize,
+) -> Result<git::history::History, Error> {
+    review(state, zone, move |root, command| {
+        git::history::history(root, branch.as_deref(), &query, offset, command).map_err(Error::Git)
+    }).await
+}
+
+pub(crate) async fn revision(
+    state: &AppState, zone: &str, id: String,
+) -> Result<git::history::Revision, Error> {
+    review(state, zone, move |root, command| {
+        git::history::revision(root, &id, command).map_err(Error::Git)
+    }).await
+}
+
+pub(crate) async fn records(
+    state: &AppState, zone: &str, range: git::history::RecordRange, offset: usize,
+) -> Result<git::history::Records, Error> {
+    review(state, zone, move |root, command| {
+        git::history::records(root, range, offset, command).map_err(Error::Git)
+    }).await
+}
+
+pub(crate) async fn compare(
+    state: &AppState, zone: &str, range: git::Revisions,
+) -> Result<git::comparison::Comparison, Error> {
+    review(state, zone, move |root, command| {
+        git::comparison::compare(root, &range.source, &range.target, command).map_err(Error::Git)
+    }).await
+}
+
+pub(crate) async fn diff(
+    state: &AppState, zone: &str, path: String, old_path: Option<String>, range: Option<git::Revisions>,
+) -> Result<git::ChangeDiff, Error> {
+    let limit = state.preview_limit_bytes;
+    review(state, zone, move |root, command| {
+        git::change_diff(root, &path, old_path.as_deref(), range.as_ref(), limit, command).map_err(Error::Diff)
+    }).await
 }
 
 pub(crate) async fn commit(state: AppState, zone: &str, message: String, review_token: String) -> Result<(String, commit::CommitOutcome), Error> {

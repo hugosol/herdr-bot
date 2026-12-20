@@ -1,0 +1,15 @@
+[config.features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[config.features.suite.lsp]
+typescript_language_server = "/*unset*/"
+
+[config.features.suite.repositories]
+modern_web_guidance = "/*unset*/"
+
+[environment.features.codebase-memory-mcp]
+path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[environment.features.typescript-language-server]
+path = "${features.suite.lsp.typescript_language_server}"
+probe = ["--version"]

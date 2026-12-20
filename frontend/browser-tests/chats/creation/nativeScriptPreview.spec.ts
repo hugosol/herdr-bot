@@ -96,7 +96,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "script-preview"\nlabel = "Preview fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) +
       '\n[core.chat.pi-durable]' +
-      '\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(bundle) + ' }\n')
+      '\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(bundle) + '\n')
     await server.restart()
     await json(await page.request.post(endpoint + '/api/zones', { data: { id: 'preview-zone', path: zone } }))
     const task = await json(await page.request.post(endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', agent: 'pi-durable',
@@ -115,16 +115,29 @@ test('shows bounded live Script Bot output and recovers saved previews without e
       await page.getByRole('tab', { name: chat.name, exact: true }).click()
       return page.getByRole('tabpanel', { name: chat.name, exact: true })
     }
+    const previewIn = (scope: Locator) => scope.getByRole('region', { name: '脚本输出预览', exact: true })
+    async function revealTools(panel: Locator, transcript: Locator) {
+      const show = panel.getByRole('button', { name: '显示工具详情', exact: true })
+      await expect(show).toBeVisible()
+      const dispatch = transcript.locator('summary').filter({ hasText: /dispatch.*done/ })
+      await expect(dispatch).toBeHidden()
+      await expect(previewIn(transcript)).toBeHidden()
+      await show.click()
+      await expect(panel.getByRole('button', { name: '隐藏工具详情', exact: true })).toBeVisible()
+      await expect(dispatch).toBeVisible()
+      await expect(transcript.getByRole('region', { name: '工具详情' })).toHaveCount(0)
+    }
     async function openPreviews(panel: Locator) {
       const transcript = panel.getByRole('region', { name: '对话阅读区', exact: true })
-      await expect(transcript.locator('summary').filter({ hasText: /dispatch.*done/ })).toBeVisible()
-      await expect(transcript.getByRole('region', { name: '工具详情' })).toHaveCount(0)
       const details = panel.getByRole('region', { name: '执行详情', exact: true })
-      const work = details.locator('summary').filter({ hasText: 'work' })
-      await expect(work).toContainText('Script')
+      const work = details.getByLabel(/^节点 Work work /)
+      await expect(work).toContainText('Work')
       await work.click()
       const node = details.getByRole('group', { name: '节点 work 的详情', exact: true })
-      return [transcript, node].map(scope => scope.getByRole('region', { name: '脚本输出预览', exact: true }))
+      await expect(node).toContainText('Script')
+      await expect(previewIn(node)).toBeVisible()
+      await revealTools(panel, transcript)
+      return [previewIn(transcript), previewIn(node)]
     }
     async function expectOutput(previews: Locator[], status: string, output: string) {
       for (const preview of previews) {
@@ -163,9 +176,12 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     const failed = await json(await page.request.get(`${endpoint}/api/chats/orchestrate/${failure.chatId}`))
     expect(failed.workflow.calls[0].nodes[0].status).toBe('failed')
     await expect(failurePanel.getByRole('button', { name: '1 失败', exact: true })).toBeVisible()
-    await expect(failurePanel.getByLabel('节点 work 执行失败', { exact: true })).toBeVisible()
+    await expect(failurePanel.getByLabel('节点 Work work 执行失败', { exact: true })).toBeVisible()
     expect(JSON.stringify(failed.workflow)).toContain('fixture-script-failure')
     expect(JSON.stringify(failed.workflow)).not.toContain(marker)
+    const returned = await select(success)
+    await expect(returned.getByRole('button', { name: '显示工具详情', exact: true })).toBeVisible()
+    await expect(successPreviews[0]).toBeHidden()
     await page.reload()
     await expectOutput(await openPreviews(await select(success)), '执行已结束', lastLines('success', 'partial-done'))
 
@@ -186,20 +202,21 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     async function history(chat: { name: string }) {
       await page.getByRole('button', { name: chat.name, exact: true }).click()
-      return page.getByRole('article', { name: `${chat.name} 的历史正文` })
+      const article = page.getByRole('article', { name: `${chat.name} 的历史正文` })
+      await revealTools(article, article)
+      return previewIn(article)
     }
-    const crashed = await history(crash)
-    const saved = crashed.getByRole('region', { name: '脚本输出预览', exact: true })
+    const saved = await history(crash)
     await expect(saved).toContainText('跟踪已中断')
     await expect(saved).not.toContainText('正在跟踪')
     await expect(saved.locator('pre')).toHaveText(`${marker}crash-last-saved`)
     const withoutOutput = await history(silent)
-    await expect(withoutOutput.getByRole('region', { name: '脚本输出预览', exact: true })).toHaveText(/无已保存的输出预览/)
-    await expect(withoutOutput.getByRole('region', { name: '脚本输出预览', exact: true })).toHaveCount(1)
+    await expect(withoutOutput).toHaveText(/无已保存的输出预览/)
+    await expect(withoutOutput).toHaveCount(1)
     const terminatedHistory = await history(terminated)
-    await expect.poll(() => terminatedHistory.getByRole('region', { name: '脚本输出预览', exact: true }).locator('pre').textContent()).toBe(lastLines('terminated', 'partial-done'))
+    await expect.poll(() => terminatedHistory.locator('pre').textContent()).toBe(lastLines('terminated', 'partial-done'))
     const succeeded = await history(success)
-    await expect.poll(() => succeeded.getByRole('region', { name: '脚本输出预览', exact: true }).locator('pre').textContent()).toBe(lastLines('success', 'partial-done'))
+    await expect.poll(() => succeeded.locator('pre').textContent()).toBe(lastLines('success', 'partial-done'))
     expect(requests.some(body => body.includes('fixture-script-failure'))).toBe(true)
     expect(requests.join('\n')).not.toContain(marker)
     expect(requests.join('\n')).not.toContain('界界界界')

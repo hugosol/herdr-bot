@@ -5,6 +5,7 @@
 
 #[path = "../common/mod.rs"]
 mod common;
+mod sources;
 
 use std::path::Path;
 
@@ -20,14 +21,17 @@ fn config_with_tasks(storage: &Path) -> herdr_bot::Config {
     config
 }
 
+fn ok_body(response: &HttpResponse) -> Value {
+    assert_eq!(response.status, 200, "{}", response.body);
+    serde_json::from_str(&response.body).expect("响应必须是 JSON")
+}
+
 /// 响应里的 Task 列表（按出现顺序）。
 fn tasks_of(response: &HttpResponse) -> Vec<Value> {
-    assert_eq!(response.status, 200, "Task读取应成功：{}", response.body);
-    let body: Value = serde_json::from_str(&response.body).expect("Task响应必须是 JSON");
-    body["tasks"]
-        .as_array()
-        .expect("tasks 必须是数组")
-        .clone()
+    let Value::Array(tasks) = ok_body(response)["tasks"].take() else {
+        panic!("tasks 必须是数组");
+    };
+    tasks
 }
 
 #[tokio::test]
@@ -71,6 +75,33 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
     assert_eq!(cleared[0]["prompt"], "Unrelated update");
     let missing = common::request_json_over_tcp(server.addr(), "PATCH", &route, Some("{}")).await;
     assert!(missing.status >= 400, "{}", missing.body);
+}
+
+#[tokio::test]
+async fn task_card_style_round_trips_independent_faces_and_opaque_ids() {
+    let dir = TempDir::new("task card style HTTP");
+    let storage = dir.path().join("tasks.json");
+    let config = config_with_tasks(&storage);
+    let server = TestServer::start(&config).await;
+    let mut input = json!({
+        "name":"Review", "chatName":"{task.name}", "agent":"pi",
+        "cardStyle":{"back":"future-pack/Aurora"}
+    });
+    let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
+    let route = format!("/api/tasks/{}", created[0]["id"].as_str().unwrap());
+    assert_eq!(created[0]["cardStyle"], json!({"back":"future-pack/Aurora"}));
+    drop(server);
+
+    let server = TestServer::start(&config).await;
+    let restored = ok_body(&get_over_tcp(server.addr(), &route).await);
+    assert_eq!(restored["task"]["cardStyle"], json!({"back":"future-pack/Aurora"}));
+    for style in [json!({"front":"default", "back":"starfield"}), json!({"front":"starfield"})] {
+        input["cardStyle"] = style;
+        let updated = common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&input.to_string())).await;
+        assert_eq!(tasks_of(&updated)[0]["cardStyle"], input["cardStyle"]);
+        let persisted: Value = serde_json::from_slice(&std::fs::read(&storage).unwrap()).unwrap();
+        assert_eq!(persisted["tasks"][0]["cardStyle"], input["cardStyle"]);
+    }
 }
 
 #[tokio::test]
@@ -454,7 +485,7 @@ fn sample(
     })
 }
 
-fn assert_rejected(response: &HttpResponse, status: u16, code: &str) {
+fn assert_rejected(response: &HttpResponse, status: u16, code: &str) -> Value {
     assert_eq!(
         response.status, status,
         "拒绝状态码不符合预期（期望 {code}）：{}",
@@ -468,6 +499,16 @@ fn assert_rejected(response: &HttpResponse, status: u16, code: &str) {
             .is_some_and(|message| !message.is_empty()),
         "拒绝必须给出可读说明：{body}"
     );
+    body
+}
+
+fn assert_storage_issue(body: &Value, path: &Path, code: &str) {
+    let [issue] = body["issues"].as_array().unwrap().as_slice() else {
+        panic!("应只报告一个损坏来源：{body}");
+    };
+    assert_eq!(issue["code"], code);
+    assert_eq!(Path::new(issue["path"].as_str().unwrap()), path);
+    assert!(issue["message"].as_str().is_some_and(|s| !s.is_empty()), "{issue}");
 }
 
 #[tokio::test]
@@ -867,6 +908,7 @@ fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
              [operations.stop]\nscript = '{script}'\nworking_directory = '{operations}'\n\n\
              [mdns]\nenabled = false\n\n\
              [core.roots]\nproject = '{project}'\n\n\
+             [suites]\ndirectory = 'suites'\n\n\
              [tasks]\nstorage_file = '{storage}'\nmetadata_file = '{metadata}'\n",
             project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display(),
             metadata = common::test_metadata_file().display(),
@@ -1037,11 +1079,9 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
         let config_path = write_process_config(&dir, &storage);
         let panel = Panel::start(&config_path);
 
-        assert_rejected(
-            &get_over_tcp(panel.addr(), "/api/tasks").await,
-            500,
-            "tasks-corrupt",
-        );
+        let list = ok_body(&get_over_tcp(panel.addr(), "/api/tasks").await);
+        assert_eq!(list["tasks"], json!([]));
+        assert_storage_issue(&list, &storage, "tasks-corrupt");
 
         let payload = json!({
             "name": "候选Task",
@@ -1063,11 +1103,9 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
         drop(panel);
 
         let restarted = Panel::start(&config_path);
-        assert_rejected(
-            &get_over_tcp(restarted.addr(), "/api/tasks").await,
-            500,
-            "tasks-corrupt",
-        );
+        let list = ok_body(&get_over_tcp(restarted.addr(), "/api/tasks").await);
+        assert_eq!(list["tasks"], json!([]));
+        assert_storage_issue(&list, &storage, "tasks-corrupt");
         assert_eq!(
             std::fs::read(&storage).expect("存储文件仍应存在"),
             corrupt,

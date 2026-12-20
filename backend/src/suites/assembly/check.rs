@@ -1,33 +1,36 @@
 //! Explicit diagnostics only. Never enumerate a skill collection or execute a command.
 use std::{env, fs, io, path::Path};
-use crate::{paths::Roots, tasks::Agent};
-use super::{Source, Suite, Suites};
+use crate::{paths::Roots, suites::Inspection, tasks::Agent};
+use super::{Source, Suite};
 
-impl Suites {
-    pub(crate) fn warnings(&self, suite: &Suite, roots: &Roots) -> Vec<String> {
+impl Suite {
+    pub(in crate::suites) fn warnings(&self, directory: &Path, roots: &Roots, inspection: Inspection) -> Vec<String> {
+        let check = inspection != Inspection::References;
         let mut warnings = Vec::new();
-        let base = self.directory.join(suite.id());
-        for (source, entries) in suite.sources() {
+        let base = directory.join(self.id());
+        for (source, entries) in self.sources() {
             let label = match source {
                 Source::Skill => "skills",
                 Source::Extension => "extensions",
                 Source::Prompt => "prompts",
             };
-            let file_only = matches!(source, Source::Extension) && suite.harness() == Agent::Pi;
+            let file_only = matches!(source, Source::Extension) && self.harness() == Agent::Pi;
             for entry in entries {
                 match source.resolve(entry, roots, &base, None) {
                     Ok(None) => continue,
                     Err(error) => warnings.push(format!("{label}「{entry}」：{error}")),
+                    Ok(Some(_)) if !check => continue,
                     Ok(Some(path)) => if let Err(error) = readable(&path, file_only) {
                         warnings.push(format!("{label}「{entry}」{}：{error}", path.display()));
                     },
                 }
             }
         }
-        for document in suite.documents() {
+        for document in self.documents() {
             for field in document.fields() {
                 let problem = match field.resolve(roots, &base) {
                     Err(error) => error.to_string(),
+                    Ok(_) if !check || (field.environment.is_some() && inspection == Inspection::Resources) => continue,
                     Ok(path) if field.key == "command" => {
                         if command_available(&path) { continue; }
                         format!("未找到可执行程序：{}", path.display())

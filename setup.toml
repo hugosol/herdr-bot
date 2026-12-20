@@ -1,0 +1,48 @@
+[config.core.chat]
+toolkit = "/*unset*/"
+
+[config.core.chat.agents]
+omp = "/*unset*/"
+pi = "/*unset*/"
+
+[config.core.chat.pi-durable]
+auth_file = "${core.chat.agents.pi}/auth.json"
+
+[config.features.chat.pi-durable.native_workflow]
+module = "/*unset*/"
+
+[config.features.operations]
+streaming = "/*unset*/"
+
+[config.features.roots]
+zone_parent = "/*unset*/"
+
+[config.features.server]
+proxy = "/*unset*/"
+
+[environment.core.node]
+probe = ["--version"]
+expect_pattern = '^v\d+\.\d+\.\d+'
+
+[environment.core.npm]
+probe = ["--version"]
+
+[environment.core.bun]
+probe = ["--version"]
+
+[environment.core.git]
+probe = ["--version"]
+
+[environment.core.pi]
+probe = ["--version"]
+requires = ["core.node"]
+
+[environment.core.omp]
+probe = ["--version"]
+requires = ["core.bun"]
+
+[environment.core.herdr]
+
+[environment.core.herdr-app]
+
+[environment.core.hc]

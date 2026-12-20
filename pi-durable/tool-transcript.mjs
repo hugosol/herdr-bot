@@ -269,7 +269,12 @@ export function toolTranscript(conversationId, { native = false, taskIds } = {})
         if (message.role !== 'user' && message.role !== 'assistant') continue;
         if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
         const text = messageText(message.content);
-        if (text) messages.push({ entryId: entry.id, role: message.role, text });
+        if (!text) continue;
+        const projected = { entryId: entry.id, role: message.role, text };
+        const { timestamp } = message;
+        // Keep only Unix milliseconds in the range supported by Date.
+        if (Number.isInteger(timestamp) && timestamp >= 0 && timestamp <= 8_640_000_000_000_000) projected.timestamp = timestamp;
+        messages.push(projected);
       }
     }
     for (const slot of live?.tools ?? []) {

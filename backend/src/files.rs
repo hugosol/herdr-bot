@@ -278,7 +278,7 @@ impl FileAccess {
     }
     /// Reject redirection at any existing component of a managed tree, including
     /// Windows junctions. Missing descendants can be created under this scope.
-    pub(crate) fn check_directory_path(&self, path: &Path) -> io::Result<()> {
+    pub fn check_directory_path(&self, path: &Path) -> io::Result<()> {
         let path = absolute(path)?;
         self.authorize(&path, true)?;
         for ancestor in path.ancestors().filter(|p| p.is_absolute()) {

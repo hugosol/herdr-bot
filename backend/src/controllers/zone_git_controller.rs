@@ -57,11 +57,101 @@ pub(crate) async fn zone_git_status(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoryQuery {
+    zone: String,
+    branch: Option<String>,
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    offset: usize,
+}
 
+pub(crate) async fn zone_git_history(
+    State(state): State<AppState>,
+    query: Result<Query<HistoryQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(q)) = query else {
+        return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "提交历史查询参数无效。".into());
+    };
+    match operations::history(&state, &q.zone, q.branch, q.query, q.offset).await {
+        Ok(history) => Json(history).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RevisionQuery {
+    zone: String,
+    id: String,
+}
 
+pub(crate) async fn zone_git_revision(
+    State(state): State<AppState>,
+    query: Result<Query<RevisionQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(q)) = query else {
+        return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "选择提交需要 zone 和提交 ID。".into());
+    };
+    match operations::revision(&state, &q.zone, q.id).await {
+        Ok(revision) => Json(revision).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
 
-/// 一次审查 diff 请求的查询参数：登记路径、新路径与可选的 Git 旧路径。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecordsQuery {
+    zone: String,
+    source: Option<String>,
+    target: Option<String>,
+    merge: Option<String>,
+    #[serde(default)]
+    offset: usize,
+}
+
+pub(crate) async fn zone_git_records(
+    State(state): State<AppState>,
+    query: Result<Query<RecordsQuery>, QueryRejection>,
+) -> Response {
+    use git::history::RecordRange;
+    let invalid = || rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "提交记录需要一对源和目标，或单个合并提交 ID。".into());
+    let Ok(Query(q)) = query else { return invalid() };
+    let range = match (q.source, q.target, q.merge) {
+        (Some(source), Some(target), None) => RecordRange::Mainline { source, target },
+        (None, None, Some(id)) => RecordRange::Merge(id),
+        _ => return invalid(),
+    };
+    match operations::records(&state, &q.zone, range, q.offset).await {
+        Ok(records) => Json(records).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CompareQuery {
+    zone: String,
+    source: String,
+    target: String,
+}
+
+pub(crate) async fn zone_git_compare(
+    State(state): State<AppState>,
+    query: Result<Query<CompareQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(q)) = query else {
+        return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "比较需要 zone、源和目标。".into());
+    };
+    let range = git::Revisions { source: q.source, target: q.target, expected_head: None };
+    match operations::compare(&state, &q.zone, range).await {
+        Ok(result) => Json(result).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DiffQuery {
@@ -69,9 +159,12 @@ pub(crate) struct DiffQuery {
     path: String,
     #[serde(default)]
     old_path: Option<String>,
+    source: Option<String>,
+    target: Option<String>,
+    expected_head: Option<String>,
 }
 
-/// “读取审查 diff”：旧侧取当前分支最新本地提交，新侧取最终本地文件。
+/// 未指定比较双方时，按默认比较读取 HEAD 与工作树内容。
 ///
 /// 新增、删除、已识别重命名与部分暂存都使用同一入口；旧路径只用于定位 Git 历史内容，仍先经过
 /// zone 根边界检查。任一侧超限或二进制时返回明确限制，不返回完整内容。
@@ -85,7 +178,7 @@ pub(crate) async fn zone_change_diff(
             return rejected_owned(
                 StatusCode::BAD_REQUEST,
                 "invalid-query",
-                "审查 diff 需要 `zone` 与 `path` 参数，可选 `oldPath`，且不接受其他参数。"
+                "审查 diff 需要 `zone` 与 `path` 参数，可选 `oldPath` 及一对 `source`、`target`。"
                     .to_string(),
             );
         }
@@ -105,7 +198,12 @@ pub(crate) async fn zone_change_diff(
         );
     }
 
-    match operations::diff(&state, &query.zone, query.path, query.old_path).await {
+    let range = match (query.source, query.target) {
+        (None, None) if query.expected_head.is_none() => None,
+        (Some(source), Some(target)) => Some(git::Revisions { source, target, expected_head: query.expected_head }),
+        _ => return rejected_owned(StatusCode::BAD_REQUEST, "invalid-query", "必须同时指定源和目标。".into()),
+    };
+    match operations::diff(&state, &query.zone, query.path, query.old_path, range).await {
         Ok(diff) => (StatusCode::OK, Json(diff)).into_response(),
         Err(error) => HttpError(error).into_response(),
     }

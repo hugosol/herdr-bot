@@ -14,7 +14,7 @@ import {
 } from '../controllers/chatController'
 import { LaunchStages } from './LaunchStages'
 import { listBots } from '../controllers/botController'
-import { fetchTasks, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
+import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
 import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
@@ -22,16 +22,33 @@ import { fetchZones, type ZoneRegistration } from '../controllers/zoneController
 import { NierButton } from '../app/NierButton'
 import { GroupOptions, useGroupRefresh } from '../app/entityGroups'
 import { renderChatNameExample } from '../tasks/chatNaming'
-import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatZoneField, chatTaskSelection } from './ChatLaunchFields'
+import { ChatNameRuleEditor } from '../tasks/ChatNameRuleEditor'
+import { ChatInitialMessageField, ChatInputField, ChatPrompt, ChatZoneField, chatTaskSelection } from './ChatLaunchFields'
+import { useChatFieldHighlight } from './useChatFieldHighlight'
 
-const STAGE_LABELS = {
-  starting: '正在启动',
-  initializing: '正在初始化输入',
-  submitting: '正在提交初始指示',
+const LAUNCH_STAGES = {
+  starting: { label: '正在启动', step: 1 },
+  initializing: { label: '正在初始化输入', step: 2 },
+  submitting: { label: '正在提交初始指示', step: 3 },
+}
+
+function LaunchProgress({ creation }: { creation: ChatCreation | null }) {
+  const stage = creation?.stage
+  if (stage === 'failed') return null
+  const complete = stage === 'succeeded'
+  const { label, step } = stage === undefined ? { label: '正在提交创建请求', step: undefined }
+    : complete
+      ? { label: creation?.inputSubmitted ? '创建成功，初始指示已提交' : '创建成功，无需发送初始指示', step: 4 }
+      : LAUNCH_STAGES[stage]
+  return (
+    <div className="chat-stage" data-kind={complete ? 'success' : 'pending'}>
+      <span role="status" data-testid={complete ? 'chat-create-success' : 'chat-create-stage'}>{label}</span>
+      <progress aria-label="创建进度" aria-valuetext={label} value={step} max={4} />
+    </div>
+  )
 }
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
-  workspace: '查找 Workspace',
   tab: '准备终端',
   start: '启动 agent',
   submit: '提交初始指示',
@@ -43,14 +60,14 @@ const FAILURE_STAGE_LABELS: Record<string, string> = {
  * 明确被拒绝与超时/无法确认是两种不同事实：只有前者能说提交失败；后者只能说明投递结果
  * 未确认，不能表述成确定未发送。已经取得的对象保留，页面不提供自动重发或清理。
  */
-function failureOutcomeText(creation: ChatCreation): string {
+function failureOutcomeText(creation: ChatCreation): string | null {
   const failure = creation.failure
   if (failure === undefined) {
     return '本次创建没有完成；无法确认后续动作是否发生，不会自动重试。'
   }
   switch (failure.stage) {
     case 'workspace':
-      return '本次没有新建 Tab，也没有启动 agent；已保留表单，确认宿主配置后可再次创建。'
+      return null
     case 'tab':
     case 'start':
       return (creation.agentStartOutcome === 'not_started'
@@ -86,6 +103,12 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     : rerun !== undefined && history === undefined ? '' : startingTaskId)
   const taskId = taskChoice ?? ''
   const [zone, setZone] = useState(history?.zoneId ?? initialZone)
+  // Capture sources before the first available Task and its defaults are auto-selected.
+  const [prefilled, setPrefilled] = useState(() => ({
+    zone: Boolean(zone || initialCwd || (useTaskDefaultZone && taskId)),
+    task: Boolean(taskId),
+    suite: Boolean(history?.suite || taskId),
+  }))
   const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
   const [zoneError, setZoneError] = useState<string | null>(null)
   const [options, setOptions] = useState<TaskOptions | null>(null)
@@ -118,6 +141,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
   const previewSequence = useRef(0)
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  const fields = useRef<HTMLDivElement>(null)
+  useChatFieldHighlight(fields)
 
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -176,7 +201,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           if (current === null) return available[0]?.id ?? null
           return available.some(task => task.id === current) ? current : ''
         })
-        setLoadError(null)
+        setLoadError(startingTaskId && result.issues?.length && !result.tasks.some(task => task.id === startingTaskId)
+          ? missingTaskReason(result, startingTaskId) : null)
       } else {
         setTasks(null)
         setLoadError(
@@ -193,7 +219,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     return () => {
       cancelled = true
     }
-  }, [groupRevision, chief, orchestrateOnly, allowOrchestrate])
+  }, [groupRevision, chief, orchestrateOnly, allowOrchestrate, startingTaskId])
 
   useEffect(() => {
     let cancelled = false
@@ -240,6 +266,11 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
 
   useEffect(() => setNotice(null), [taskId])
 
+  // 只用首次选中的 Task 初始化标题；预览上下文变化不能覆盖本次规则。
+  useEffect(() => {
+    if (selectedTask) setChatNameRule(current => current ?? selectedTask.chatName)
+  }, [selectedTask])
+
   // 每次选择变化先作废旧请求；名称编辑不触发请求。
   useEffect(() => {
     const sequence = ++previewSequence.current
@@ -255,7 +286,6 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       setPreviewing(false)
       if (result.kind === 'ok') {
         setPreview(result.value)
-        setChatNameRule(current => current ?? result.value.chatNameRule)
       } else {
         setPreview(null)
         setPreviewError(
@@ -272,7 +302,9 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     if (!selection) return
     const next = { ...selection, ...patch }
     if (next.skill !== selection.skill) setSkillArgs('')
-    if (next.agent !== agent || (next.suite ?? null) !== suite) {
+    const suiteChanged = (next.suite ?? null) !== suite
+    if (prefilled.suite && suiteChanged) setPrefilled(current => ({ ...current, suite: false }))
+    if (next.agent !== agent || suiteChanged) {
       previewSequence.current++
       setPreview(null)
     }
@@ -317,6 +349,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
 
   const placementFailed = creation?.stage === 'failed' && (creation.failure?.stage === 'workspace' ||
     creation.failure?.stage === 'tab' && creation.agentStartOutcome === 'not_started')
+  const failureOutcome = creation?.stage === 'failed' ? failureOutcomeText(creation) : null
   const running = creation !== null && creation.stage !== 'succeeded' && creation.stage !== 'failed'
   const finished = creation !== null && !running && !placementFailed
   const disabled = submitting || running || finished
@@ -327,6 +360,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     if (!canSubmit || preview === null || selection === undefined) return
 
     body.current?.focus({ preventScroll: true })
+    setCreation(null)
     setSubmitting(true)
     setRequestError(null)
     setObservationError(null)
@@ -334,7 +368,7 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
     if (durable && onOrchestrateLaunched) {
       const result = await launchOrchestrateChat({
         zoneId: zone, taskId: preview.taskId, chatNo: preview.chatNo, expectedName: name,
-        chatNameRule, ...initialMessage, model: selection.model, thinking: selection.thinking, prompt: override.prompt,
+        chatNameRule, ...initialMessage, model: selection.model, thinking: selection.thinking,
         ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
       })
       // A dismissed launch continues on the server; its reply must not close a newer dialog.
@@ -373,9 +407,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
           ? result.message
           : '无法确认创建请求结果：请求没有得到可用响应。',
       )
-      // 预览可能已过期（Task 被编辑）：丢弃旧名称，重新从后端取一次。
+      // 重新获取预览上下文，保留用户输入的标题规则。
       setPreview(null)
-      setChatNameRule(null)
       setPreviewRevision((revision) => revision + 1)
     }
   }
@@ -386,107 +419,13 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       className="zone-modal--native chat-modal"
       data-testid="chat-creation-dialog"
       aria-label={zone ? `从 ${zone} 发起 Chat` : '发起 Chat'}
-      onCancel={event => { event.preventDefault(); onClose() }}
+      closedby="none"
+      onCancel={event => event.preventDefault()}
     >
       <form className="zone-dialog nier-sheet nier-form nier-dialog chat-dialog" onSubmit={event => void submit(event)}>
-        <h2 className="zone-dialog__title">发起 Chat</h2>
-        <div className="chat-dialog__body" ref={body} role="region" aria-label="发起设置与结果" tabIndex={0}>
-          {rerun && <p>重新发起来源：{rerun.agentType} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
-          {retroSelector !== undefined && <dl className="chat-result" aria-label="复盘记录">
-            <div><dt>原生会话</dt><dd>{retroSelector.agentType} · <code>{retroSelector.sessionId}</code></dd></div>
-            {retro !== undefined && <>
-              <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
-              {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
-            </>}
-          </dl>}
-          {durable || orchestrateOnly ? <p className="zone-dialog__hint">pi-durable 在所选 zone 启动对话，按 Task 角色加载固定能力，不使用 Suite 或初始 Skill。外部节点仍由 herdr-bot 发起。</p> : <p className="zone-dialog__hint">
-            新 Chat 使用所选 zone 的工作目录，展示位置由宿主自动选择。
-            无论选择哪项，都以所选 zone 的目录作为工作目录。
-            启动时按当前 Suite 配置加载资源，关闭扩展自动发现。启动前不检查 Suite 的外部路径，可在 Suite 页面单独检查配置。
-          </p>}
-
-          <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} onChange={value => {
-            zoneInitialized.current = true
-            if (value === zone) return
-            previewSequence.current++
-            setPreview(null)
-            setZone(value)
-          }} />
-          {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
-          {zones?.length === 0 && <p>尚未登记 zone。</p>}
-          {zoneUnavailable && <p className="zone-feedback" role="alert">zone「{zone}」不可用，请选择已登记 zone。</p>}
-          {initialCwd !== undefined && zones !== null && !validZone && <p role="status">历史目录未唯一匹配已登记 zone，请选择。</p>}
-          {zoneError !== null && <p className="zone-feedback" role="alert">{zoneError}</p>}
-
-          <label className="zone-form__label" htmlFor="task">
-            Task
-          </label>
-          <select
-            id="task"
-            className="zone-form__input zone-form__select"
-            data-testid="task"
-            value={taskId}
-            onChange={event => {
-              if (event.target.value === taskId) return
-              // Orchestrate follows the selected Task even when the zone list arrives later.
-              if (useTaskDefaultZone) zoneInitialized.current = !orchestrateOnly || zones !== null
-              previewSequence.current++
-              setPreview(null)
-              if (rerun === undefined || taskId !== '') {
-                setChatNameRule(null)
-                setOverride({})
-                setSkillArgs('')
-              }
-              const next = event.target.value
-              if (orchestrateOnly) {
-                const defaultZone = tasks?.find(task => task.id === next)?.defaultZone
-                setZone(zones?.find(entry => entry.id === defaultZone)?.id ?? '')
-              }
-              setTaskId(next)
-            }}
-            disabled={tasks === null || disabled}
-          >
-            {tasks === null && <option value="">正在读取 Task……</option>}
-            {tasks !== null && <option value="">{tasks.length === 0 ? '没有可用的 Task' : '请选择 Task'}</option>}
-            {<GroupOptions items={tasks ?? []} groupOf={task => task.group}>{(task) => (
-              <option key={task.id} value={task.id}>
-                {task.name}（{task.agent}）
-              </option>
-            )}</GroupOptions>}
-          </select>
-          <ChatInitialMessageField value={sendInitialMessage} disabled={disabled} onChange={setSendInitialMessage} />
-          {sendInitialMessage && taskPrompt !== undefined && (durable
-            ? <ChatPrompt id="chat-prompt" value={taskPrompt} disabled={disabled} onChange={prompt => setOverride(current => ({ ...current, prompt }))} />
-            : <ChatPrompt value={taskPrompt} />)}
-
-          {tasks !== null && !selectedTask && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
-          {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
-          {tasks !== null && !selectedTask && history === undefined && rerun !== undefined && tasks.some(task => task.id === startingTaskId) &&
-            <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
-
-          {selection && options && <>
-            <TaskSelectionControls value={selection} options={{ ...options, agents: durable ? ['pi-durable'] : options.agents.filter(agent => agent !== 'pi-durable') }} prefix="chat" disabled={disabled}
-              showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeSelection} />
-            {sendInitialMessage && selection.skill && !durable && <>
-              <label className="zone-form__label" htmlFor="chat-skill-args">Skill 参数</label>
-              <textarea id="chat-skill-args" className="zone-form__input chat-input" rows={2} disabled={disabled}
-                value={skillArgs} onChange={event => setSkillArgs(event.target.value)} />
-            </>}
-            <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled}
-              onChange={suite => changeSelection({ suite })} />
-            <p className="zone-dialog__hint">这些选择仅用于本次 Chat，不修改 Task 配置。</p>
-            {agentIssue && <p className="zone-feedback" role="alert">agent「{agent}」不可用，请显式修正本次选择。</p>}
-            {modelIssue && <p className="zone-feedback" role="alert">{durable && selection.model === 'default'
-              ? 'pi-durable 必须选择明确的模型。' : '模型或思考级别不可用，请显式修正本次选择。'}</p>}
-            {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
-          </>}
-
-          {sendInitialMessage && <ChatInputField id="chat-input" value={input} disabled={disabled} onChange={setInput} retro={retroSelector !== undefined} />}
-          <ChatNameRuleField id="chat-name-rule" value={chatNameRule} onChange={setChatNameRule}
-            disabled={preview === null || previewing || disabled}
-            hint="可修改固定文字，保留的占位符会自动转换；仅影响本次创建，不修改 Task。" />
-          <span className="zone-form__label">最终名称预览</span>
+        <h2 className="zone-dialog__title">
           <output
+            id="chat-name-preview"
             className="chat-name-preview"
             data-testid="chat-name-preview"
             aria-live="polite"
@@ -495,89 +434,173 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
             {previewing
               ? '正在生成名称……'
               : preview !== null
-                ? name || '请输入名称规则'
+                ? name || '请输入标题'
                 : previewError !== null
                   ? '名称暂不可用'
                   : zoneUnavailable || (selection && !compatible)
                     ? '请先修正本次选择'
-                    : '选择 Task 后显示'}
+                    : !taskId ? '选择 Task 后显示' : '选择 zone 后显示'}
           </output>
-          {preview !== null && !previewing && !validName && (
-            <p className="zone-feedback" role="alert">名称必须是非空单行文字。</p>
-          )}
+        </h2>
+        <div className="chat-dialog__scroll" ref={body} role="region" aria-label="发起设置与结果" tabIndex={0}>
+          <div className="chat-dialog__body" ref={fields}>
+            <ChatNameRuleEditor compact value={chatNameRule} onChange={setChatNameRule} disabled={disabled} />
+            {preview !== null && !previewing && !validName && (
+              <p className="zone-feedback" role="alert">名称必须是非空单行文字。</p>
+            )}
+            {rerun && <p>重新发起来源：{rerun.agentType} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
+            {retroSelector !== undefined && <dl className="chat-result" aria-label="复盘记录">
+              <div><dt>原生会话</dt><dd>{retroSelector.agentType} · <code>{retroSelector.sessionId}</code></dd></div>
+              {retro !== undefined && <>
+                <div><dt>历史目录</dt><dd>{retro.cwd ?? '未记录'}</dd></div>
+                {retro.sessionFile && <div><dt>原生会话文件</dt><dd>{retro.sessionFile}</dd></div>}
+              </>}
+            </dl>}
 
-          {loadError !== null && (
-            <p className="zone-feedback" data-testid="chat-load-error" data-kind="error" role="alert">
-              {loadError}
-            </p>
-          )}
-          {previewError !== null && (
-            <p className="zone-feedback" data-testid="chat-preview-error" data-kind="error" role="alert">
-              {previewError}
-            </p>
-          )}
-          {requestError !== null && (
-            <p className="zone-feedback" data-testid="chat-request-error" data-kind="error" role="alert">
-              {requestError}
-            </p>
-          )}
-          {observationError !== null && (
-            <p
-              className="zone-feedback"
-              data-testid="chat-observation-error"
-              data-kind="error"
-              role="alert"
+            <ChatZoneField id="chat-zone" value={zone} zones={zones} disabled={disabled} prefilled={prefilled.zone && !!zone} onChange={value => {
+              zoneInitialized.current = true
+              if (value === zone) return
+              if (prefilled.zone) setPrefilled(current => ({ ...current, zone: false }))
+              previewSequence.current++
+              setPreview(null)
+              setZone(value)
+            }} />
+            {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
+            {zones?.length === 0 && <p>尚未登记 zone。</p>}
+            {zoneUnavailable && <p className="zone-feedback" role="alert">zone「{zone}」不可用，请选择已登记 zone。</p>}
+            {initialCwd !== undefined && zones !== null && !validZone && <p role="status">历史目录未唯一匹配已登记 zone，请选择。</p>}
+            {zoneError !== null && <p className="zone-feedback" role="alert">{zoneError}</p>}
+
+            <label className="zone-form__label" htmlFor="task">
+              Task
+            </label>
+            <select
+              id="task"
+              className="zone-form__input zone-form__select"
+              data-testid="task"
+              data-prefilled={prefilled.task && taskId ? true : undefined}
+              value={taskId}
+              onChange={event => {
+                if (event.target.value === taskId) return
+                if (prefilled.task || prefilled.suite) setPrefilled(current => ({ ...current, task: false, suite: false }))
+                // Orchestrate follows the selected Task even when the zone list arrives later.
+                if (useTaskDefaultZone) zoneInitialized.current = !orchestrateOnly || zones !== null
+                previewSequence.current++
+                setPreview(null)
+                if (rerun === undefined || taskId !== '') {
+                  setOverride({})
+                  setSkillArgs('')
+                }
+                const next = event.target.value
+                if (orchestrateOnly) {
+                  const defaultZone = tasks?.find(task => task.id === next)?.defaultZone
+                  setZone(zones?.find(entry => entry.id === defaultZone)?.id ?? '')
+                }
+                setTaskId(next)
+              }}
+              disabled={tasks === null || disabled}
             >
-              {observationError}
-            </p>
-          )}
+              {tasks === null && <option value="">正在读取 Task……</option>}
+              {tasks !== null && <option value="">{tasks.length === 0 ? '没有可用的 Task' : '请选择 Task'}</option>}
+              {<GroupOptions items={tasks ?? []} groupOf={task => task.group}>{(task) => (
+                <option key={task.id} value={task.id}>
+                  {task.name}（{task.agent}）
+                </option>
+              )}</GroupOptions>}
+            </select>
 
-          {creation !== null && creation.stage !== 'succeeded' && creation.stage !== 'failed' && (
-            <p className="chat-stage" data-testid="chat-create-stage" role="status">
-              {STAGE_LABELS[creation.stage]}
-            </p>
-          )}
+            {tasks !== null && !selectedTask && !loadError && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
+            {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
+            {tasks !== null && !selectedTask && history === undefined && rerun !== undefined && tasks.some(task => task.id === startingTaskId) &&
+              <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
 
-          {creation !== null && (
-            <dl className="chat-result" data-testid="chat-result">
-              <div>
-                <dt>Chat</dt>
-                <dd data-testid="chat-result-name">{creation.name}</dd>
+            {selection && options && (
+              <TaskSuiteControl value={selection} options={options} prefix="chat" disabled={disabled} prefilled={prefilled.suite && !!suite}
+                onChange={suite => changeSelection({ suite })} />
+            )}
+            <ChatInitialMessageField value={sendInitialMessage} disabled={disabled} onChange={setSendInitialMessage} />
+            {selection && options && <>
+              <div className="chat-options">
+                <TaskSelectionControls value={selection} options={{ ...options, agents: durable ? ['pi-durable'] : options.agents.filter(agent => agent !== 'pi-durable') }} prefix="chat" disabled={disabled}
+                  showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeSelection} />
               </div>
-              <div>
-                <dt>zone</dt>
-                <dd data-testid="chat-result-zone">{creation.zone}</dd>
-              </div>
-              <LaunchStages creation={creation} />
-            </dl>
-          )}
+              {sendInitialMessage && selection.skill && !durable && (
+                <details key={selection.skill}>
+                  <summary>Skill 参数{skillArgs && <span>已填写</span>}</summary>
+                  <textarea aria-label="Skill 参数" id="chat-skill-args" className="zone-form__input chat-input" rows={2} disabled={disabled}
+                    value={skillArgs} onChange={event => setSkillArgs(event.target.value)} />
+                </details>
+              )}
+              {agentIssue && <p className="zone-feedback" role="alert">agent「{agent}」不可用，请显式修正本次选择。</p>}
+              {modelIssue && <p className="zone-feedback" role="alert">{durable && selection.model === 'default'
+                ? 'pi-durable 必须选择明确的模型。' : '模型或思考级别不可用，请显式修正本次选择。'}</p>}
+              {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
+            </>}
 
-          {creation?.stage === 'succeeded' && (
-            <p
-              className="zone-feedback"
-              data-testid="chat-create-success"
-              data-kind="success"
-              role="status"
-            >
-              {creation.inputSubmitted ? '创建成功，初始指示已提交' : '创建成功，无需发送初始指示'}
-            </p>
-          )}
+            {sendInitialMessage && <>
+              {taskPrompt !== undefined && <ChatPrompt value={taskPrompt} />}
+              <ChatInputField autoGrow id="chat-input" value={input} disabled={disabled} onChange={setInput}
+                label={retroSelector ? '补充复盘要求（可为空）' : '补充说明'} />
+            </>}
 
-          {creation?.stage === 'failed' && (
-            <div
-              className="zone-feedback"
-              data-testid="chat-create-failure"
-              data-kind="error"
-              role="alert"
-            >
-              <p>
-                {creation.chatId ? 'Chat 已接入' : creation.admissionTimedOut ? 'Chat 接入超时' : '创建失败'}（{creation.chatId && creation.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）：
-                {creation.failure?.message ?? '后端没有给出可读说明。'}
+            {!selectedTask && loadError !== null && (
+              <p className="zone-feedback" data-testid="chat-load-error" data-kind="error" role="alert">
+                {loadError}
               </p>
-              <p>{failureOutcomeText(creation)}</p>
-            </div>
-          )}
+            )}
+            {previewError !== null && (
+              <p className="zone-feedback" data-testid="chat-preview-error" data-kind="error" role="alert">
+                {previewError}
+              </p>
+            )}
+            {requestError !== null && (
+              <p className="zone-feedback" data-testid="chat-request-error" data-kind="error" role="alert">
+                {requestError}
+              </p>
+            )}
+            {observationError !== null && (
+              <p
+                className="zone-feedback"
+                data-testid="chat-observation-error"
+                data-kind="error"
+                role="alert"
+              >
+                {observationError}
+              </p>
+            )}
+
+            {creation !== null && (
+              <dl className="chat-result" data-testid="chat-result">
+                <div>
+                  <dt>Chat</dt>
+                  <dd data-testid="chat-result-name">{creation.name}</dd>
+                </div>
+                <div>
+                  <dt>zone</dt>
+                  <dd data-testid="chat-result-zone">{creation.zone}</dd>
+                </div>
+                <LaunchStages creation={creation} />
+              </dl>
+            )}
+
+            {creation?.stage === 'failed' && (
+              <div
+                className="zone-feedback"
+                data-testid="chat-create-failure"
+                data-kind="error"
+                role="alert"
+              >
+                <p>
+                  {creation.chatId ? 'Chat 已接入' : creation.admissionTimedOut ? 'Chat 接入超时' : '创建失败'}
+                  {creation.failure?.stage !== 'workspace' && <>（{creation.chatId && creation.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[creation.failure?.stage ?? ''] ?? '未知阶段'}）</>}：
+                  {creation.failure?.message ?? '后端没有给出可读说明。'}
+                </p>
+                {failureOutcome && <p>{failureOutcome}</p>}
+              </div>
+            )}
+          </div>
         </div>
+        {observationError === null && (submitting || creation !== null) && <LaunchProgress creation={creation} />}
         <div className="zone-dialog__actions">
           <NierButton
             type="button"

@@ -39,7 +39,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native trigger"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../', import.meta.url))) +
-      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\nnative_workflow = { module = ' + JSON.stringify(module) + ' }\n')
+      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-trigger', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
@@ -126,6 +126,14 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     expect((await chats()).map(chat => chat.chatId).sort()).toEqual(initialChats.map(chat => chat.chatId).sort())
     expect(server.herdrCalls()).toEqual([])
     await page.goto(server.baseURL)
+    for (const { name } of initialChats) {
+      await page.getByRole('tab', { name, exact: true }).click()
+      const panel = page.getByRole('tabpanel', { name, exact: true })
+      const body = panel.getByRole('list', { name: '对话正文', exact: true })
+      await expect(body).toContainText(name === chief.name ? fallback : 'MAP-TRIGGER-INPUT')
+      await expect(body).toContainText('TRIGGER-NATIVE-RECEIVED')
+      await expect(panel.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
+    }
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     await expect(page.getByRole('button', { name: 'chief-occupied', exact: true })).toContainText('调用 Bot')
     await page.getByRole('button', { name: 'chief-occupied', exact: true }).click()

@@ -9,11 +9,13 @@ import { registerChat, startServer, type E2EServer, type TaskView } from '../sup
 import {
   activate,
   expectDialogInsideViewport,
+  expectDraftAfterDoubleEscape,
   expectNoHorizontalOverflow,
   jsonPost,
   saveTask,
   scrollToDialogAction,
   serializedChatRule,
+  switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
 
@@ -238,18 +240,31 @@ for (const profile of PROFILES) {
         const zoneField = dialog.getByRole('combobox', { name: 'zone', exact: true })
         await expect(zoneField).toBeEnabled()
         await page.keyboard.press('Tab')
-        await expect(zoneField).toBeFocused()
+        const title = dialog.getByRole('textbox', { name: '标题' })
+        await expect(title).toBeFocused()
+        const actions = [...await title.getByRole('button').all(), dialog.getByRole('button', { name: '插入命名字段' })]
+        for (const action of [...actions, zoneField]) {
+          await page.keyboard.press('Tab')
+          await expect(action).toBeFocused()
+        }
+        for (const action of [...actions.reverse(), title]) {
+          await page.keyboard.press('Shift+Tab')
+          await expect(action).toBeFocused()
+        }
         await page.keyboard.press('Shift+Tab')
         await expect(fields).toBeFocused()
         // Even a direct focus request cannot move focus behind a native modal.
         await page.getByTestId('server-button').focus()
         await expect(fields).toBeFocused()
         await expectDialogInsideViewport(dialog)
-        const appearance = await dialog.locator('form, button').evaluateAll(nodes => nodes.map(node => {
+        const appearance = await dialog.locator('form, .zone-dialog__actions button, .chat-name-add').evaluateAll(nodes => nodes.map(node => {
           const style = getComputedStyle(node)
           return [style.width, style.borderWidth, style.borderRadius, style.fontSize, style.padding]
         }))
-        await page.keyboard.press('Escape')
+        const input = dialog.getByTestId('chat-input')
+        await input.fill(MULTILINE_INPUT)
+        await expectDraftAfterDoubleEscape(input, MULTILINE_INPUT)
+        await dialog.getByTestId('chat-create-close').click()
         await expect(dialog).toHaveCount(0)
         await expect(opener).toBeFocused()
         return appearance
@@ -263,7 +278,11 @@ for (const profile of PROFILES) {
       await selectTab(page, 'tab-orchestrate', profile.hasTouch)
       expect(await checkEntry(page.getByRole('button', { name: '发起 Chat', exact: true }))).toEqual(standard)
       await selectTab(page, 'tab-tasks', profile.hasTouch)
-      expect(await checkEntry(page.getByTestId('task-create-chat'))).toEqual(standard)
+      const taskLaunch = page.getByTestId('task-create-chat')
+      expect(await checkEntry(taskLaunch)).toEqual(standard)
+      await activate(taskLaunch, profile.hasTouch)
+      await expect(page.getByTestId('chat-input')).toBeEditable()
+      await page.getByTestId('chat-create-close').click()
       await openFiles(page, profile.hasTouch)
       expect(await checkEntry(zoneRowFor(page, zone).getByTestId('zone-create-chat'))).toEqual(standard)
       expect(server.herdrTabs()).toEqual([])
@@ -295,6 +314,7 @@ for (const profile of PROFILES) {
       expect(taskFields(shared.tasks[0])).toEqual(TASK)
 
       // 编辑：带回已保存值，保存后独立客户端读到新字面值。
+      await switchToTaskList(page, profile.hasTouch)
       const row = page.getByTestId('task-item')
       await activate(row.getByTestId('task-edit'), profile.hasTouch)
       const editDialog = page.getByTestId('task-dialog')
@@ -457,9 +477,11 @@ test.describe('移动尺寸失败结果', () => {
     // 在最终失败前能看到启动、一次提交。
     const stage = dialog.getByTestId('chat-create-stage')
     await expect(stage).toHaveText('正在启动')
+    await expect(dialog.getByRole('progressbar')).toBeInViewport({ ratio: 1 })
     await expect(stage).toHaveText('正在提交初始指示', { timeout: 10_000 })
     const failure = dialog.getByTestId('chat-create-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
+    await expect(dialog.getByRole('progressbar')).toBeHidden()
     await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
     await expect(failure.getByText(/Chat 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })

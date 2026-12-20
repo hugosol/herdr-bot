@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startServer, type E2EServer, type TaskView } from '../support/support'
-import { zoneRowFor } from '../support/ui'
+import { switchToTaskList, zoneRowFor } from '../support/ui'
 
 test.use({ trace: 'on' })
 let server: E2EServer
@@ -76,6 +76,7 @@ async function setup() {
 async function edit(page: Page, id: string) {
   await page.goto(`${server.baseURL}?layout=expanded`)
   await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
   await page.locator(`[data-task-id="${id}"]`).getByTestId('task-edit').click()
 }
 async function summary(page: Page) {

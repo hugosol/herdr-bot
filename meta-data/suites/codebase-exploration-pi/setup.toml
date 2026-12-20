@@ -1,0 +1,14 @@
+[config.features.suite.skills]
+wayfinder = "/*unset*/"
+wayfinder_skills = "${features.suite.skills.wayfinder}/skills"
+expert_translate = "/*unset*/"
+pdf_book_translate = "/*unset*/"
+
+[config.features.suite.mcp]
+codebase_memory_mcp = "/*unset*/"
+
+[config.features.suite.extensions]
+pi_extensions = "/*unset*/"
+
+[environment.features.codebase-memory-mcp]
+path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"

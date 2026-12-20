@@ -217,7 +217,7 @@ export async function launchOrchestrateChat(input: {
   return { kind: 'unreachable' }
 }
 
-type OrchestrateMessage = { entryId: number; role: 'user' | 'assistant'; text: string }
+type OrchestrateMessage = { entryId: number; role: 'user' | 'assistant'; text: string; timestamp?: number }
 
 const ORCHESTRATE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
 
@@ -295,6 +295,7 @@ export type OrchestrateWorkflow = {
     outputs?: WorkflowOutputs
     nodes: {
       nodeId: string
+      title?: string
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
       execution?: OrchestrateNodeExecution
@@ -375,7 +376,8 @@ function isTranscript(value: unknown): value is OrchestrateTranscript {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
   return Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
-    (message.role === 'user' || message.role === 'assistant') && isString(message.text)) &&
+    (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
+    (message.timestamp === undefined || (Number.isSafeInteger(message.timestamp) && Math.abs(message.timestamp) <= 8.64e15))) &&
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isOrchestrateTool)))
 }
 
@@ -405,7 +407,8 @@ function isOrchestrateWorkflow(value: unknown): value is OrchestrateWorkflow {
     isNullableString(call.parentCallId) && ['active', 'finished', 'cancelled'].includes(call.status) &&
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
     isOptionalWorkflowOutputs(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
-      isString(node.nodeId) && isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
+      isString(node.nodeId) && (node.title === undefined || isString(node.title)) &&
+      isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
       (node.execution === undefined || isNodeExecution(node.execution)) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
       (node.collected === undefined || typeof node.collected === 'boolean') && isOptionalWorkflowOutputs(node.outputs) &&

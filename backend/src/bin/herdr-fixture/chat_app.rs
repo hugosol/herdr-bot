@@ -25,8 +25,11 @@ pub(super) fn publish_binding(launch: &Value, terminal: &Value) -> Value {
     if !flag(&behavior, "missing_app_binding") {
         let nonce = if flag(&behavior, "wrong_app_binding_nonce") { json!("another-launch") } else { argv[3].clone() };
         let terminal = if flag(&behavior, "wrong_app_binding_terminal") { json!("t9x") } else { terminal.clone() };
-        std::fs::write(dir.join("binding"), json!({"nonce":nonce,"terminal":terminal,"socket":socket(),
-            "bootstrap":bootstrap,"parent":std::process::id(),"pid":pid,"cwd":launch["folder"]}).to_string()).unwrap();
+        std::fs::write(dir.join("binding"), json!({
+            "nonce": nonce,
+            "origin": {"HC_TERMINAL_ID": terminal, "HC_TERMINAL_SOCKET": socket()},
+            "bootstrap": bootstrap, "parent": std::process::id(), "pid": pid, "cwd": launch["folder"]
+        }).to_string()).unwrap();
     }
     request
 }

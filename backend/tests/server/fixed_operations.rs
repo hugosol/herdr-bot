@@ -90,6 +90,44 @@ working_directory = '{}'
     }
 }
 
+#[tokio::test]
+async fn unresolved_streaming_only_blocks_the_selected_action() {
+    let executable = Path::new(env!("CARGO_BIN_EXE_herdr-fixture"));
+    for (host, overrides, blocked, allowed, key) in [
+        ("tui", true, "start", "stop", "operations.start.script"),
+        ("app", false, "start", "stop", "operations.start.script"),
+        ("app", true, "stop", "start", "operations.app.stop.working_directory"),
+    ] {
+        let tree = FixtureTree::new("fixed operations unresolved streaming");
+        let mut config = common::config(&tree.script("success.bat"), tree.root());
+        config.agent_host = common::official_host(host, "bot-playground", executable, executable);
+        if overrides {
+            let mut stop = config.operations.stop.clone();
+            stop.working_directory = "${features.operations.streaming}/private-directory".into();
+            config.operations.app = Some(herdr_bot::config::AppOperationBindings {
+                start: config.operations.start.clone(),
+                stop,
+            });
+        }
+        config.operations.start.script = "${features.operations.streaming}/private-script.bat".into();
+        let config = common::load_local_config(config, tree.root(), "features.operations.streaming = '/*unset*/'");
+        let app = herdr_bot::app(&config);
+
+        let (status, body) = common::post_operation(app.clone(), blocked).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], "operation-not-configured");
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains(key) && message.contains("features.operations.streaming"), "{message}");
+        assert!(!body.to_string().contains("private-"));
+        assert!(tree.records().is_empty());
+
+        let (status, body) = common::post_operation(app, allowed).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["outcome"], "completed");
+        assert_eq!(tree.records().len(), 1);
+    }
+}
+
 /// 发一个任意请求，返回状态码与原始响应体。
 async fn send(app: axum::Router, request: Request<Body>) -> (StatusCode, Vec<u8>) {
     let response = app.oneshot(request).await.expect("调用操作接口");

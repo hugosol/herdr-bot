@@ -145,7 +145,9 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
 
     fixture.remove_native_workflow();
     let legacy = Backend::start(&fixture, &source).await;
-    assert_eq!(body(post_json_over_tcp(legacy.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 409)["code"], "workflow-incompatible");
+    let rejected = body(post_json_over_tcp(legacy.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 409);
+    assert_eq!(rejected["code"], "workflow-incompatible");
+    assert!(rejected["message"].as_str().unwrap().contains("features.chat.pi-durable.native_workflow.module"));
     drop(legacy);
     fixture.close().await;
 }

@@ -201,6 +201,7 @@ mod tests {
             zone: "loader registration".to_string(),
             repository: true,
             branch: Some(branch.to_string()),
+            head: None,
             detached: false,
             changes: Arc::default(),
             conflict: false,

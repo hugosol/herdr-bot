@@ -39,7 +39,6 @@ impl Fixture {
         let root = TempDir::new("startup trigger data");
         let host = HerdrFixture::new("startup trigger external host");
         let config = format!(r#"core.server.listen_addr = '127.0.0.1:0'
-core.node = 'node'
 static_directory = 'page'
 [operations.start]
 script = 'unused.bat'

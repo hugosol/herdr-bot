@@ -105,6 +105,10 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       await panel.getByRole('textbox', { name: '消息' }).fill('Run the fixed file operations.')
       await panel.getByRole('button', { name: '发送' }).click()
       const transcript = panel.getByRole('list', { name: '对话正文' })
+      const showTools = panel.getByRole('button', { name: '显示工具详情', exact: true })
+      await expect(showTools).toBeVisible()
+      await expect(transcript.locator('summary:visible')).toHaveCount(0)
+      await showTools.click()
       const bash = transcript.getByRole('listitem').filter({ has: page.getByText('bash', { exact: true }) })
       await expect(bash.getByText('running', { exact: true })).toBeVisible()
       await expect.poll(() => {
@@ -170,6 +174,10 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       const completed = testInfo.outputPath('tools-completed-narrow.png')
       await page.screenshot({ path: completed })
       await testInfo.attach('tools-completed-narrow', { path: completed, contentType: 'image/png' })
+      await panel.getByRole('button', { name: '隐藏工具详情', exact: true }).click()
+      await expect(showTools).toBeVisible()
+      await expect(bash).toBeHidden()
+      await expect(transcript.getByText('Controlled browser turn finished.')).toBeVisible()
     } finally {
       try { await server.stop() }
       finally {

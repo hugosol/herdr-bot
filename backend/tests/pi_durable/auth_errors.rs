@@ -202,7 +202,11 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     assert_eq!(failed["inputFailure"]["code"], "auth-invalid");
     assert_eq!(failed["inputFailure"]["message"], "所选 provider 拒绝了 Pi 凭据。");
     assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Chat.
-    assert_eq!(failed["messages"], json!([{"entryId":failed["messages"][0]["entryId"],"role":"user","text":"Keep the submitted question"}]));
+    let messages = failed["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0]["entryId"].is_u64());
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[0]["text"], "Keep the submitted question");
     assert_no_secret(&get_over_tcp(addr, &format!("{CREATE}/{id}")).await.body, &[BAD_KEY]);
     assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &[BAD_KEY]);
     assert!(requests.try_recv().is_err(), "an additional model request left the runtime");

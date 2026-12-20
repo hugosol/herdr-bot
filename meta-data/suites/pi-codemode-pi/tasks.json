@@ -1,0 +1,20 @@
+{
+  "tasks": [
+    {
+      "id": "tpl-18e104e3c5eaca34-0",
+      "name": "C盘清理大师",
+      "cardStyle": {
+        "front": "lights"
+      },
+      "defaultZone": "default/bot-playground",
+      "chatName": " {task.name} · {chat.no}",
+      "agent": "pi",
+      "taskType": "normal",
+      "model": "gpt-6.1-sol",
+      "thinking": "medium",
+      "skill": null,
+      "prompt": "先看一下C盘当前剩余空间有多少，然后查看C盘\"${features.cleanup.temp}下是不是有很多程序生成的临时文件或者程序build的产物，其中的worktree能否追踪到原本对应的是哪些项目的branch",
+      "suite": "pi-codemode-pi"
+    }
+  ]
+}

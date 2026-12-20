@@ -58,7 +58,7 @@ impl Fixture {
         fs::write(self.path("local/override.toml"), format!(r#"
             core.roots.project = {}
             core.roots.runtime = {}
-            core.chat.pi-durable.node = '${{core.roots.runtime}}/node.exe'
+            environment.core.node.path = '${{core.roots.runtime}}/node.exe'
             core.roots.data = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
@@ -74,7 +74,6 @@ impl Fixture {
             core.agent_host.implementations.app.config.core_executable = 'missing-hc.exe'
             core.agent_host.implementations.tui.entry = '{}'
             core.agent_host.implementations.tui.config.workspace_name = 'absent'
-            core.chat.pi-durable.node = './wrong-node.exe'
             core.roots.data = 'wrong-storage'
             core.chat.pi-durable.auth_file = 'auth.json'
             core.chat.agents.omp = 'owned-omp'
@@ -104,21 +103,25 @@ impl Fixture {
         observer
     }
 
-    fn native_driver(&self, driver: &str) -> PathBuf {
+    fn append_local(&self, settings: &str) {
         use std::io::Write;
+        let mut local = fs::OpenOptions::new().append(true).open(self.path("local/override.toml")).unwrap();
+        writeln!(local, "\n{settings}").unwrap();
+    }
+
+    fn native_driver(&self, driver: &str) -> PathBuf {
         let source = self.config_source_in(&node(), self.root.path());
         let cli = self.path(CLI);
         fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(cli, driver).unwrap();
-        let mut config = fs::OpenOptions::new().append(true).open(self.path("local/override.toml")).unwrap();
-        writeln!(config, "\ncore.chat.pi-durable.native_workflow = {{ module = '../{CLI}' }}").unwrap();
+        self.append_local(&format!("features.chat.pi-durable.native_workflow.module = '../{CLI}'"));
         source
     }
 
     fn remove_native_workflow(&self) {
         let local = self.path("local/override.toml");
         let config = fs::read_to_string(&local).unwrap();
-        let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow")).collect::<Vec<_>>().join("\n");
+        let without_native = config.lines().filter(|line| !line.starts_with("features.chat.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
         fs::write(local, without_native).unwrap();
     }
 
@@ -177,6 +180,7 @@ async fn initializes_real_conversation_without_herdr_or_session_registration() {
     let executable = fixture.path("node.exe");
     fs::copy(node(), &executable).unwrap();
     let source = fixture.config_source(&executable);
+    fs::write(fixture.path("setup.toml"), "[environment.core.node]\npath = '${core.roots.runtime}/wrong/node.exe'\n").unwrap();
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
@@ -340,6 +344,37 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
 }
 
 #[tokio::test]
+async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let provider = TestServer::start_app(axum::Router::new()).await;
+    fixture.configure_model(&format!("http://{}/v1", provider.addr()));
+    let key = "features.chat.pi-durable.native_workflow.module";
+    fixture.append_local(&format!("{key} = '${{features.roots.workflow}}/module.mjs'\nfeatures.server.proxy = '/*unset*/'"));
+    fs::create_dir_all(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{
+        "id":"chief-bot", "name":"Chief", "chatName":"Chief", "agent":"pi-durable", "taskType":"chief",
+        "model":"gpt-6.2-sol", "thinking":"medium", "skill":null, "prompt":""
+    }]}).to_string()).unwrap();
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let response = fixture.launch(&server).await;
+    assert_eq!(response.status, 201, "{}", response.body);
+    let direct: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&direct);
+    let response = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#).await;
+    assert_eq!(response.status, 503, "{}", response.body);
+    let rejected: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(rejected["code"], "durable-workflow-not-configured");
+    let message = rejected["message"].as_str().unwrap();
+    assert!(message.contains(key) && message.contains("features.roots.workflow"), "{message}");
+    assert_eq!(view(&server, direct["chatId"].as_str().unwrap()).await["status"], "ready");
+    drop((server, provider));
+    process.assert_exited().await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn missing_bundle_rejects_launch_even_when_the_source_cli_exists() {
     let fixture = Fixture::new();
     let project = fixture.path("source-only");
@@ -361,13 +396,13 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     // P33/P43: PATH contains a working Node, but the explicit configuration
     // is authoritative. Falling back would wrongly accept this launch.
     let fixture = Fixture::new();
-    let source = fixture.config_source(&fixture.path("node.exe"));
-    // The shared Node runtime is required before binding the HTTP server.
+    let source = fixture.config_source(&fixture.path("missing/node.exe"));
+    // A business router requires the shared Node runtime.
     let config = Config::load(&source).unwrap();
     let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
     let Err(error) = herdr_bot::try_app_with_state(&config, std::sync::Arc::new(herdr_bot::SystemPowerOff), std::sync::Arc::new(sessions))
         else { panic!("missing configured Node must prevent startup"); };
-    assert!(error.to_string().contains("core.node"), "{error:#}");
+    assert!(error.to_string().contains("environment.core.node"), "{error:#}");
     assert!(!fixture.path("workers").exists());
     assert!(!fixture.durable_root().exists());
     fixture.close().await;

@@ -47,6 +47,8 @@ pub struct ExtensionOption {
     pub kind: ExtensionKind,
     #[serde(default)]
     pub entrypoint: PathBuf,
+    #[serde(skip)]
+    entrypoint_error: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -140,19 +142,17 @@ impl FixedCapability {
 
 impl Catalog {
     pub fn load(path: &Path, roots: &crate::paths::Roots) -> Result<Self, TaskError> {
-        Self::load_paths(path, roots, false)
+        Self::parse_paths(path, roots, &Self::read(path)?)
     }
 
     /// Display resolved global fixed entries without requiring installed resources.
     pub(crate) fn suite_extensions(path: &Path, roots: &crate::paths::Roots) -> Result<Vec<FixedExtensionOption>, TaskError> {
-        let catalog = Self::load_paths(path, roots, true)?;
+        let catalog = Self::load(path, roots)?;
         let mut options = Vec::with_capacity(catalog.extensions.len());
-        for mut extension in catalog.extensions {
+        for extension in catalog.extensions {
             if extension.entrypoint.as_os_str().is_empty() {
                 return Err(TaskError::Metadata(format!("选项元数据 {}：扩展 {} 缺少入口路径", path.display(), extension.id)));
             }
-            extension.entrypoint = roots.resolve(&extension.entrypoint, path.parent().unwrap_or_else(|| Path::new(".")))
-                .map_err(|error| TaskError::Metadata(format!("扩展 {} 路径：{error:#}", extension.id)))?;
             let roles: Vec<&str> = [
                 (ExecutionRole::Standalone.into(), "standalone"),
                 (ExecutionRole::Node.into(), "node"),
@@ -166,7 +166,7 @@ impl Catalog {
 
     pub(super) fn load_source(path: &Path, roots: &crate::paths::Roots) -> Result<toml::Table, TaskError> {
         let raw = Self::read(path)?;
-        Self::parse_paths(path, roots, false, &raw)?;
+        Self::parse_paths(path, roots, &raw)?;
         toml::from_str(&raw)
             .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：TOML：{error}", path.display())))
     }
@@ -176,21 +176,20 @@ impl Catalog {
             .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：读取失败：{error}", path.display())))
     }
 
-    fn load_paths(path: &Path, roots: &crate::paths::Roots, preserve_roots: bool) -> Result<Self, TaskError> {
-        Self::parse_paths(path, roots, preserve_roots, &Self::read(path)?)
-    }
-
-    pub(super) fn parse_paths(path: &Path, roots: &crate::paths::Roots, preserve_roots: bool, raw: &str) -> Result<Self, TaskError> {
+    pub(super) fn parse_paths(path: &Path, roots: &crate::paths::Roots, raw: &str) -> Result<Self, TaskError> {
         let result = (|| -> Result<Self, String> {
             let mut catalog: Self = toml::from_str(raw).map_err(|e| format!("TOML：{e}"))?;
             catalog.validate()?;
             let base = path.parent().unwrap_or_else(|| Path::new("."));
             for extension in &mut catalog.extensions {
                 if !extension.entrypoint.as_os_str().is_empty() {
-                    let resolved = roots.resolve(&extension.entrypoint, base)
-                        .map_err(|error| format!("扩展 {} 路径：{error:#}", extension.id))?;
-                    if !preserve_roots || !extension.entrypoint.to_string_lossy().starts_with("${") {
-                        extension.entrypoint = resolved;
+                    match roots.resolve(&extension.entrypoint, base) {
+                        Ok(path) => extension.entrypoint = path,
+                        Err(error) if crate::paths::expression(&extension.entrypoint).is_ok_and(|expr|
+                            expr.is_some_and(|(key, _)| crate::config::keys::feature(key))) => {
+                            extension.entrypoint_error = Some(format!("{error:#}"));
+                        }
+                        Err(error) => return Err(format!("扩展 {} 路径：{error:#}", extension.id)),
                     }
                 }
             }
@@ -541,6 +540,9 @@ impl ExtensionOption {
         use std::io::Read;
         let extension = self;
         let check = || -> Result<(), String> {
+                if let Some(reason) = &extension.entrypoint_error {
+                    return Err(reason.clone());
+                }
                 if extension.entrypoint.as_os_str().is_empty() {
                     return Err("入口映射缺失".into());
                 }

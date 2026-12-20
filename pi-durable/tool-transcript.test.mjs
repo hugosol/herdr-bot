@@ -14,6 +14,26 @@ function result(id, callId, value, isError = false) {
   }] };
 }
 
+test('live and replay messages keep only their own valid Unix millisecond timestamps', () => {
+  const entries = [
+    { id: 1, kind: 'pi.user', model: [{ role: 'user', content: 'Question', timestamp: 1700000000123 }] },
+    { id: 2, kind: 'pi.assistant', model: [{ role: 'assistant', content: [{ type: 'text', text: 'Answer' }], timestamp: 1700000000456 }] },
+    { id: 3, kind: 'pi.user', timestamp: 1700000000789, model: [{ role: 'user', content: 'Undated' }] },
+  ];
+  const expected = [
+    { entryId: 1, role: 'user', text: 'Question', timestamp: 1700000000123 },
+    { entryId: 2, role: 'assistant', text: 'Answer', timestamp: 1700000000456 },
+    { entryId: 3, role: 'user', text: 'Undated' },
+  ];
+  const live = toolTranscript(42);
+  assert.deepEqual(entries.flatMap(entry => live([entry]).messages), expected);
+  assert.deepEqual(toolTranscript(42)(entries).messages, expected);
+  for (const timestamp of [null, '1700000000123', NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER]) {
+    const entry = { id: 4, kind: 'pi.assistant', model: [{ role: 'assistant', content: [{ type: 'text', text: 'Old answer' }], timestamp }] };
+    assert.deepEqual(toolTranscript(42)([entry]).messages, [{ entryId: 4, role: 'assistant', text: 'Old answer' }]);
+  }
+});
+
 test('projects unknown tools, bounds all three details, and leaves native records intact', () => {
   const input = 'a'.repeat(9000) + 'original argument tail';
   const output = '🟢'.repeat(5000) + 'original result tail';

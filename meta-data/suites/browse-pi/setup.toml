@@ -1,0 +1,5 @@
+[config.features.suite.mcp]
+browse = "/*unset*/"
+
+[environment.features.browse]
+path = "${features.suite.mcp.browse}/browse.exe"

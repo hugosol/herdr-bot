@@ -15,6 +15,7 @@ impl IntoResponse for TaskErrorContext<'_> {
         let Self(error, context) = self;
         let status = match &error {
             TaskError::NotFound => StatusCode::NOT_FOUND,
+            TaskError::Conflict(_) => StatusCode::CONFLICT,
             TaskError::Unreadable(_)
             | TaskError::Metadata(_)
             | TaskError::Corrupt(_)

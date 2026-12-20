@@ -4,8 +4,8 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-import { startServer, type TaskView, type E2EServer } from '../support/support'
-import { jsonPost, saveTask, serializedChatRule } from '../support/ui'
+import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
+import { jsonPost, saveTask, serializedChatRule, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -32,6 +32,136 @@ let server: E2EServer | null = null
 test.afterEach(async () => {
   await server?.cleanup()
   server = null
+})
+
+test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号和损坏修复后恢复', async ({ page }, testInfo) => {
+  server = await startServer()
+  const root = server.storageFile
+  const beta = path.join(writeSuite(server, { id: 'bundle-b', name: 'First', harness: 'omp' }), 'tasks.json')
+  const alpha = path.join(writeSuite(server, { id: 'bundle-a', name: 'Last', harness: 'omp' }), 'tasks.json')
+  const defaults = {
+    chatName: '{zone.name} · {task.name} · {chat.no}', agent: 'omp', taskType: 'normal',
+    model: 'default', thinking: 'default', skill: null, prompt: '',
+  }
+  const lower = { ...defaults, id: 'lower', name: 'Lower', group: 'shared' }
+  const shared = { ...defaults, id: 'root', name: 'Root', group: 'Shared' }
+  const move = { ...defaults, id: 'z', name: 'Z first', group: 'Shared', suite: 'bundle-b' }
+  const keep = { ...defaults, id: 'a', name: 'A second', group: 'Shared' }
+  const other = { ...defaults, id: 'b', name: 'Beta', group: 'Shared' }
+  const remove = { ...defaults, id: 'remove', name: 'Remove', group: 'shared' }
+  const read = (file: string) => fs.readFileSync(file, 'utf8')
+  const alphaBefore = JSON.stringify({ tasks: [move, keep] })
+  const betaBefore = JSON.stringify({ tasks: [other, remove] })
+  fs.writeFileSync(root, JSON.stringify({ tasks: [lower, shared] }))
+  fs.writeFileSync(alpha, alphaBefore)
+  fs.writeFileSync(beta, betaBefore)
+  const previewZone = path.join(server.cwd, 'preview')
+  fs.mkdirSync(previewZone)
+  await jsonPost(server.baseURL, '/api/zones', { id: 'test/preview', path: previewZone })
+
+  await page.setViewportSize({ width: 1440, height: 1500 })
+  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
+  const list = page.getByTestId('task-list')
+  const headings = list.getByRole('heading')
+  const row = (name: string) => list.getByTestId('task-item').filter({ has: page.getByRole('heading', { name, exact: true }) })
+  const launch = page.getByTestId('chat-creation-dialog')
+  const selector = launch.getByTestId('task')
+  await expect(headings).toHaveText(['Root', 'Z first', 'A second', 'Beta', 'Lower', 'Remove'])
+
+  await createOpen(page)
+  await page.getByTestId('task-name').fill('New root')
+  await page.getByTestId('task-next').click()
+  await page.getByTestId('task-suite').selectOption('bundle-b')
+  await page.getByTestId('task-next').click()
+  await page.getByTestId('save-task').click()
+  await expect(page.getByTestId('task-dialog')).toBeHidden()
+  const rootAfter = read(root)
+  const createdId = await row('New root').getAttribute('data-task-id')
+  expect(createdId).toBeTruthy()
+  const created = { ...defaults, name: 'New root', suite: 'bundle-b', id: createdId }
+  expect(JSON.parse(rootAfter)).toEqual({ tasks: [lower, shared, created] })
+  expect(read(alpha)).toBe(alphaBefore)
+  expect(read(beta)).toBe(betaBefore)
+
+  const groups = [
+    { label: '组：Shared', names: ['Root', 'Z first', 'A second', 'Beta'] },
+    { label: '组：shared', names: ['Lower', 'Remove'] },
+    { label: '未分组', names: ['New root'] },
+  ]
+  await expect(list.locator(':scope > details > summary')).toHaveText(groups.map(({ label, names }) => `${label}（${names.length}）`))
+  await expect(headings).toHaveText(groups.flatMap(group => group.names))
+  await list.screenshot({ path: testInfo.outputPath('bundle-task-groups.png') })
+  await row('Z first').getByTestId('task-create-chat').click()
+  await expect(selector).toHaveValue('z')
+  const options = selector.locator('optgroup')
+  await expect(options).toHaveCount(groups.length)
+  for (const [index, { label, names }] of groups.entries()) {
+    await expect(options.nth(index)).toHaveAttribute('label', label)
+    await expect(options.nth(index).locator('option')).toHaveText(names.map(name => `${name}（omp）`))
+  }
+  await launch.getByTestId('chat-create-close').click()
+
+  await row('Z first').getByRole('button', { name: 'group：Z first（Shared）' }).click()
+  await page.getByRole('combobox', { name: '选择分组' }).selectOption('shared')
+  await expect(headings).toHaveText(['Root', 'A second', 'Beta', 'Lower', 'Z first', 'Remove', 'New root'])
+  const alphaAfter = read(alpha)
+  expect(JSON.parse(alphaAfter)).toEqual({ tasks: [{ ...move, group: 'shared' }, keep] })
+  expect(read(root)).toBe(rootAfter)
+  expect(read(beta)).toBe(betaBefore)
+
+  await row('Remove').getByTestId('task-delete').click()
+  await page.getByTestId('task-delete-confirm').click()
+  const remaining = ['Root', 'A second', 'Beta', 'Lower', 'Z first', 'New root']
+  await expect(headings).toHaveText(remaining)
+  const betaAfter = read(beta)
+  expect(JSON.parse(betaAfter)).toEqual({ tasks: [other] })
+  expect(read(root)).toBe(rootAfter)
+  expect(read(alpha)).toBe(alphaAfter)
+
+  // 已显示的行此时仍指向旧 ID。发起和编辑都必须说明冲突，不能选中其中一份。
+  const duplicate = JSON.stringify({ tasks: [{ ...other, id: shared.id }] })
+  const broken = '{"tasks":['
+  fs.writeFileSync(beta, duplicate)
+  fs.writeFileSync(alpha, broken)
+  await row('Root').getByTestId('task-create-chat').click()
+  await expect(launch.getByRole('alert')).toContainText(/root.*冲突.*Root.*Beta/)
+  await expect(selector).toHaveValue('')
+  await expect(selector.locator('optgroup option')).toHaveText(['Lower（omp）', 'New root（omp）'])
+  await selector.selectOption('lower')
+  await launch.getByTestId('chat-zone').selectOption('test/preview')
+  await expect(launch.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
+  await expect(launch.getByTestId('chat-create-submit')).toBeEnabled()
+  await expect(launch.getByRole('alert')).toHaveCount(0)
+  await launch.getByTestId('chat-create-close').click()
+  await row('Root').getByTestId('task-edit').click()
+  await expect(page.getByTestId('task-feedback')).toContainText(/root.*冲突.*Root.*Beta/)
+  await expect(page.getByTestId('task-dialog')).toBeHidden()
+  await expect(headings).toHaveText(['Lower', 'New root'])
+  await page.getByTestId('tasks').screenshot({ path: testInfo.outputPath('bundle-task-conflict.png') })
+  expect(read(root)).toBe(rootAfter)
+
+  await row('Lower').getByTestId('task-edit').click()
+  await page.getByTestId('task-prompt').fill('Still writable')
+  await saveTask(page)
+  await expect(page.getByTestId('task-dialog')).toBeHidden()
+  const edited = { ...lower, prompt: 'Still writable' }
+  expect(JSON.parse(read(root))).toEqual({ tasks: [edited, shared, created] })
+  expect(read(alpha)).toBe(broken)
+  expect(read(beta)).toBe(duplicate)
+
+  fs.writeFileSync(alpha, alphaAfter)
+  fs.writeFileSync(beta, betaAfter)
+  await page.reload()
+  await page.getByTestId('tab-tasks').click()
+  await switchToTaskList(page)
+  await expect(headings).toHaveText(remaining)
+  await expect(row('Lower').getByTestId('task-prompt-view')).toHaveText('Still writable')
+  await list.screenshot({ path: testInfo.outputPath('bundle-task-recovered.png') })
+  await row('Root').getByTestId('task-create-chat').click()
+  await expect(selector).toHaveValue('root')
+  await expect(selector.locator('optgroup option')).toHaveText(remaining.map(name => `${name}（omp）`))
 })
 
 test('Task default zone persists and is used only while registered', async ({ page }, testInfo) => {
@@ -61,6 +191,7 @@ test('Task default zone persists and is used only while registered', async ({ pa
   await expect(editor).toBeHidden()
   expect((await server.getTasks()).tasks[0]).toMatchObject({ defaultZone: preferred })
 
+  await switchToTaskList(page)
   const row = page.getByTestId('task-item')
   await row.getByTestId('task-edit').click()
   await expect(defaultZone.locator('option', { hasText: alternative })).toHaveCount(1)
@@ -153,6 +284,7 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await saveTask(page)
 
   await expect(page.getByTestId('task-dialog')).toBeHidden()
+  await switchToTaskList(page)
   const row = page.getByTestId('task-item')
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('发布检查')

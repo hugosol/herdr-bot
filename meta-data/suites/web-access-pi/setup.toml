@@ -1,0 +1,2 @@
+[config.features.suite.extensions]
+pi_extensions = "/*unset*/"

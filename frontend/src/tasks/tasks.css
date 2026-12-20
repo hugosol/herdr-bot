@@ -61,6 +61,11 @@
 .tasks .task-settings { padding: 0; background: transparent; border: 0; gap: 8px; }
 .tasks .task-settings legend { padding: 0 0 12px; color: var(--task-ink); font-size: 16px; }
 .tasks .task-compose__primary { position: sticky; top: 0; }
+.task-card-styles { display: grid; grid-template-columns: minmax(0, 1fr) 45%; gap: 12px 20px; align-items: center; margin-bottom: 8px; }
+.task-card-styles label { display: grid; gap: 8px; min-width: 0; }
+.task-card-styles select { text-overflow: ellipsis; }
+.task-card-styles__preview { grid-area: 1 / 2 / 3; min-width: 0; margin: 0; }
+.task-card-styles__preview figcaption { margin-top: 8px; text-align: center; color: var(--task-muted); font-size: 12px; }
 .tasks .zone-form__label, .tasks .task-dialog > section > label { color: var(--task-ink); font-size: 14px; font-weight: 600; }
 .tasks .task-dialog .zone-dialog__title { color: var(--task-ink); font-size: 22px; line-height: 1.3; font-weight: 650; }
 .tasks .zone-form__input { flex: none; width: 100%; min-height: 44px; background-color: var(--task-surface); border-color: var(--nier-border); border-radius: 0; padding: 10px 12px; color: var(--task-ink); font: inherit; }
@@ -83,6 +88,10 @@
   .tasks .task-item__actions { display: flex; width: 100%; }
   .task-item__actions .entity-group-button { margin-left: auto; }
   .task-item__actions .task-item__bot { max-width: 40%; }
+}
+@media (max-width: 760px) {
+  .task-card-styles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+  .task-card-styles__preview { grid-area: 2 / 1 / 3 / -1; width: min(100%, 200px); justify-self: center; }
 }
 @media (max-width: 640px) {
   .task-steps { gap: 4px; }

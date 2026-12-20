@@ -15,7 +15,6 @@ use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
 
 use serde::Serialize;
 
@@ -202,7 +201,8 @@ pub(crate) enum ReadError {
 pub(crate) async fn tree(state: &crate::AppState, requested: &str) -> Result<ZoneTreeView, ReadError> {
     let registered = super::registered_zone(state, requested).await.map_err(ReadError::Zone)?;
     let timeout = state.git_timeout;
-    tokio::task::spawn_blocking(move || read_tree(&registered, timeout))
+    let sync_state = state.sync_state.clone();
+    tokio::task::spawn_blocking(move || read_tree(&registered, sync_state.command(timeout)))
         .await
         .map_err(|_| ReadError::Interrupted("读取目录树的任务异常结束，无法确认目录内容。"))?
         .map_err(ReadError::Browse)
@@ -339,11 +339,11 @@ pub fn list_directory(registered_root: &str, relative: &str) -> Result<Directory
 ///
 /// 一次请求只计算一次忽略集合，然后按目录逐层读取。根目录读取失败是整次请求失败；子目录读取失败
 /// 保留该目录节点与明确错误，其它目录继续返回，避免一个坏目录拖垮整个 zone。
-pub fn read_tree(
+fn read_tree(
     registered_root: &str,
-    git_timeout: Duration,
+    command: super::git::runner::GitCommand<'_>,
 ) -> Result<ZoneTreeView, BrowseError> {
-    let ignored = crate::zones::git::ignored_paths(registered_root, git_timeout)
+    let ignored = crate::zones::git::ignored_paths(registered_root, command)
         .map_err(|error| BrowseError::GitIgnoreFailed(error.message()))?;
     let mut directories = Vec::new();
     let mut pending = VecDeque::from([String::new()]);

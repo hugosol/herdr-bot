@@ -66,12 +66,12 @@ impl Chief {
         fs::write(&cli, PEER).unwrap();
         fs::write(root.join("auth.json"), "{}").unwrap();
         let quote = |path: PathBuf| toml::Value::String(path.to_str().unwrap().into()).to_string();
-        let local = root.join("config.local.toml");
+        let local = root.join("config.toml");
         fs::write(&local, format!(r#"
             core.roots.project = {}
-            core.node = {}
+            environment.core.node.path = {}
             core.chat.pi-durable.auth_file = {}
-            core.chat.pi-durable.native_workflow = {{ module = {} }}
+            features.chat.pi-durable.native_workflow.module = {}
         "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")), quote(cli))).unwrap();
         fixture.config.local_file = Some(local);
         drop(fixture.server);
@@ -161,6 +161,24 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0]["conversationId"], 23);
     assert!(inputs[0]["text"].as_str().unwrap().ends_with("manager-only-492"));
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn bot_rejects_ambiguous_task_then_resolves_the_bundled_copy_after_repair() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let package = common::write_suite(&f.config.suites.directory, "shared", json!({"name":"Shared", "harness":"omp"}));
+    fs::write(package.join("tasks.json"), json!({"tasks":[f.worker]}).to_string()).unwrap();
+    let plan = json!({"type":"nativePrepareDelegation","args":args()});
+    let rejected = chief.op("ambiguous", plan.clone()).await;
+    assert_eq!(rejected["error"]["code"], "task-id-conflict", "{rejected}");
+    let root = &f.config.tasks.storage_file;
+    let mut definitions: Value = serde_json::from_slice(&fs::read(root).unwrap()).unwrap();
+    definitions["tasks"].as_array_mut().unwrap().retain(|task| task["id"] != f.worker["id"]);
+    fs::write(root, definitions.to_string()).unwrap();
+    let accepted = chief.op("repaired", plan).await;
+    assert_eq!(accepted["value"]["kind"], "task", "{accepted}");
     chief.close().await;
 }
 

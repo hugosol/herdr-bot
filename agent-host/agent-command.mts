@@ -26,12 +26,21 @@ function bunExecutable(directories: Set<string>) {
     }
 }
 
-export function agentCommand(agent: 'pi' | 'omp'): { executable: string; prefixArgs: string[] } | undefined {
-    const directories = new Set((process.env.PATH ?? '').split(delimiter).filter(isAbsolute));
-    directories.add(dirname(process.execPath));
-    const executable = agent === 'pi' ? process.execPath : bunExecutable(directories);
-    if (!executable) return;
-    for (const dir of directories) {
+export function agentCommand(agent: LaunchRequest['agent'], { agentPath, bunPath }: Pick<LaunchRequest, 'agentPath' | 'bunPath'> = {}):
+    { executable: string; prefixArgs: string[] } | undefined {
+    if (agentPath) {
+        if (!file(agentPath)) return;
+        if (!/\.(cmd|bat)$/i.test(agentPath)) return { executable: agentPath, prefixArgs: [] };
+    }
+    const directories = new Set<string>();
+    if (!agentPath || (agent === 'omp' && !bunPath)) {
+        for (const dir of (process.env.PATH ?? '').split(delimiter)) if (isAbsolute(dir)) directories.add(dir);
+        directories.add(dirname(process.execPath));
+    }
+    const executable = agent === 'pi' ? process.execPath : bunPath ?? bunExecutable(directories);
+    if (!executable || (agent === 'omp' && bunPath && !file(bunPath))) return;
+    // An explicit npm shim selects only its own installation, never another on PATH.
+    for (const dir of agentPath ? [dirname(agentPath)] : directories) {
         const root = join(dir, 'node_modules', packages[agent]);
         const manifest = join(root, 'package.json');
         if (!file(manifest)) continue;

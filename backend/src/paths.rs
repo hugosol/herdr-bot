@@ -1,114 +1,132 @@
-//! Startup-only machine roots and source-relative path resolution.
+//! Startup snapshot shared by service paths, Task options and Suite assembly.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Serialize, Serializer, ser::SerializeMap};
 
-use crate::files::FileStore;
+use crate::{config::keys, files::FileStore};
 
-/// Fully resolved machine roots. Clones retain the startup snapshot, never reread the file.
-#[derive(Clone, Debug, Default, Serialize)]
-#[serde(transparent)]
-pub struct Roots(BTreeMap<String, PathBuf>);
+#[derive(Debug)]
+pub(crate) struct Setting {
+    pub value: Result<toml::Value, String>,
+    pub chain: Option<String>,
+    pub base: PathBuf,
+    pub sensitive: bool,
+    pub deferred: bool,
+    pub unset: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Roots(pub(crate) Arc<BTreeMap<String, Setting>>, pub(crate) Arc<crate::environment::Catalog>);
+
+// herdr-paths prints only path inputs, never the private service configuration.
+impl Serialize for Roots {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        for (name, setting) in self.0.iter() {
+            if !setting.sensitive && (keys::core_path(name) || (keys::feature(name) && name != "features.server.proxy"))
+                && let Ok(toml::Value::String(text)) = &setting.value
+                && let Ok(path) = path_value(text, &setting.base, false)
+            {
+                map.serialize_entry(name, &path)?;
+            }
+        }
+        map.end()
+    }
+}
 
 impl Roots {
     pub fn load(path: &Path) -> Result<Self> {
         let path = absolute(path, &std::env::current_dir()?)?;
         let raw = FileStore::default().read_to_string(&path)
             .with_context(|| format!("读取路径根配置失败：{}", path.display()))?;
-        let mut source = crate::config::keys::parse(&raw)
-            .with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
-        let roots = crate::config::keys::take_paths(&mut source)?;
-        if !source.is_empty() { bail!("路径配置包含未知字段：{}", path.display()); }
+        let table = keys::parse(&raw).with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
         let base = path.parent().context("路径根配置没有父目录")?;
-        Self::from_definitions(roots, |_| base)
-            .with_context(|| format!("路径根配置 {}", path.display()))
+        keys::load_roots(table, base).with_context(|| format!("路径根配置 {}", path.display()))
     }
 
-    pub(crate) fn from_definitions<'a>(
-        mut source: BTreeMap<String, PathBuf>,
-        base_for: impl Fn(&str) -> &'a Path,
-    ) -> Result<Self> {
-        if !source.contains_key("core.roots.data") {
-            source.insert("core.roots.data".into(), ".data".into());
-        }
-        let mut resolved = BTreeMap::new();
-        let mut visiting = BTreeSet::new();
-        for name in source.keys() {
-            if !resolved.contains_key(name) {
-                resolve_root(name, &source, &mut resolved, &mut visiting, &base_for)?;
-            }
-        }
-        Ok(Self(resolved))
+    pub fn load_with_suites(path: &Path, directory: &Path) -> Result<Self> {
+        let mut roots = Self::load(path)?;
+        let base = path.parent().context("路径根配置没有父目录")?;
+        let mut diagnostics = Vec::new();
+        let files = crate::config::setup::read(base, Some(directory), &mut diagnostics);
+        if let Some(error) = diagnostics.first() { bail!("{error}"); }
+        roots.1 = crate::environment::Catalog::build(&files, &roots, None, base).into();
+        Ok(roots)
+    }
+
+    pub(crate) fn environment_entry(&self, key: &str) -> Result<Option<PathBuf>> {
+        self.1.entry(key)
+    }
+
+    pub(crate) fn environment_command(&self, suite_id: &str, key: &str) -> Result<PathBuf> {
+        self.1.command(suite_id, key)
+    }
+
+    pub(crate) fn base<'a>(&'a self, key: &str, fallback: &'a Path) -> &'a Path {
+        self.0.get(key).map_or(fallback, |setting| &setting.base)
+    }
+
+    pub(crate) fn sensitive(&self, key: &str) -> bool {
+        self.0.get(key).is_some_and(|setting| setting.sensitive)
     }
 
     pub fn resolve(&self, value: &Path, base: &Path) -> Result<PathBuf> {
-        match expression(value)? {
-            Some((name, suffix)) => {
-                let root = self.0.get(name).with_context(|| format!("未知路径根：{name}"))?;
-                if suffix.is_empty() { return Ok(root.clone()); }
-                absolute(Path::new(suffix), root)
-            }
-            None => absolute(value, base),
-        }
+        self.path(value, base, false)
     }
 
-    /// A bare executable name remains a PATH lookup; every path is resolved normally.
+    /// Bare executables retain PATH lookup, including after a whole-value reference.
     pub fn command(&self, value: &Path, base: &Path) -> Result<PathBuf> {
-        let expression = expression(value)?;
-        let text = value.to_str().context("命令路径必须是 UTF-8")?;
-        if expression.is_none() && !text.contains(['/', '\\'])
-            && matches!(value.components().next(), Some(Component::Normal(_)))
-            && !value.is_absolute()
-        {
-            return Ok(value.to_path_buf());
-        }
-        self.resolve(value, base)
+        self.path(value, base, true)
+    }
+
+    fn path(&self, value: &Path, base: &Path, command: bool) -> Result<PathBuf> {
+        let Some((name, suffix)) = expression(value)? else {
+            return path_value(value.to_str().context("路径必须是 UTF-8")?, base, command);
+        };
+        let setting = self.0.get(name).with_context(|| format!("缺少配置键：{name}"))?;
+        let value = setting.value.as_ref().map_err(|reason| anyhow::anyhow!("{reason}"))?;
+        if setting.sensitive { bail!("配置 {name} 是敏感值，不能作为公开路径"); }
+        let chain = setting.chain.as_deref().unwrap_or(name);
+        let text = value.as_str().with_context(|| format!("配置 {chain} 类型错误：需要路径字符串"))?;
+        let path = path_value(text, &setting.base, command && suffix.is_empty())
+            .map_err(|error| anyhow::anyhow!("配置 {chain}：{error}"))?;
+        if suffix.is_empty() { Ok(path) } else { absolute(Path::new(suffix), &path) }
     }
 }
 
-fn resolve_root<'a>(
-    name: &str,
-    source: &BTreeMap<String, PathBuf>,
-    resolved: &mut BTreeMap<String, PathBuf>,
-    visiting: &mut BTreeSet<String>,
-    base_for: &impl Fn(&str) -> &'a Path,
-) -> Result<()> {
-    let value = source.get(name).with_context(|| format!("未知路径根：{name}"))?;
-    if name.is_empty() { bail!("路径根名称不能为空"); }
-    if !visiting.insert(name.to_owned()) { bail!("路径根循环引用：{name}"); }
-    let path = match expression(value).with_context(|| format!("路径根 {name}"))? {
-        Some((dependency, suffix)) => {
-            if !resolved.contains_key(dependency) {
-                resolve_root(dependency, source, resolved, visiting, base_for)?;
-            }
-            absolute(Path::new(suffix), &resolved[dependency])?
-        }
-        None => absolute(value, base_for(name))?,
-    };
-    visiting.remove(name);
-    resolved.insert(name.to_owned(), path);
-    Ok(())
+pub(crate) fn path_value(text: &str, base: &Path, command: bool) -> Result<PathBuf> {
+    if text.trim().is_empty() { bail!("路径不能为空或纯空白"); }
+    if text == keys::UNSET { bail!("路径未设置"); }
+    let value = Path::new(text);
+    if command && !text.contains(['/', '\\'])
+        && matches!(value.components().next(), Some(Component::Normal(_)))
+    {
+        return Ok(value.to_path_buf());
+    }
+    absolute(value, base)
 }
 
 /// Expressions occupy only the path prefix, followed by an optional `/relative` suffix.
 pub(crate) fn expression(value: &Path) -> Result<Option<(&str, &str)>> {
     let text = value.to_str().context("路径必须是 UTF-8")?;
-    if text.trim().is_empty() { bail!("路径不能为空或纯空白"); }
     if let Some(rest) = text.strip_prefix("${") {
-        let (name, tail) = rest.split_once('}').context("非法路径根表达式：缺少 }")?;
-        if name.is_empty() || name.contains(['$', '{', '}']) { bail!("非法路径根表达式：根名称不能为空或包含表达式"); }
+        let (name, tail) = rest.split_once('}').context("非法配置表达式：缺少 }")?;
+        if name.is_empty() || name.contains(['$', '{', '}']) || name.contains("://") {
+            bail!("非法配置表达式：键名称无效");
+        }
         let suffix = if tail.is_empty() { "" } else {
-            tail.strip_prefix('/').context("路径根表达式后只能附加 /relative 路径")?
+            tail.strip_prefix('/').filter(|s| !s.is_empty()).context("配置表达式后只能附加 /relative 路径")?
         };
         if suffix.contains("${") || Path::new(suffix).has_root()
             || matches!(Path::new(suffix).components().next(), Some(Component::Prefix(_)))
-        { bail!("非法路径根表达式：只能在路径前缀引用一个根"); }
+        { bail!("非法配置表达式：只能在路径前缀引用一个键"); }
         return Ok(Some((name, suffix)));
     }
-    if text.contains("${") { bail!("非法路径根表达式：只能在路径前缀使用 ${{配置路径键}}"); }
+    if text.contains("${") { bail!("非法配置表达式：只能在前缀使用 ${{配置键}}"); }
     Ok(None)
 }
 
@@ -116,7 +134,7 @@ pub(crate) fn absolute(value: &Path, base: &Path) -> Result<PathBuf> {
     if !value.is_absolute()
         && matches!(value.components().next(), Some(Component::Prefix(_)))
     {
-        bail!("不支持驱动器相对路径（必须使用绝对路径或普通相对路径）：{}", value.display());
+        bail!("不支持驱动器相对路径（必须使用绝对路径或普通相对路径）");
     }
     let joined = if value.is_absolute() { value.to_path_buf() } else { base.join(value) };
     let absolute = std::path::absolute(joined)?;

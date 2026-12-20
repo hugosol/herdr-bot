@@ -6,10 +6,9 @@
 use crate::files::{FileAccess, FileStore};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use crate::zones::browse;
-use crate::zones::git::{self, runner::GitRunner};
+use crate::zones::git::{self, runner::GitCommand};
 
 /// 创建 zone 时的明确失败类别。
 #[derive(Debug)]
@@ -83,10 +82,10 @@ impl CreateZoneError {
 ///
 /// 只创建一格名称：名称里的路径分隔符、`..`、Windows 设备名和会被文件系统静默改写的尾随点／空格
 /// 都在写盘前拒绝。目标已存在时绝不覆盖；Git 初始化失败时也不删除已创建目录。
-pub fn create_and_init(
+pub(super) fn create_and_init(
     parent: &Path,
     name: &str,
-    git_timeout: Duration,
+    command: GitCommand<'_>,
 ) -> Result<PathBuf, CreateZoneError> {
     if parent.as_os_str().is_empty() || !parent.is_absolute() {
         return Err(CreateZoneError::ParentNotAbsolute(parent.to_path_buf()));
@@ -112,7 +111,7 @@ pub fn create_and_init(
         error,
     })??;
 
-    let initialized = GitRunner::run(&target, &["init"], git_timeout).map_err(|error| {
+    let initialized = command.run(&target, &["init"]).map_err(|error| {
         CreateZoneError::GitInitFailed {
             path: target.clone(),
             reason: error.message(),

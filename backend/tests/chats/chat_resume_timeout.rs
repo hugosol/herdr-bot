@@ -68,7 +68,7 @@ async fn session_identity_fork_groups_pi_and_omp_mutating_timeouts_expose_only_o
             herdr.set_behavior(json!({"fail_workspace_list":true}));
             let retry = resume(addr, kind).await;
             assert_eq!(retry.status, 502);
-            assert_eq!(serde_json::from_str::<Value>(&retry.body).unwrap()["stage"], "tab");
+            assert_eq!(serde_json::from_str::<Value>(&retry.body).unwrap()["stage"], "workspace");
             assert_eq!(herdr.calls().iter().filter(|c| c["kind"] == "tab_create").count(), 1);
         }
     }

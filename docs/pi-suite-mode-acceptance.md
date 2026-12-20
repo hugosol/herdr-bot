@@ -10,7 +10,7 @@ SessionManager SDK 仅用于事后读取原生历史。外部模型和 MCP endpo
 
 ## 前提与执行
 
-需要 Windows、Python 3.11+、Node.js、Bun 1.4.4、Rust、预先安装的 Herdr／Pi，
+需要 Windows、Python 3.11+、Node.js、Bun、Rust、预先安装的 Herdr／Pi，
 以及两个已准备依赖的参与 worktree。Pi 必须公开提供 codemode、原生 MCP 和模板接口；
 toolkit 必须包含工厂期 `--pi-suite-config` 通道。runner 不安装宿主、不提权、不改 PATH。
 
@@ -40,7 +40,7 @@ herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 ```
 
-路径根由当前 worktree 的 `herdr-paths` 解析，不读取 `config.local.toml`，不需要用户业务根、
+路径根由当前 worktree 的 `herdr-paths` 解析，不读取 `config.toml`，不需要用户业务根、
 用户 Pi 配置或 auth store。声明的 Pi CLI 必须与 PATH launcher 旁实际包的字节身份一致，
 不会静默切换安装副本。backend 必须在该 worktree 的独立 `CARGO_TARGET_DIR` 内；入口用
 当前源码执行一次离线 Cargo build，并比对公开构建产物与传入二进制的 SHA-256。Cargo

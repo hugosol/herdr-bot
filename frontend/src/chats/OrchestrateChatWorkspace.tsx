@@ -50,11 +50,35 @@ function toolRow(tool: ToolSummary, historical: boolean) {
   </li>
 }
 
-export function OrchestrateTranscriptRows({ transcript, historical = false }: {
-  transcript: OrchestrateTranscript; historical?: boolean
+export function ToolToggle({ visible, onChange }: { visible: boolean; onChange: (visible: boolean) => void }) {
+  const label = visible ? '隐藏工具详情' : '显示工具详情'
+  return <button type="button" className="orchestrate-tool-toggle" aria-label={label} aria-expanded={visible}
+    title={label} onClick={() => onChange(!visible)}>
+    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+      <path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18" />
+    </svg>
+    <span>{label}</span><span aria-hidden="true" className="orchestrate-tool-short">工具</span>
+  </button>
+}
+
+const twoDigits = (value: number) => String(value).padStart(2, '0')
+function messageTime(timestamp: number, today: Date) {
+  const date = new Date(timestamp)
+  const year = date.getFullYear()
+  const day = `${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`
+  const time = `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
+  const prefix = year !== today.getFullYear() ? `${year}-${day} `
+    : date.getMonth() !== today.getMonth() || date.getDate() !== today.getDate() ? day + ' ' : ''
+  return <time dateTime={date.toISOString()} title={`${year}-${day} ${time}:${twoDigits(date.getSeconds())}`}>{prefix}{time}</time>
+}
+
+export function OrchestrateTranscriptRows({ transcript, showTools, historical = false }: {
+  transcript: OrchestrateTranscript; showTools: boolean; historical?: boolean
 }) {
   const rows = []
-  const { messages, tools } = transcript
+  const today = new Date()
+  const { messages } = transcript
+  const tools = showTools ? transcript.tools : undefined
   let toolIndex = 0
   let tool = tools?.[toolIndex]
   for (const message of messages) {
@@ -63,7 +87,10 @@ export function OrchestrateTranscriptRows({ transcript, historical = false }: {
       tool = tools?.[++toolIndex]
     }
     rows.push(<li key={message.entryId} className="orchestrate-message" data-role={message.role}>
-      <span className="orchestrate-message-role">{message.role === 'user' ? '用户' : '助手'}</span>
+      <span className="orchestrate-message-role">
+        {message.role === 'user' ? '用户' : '助手'}
+        {message.timestamp !== undefined && messageTime(message.timestamp, today)}
+      </span>
       {message.role === 'user' ? <p className="orchestrate-user-text">{message.text}</p>
         : <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
     </li>)
@@ -76,6 +103,7 @@ export function OrchestrateTranscriptRows({ transcript, historical = false }: {
 }
 
 type TranscriptProps = {
+  showTools: boolean
   mobile: boolean
   conversationId: number
   transcript?: OrchestrateTranscript
@@ -88,7 +116,7 @@ function TranscriptViewport(props: TranscriptProps) {
   return <ConversationReader key={props.conversationId} positions={positions} {...props} />
 }
 
-function ConversationReader({ conversationId, transcript, snapshot, active, mobile, positions }:
+function ConversationReader({ conversationId, transcript, snapshot, active, mobile, positions, showTools }:
   TranscriptProps & { positions: Map<number, number> }) {
   const viewport = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLOListElement>(null)
@@ -141,14 +169,15 @@ function ConversationReader({ conversationId, transcript, snapshot, active, mobi
   return <div className="orchestrate-timeline">
     <div className="orchestrate-transcript-scroll" ref={viewport} tabIndex={0} role="region" aria-label="对话阅读区">
       <ol className="orchestrate-transcript" role="list" aria-label="对话正文" ref={content}>
-        {transcript && <OrchestrateTranscriptRows transcript={transcript} />}
+        {transcript && <OrchestrateTranscriptRows transcript={transcript} showTools={showTools} />}
         {snapshot?.streamingText && <li className="orchestrate-message" data-role="assistant">
           <span className="orchestrate-message-role">助手（生成中）</span>
           <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
         </li>}
       </ol>
-      {!transcript?.messages.length && !transcript?.tools?.length && !snapshot?.streamingText &&
-        <p className="orchestrate-transcript-empty">{transcript ? '还没有消息，从下方开始对话。' : '正在读取对话正文…'}</p>}
+      {!transcript?.messages.length && !(showTools && transcript?.tools?.length) && !snapshot?.streamingText &&
+        <p className="orchestrate-transcript-empty">{!transcript ? '正在读取对话正文…'
+          : transcript.tools?.length ? '暂无对话消息。' : '还没有消息，从下方开始对话。'}</p>}
     </div>
     {readingEarlier && <div className="orchestrate-jump"><button type="button" onClick={() => {
       positions.delete(conversationId)
@@ -314,7 +343,7 @@ function Composer({ chat, conversationId, unavailable, mobile, focusPending = fa
     if (!disabled && !pending && current.draft.trim() !== '') void submit()
   }}>
     <label htmlFor={inputId}>消息</label>
-    <textarea className="zone-form__input" id={inputId} rows={mobile ? 1 : 3} value={pending?.text ?? current.draft}
+    <textarea className="zone-form__input" id={inputId} rows={mobile ? 1 : 2} value={pending?.text ?? current.draft}
       disabled={disabled || Boolean(pending)} aria-describedby={inputId + '-hint'} placeholder="输入消息…"
       onKeyDown={event => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
@@ -670,6 +699,10 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
   const [views, setViews] = useState<Record<string, ViewState>>({})
   const [operations, setOperations] = useState<Record<string, Operations>>({})
   const [listOpen, setListOpen] = useState(false)
+  const [showTools, setShowTools] = useState(false)
+  const selected = chats.find(chat => chat.chatId === selectedId)
+  const selectedConversation = selected && (views[selected.runId]?.focusedConversationId ?? selected.conversationId)
+  useLayoutEffect(() => setShowTools(false), [active, selected?.runId, selectedConversation])
   const [desktopPanel, setDesktopPanel] = useState(readDesktopPanel)
   const [mobileQuery] = useState(() => window.matchMedia?.('(max-width: 700px)'))
   const [mobile, setMobile] = useState(mobileQuery?.matches ?? false)
@@ -915,6 +948,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
       const failure = snapshot?.failure ?? chat.failure
       const feedback = tabFeedback(snapshot, chat, operation)
       const isSelected = active && selectedId === chat.chatId
+      const toolsVisible = isSelected && showTools
       const canConfirm = isSelected && !unavailable
       const focus = {
         disabled: unavailable || !!focusPending,
@@ -967,6 +1001,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
             aria-controls={panelId} aria-haspopup="dialog" onClick={() => showPage('details')}>
             <MobileIcon name="details" />详情
           </button>}
+          {!!transcript?.tools?.length && <ToolToggle visible={toolsVisible} onChange={setShowTools} />}
           {firstFailure && <button type="button" className="orchestrate-failure-count" disabled={focusPending}
             title="定位首个失败节点" onClick={locateFailure}>{navigation.failures} 失败</button>}
           <button type="button" className="zone-dialog__cancel orchestrate-abort" disabled={unavailable} aria-label="中止" title="中止"
@@ -975,7 +1010,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
             onClick={() => void operate(chat, 'release')}>{mobile ? <MobileIcon name="release" /> : '释放会话'}</button>
         </div>
         </header>
-        <ScriptPreviews chatId={chat.chatId} tools={transcript?.tools} active={isSelected} nodesVisible={mobile ? page === 'details' : !collapsed}>
+        <ScriptPreviews chatId={chat.chatId} tools={toolsVisible ? transcript?.tools : undefined} active={isSelected} nodesVisible={mobile ? page === 'details' : !collapsed}>
         {navigation && (mobile
           ? <MobileDrawer id={panelId} page={page} tree={tree} details={details} error={focusError}
             onPage={showPage} tall={tall} resize={resizeDrawer} />
@@ -991,7 +1026,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
         {historyError && <p role="alert">{historyError}</p>}
         <NativeConfirmationQueue chat={chat} confirmations={snapshot?.confirmations?.filter(item => item.replaySafe === true)} active={canConfirm} />
         </div>
-        <TranscriptViewport mobile={mobile} conversationId={focusedConversationId} transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
+        <TranscriptViewport showTools={toolsVisible} mobile={mobile} conversationId={focusedConversationId} transcript={transcript} snapshot={transcriptSnapshot} active={isSelected} />
         </ScriptPreviews>
         <Composer mobile={mobile} chat={chat} conversationId={focusedConversationId} unavailable={unavailable}
           focusPending={focusPending} />

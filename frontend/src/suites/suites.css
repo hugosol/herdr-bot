@@ -74,7 +74,18 @@
 .suites-path-list li { padding: 8px 12px; background: var(--suite-raised); overflow-wrap: anywhere; }
 .suites-path-list li + li { margin-top: 8px; }
 .suites-danger { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; border-top: 1px solid var(--suite-line); }
-.suites-danger button { color: var(--suite-negative); }
+.zone-dialog.suites-removal { width: min(42rem, calc(100% - 2rem)); color: var(--suite-ink); }
+.suites-removal::backdrop { background: rgb(63 61 54 / 55%); }
+.suites-removal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.suites-removal-body:focus-visible { outline: 2px solid var(--suite-accent); }
+.suites-removal-body p { margin: 0 0 12px; }
+.suites-removal-body p strong { color: var(--suite-negative); }
+.suites-impact + .suites-impact { margin-top: 16px; }
+.suites-impact h3 { margin-bottom: 4px; }
+.suites-impact ul { list-style: none; margin: 0; padding: 0; }
+.suites-impact li { padding: 8px 0; border-top: 1px solid var(--suite-line); }
+.suites-impact li div { font-size: 12px; color: var(--suite-muted); }
+.suites-removal .zone-dialog__actions { flex-wrap: wrap; border-top: 1px solid var(--suite-line); padding-top: 12px; }
 @media (min-height: 560px) {
   .suites-editor .suites-editor-actions { position: sticky; top: 0; z-index: 1; padding-block: 8px; background: var(--suite-surface); }
   .suites-editor-actions > h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { win32 } from 'node:path';
+import { statSync } from 'node:fs';
+import { delimiter, dirname, join, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runJson } from '../sdk.mjs';
+import { runJson, type WorkspaceFailure } from '../sdk.mjs';
 import type { AgentHostSeams } from '../seams.mjs';
 
 export interface Config { executable: string; workspace_name: string; session?: string }
@@ -16,11 +17,29 @@ export const seams = {
     },
 
     launch: {
-        async prepare({ agent, config, cwd, title, env, bind }) {
+        async prepare({ agent, config, cwd, title, env, bind, agentPath, bunPath, nodePath }) {
+            // Herdr starts an agent by kind inside the new Tab, not by executable.
+            const entries = [agentPath, agent.kind === 'omp' ? bunPath : nodePath].filter((path): path is string => !!path);
+            if (entries.some(path => path.includes(delimiter) || !statSync(path, { throwIfNoEntry: false })?.isFile())) {
+                return { effect: 'not_started', reason: 'unavailable' };
+            }
+            const directories = [...new Set(entries.map(dirname))];
+            if (directories.length === 2) {
+                const hasCommand = (dir: string, name: string) => ['', '.exe', '.com', '.cmd', '.bat', '.ps1']
+                    .some(ext => statSync(join(dir, name + ext), { throwIfNoEntry: false })?.isFile());
+                if (hasCommand(directories[0], agent.kind === 'omp' ? 'bun' : 'node')) {
+                    if (hasCommand(directories[1], agent.kind)) return { effect: 'not_started', reason: 'unavailable' };
+                    directories.reverse();
+                }
+            }
             const workspace = await placement(config, cwd);
-            if (typeof workspace === 'string') return { effect: 'not_started', reason: workspace };
+            if ('issue' in workspace) return { effect: 'not_started', reason: workspace };
             const create = ['tab', 'create', '--workspace', workspace.workspace_id, '--cwd', cwd, '--label', title, '--no-focus'];
             for (const [key, value] of Object.entries(env)) create.push('--env', key + '=' + value);
+            if (directories.length) {
+                const search = [...directories, process.env.PATH].filter(Boolean);
+                create.push('--env', 'PATH=' + search.join(delimiter));
+            }
             const created = await command(config, create, 20_000).catch(() => undefined);
             if (!created) return { effect: 'not_started', reason: 'unavailable' };
             const { tab, root_pane: pane } = created;
@@ -147,27 +166,52 @@ const workspaceFields = new Set(['workspace_id', 'label', 'active_tab_id', 'agen
     'number', 'pane_count', 'tab_count', 'tokens', 'worktree']);
 const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
 
-async function layout(config: Config) {
+async function inventory(config: Config) {
     const { type, snapshot } = await command(config, ['api', 'snapshot']);
     if (type !== 'session_snapshot' || snapshot?.protocol !== 22 || !Array.isArray(snapshot.workspaces) ||
         !Array.isArray(snapshot.tabs) || !Array.isArray(snapshot.panes) ||
-        Object.keys(snapshot).some(key => !snapshotFields.has(key)) ||
-        snapshot.workspaces.some(row => !text(row?.workspace_id) || !text(row.label) ||
-            Object.keys(row).some(key => !workspaceFields.has(key)))) throw new Error('Unknown TUI inventory');
+        snapshot.workspaces.some(row => !text(row?.workspace_id) || !text(row.label))) throw new Error('Unknown TUI inventory');
     return snapshot;
 }
 
-async function placement(config: Config, cwd: string) {
-    const snapshot = await layout(config).catch(() => undefined);
-    if (!snapshot) return 'unavailable';
-    const { workspaces } = snapshot;
+function localLayout(snapshot: Snapshot) {
+    return Object.keys(snapshot).every(key => snapshotFields.has(key)) &&
+        snapshot.workspaces.every(row => Object.keys(row).every(key => workspaceFields.has(key)));
+}
+
+async function layout(config: Config) {
+    const snapshot = await inventory(config);
+    if (!localLayout(snapshot)) throw new Error('Unknown TUI inventory');
+    return snapshot;
+}
+
+function remote(record: Snapshot | Workspace) {
+    return ('remote' in record && record.remote === true) || ('machine_id' in record && text(record.machine_id));
+}
+
+async function placement(config: Config, cwd: string): Promise<Workspace | WorkspaceFailure> {
     const leaf = win32.parse(win32.normalize(cwd)).base;
+    const snapshot = await inventory(config).catch(() => undefined);
+    if (!snapshot) return { container: 'Workspace', name: leaf || config.workspace_name, issue: 'query-failed' };
+    const { workspaces } = snapshot;
     const selected = (leaf && workspaces.find(row => row.label === leaf)) ||
         workspaces.find(row => row.label === config.workspace_name);
-    if (!selected) return 'placement';
-    if (workspaces.some(row => row !== selected && (row.label === selected.label ||
-        row.workspace_id === selected.workspace_id))) return 'ambiguous';
-    if (!Number.isInteger(selected.tab_count) || selected.tab_count < 1) return 'unavailable';
+    if (!localLayout(snapshot)) {
+        const nonLocal = remote(snapshot) || (selected && remote(selected));
+        return { container: 'Workspace', name: selected?.label ?? (leaf || config.workspace_name),
+            issue: nonLocal ? 'not-local' : 'query-failed' };
+    }
+    if (!selected) return { container: 'Workspace', name: config.workspace_name, issue: 'not-found' };
+    const name = selected.label;
+    if (workspaces.some(row => row !== selected && row.label === name)) {
+        return { container: 'Workspace', name, issue: 'ambiguous' };
+    }
+    if (workspaces.some(row => row !== selected && row.workspace_id === selected.workspace_id)) {
+        return { container: 'Workspace', name, issue: 'duplicate-id' };
+    }
+    if (!Number.isInteger(selected.tab_count) || selected.tab_count < 1) {
+        return { container: 'Workspace', name, issue: 'unavailable' };
+    }
     return selected;
 }
 

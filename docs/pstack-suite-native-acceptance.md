@@ -6,7 +6,7 @@
 
 ## 安装选择与构建
 
-用 Bun 1.4.4 及 Python 3.11+。先将下列 PowerShell 变量中的所有路径改为本轮绝对路径，Cargo 目录必须是新建或空目录；证据目录不得存在。Windows TEMP 指向无需引号即可交给 Bun preload 的短路径（无空白），runner 在其下创建独占 Herdr、agent、Git 和发布副本；技能副本所在目录故意含空格。保留已安装宿主，不运行宿主安装、更新或修补。
+用 Bun 及 Python 3.11+。先将下列 PowerShell 变量中的所有路径改为本轮绝对路径，Cargo 目录必须是新建或空目录；证据目录不得存在。Windows TEMP 指向无需引号即可交给 Bun preload 的短路径（无空白），runner 在其下创建独占 Herdr、agent、Git 和发布副本；技能副本所在目录故意含空格。保留已安装宿主，不运行宿主安装、更新或修补。
 
 ```powershell
 $Toolkit = 'C:/absolute/toolkit-worktree'
@@ -42,7 +42,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-pstack-suite `
   "omp_cli": "C:/absolute/installed/omp.cmd",
   "omp_package": "C:/absolute/installed/node_modules/@oh-my-pi/pi-coding-agent",
   "omp_state_extension": "C:/absolute/owned-preparation/.omp/agent/extensions/herdr-omp-agent-state.ts",
-  "versions": {"herdr":"0.9.5","core":"0.1.21","node":"v24.18.0","bun":"1.4.4","omp":"19.0.1"}
+  "versions": {"herdr":"0.9.5","core":"0.1.21","omp":"19.0.1"}
 }
 ```
 
@@ -87,7 +87,7 @@ python "$TESTER/scripts/check-pstack-delivery.test.py" $Toolkit
 
 检查只读交付文件，不调用生成器、不联网、不启动宿主，也不读取用户配置。它对照 Toolkit 的发布清单、所有权账本和独立审查的 `delivery-closure.json` 检查文件、引用、来源及字节。结果写入 `summary.json`；外层 `tester-run.json` 只记录调用身份和退出码。`0` 表示包检查通过，`1` 表示包检查失败并保留明细，`2` 表示用法错误或无法创建新的证据目录。
 
-包检查只记录当前 `pstack-omp` 声明，不要求资源数量、路径或顺序固定。文件完整不证明规则执行、依赖已安装、角色已绑定、原生功能可用或模型质量。来源和许可由 Toolkit 的发布清单、许可证及 README 维护。将生成、内容审查、装配、原生机制和人工确认分别取证，不用任何一层补齐另一层的缺项。
+包检查只记录当前 `pstack-grilling-suite-omp` 声明，不要求资源数量、路径或顺序固定。文件完整不证明规则执行、依赖已安装、角色已绑定、原生功能可用或模型质量。来源和许可由 Toolkit 的发布清单、许可证及 README 维护。将生成、内容审查、装配、原生机制和人工确认分别取证，不用任何一层补齐另一层的缺项。
 
 ## H1 与 H2 人工确认
 

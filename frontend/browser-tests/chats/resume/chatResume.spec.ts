@@ -86,7 +86,7 @@ for (const configured of [false, true]) {
         return { effect: 'unknown' }
       } }
     `)
-    const settings = [`core.node = '${process.execPath}'`, "core.agent_host.active = 'observer'",
+    const settings = ["core.agent_host.active = 'observer'",
       `core.agent_host.implementations.observer.entry = '${host}'`]
     if (configured) settings.push(`sessions.default_resume_directory = '${fallback}'`)
     fs.writeFileSync(server.localConfigPath, [...settings, fs.readFileSync(server.localConfigPath, 'utf8')].join('\n'))

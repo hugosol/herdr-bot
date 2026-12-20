@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { win32 } from 'node:path';
-import { runJson } from '../sdk.mjs';
+import { runJson, type WorkspaceFailure } from '../sdk.mjs';
 import type { AgentHostSeams } from '../seams.mjs';
 
 export interface Config {
@@ -21,10 +21,9 @@ export const seams = {
         captureEnv: ['HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET'],
         async prepare({ cwd, config }) {
             const spaces = await layout(config).catch(() => undefined);
-            if (!spaces) return { effect: 'not_started', reason: 'unavailable' };
-            const choice = select(spaces, cwd, config.workspace_name);
-            if (choice.reason) return { effect: 'not_started', reason: choice.reason };
-            return { prepared: { space: choice.space } };
+            const space = select(spaces, cwd, config.workspace_name);
+            if (typeof space !== 'string') return { effect: 'not_started', reason: space };
+            return { prepared: { space } };
         },
 
         async observe({ receipt, binding, prepared: { space }, config, agent }) {
@@ -90,19 +89,21 @@ async function layout(config: Config) {
     return result.spaces;
 }
 
-function select(spaces: Row[], cwd: string, fallback: string) {
-    if (spaces.some(s => !text(s.name) || !text(s.id))) return { reason: 'unavailable' } as const;
-    const name = win32.parse(cwd).base;
-    const preferred = name && spaces.some(s => s.name === name) ? name : fallback;
-    const matches = spaces.filter(s => s.name === preferred);
-    const space = matches[0];
-    if (matches.length > 1 || space && spaces.filter(s => s.id === space.id).length !== 1) {
-        return { reason: 'ambiguous' } as const;
+function select(spaces: Row[] | undefined, cwd: string, fallback: string): string | WorkspaceFailure {
+    const leaf = win32.parse(cwd).base;
+    if (!spaces || spaces.some(s => !text(s.name) || !text(s.id))) {
+        return { container: 'Space', name: leaf || fallback, issue: 'query-failed' };
     }
-    if (!space || space.machine !== null || !Array.isArray(space.tabs) || !text(space.id)) {
-        return { reason: 'placement' } as const;
+    const name = leaf && spaces.some(s => s.name === leaf) ? leaf : fallback;
+    const space = spaces.find(s => s.name === name);
+    if (!space) return { container: 'Space', name, issue: 'not-found' };
+    if (spaces.some(s => s !== space && s.name === name)) return { container: 'Space', name, issue: 'ambiguous' };
+    if (spaces.some(s => s !== space && s.id === space.id)) return { container: 'Space', name, issue: 'duplicate-id' };
+    if (text(space.machine)) return { container: 'Space', name, issue: 'not-local' };
+    if (space.machine !== null || !Array.isArray(space.tabs) || !text(space.id)) {
+        return { container: 'Space', name, issue: 'unavailable' };
     }
-    return { space: space.id };
+    return space.id;
 }
 
 interface Location { space: string; tab: string; terminal: string }

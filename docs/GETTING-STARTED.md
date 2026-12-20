@@ -1,30 +1,34 @@
 # 在 Windows x64 上安装并初始化 herdr-bot
 
-首次安装用 `herdr-bot-<版本>-windows-x64.zip`。已有便携版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
+首次安装用 `herdr-bot-<版本>-windows-x64.zip`。已有发布版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
 
 ## 1. 解压并准备 Node.js
 
-1. 新建一个当前账户可写的空目录，例如 `D:\Apps\herdr-bot`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `herdr-bot.exe`、`herdr-bot.toml` 和 `config.toml`。不要只复制 EXE。
-2. 安装 [Node.js](https://nodejs.org/)，推荐 24 LTS。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
+1. 新建一个当前账户可写的空目录，例如 `D:\Apps\herdr-bot`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `herdr-bot.exe`、`herdr-bot.toml`、`setup.toml` 和 `setup.md`。首次启动前没有 `config.toml`。不要只复制 EXE。
+2. 安装 [Node.js](https://nodejs.org/)，推荐使用 LTS 版本。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
 
-运行时不锁定 Node.js 补丁版本。低于 `22.19.0` 时，herdr-bot 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
+`herdr-bot.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，herdr-bot 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
 安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 pi-pidgin 均需自行准备。除 Node.js 外，按下文选择需要的工具。
 
-## 2. 编辑 `config.toml`
+## 2. 首次启动并填写 `config.toml`
 
-用文本编辑器打开 EXE 旁的 `config.toml`。直接修改已有项，不要重复添加同名表。`herdr-bot.toml` 是系统配置，通过 `local_file` 加载 `config.toml`，升级会替换系统配置。
+1. 双击 `herdr-bot.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。核心项未填时仅开放 **Config**，不启动会话和调度。页面打不开时，在安装目录的 PowerShell 运行 `.\herdr-bot.exe` 查看端口或静态文件错误。
+2. 用文本编辑器按 `setup.md` 填写 `core.chat.toolkit`、`core.chat.agents.omp` 和 `core.chat.agents.pi` 三个目录。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
+3. 保存，关闭服务再启动。**Config** 显示这次启动的原值、来源和诊断。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
+
+`herdr-bot.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
 
 - `[core]` 的 `node` 默认从 `PATH` 查找 `node`。如果服务找不到它，填绝对路径，例如 `'C:/Program Files/nodejs/node.exe'`。
-- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Zone 登记、对话历史和运行记录保存在 `.data/`。把 `zone_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Zone。
-- `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。若更换端口，同时调整 `[core.values]` 中提示词使用的 `api_url`。
+- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Zone 登记、对话历史和运行记录保存在 `.data/`。把 `[features.roots]` 下的 `zone_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Zone。
+- `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
 - `[core.agent_host]` 的 `active` 默认是 `'direct'`。Pi 和 OMP 共用这个入口，各自在独立的 Windows 终端中运行，不需要 Herdr。
 
 **网页没有登录验证。** 能访问服务的人可以执行脚本、修改文件和关闭主机。先保留本机监听。确需远程访问时，只监听可信网络接口，并用防火墙限制来源。不要在 TOML 或提示词中填写密钥。
 
 ## 3. 按使用方式准备工具
 
-只想先看网页和示例定义，可以直接到第 4 步。要在 Zone 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
+填好三项核心路径后，查看示例定义不要求安装全部可选工具。要在 Zone 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
 
 ### 在终端中使用 Pi 或 OMP
 
@@ -38,7 +42,7 @@
    bun install --frozen-lockfile
    ```
 
-4. 在 `config.toml` 的 `[core.chat]` 中把 `toolkit` 改为该仓库根目录，例如 `'D:/Projects/pi-pidgin'`。在 `[core.chat.agents]` 中把 `pi` 或 `omp` 指向实际的 Agent 数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
+4. 在 `config.toml` 的 `[core.chat]` 中把 `toolkit` 改为该仓库根目录，例如 `'D:/Projects/pi-pidgin'`。在 `[core.chat.agents]` 中把 `pi` 和 `omp` 分别指向各自的 Agent 数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
 
 在 `[core.agent_host]` 中选择终端宿主。App 和 TUI 也需要上面的 Agent 与 pi-pidgin。发起 Chat 前先打开对应宿主。
 
@@ -52,7 +56,7 @@
 
 ### 在 Orchestrate 中使用 pi-durable
 
-普通网页对话不需要 Herdr、外部 Agent 进程或 pi-pidgin。准备可用的 Pi `auth.json`。在 `config.toml` 中取消以下两行的注释，并确认 `core.chat.agents.pi` 指向存放认证文件的目录：
+普通网页对话不需要 Herdr、外部 Agent 进程或 pi-pidgin。准备可用的 Pi `auth.json`。`config.toml` 已包含以下设置，确认 `core.chat.agents.pi` 指向存放认证文件的目录：
 
 ```toml
 [core.chat.pi-durable]
@@ -67,7 +71,7 @@ auth_file = '${core.chat.agents.pi}/auth.json'
 bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-workflow.mjs
 ```
 
-在 `[core.chat.pi-durable]` 中启用 `native_workflow = { module = 'D:/Tools/pi-pidgin/native/durable-workflow.mjs' }`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
+在 `[features.chat.pi-durable.native_workflow]` 中设置 `module = 'D:/Tools/pi-pidgin/native/durable-workflow.mjs'`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
 
 ## 4. 启动并发起第一次对话
 
@@ -76,7 +80,17 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 3. 在 **zone** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Agent 和可用的模型。第一次先不选 Suite 或初始 Skill。
 4. 点击 **发起 Chat**，选中 Zone，输入要求并点 **创建**。Pi 和 OMP 的会话在 **chat** 中查看，pi-durable 对话在 **Orchestrate** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
 
-使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Zone ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
+使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Zone ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[features.operations]` 的 `streaming` 目录及其中的批处理文件。
+
+## 管理 Suite 和 Task
+
+将可信的 Suite 放在 `meta-data/suites/<id>/`。创建 Suite 不会生成声明。作者可手建 `setup.toml`，在 `config.features` 声明本机配置，在 `environment.features` 声明程序依赖，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
+
+新建 Task 写入 `meta-data/tasks.json`。包内 `tasks.json` 与根文件统一分组，编辑和删除只改来源文件。运行时选择的 Suite 不决定存放位置。ID 重复或文件损坏时，按 **Config** 的路径和位置修复，重新读取 Task 即可。
+
+删除 Suite 前核对预览。取消不会改文件。确认会移除包内 Task、声明和受管定义，保留包外引用者、本机配置与历史。包外引用失效后需改选 Suite 或恢复包。
+
+在本机进入 **Config → 检查依赖**，确认第三方程序和参数后再执行。检查结果不代表功能已经实际调用成功。服务不会安装或修复程序。指定非默认程序的方法见安装目录中的 `setup.md`。
 
 ## 自定义终端宿主
 
@@ -126,8 +140,7 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 ## 升级并保留数据
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
-2. 将 `herdr-bot-<版本>-windows-x64-update.zip` 直接解压到原安装目录，允许覆盖同名文件。两个 ZIP 都没有外层目录。不要先清空目录，也不要选择删除多余文件的同步方式。
-3. 升级包替换 EXE、`herdr-bot.toml`、本指南、`static/`、`lib/` 和 `agent-host/` 下的内置目录及接口清单。旧版默认注册路径在加载时自动转换，不改写 `config.toml`。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主文件。要采用新版示例，另解压安装包到空目录，比较后按需合并。
-4. 运行数据只配置 `[core.roots]` 的 `data`。从旧配置中删除 `data_directory`、`sessions.history_file`、`zones.registry_file`、`scheduler.run_directory`、`core.roots.suite_resources`、`suites.generated_directory` 和 `core.chat.pi-durable.data_directory`。如曾自定义路径，停服核对后将数据放到运行目录下的 `zones.json`、`workflow-runs/`、`suites/`、`pi-durable-native/` 及 `session-history.*` 等约定位置。不要覆盖已有数据。
-5. **保留旧普通 Chat 历史时**，在启动前从安装目录运行 `.\import-chat-history.exe --data-directory 'D:\Apps\herdr-bot\.data'`（使用实际运行目录）。只导入版本 1 的 `session-history.json`，核对跳过的记录及 `archive/` 下的时间戳备份。历史表非空会拒绝导入，提交后归档失败不要再次导入。服务启动只会在缺库时创建空库，不会主动导入或恢复旧历史。
-6. 重新启动，核对 **config**、**task**、**zone** 和对话历史。不要分享本机配置、认证文件、运行记录或备份。
+2. 旧 Suite 的 `setup.toml` 把 `[features.…]` 改为 `[config.features.…]`，原引用不变。移除 `core.node` 和 `core.chat.pi-durable.node`；自定义路径改填本机 `environment.core.node.path`。确认本机配置、Suite 包和普通 Chat 历史已使用当前格式。升级包不转换旧配置键、集中式 Suite 清单或历史 JSON，也不搬移 Task。若仍需转换，先用含迁移工具的历史版本在独立副本中完成并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。不要先启动新版写入历史。
+3. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
+4. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。
+5. 重启后核对 **Config**、Task、Bot 引用、Zone 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。

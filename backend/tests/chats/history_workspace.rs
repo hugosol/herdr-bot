@@ -194,16 +194,12 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     assert_eq!(get(&server, "/api/chats/history").await, after);
 }
 
-// AH19: a failed offline import must preserve the source and allow an explicit
-// retry. Resume uses the selected session's own launch facts after restart.
 #[tokio::test]
-async fn ah19_restarts_after_blocked_migration_without_losing_native_facts() {
-    let root = TempDir::new("AH19 history migration");
+async fn ah19_restart_preserves_native_launch_facts_and_suite_selection() {
+    let root = TempDir::new("AH19 history restart");
     let herdr = HerdrFixture::new("AH19 deployment default");
     let mut config = config(&root, &herdr);
     config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "other".into());
-    common::seed_history(&config.data_directory, json!({"version":1,"chats":[],"sessions":[]}));
-    let path = config.data_directory.join("session-history.json");
     config.suites.directory = root.path().join("suites");
     config.suites.generated_directory = root.path().join("generated");
     let package = common::write_suite(&config.suites.directory, "chosen", json!({
@@ -217,20 +213,7 @@ async fn ah19_restarts_after_blocked_migration_without_losing_native_facts() {
             "agent":"pi","taskType":"normal","role":"standalone","zoneId":"test/zone","suite":"chosen",
             "sendInitialMessage":false,"input":"  original\ninput  ","origin":{"kind":"delegation","id":"link"},
             "trigger":{"model":"default","thinking":"default","prompt":"fixed prompt"}}}]});
-    let bytes = serde_json::to_vec(&clean).unwrap();
-    std::fs::write(&path, &bytes).unwrap();
-    let import = || std::process::Command::new(env!("CARGO_BIN_EXE_import-chat-history"))
-        .arg("--data-directory").arg(&config.data_directory)
-        .current_dir(root.path()).output().expect("run offline history import");
-    let empty = common::history_snapshot(&config.data_directory);
-    let blocked = common::HistoryWriteBlock::new(&config.data_directory);
-    assert!(!import().status.success());
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    drop(blocked);
-    assert_eq!(common::history_snapshot(&config.data_directory), empty);
-    let imported = import();
-    assert!(imported.status.success(), "{}", String::from_utf8_lossy(&imported.stderr));
-    assert!(!path.exists());
+    common::seed_history(&config.data_directory, clean.clone());
     let server = start(&config).await;
     let after = get(&server, "/api/chats/history").await;
     assert_eq!(common::history_snapshot(&config.data_directory), clean);
@@ -371,8 +354,8 @@ async fn automatic_workspace_query_failure_never_falls_back_or_starts() {
         assert_eq!(reply.status, 502, "{fault}: {}", reply.body);
         let result: Value = serde_json::from_str(&reply.body).unwrap();
         assert_eq!(result["outcome"], "failed");
-        assert_eq!(result["stage"], "tab");
-        assert_eq!(result["code"], "herdr-unavailable");
+        assert_eq!(result["stage"], "workspace");
+        assert_eq!(result["code"], "workspace-query-failed");
         assert_eq!(herdr.calls()[before_resume..].iter().map(|c| c["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["workspace_list"]);
         assert!(herdr.tabs().is_empty());
         assert!(before["sessions"][0]["records"][0].get("originalWorkspaceId").is_none());

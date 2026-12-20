@@ -6,6 +6,34 @@ import { startServer, type E2EServer } from '../support/support'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
+test('missing features explain disabled Zone creation and rejected operations without blocking registration', async ({ page }, info) => {
+  server = await startServer({ safeShutdown: true })
+  await server.stop()
+  fs.appendFileSync(server.localConfigPath, `
+[operations.start]
+script = '\${features.operations.streaming}/start-all.bat'
+[zones]
+create_parent_directory = '\${features.roots.zone_parent}'
+[features.operations]
+streaming = '/*unset*/'
+[features.roots]
+zone_parent = '/*unset*/'
+`)
+  await server.restart()
+  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.getByTestId('server-button').click()
+  await page.getByTestId('start-button').click()
+  await expect(page.getByTestId('operation-result')).toContainText('features.operations.streaming')
+  await expect(page.getByTestId('stop-button')).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('missing-streaming.png') })
+  await page.getByTestId('server-back').click()
+  await page.getByTestId('tab-files').click()
+  await expect(page.getByTestId('create-unavailable')).toContainText('features.roots.zone_parent')
+  await expect(page.getByTestId('create-open')).toBeDisabled()
+  await expect(page.getByTestId('register-open')).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('missing-zone-parent.png') })
+})
+
 test('P51: App fixed scripts return script receipts even with no App running', async ({ page }) => {
   server = await startServer({ safeShutdown: true })
   await server.stop()

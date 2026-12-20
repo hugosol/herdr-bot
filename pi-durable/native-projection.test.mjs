@@ -145,6 +145,8 @@ const invocation = (id, conversationId, frozen) => ({
 test('same-named invocations display their own frozen nodes and approval output requirements', { timeout: 1000 }, async () => {
   const first = invocation('first', 2, definition('original', 'before'));
   const second = invocation('second', 3, definition('replacement', 'after'));
+  first.definition.nodes.original.target = { title: 'Original review' };
+  second.definition.nodes.replacement.target = { title: 'Updated review' };
   first.nodes.original = {
     attemptId: 'dispatch-first', execution: { kind: 'external', chatId: 'pi-leaf' },
     approved: null, decision: 'pending', collected: false, outputs: [{ id: 'before', path: '/work/before.txt' }],
@@ -159,6 +161,9 @@ test('same-named invocations display their own frozen nodes and approval output 
     { id: 'first', nodes: ['original'] }, { id: 'second', nodes: ['replacement'] },
   ]);
   assert.equal(frame.calls[0].nodes[0].status, 'launched');
+  assert.equal(frame.calls[0].nodes[0].title, 'Original review');
+  assert.equal(frame.calls[1].nodes[0].status, 'pending');
+  assert.equal(frame.calls[1].nodes[0].title, 'Updated review');
   assert.equal(frame.confirmations[0].message, 'Map：shared.json (first)\n节点：original\n输出：before: /work/before.txt');
 });
 
@@ -182,6 +187,7 @@ test('projects each dispatched node execution as a fact, including launches with
   assert.deepEqual(frame.calls[0].nodes.slice(0, 4).map(node => node.execution), [
     { kind: 'external' }, { kind: 'script' }, { kind: 'end' }, { kind: 'native', conversationId: 7 },
   ]);
+  assert.equal(Object.hasOwn(frame.calls[0].nodes[0], 'title'), false);
   assert.deepEqual(frame.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
   call.nodes.review.execution = { kind: 'external', chatId: 'external-chat' };
   call.nodes.script.execution = { kind: 'script', pid: 4242 };

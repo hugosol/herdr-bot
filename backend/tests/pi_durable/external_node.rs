@@ -3,7 +3,6 @@
 use super::*;
 use crate::common::{HerdrFixture, read_json_lines, test_metadata_file};
 use axum::{Json, Router, routing::post};
-use std::io::Write;
 
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
@@ -65,10 +64,8 @@ await lines.return();
 async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     let setup = SchedulerFixture::with_driver(SPLIT);
     let path = |name: &str| setup.fixture.path(name);
-    let local = path("local/override.toml");
-    fs::write(&local, fs::read_to_string(&local).unwrap().replace("core.chat.pi-durable.node", "core.node")).unwrap();
     let config = fs::read_to_string(&setup.source).unwrap().lines()
-        .filter(|line| !line.trim_start().starts_with("core.agent_host.") && !line.contains("core.chat.pi-durable.node"))
+        .filter(|line| !line.trim_start().starts_with("core.agent_host."))
         .collect::<Vec<_>>().join("\n");
     fs::write(&setup.source, format!("{config}\ncore.agent_host.active='own'\ncore.agent_host.implementations.own.entry='host.mts'\n")).unwrap();
     fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-host/sdk.mjs"), path("sdk.mjs")).unwrap();
@@ -359,8 +356,7 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     let host = HerdrFixture::new("durable-external");
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    let mut local = fs::OpenOptions::new().append(true).open(fixture.path("local/override.toml")).unwrap();
-    writeln!(local, "core.chat.pi-durable.native_workflow = {{ module = '{workflow}' }}").unwrap();
+    fixture.append_local(&format!("features.chat.pi-durable.native_workflow.module = '{workflow}'"));
     let setup = SchedulerFixture::configured(fixture, source);
     prepare(&setup, &host, end, skill);
     host.set_behavior(behavior);

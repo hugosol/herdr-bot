@@ -218,7 +218,7 @@ test('a drive root uses the configured default, not a Space named after the driv
     writeFileSync('layout', JSON.stringify({ spaces: [{ ...local, name: 'C:' }, { ...fallback, machine: 'remote' }] }));
     const result = await host.launch(request, config);
     assert.equal(result.effect, 'not_started');
-    assert.equal(result.reason, 'placement');
+    assert.deepEqual(result.reason, { container: 'Space', name: 'Default', issue: 'not-local' });
     assert.equal(existsSync('actions'), false);
     installAgent(t);
     writeFileSync('layout', JSON.stringify({ spaces: [{ ...local, name: 'C:' }, fallback] }));
@@ -236,21 +236,22 @@ test('a drive root uses the configured default, not a Space named after the driv
 test('App rejects unsafe Space choices before launch', async t => {
     const request = fixture(t);
     const twin = { ...local, id: 'second' };
-    for (const [spaces, reason] of [
-        [undefined, 'unavailable'],
-        [[local, twin, fallback], 'ambiguous'],
-        [[{ ...local, machine: 'elsewhere' }, fallback], 'placement'],
-        [[{ ...local, machine: undefined }, fallback], 'placement'],
-        [[{ ...local, name: null }, fallback], 'unavailable'],
-        [[local, { ...fallback, id: local.id }], 'ambiguous'],
-        [[fallback, { ...fallback, id: 'second' }], 'ambiguous'],
-        [[{ ...fallback, machine: 'remote' }], 'placement'],
-        [[], 'placement'],
+    for (const [spaces, issue, name] of [
+        [undefined, 'query-failed', 'work'],
+        [[local, twin, fallback], 'ambiguous', 'work'],
+        [[{ ...local, machine: 'elsewhere' }, fallback], 'not-local', 'work'],
+        [[{ ...local, machine: undefined }, fallback], 'unavailable', 'work'],
+        [[{ ...local, tabs: null }, fallback], 'unavailable', 'work'],
+        [[{ ...local, name: null }, fallback], 'query-failed', 'work'],
+        [[local, { ...fallback, id: local.id }], 'duplicate-id', 'work'],
+        [[fallback, { ...fallback, id: 'second' }], 'ambiguous', 'Default'],
+        [[{ ...fallback, machine: 'remote' }], 'not-local', 'Default'],
+        [[], 'not-found', 'Default'],
     ]) {
         writeFileSync('layout', JSON.stringify({ spaces }));
         const result = await host.launch(request, config);
         assert.equal(result.effect, 'not_started');
-        assert.equal(result.reason, reason);
+        assert.deepEqual(result.reason, { container: 'Space', name, issue });
         assert.equal(existsSync('actions'), false);
     }
 });

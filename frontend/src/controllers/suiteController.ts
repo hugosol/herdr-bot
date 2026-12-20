@@ -74,7 +74,23 @@ export class SuiteRequestError extends Error {
   }
 }
 
-async function request(method: string, path: string, changes?: SuiteChanges) {
+type RemovalTask = { id: string; name: string; path: string; index: number }
+export type SuiteRemovalPreview = { revision: string; removed: RemovalTask[]; retained: RemovalTask[]; unreadable: string[] }
+
+function isRemovalList(value: unknown): value is RemovalTask[] {
+  return Array.isArray(value) && value.every(row => isObject(row)
+    && typeof row.id === 'string' && row.id.trim() && typeof row.name === 'string' && row.name.trim()
+    && typeof row.path === 'string' && row.path && typeof row.index === 'number' && Number.isSafeInteger(row.index) && row.index >= 0)
+}
+
+export async function readSuiteRemoval(id: string): Promise<SuiteRemovalPreview> {
+  const { revision, removed, retained, unreadable } = await request('GET', `/${encodeURIComponent(id)}/removal`)
+  if (typeof revision !== 'string' || !revision.trim() || !isRemovalList(removed) || !isRemovalList(retained)
+    || !isStringArray(unreadable) || unreadable.some(path => !path)) throw new Error('Suite 删除预览无效。')
+  return { revision, removed, retained, unreadable }
+}
+
+async function request(method: string, path: string, changes?: SuiteChanges | { revision: string }) {
   const response = await fetch(`/api/suites${path}`, {
     method,
     ...(changes && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) }),
@@ -85,11 +101,11 @@ async function request(method: string, path: string, changes?: SuiteChanges) {
     if (typeof result.code !== 'string') throw new Error(result.message)
     throw new SuiteRequestError(result.code, result.message)
   }
-  if (!isObject(result)) throw new Error('Suite 响应无效，未确认保存。')
+  if (!isObject(result)) throw new Error('Suite 响应无效，无法确认操作结果。')
   return result
 }
 
-export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string] | ['POST', undefined, SuiteChanges] | ['PUT', string, SuiteChanges]): Promise<SuiteList> {
+export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string, { revision: string }] | ['POST', undefined, SuiteChanges] | ['PUT', string, SuiteChanges]): Promise<SuiteList> {
   const [method = 'GET', id, changes] = args
   const result = await request(method, id === undefined ? '' : `/${encodeURIComponent(id)}`, changes)
   const { suites, errors, fixedExtensions } = result
@@ -97,7 +113,7 @@ export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string] | 
     || !Array.isArray(errors) || !errors.every(error => isObject(error) && typeof error.id === 'string' && typeof error.message === 'string')
     || !Array.isArray(fixedExtensions) || !fixedExtensions.every(isFixedExtension)
     || Object.keys(result).some(key => !['suites', 'errors', 'fixedExtensions'].includes(key))) {
-    throw new Error('Suite 响应无效，未确认保存。')
+    throw new Error('Suite 响应无效，无法确认操作结果。')
   }
   return { suites, errors, fixedExtensions }
 }

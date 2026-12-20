@@ -594,6 +594,7 @@ describe('按现有 upstream 安全 Sync', () => {
 
     render(<App />)
     await openReadySync(user)
+    const readsBeforeSync = statusReads
     await confirmSync(user)
 
     const feedback = await screen.findByTestId('sync-feedback')
@@ -601,7 +602,7 @@ describe('按现有 upstream 安全 Sync', () => {
     expect(feedback).toHaveTextContent('未确认')
     expect(feedback).toHaveTextContent('不会自动重试')
     expect(requests.syncs).toHaveLength(1)
-    await waitFor(() => expect(statusReads).toBeGreaterThan(1))
+    await waitFor(() => expect(statusReads).toBeGreaterThan(readsBeforeSync))
     // 实际状态仍是待推送，Sync 仍是主操作；页面没有伪造成功。
     expect(screen.getByTestId('sync-button')).toBeEnabled()
   })

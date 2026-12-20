@@ -77,9 +77,8 @@ pub(crate) async fn inspect(
     scope: Scope, named: Option<DurableInput>, output: &[OutputRule],
 ) -> Result<Checked, PreflightFailure> {
     let manager_error = |e: crate::tasks::TaskError| issue(e.code(), "manager", e.message());
-    let tasks = state.tasks.list().await.map_err(manager_error)?;
-    let task = tasks.iter().find(|task| task.id == options.manager_task_id)
-        .ok_or_else(|| manager_error(crate::tasks::TaskError::NotFound))?;
+    let tasks = state.tasks.snapshot().map_err(manager_error)?;
+    let task = tasks.get(&options.manager_task_id).map_err(manager_error)?;
     let durable = task.agent == Agent::PiDurable;
     if !durable {
         return Err(issue("manager-runtime-incompatible", "manager", format!("Map 启动只支持 pi-durable manager Task；{} 已退役。", task.agent.label())));
@@ -98,7 +97,6 @@ pub(crate) async fn inspect(
     } else {
         options.parameters.clone()
     };
-    crate::pi_durable::check_map_runtime(state).map_err(|message| issue("durable-workflow-not-configured", "manager", message))?;
     if options.file_inputs.iter().any(|file| parameters.contains_key(&file.id)) {
         return Err(issue("run-input-duplicate", "run-input", "同一 Map 输入不能同时作为参数和文件提交。"));
     }
@@ -130,7 +128,7 @@ pub(crate) async fn inspect(
     }
     let config = durable_manager(state, task, run.zone_bindings[&options.zone].clone())?;
     let manager = Manager::Durable { config, input };
-    Ok(Checked { run, task: task.clone(), manager, parameters })
+    Ok(Checked { run, task: task.clone().into_launch(), manager, parameters })
 }
 
 pub(crate) fn durable_manager(state: &AppState, task: &Task, cwd: String) -> Result<ManagerConfig, PreflightFailure> {
@@ -369,9 +367,6 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
         let result = {
             let title = checked.run.naming.manager_title();
             use crate::pi_durable::SchedulerMap;
-            if !crate::pi_durable::native_map_runtime(&state) {
-                return Err(record_rejection(&state, &id, journal_error("未配置原生 pi-durable Map 运行环境。")));
-            }
             let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
             if deliberate_copy {
                 prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;

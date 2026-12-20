@@ -13,15 +13,27 @@ use super::{GitError, output_text};
 /// 派生进程可能仍持有管道。两个读取线程共享一段排空宽限。
 const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 
-pub(crate) struct GitRunner {
+#[derive(Clone, Copy)]
+pub(crate) struct GitCommand<'a> {
+    pub(super) program: Result<&'a Path, &'a GitError>,
+    pub(crate) timeout: Duration,
+    pub(super) local_review: bool,
+}
+
+struct GitProcess {
     child: Child,
     #[cfg(windows)]
     job: GitJob,
 }
 
-impl GitRunner {
-    pub(crate) fn run(root: &Path, args: &[&str], timeout: Duration) -> Result<Output, GitError> {
-        let mut command = Command::new("git");
+impl GitCommand<'_> {
+    pub(crate) fn run(self, root: &Path, args: &[&str]) -> Result<Output, GitError> {
+        let timeout = self.timeout;
+        let mut command = Command::new(self.program.map_err(Clone::clone)?);
+        if self.local_review {
+            // A partial clone must not fetch missing objects or substitute another commit during review.
+            command.env("GIT_NO_LAZY_FETCH", "1").env("GIT_NO_REPLACE_OBJECTS", "1");
+        }
         command
             .arg("--no-optional-locks")
             .arg("-C")
@@ -35,7 +47,7 @@ impl GitRunner {
         let (child, job) = GitJob::spawn(&mut command)?;
         #[cfg(not(windows))]
         let child = command.spawn().map_err(spawn_error)?;
-        let mut runner = Self {
+        let mut runner = GitProcess {
             child,
             #[cfg(windows)]
             job,
@@ -79,7 +91,9 @@ impl GitRunner {
             }),
         }
     }
+}
 
+impl GitProcess {
     #[cfg(windows)]
     fn wait(&mut self, timeout: Duration) -> io::Result<Option<ExitStatus>> {
         if windows_job::wait_for_exit(&self.child, timeout)? {

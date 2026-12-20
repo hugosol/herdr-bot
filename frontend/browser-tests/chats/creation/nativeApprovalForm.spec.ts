@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { expectDraftAfterDoubleEscape } from '../../support/ui'
 
 const chatsPath = '/api/chats/orchestrate'
 
@@ -58,8 +59,8 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\nnative_workflow = { module = ' +
-      JSON.stringify(module) + ' }\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' +
+      JSON.stringify(module) + '\n')
     await server.restart()
     const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'form-zone', path: zone } })
     expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
@@ -92,6 +93,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await expect(page.getByLabel('拒绝反馈')).toBeHidden()
     await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
     await page.getByLabel('拒绝反馈').fill('Please adjust the request.')
+    await expectDraftAfterDoubleEscape(page.getByLabel('拒绝反馈'), 'Please adjust the request.')
     const rejecting = page.waitForRequest(request => request.url() === chatUrl + '/confirm' && request.method() === 'POST')
     await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
     expect((await rejecting).postDataJSON()).toMatchObject({ approved: false })
@@ -102,6 +104,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
     await page.getByLabel('request text').fill('edited')
+    await expectDraftAfterDoubleEscape(page.getByLabel('request text'), 'edited')
     const confirming = page.waitForRequest(request => request.url() === chatUrl + '/confirm' && request.method() === 'POST')
     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
     const confirmation = await confirming

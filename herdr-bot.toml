@@ -3,20 +3,44 @@
 # 脚本目标与工作目录只来自这份服务端配置，不作为 HTTP 请求参数：
 # 客户端只能请求执行“启动”这个固定操作，无法替换命令、脚本路径或工作目录。
 
-# 本机路径、监听地址、代理、宿主选择和提示词参考值集中在此文件。
-# 相对位置以本配置文件为基准；两份配置均在启动时加载，修改后重启。
-local_file = "config.local.toml"
+# 共享默认值由本机配置逐项覆盖。首次启动按 setup.toml 生成本机文件，填写方法见 setup.md。
+local_file = "config.toml"
 static_directory = "${core.roots.project}/backend/static"
+
+[core.server]
+listen_addr = '127.0.0.1:18787'
+
+[core.roots]
+project = '.'
+meta_data = '${core.roots.project}/meta-data'
+data = '${core.roots.project}/.data'
+
+[core.agent_host]
+active = 'app' # app、tui 或 direct；修改后重启
+implementations.direct.entry = '${core.roots.project}/agent-host/direct/index.mts'
+implementations.app.entry = '${core.roots.project}/agent-host/herdr-app/index.mts'
+implementations.app.config = { workspace_name = 'bot-playground', app_executable = 'herdr-app', core_executable = 'hc' }
+implementations.tui.entry = '${core.roots.project}/agent-host/herdr-tui/index.mts'
+implementations.tui.config = { workspace_name = 'bot-playground', executable = 'herdr' }
+
+# 构建和测试以 version 为基准，允许更新版本；跨主版本时警告。
+# Node.js 编译目标固定为基准版本。minimum_version 仅是运行时的历史验证下限。
+[toolchain.node]
+version = "24.24.0"
+minimum_version = "22.19.0"
+
+[toolchain.bun]
+version = "1.4.4"
 
 [operations.start]
 # 启动批处理；执行工作目录为它所在的目录，脚本内的相对路径按原方式解析。
-script = '${core.operations.streaming}/start-all.bat'
-working_directory = '${core.operations.streaming}'
+script = '${features.operations.streaming}/start-all.bat'
+working_directory = '${features.operations.streaming}'
 
 [operations.stop]
 # 关闭批处理；同样以它所在的目录为执行工作目录。
-script = '${core.operations.streaming}/shutdown-all.bat'
-working_directory = '${core.operations.streaming}'
+script = '${features.operations.streaming}/shutdown-all.bat'
+working_directory = '${features.operations.streaming}'
 
 # 上面的启动／停止脚本只控制 streaming，TUI 和 App 可以共用。
 # 仅当 core.agent_host.active 为 app 且有专用脚本时，改用以下成对配置
@@ -41,7 +65,7 @@ countdown_seconds = 10
 # 新增 zone 的创建父目录必须显式配置；缺省未配置时只禁用“新增”，不影响登记与浏览。
 # 目录必须已存在；服务端只在其下创建一个直接子目录，不自动创建父目录。
 [zones]
-create_parent_directory = '${core.roots.zone_parent}'
+create_parent_directory = '${features.roots.zone_parent}'
 
 # 单文件文本预览上限（可选，缺省 1048576 字节 = 1 MiB）。
 # 超限文件只显示大小与上限，不加载完整内容；HTML 阅读也沿用这个上限。

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import type { ZoneRegistration } from '../controllers/zoneController'
 import type { Task, TaskSelection } from '../controllers/taskController'
 
@@ -19,13 +20,13 @@ export function chatTaskSelection(task: Task, override?: Partial<TaskSelection>)
   return { agent: value.agent, suite: value.suite ?? null, model: value.model, thinking: value.thinking, skill: value.skill }
 }
 
-export function ChatZoneField({ id, value, zones, disabled = false, onChange }: {
-  id: string; value: string; zones: ZoneRegistration[] | null; disabled?: boolean; onChange: (value: string) => void
+export function ChatZoneField({ id, value, zones, disabled = false, prefilled, onChange }: {
+  id: string; value: string; zones: ZoneRegistration[] | null; disabled?: boolean; prefilled?: boolean; onChange: (value: string) => void
 }) {
   const unavailable = zones !== null && value !== '' && !zones.some(zone => zone.id === value)
   return <>
     <label className="zone-form__label" htmlFor={id}>zone</label>
-    <select id={id} className="zone-form__input zone-form__select" data-testid={id} value={value}
+    <select id={id} className="zone-form__input zone-form__select" data-testid={id} value={value} data-prefilled={prefilled || undefined}
       onChange={event => onChange(event.target.value)} disabled={zones === null || disabled} aria-invalid={unavailable}>
       <option value="">请选择已登记 zone</option>
       {value !== '' && (zones === null || unavailable) && <option value={value} disabled>{value}</option>}
@@ -36,20 +37,44 @@ export function ChatZoneField({ id, value, zones, disabled = false, onChange }: 
 
 type TextField = { id: string; value: string; disabled: boolean; onChange: (value: string) => void }
 
-export function ChatInputField({ id, value, disabled, onChange, retro = false }: TextField & { retro?: boolean }) {
+export function ChatInputField({ id, value, disabled, onChange, label = '初始 input（可为空）', autoGrow = false }: TextField & { label?: string; autoGrow?: boolean }) {
+  const input = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (!autoGrow || typeof ResizeObserver === 'undefined') return
+    const field = input.current!
+    const nativeSizing = CSS.supports('field-sizing', 'content')
+    let width = 0
+    function fit() {
+      field.style.height = 'auto'
+      field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px'
+    }
+    const observer = new ResizeObserver(() => {
+      if (!nativeSizing && width !== field.offsetWidth) {
+        width = field.offsetWidth
+        fit()
+      }
+      if (document.activeElement === field) field.scrollIntoView({ block: 'nearest' })
+    })
+    observer.observe(field)
+    if (!nativeSizing) field.addEventListener('input', fit)
+    return () => {
+      observer.disconnect()
+      field.removeEventListener('input', fit)
+    }
+  }, [autoGrow])
   return <>
-    <label className="zone-form__label" htmlFor={id}>{retro ? '补充复盘要求（可为空）' : '初始 input（可为空）'}</label>
-    <textarea id={id} className="zone-form__input chat-input" data-testid={id} rows={4} value={value}
+    <label className="zone-form__label" htmlFor={id}>{label}</label>
+    <textarea ref={input} id={id} className="zone-form__input chat-input" data-testid={id} rows={autoGrow ? 3 : 4} value={value}
       onChange={event => onChange(event.target.value)} disabled={disabled} spellCheck={false} />
   </>
 }
 
-export function ChatNameRuleField({ id, value, disabled, onChange, hint }: TextField & { hint: string }) {
+export function ChatNameRuleField({ id, value, disabled, onChange, label = '本次 Chat 名称（可编辑规则）', hint }: TextField & { label?: string; hint?: string }) {
   return <>
-    <label className="zone-form__label" htmlFor={id}>本次 Chat 名称（可编辑规则）</label>
+    <label className="zone-form__label" htmlFor={id}>{label}</label>
     <input id={id} className="zone-form__input" value={value} onChange={event => onChange(event.target.value)}
-      disabled={disabled} spellCheck={false} aria-describedby={`${id}-hint`} />
-    <p id={`${id}-hint`} className="zone-dialog__hint">{hint}</p>
+      disabled={disabled} spellCheck={false} aria-describedby={hint ? `${id}-hint` : undefined} />
+    {hint && <p id={`${id}-hint`} className="zone-dialog__hint">{hint}</p>}
   </>
 }
 
@@ -57,7 +82,7 @@ export function ChatPrompt({ value, id, disabled, onChange }: { value: string } 
   | { id?: never; disabled?: never; onChange?: never }
   | { id: string; disabled: boolean; onChange: (value: string) => void }
 )) {
-  if (!onChange) return <details><summary>Task prompt</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</pre></details>
+  if (!onChange) return <details><summary>Task prompt</summary><pre>{value}</pre></details>
   return <>
     <label className="zone-form__label" htmlFor={id}>Task prompt</label>
     <textarea id={id} className="zone-form__input chat-input" rows={4} value={value}
