@@ -739,3 +739,154 @@ fn cached_status_shares_canonical_aliases_but_not_separate_worktrees() {
         "common Git directory does not imply common local status"
     );
 }
+
+async fn history_request(server: &TestServer, root: &Path, parameters: &str) -> HttpResponse {
+    let url = format!(
+        "/api/zones/git-history?zone={}{}",
+        encode(&root.to_string_lossy()),
+        parameters
+    );
+    get_over_tcp(server.addr(), &url).await
+}
+
+async fn history_page(server: &TestServer, root: &Path, parameters: &str) -> Value {
+    let response = history_request(server, root, parameters).await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    body(&response)
+}
+
+#[tokio::test]
+async fn history_lists_local_branches_but_searches_ids_across_them() {
+    let dir = TempDir::new("zone git local history");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    assert_eq!(
+        history_page(&server, &root, "").await,
+        json!({"branches": [], "branch": null, "commits": [], "hasMore": false})
+    );
+
+    git(&root, &["commit", "--allow-empty", "-m", "first"]);
+    git(&root, &["switch", "-c", "topic/feature"]);
+    git(&root, &["commit", "--allow-empty", "-m", "topic change"]);
+    let topic = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let topic = topic.trim();
+    git(&root, &["tag", "topic/feature", "HEAD~1"]);
+    git(&root, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+    let page = history_page(&server, &root, "").await;
+    assert_eq!(page["branches"], json!(["main", "topic/feature"]));
+    assert_eq!(page["branch"], "topic/feature");
+    assert_eq!(page["commits"][0]["id"], topic);
+    assert_eq!(page["commits"][0]["subject"], "topic change");
+    assert_eq!(page["commits"][0]["author"], "zone-git-test");
+    let main = history_page(&server, &root, "&branch=main").await;
+    assert_eq!(main["branch"], "main");
+    assert_eq!(main["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(main["commits"][0]["subject"], "first");
+    for id in [topic, &topic[..10]] {
+        let query = format!("&branch=main&query={}", id.to_ascii_uppercase());
+        let result = history_page(&server, &root, &query).await;
+        assert_eq!(result["commits"], json!([page["commits"][0]]));
+        assert_eq!(result["hasMore"], false);
+    }
+    assert_eq!(
+        history_page(&server, &root, &format!("&query={topic}&offset=1")).await["commits"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn history_rejects_nonlocal_revisions_and_noncommit_objects() {
+    let dir = TempDir::new("zone git restricted history");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    git(&root, &["commit", "--allow-empty", "-m", "local"]);
+    git(&root, &["tag", "-a", "release", "-m", "release"]);
+    git(&root, &["switch", "--detach"]);
+    git(&root, &["commit", "--allow-empty", "-m", "remote only"]);
+    git(&root, &["update-ref", "refs/remotes/origin/other", "HEAD"]);
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    let page = history_page(&server, &root, "").await;
+    assert_eq!(page["branches"], json!(["main"]));
+    assert_eq!(page["branch"], "main");
+    assert_eq!(page["commits"][0]["subject"], "local");
+    let remote = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let tag = git_stdout(&root, &["rev-parse", "release"]);
+    let tree = git_stdout(&root, &["rev-parse", "main^{tree}"]);
+    for parameters in [
+        "&branch=origin%2Fother".to_string(),
+        "&branch=--all".to_string(),
+        "&branch=main~1".to_string(),
+        format!("&query={}", remote.trim()),
+        format!("&query={}", &remote[..10]),
+        format!("&query={}", tag.trim()),
+        format!("&query={}", tree.trim()),
+        format!("&query={}", "f".repeat(65)),
+    ] {
+        let response = history_request(&server, &root, &parameters).await;
+        assert_eq!(response.status, 400, "{parameters}: {}", response.body);
+        assert_eq!(body(&response)["code"], "invalid-revision");
+    }
+}
+
+#[tokio::test]
+async fn history_paginates_literal_message_matches_without_skipping_the_extra_row() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = TempDir::new("zone git history pages");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    let mut import = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for row in 0..32 {
+        let text = if row == 31 { "x --all" } else { "[x].*" };
+        writeln!(
+            input,
+            "commit refs/heads/main\ncommitter Tester <test@example.test> 1704067200 +0000\ndata <<END\nrow {row}\n\n{text}\nEND\n"
+        )
+        .unwrap();
+    }
+    // 用独立的长分支覆盖多个提交共享短 ID 的情况，不依赖本机仓库历史。
+    for row in 0..1024 {
+        writeln!(input, "commit refs/heads/long\ncommitter Tester <test@example.test> 1704067200 +0000\ndata <<END\nentry {row}\nEND\n").unwrap();
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    let search = format!("&query={}", encode("[x].*"));
+    let first = history_page(&server, &root, &search).await;
+    assert_eq!(first["commits"].as_array().unwrap().len(), 30);
+    let date = chrono::DateTime::parse_from_rfc3339(first["commits"][0]["date"].as_str().unwrap()).unwrap();
+    assert_eq!(date.timestamp(), 1_704_067_200);
+    assert_eq!(first["commits"][0]["subject"], "row 30");
+    assert_eq!(first["commits"][29]["subject"], "row 1");
+    assert_eq!(first["hasMore"], true);
+    let last = history_page(&server, &root, &format!("{search}&offset=30")).await;
+    assert_eq!(last["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(last["commits"][0]["subject"], "row 0");
+    assert_eq!(last["hasMore"], false);
+    let exact = history_page(&server, &root, &format!("{search}&offset=1")).await;
+    assert_eq!(exact["commits"].as_array().unwrap().len(), 30);
+    assert_eq!(exact["hasMore"], false);
+    let literal = history_page(&server, &root, "&query=--all").await;
+    assert_eq!(literal["commits"].as_array().unwrap().len(), 1);
+    assert_eq!(literal["commits"][0]["subject"], "row 31");
+
+    let ids = git_stdout(&root, &["rev-list", "long"]);
+    let mut seen = std::collections::HashSet::new();
+    let prefix = ids.lines().map(|id| &id[..4]).find(|id| !seen.insert(*id)).unwrap();
+    let ambiguous = history_request(&server, &root, &format!("&query={prefix}")).await;
+    assert_eq!(ambiguous.status, 400);
+    assert_eq!(body(&ambiguous)["code"], "invalid-revision");
+    assert!(body(&ambiguous)["message"].as_str().unwrap().contains("补全"));
+}

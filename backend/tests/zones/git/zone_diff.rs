@@ -599,3 +599,227 @@ fn try_wsl_symlink(link: &Path, target: &Path) -> bool {
         .unwrap_or(false)
         && fs::symlink_metadata(link).is_ok()
 }
+
+fn comparison_url(root: &Path, source: &str, target: &str) -> String {
+    format!(
+        "/api/zones/git-compare?zone={}&source={}&target={}",
+        encode(&root.to_string_lossy()),
+        encode(source),
+        encode(target)
+    )
+}
+
+fn revision_diff_url(
+    root: &Path,
+    source: &str,
+    target: &str,
+    path: &str,
+    old_path: Option<&str>,
+) -> String {
+    format!(
+        "{}&source={}&target={}",
+        diff_url(root, path, old_path),
+        encode(source),
+        encode(target)
+    )
+}
+
+async fn get_json(server: &TestServer, url: &str) -> Value {
+    let response = get_over_tcp(server.addr(), url).await;
+    assert_eq!(response.status, 200, "{url}：{}", response.body);
+    body(&response)
+}
+
+async fn assert_invalid_revision(server: &TestServer, root: &Path, source: &str, target: &str) {
+    for url in [
+        comparison_url(root, source, target),
+        revision_diff_url(root, source, target, "edit.txt", None),
+    ] {
+        let response = get_over_tcp(server.addr(), &url).await;
+        assert_rejected(&response, 400, "invalid-revision");
+    }
+}
+
+#[tokio::test]
+async fn selected_commits_compare_directly_across_branches_in_both_directions() {
+    let dir = TempDir::new("zone diff branches");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    let old = "旧 名 [1].txt";
+    let new = "-新 名 #2.txt";
+    let moved = "内容不变\n";
+    fs::write(root.join(old), moved).unwrap();
+    fs::write(root.join("edit.txt"), "base\n").unwrap();
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "base"]);
+    git(&root, &["switch", "--quiet", "-c", "left"]);
+    fs::write(root.join("edit.txt"), "left\n").unwrap();
+    fs::write(root.join("left.txt"), "only left\n").unwrap();
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "left"]);
+    let left = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let left = left.trim();
+    git(&root, &["switch", "--quiet", "main"]);
+    git(&root, &["mv", "--", old, new]);
+    fs::write(root.join("edit.txt"), "right\n").unwrap();
+    git(&root, &["commit", "--quiet", "-am", "right"]);
+    let right = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let right = right.trim();
+    git(&root, &["commit", "--quiet", "--allow-empty", "-m", "same tree"]);
+    let head = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let head = head.trim();
+    fs::write(root.join("edit.txt"), "not a commit\n").unwrap();
+    fs::write(root.join(new), "also local\n").unwrap();
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+
+    for (source, target, from, to, kind, before, after) in [
+        (left, right, old, new, "deleted", "left\n", "right\n"),
+        (right, left, new, old, "added", "right\n", "left\n"),
+    ] {
+        let result = get_json(&server, &comparison_url(&root, source, target)).await;
+        assert_eq!(result.get("head"), Some(&Value::Null));
+        let changes = result["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 3, "{result}");
+        assert!(changes.contains(&json!({"path": "left.txt", "kind": kind})));
+        assert!(changes.contains(&json!({"path": "edit.txt", "kind": "modified"})));
+        assert!(changes.contains(&json!({"path": to, "oldPath": from, "kind": "renamed"})));
+        let url = revision_diff_url(&root, source, target, to, Some(from));
+        let diff = get_json(&server, &url).await;
+        assert_text_side(&diff, "old", moved, moved.len());
+        assert_text_side(&diff, "new", moved, moved.len());
+        let url = revision_diff_url(&root, source, target, "edit.txt", None);
+        let diff = get_json(&server, &url).await;
+        assert_text_side(&diff, "old", before, before.len());
+        assert_text_side(&diff, "new", after, after.len());
+    }
+    for (source, target) in [(right, "HEAD"), ("HEAD", right), ("HEAD", "HEAD")] {
+        let result = get_json(&server, &comparison_url(&root, source, target)).await;
+        assert_eq!(result, json!({"changes": [], "head": head}));
+    }
+
+    let url = revision_diff_url(&root, left, "HEAD", "edit.txt", None);
+    let stale = get_over_tcp(server.addr(), &format!("{url}&expectedHead={right}")).await;
+    assert_rejected(&stale, 400, "invalid-revision");
+    let preview = get_json(&server, &format!("{url}&expectedHead={head}")).await;
+    assert_text_side(&preview, "new", "right\n", 6);
+
+    // 对象仍在本地，但已没有本地分支包含它，列表与内容都不能继续读取。
+    git(&root, &["branch", "-D", "left"]);
+    assert_invalid_revision(&server, &root, left, right).await;
+    assert_invalid_revision(&server, &root, right, left).await;
+}
+
+#[tokio::test]
+async fn selected_commit_to_worktree_reports_only_net_changes_without_writing_the_index() {
+    let dir = TempDir::new("zone diff worktree");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    for path in ["tracked.txt", "removed.txt", "replaced.txt", "edit.txt"] {
+        fs::write(root.join(path), "original\n").unwrap();
+    }
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "source"]);
+    let source = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let source = source.trim();
+    git(&root, &["rm", "--quiet", "removed.txt", "replaced.txt"]);
+    fs::write(root.join("tracked.txt"), "intermediate\n").unwrap();
+    fs::write(root.join("edit.txt"), "intermediate too\n").unwrap();
+    git(&root, &["commit", "--quiet", "-am", "intermediate"]);
+    fs::write(root.join("edit.txt"), "staged\n").unwrap();
+    git(&root, &["add", "edit.txt"]);
+    fs::write(root.join("edit.txt"), "final\n").unwrap();
+    fs::write(root.join("tracked.txt"), "original\n").unwrap();
+    fs::write(root.join("removed.txt"), "original\n").unwrap();
+    fs::write(root.join("replaced.txt"), "changed\n").unwrap();
+    fs::write(root.join("新增 #1.txt"), "new\n").unwrap();
+    fs::write(root.join("ignored.txt"), "ignored\n").unwrap();
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let result = get_json(&server, &comparison_url(&root, source, "worktree")).await;
+    let changes = result["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 3, "{result}");
+    assert!(changes.contains(&json!({"path": "edit.txt", "kind": "modified"})));
+    assert!(changes.contains(&json!({"path": "replaced.txt", "kind": "modified"})));
+    assert!(changes.contains(&json!({"path": "新增 #1.txt", "kind": "added"})));
+    let url = revision_diff_url(&root, source, "worktree", "edit.txt", None);
+    let diff = get_json(&server, &url).await;
+    assert_text_side(&diff, "old", "original\n", 9);
+    assert_text_side(&diff, "new", "final\n", 6);
+    let url = revision_diff_url(&root, source, "worktree", "新增 #1.txt", None);
+    let diff = get_json(&server, &url).await;
+    assert_absent_side(&diff, "old");
+    assert_text_side(&diff, "new", "new\n", 4);
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+
+    // Git 能配对暂存的改名，但工作树中原路径已恢复，实际只多了一份文件。
+    git(&root, &["mv", ".gitignore", "copy.txt"]);
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    let result = get_json(&server, &comparison_url(&root, source, "worktree")).await;
+    let changes = result["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 4, "{result}");
+    assert!(changes.contains(&json!({"path": "copy.txt", "kind": "added"})));
+    assert!(!changes.iter().any(|change| change["path"] == ".gitignore"));
+}
+
+#[tokio::test]
+async fn selected_commit_previews_keep_binary_and_size_limits_on_both_sides() {
+    let dir = TempDir::new("zone diff historical limit");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    fs::write(root.join("data"), b"\0binary").unwrap();
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "binary"]);
+    let binary = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let binary = binary.trim();
+    fs::write(root.join("data"), [b'a'; 33]).unwrap();
+    git(&root, &["commit", "--quiet", "-am", "large"]);
+    fs::write(root.join("data"), "local").unwrap();
+    let registry = dir.path().join("zones.json");
+    let server = TestServer::start(&config_with_registry_and_limit(&registry, 32)).await;
+    register(&server, &root).await;
+    for (source, target, old, new) in [
+        (binary, "HEAD", "binary", "too-large"),
+        ("HEAD", binary, "too-large", "binary"),
+    ] {
+        let url = revision_diff_url(&root, source, target, "data", None);
+        let diff = get_json(&server, &url).await;
+        assert_eq!(diff["complete"], false);
+        for (side, kind) in [("old", old), ("new", new)] {
+            assert_eq!(diff[side]["kind"], kind);
+            assert!(diff[side].get("content").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn custom_comparisons_reject_missing_head_short_ids_and_git_expressions() {
+    let dir = TempDir::new("zone diff revisions");
+    let root = dir.path().join("repository");
+    init_repository(&root);
+    let server = TestServer::start(&config_with_registry(&dir.path().join("zones.json"))).await;
+    register(&server, &root).await;
+    let url = comparison_url(&root, "HEAD", "worktree");
+    let response = get_over_tcp(server.addr(), &url).await;
+    assert_rejected(&response, 400, "invalid-revision");
+    fs::write(root.join("edit.txt"), "inside\n").unwrap();
+    git(&root, &["add", "--all"]);
+    git(&root, &["commit", "--quiet", "-m", "source"]);
+    let head = git_stdout(&root, &["rev-parse", "HEAD"]);
+    let head = head.trim();
+    for (source, target) in [
+        ("worktree", head),
+        ("--all", head),
+        (head, "--output=leak.txt"),
+        ("HEAD^{tree}", head),
+        (head, "main"),
+        (&head[..12], head),
+        (head, &head[..12]),
+    ] {
+        assert_invalid_revision(&server, &root, source, target).await;
+    }
+    assert!(!root.join("leak.txt").exists());
+}
+

@@ -425,6 +425,117 @@ describe('变更审查 diff：HEAD 到最终本地内容', () => {
   })
 })
 
+describe('自定义比较', () => {
+  const id = '0123456789abcdef0123456789abcdef01234567'
+  const history = {
+    branches: ['main'], branch: 'main', hasMore: false,
+    commits: [{ id, subject: '固定版本', author: 'Tester', date: '2026-01-01T00:00:00Z' }],
+  }
+
+  it('固定当前 HEAD 也只读，恢复默认后迟到的比较响应不能替换待提交文件', async () => {
+    const user = userEvent.setup()
+    const { promise: pending, resolve: finish } = Promise.withResolvers<Response>()
+    mockFetch(url => {
+      if (url.pathname === '/api/zones/git-status') return jsonResponse(200, gitStatus({ head: id }))
+      if (url.pathname === '/api/zones/git-history') return jsonResponse(200, history)
+      if (url.pathname === '/api/zones/git-compare') return pending
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openChanges(user)
+    await user.click(screen.getByTestId('change:src/modified.txt'))
+    await screen.findByTestId('diff-pane')
+    await user.click(screen.getByRole('button', { name: /^源/ }))
+    await user.click(await screen.findByText('固定版本'))
+    expect(screen.queryByTestId('diff-pane')).toBeNull()
+    expect(screen.queryByTestId('commit-bar')).toBeNull()
+    expect(screen.getByTestId('browser-view-changes')).not.toHaveTextContent('（0）')
+    await user.click(screen.getByRole('button', { name: '恢复默认' }))
+    finish(jsonResponse(200, { changes: [], head: null }))
+    await user.click(screen.getByTestId('change:src/modified.txt'))
+    await screen.findByTestId('diff-pane')
+    expect(screen.getByTestId('browser-view-changes')).toHaveTextContent('变更（7）')
+    expect(screen.getByTestId('commit-bar')).toBeVisible()
+  })
+
+  it('HEAD 随当前提交更新，固定比较不会被工作树变化打断，工作树目标读取最终内容', async () => {
+    const user = userEvent.setup()
+    const next = 'a'.repeat(40)
+    const path = 'src/modified.txt'
+    let head = id
+    let local = 'local version'
+    mockFetch(url => {
+      if (url.pathname === '/api/zones/git-status') return jsonResponse(200, gitStatus({ head, reviewToken: head + local }))
+      if (url.pathname === '/api/zones/git-history') return jsonResponse(200, history)
+      const source = url.searchParams.get('source') === 'HEAD' ? head : url.searchParams.get('source')
+      const target = url.searchParams.get('target') === 'worktree' ? local : url.searchParams.get('target')
+      if (url.pathname === '/api/zones/git-compare') return jsonResponse(200, {
+        head: url.searchParams.get('source') === 'HEAD' ? head : null,
+        changes: source === target ? [] : [{ path, kind: 'modified' }],
+      })
+      if (url.pathname === '/api/zones/diff') return jsonResponse(200, {
+        zone: ZONE, path, old: TEXT(source!), new: TEXT(target!), complete: true,
+      })
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openChanges(user)
+    const choose = async (side: RegExp, option: string) => {
+      await user.click(screen.getByRole('button', { name: side }))
+      const dialog = within(screen.getByRole('dialog'))
+      await user.click(await dialog.findByText(option))
+    }
+    const returnToZone = async () => {
+      await user.click(screen.getByTestId('tab-sessions'))
+      await user.click(screen.getByTestId('tab-files'))
+    }
+    await choose(/^目标/, '固定版本')
+    expect(await screen.findByTestId('changes-empty')).toBeVisible()
+    head = next
+    await returnToZone()
+    await user.click(await screen.findByTestId(`change:${path}`))
+    expect(await screen.findByTestId('diff-old-removed')).toHaveTextContent(next)
+    await choose(/^源/, '固定版本')
+    const unchanged = await screen.findByTestId('changes-empty')
+    local = 'updated file'
+    await returnToZone()
+    expect(screen.getByTestId('changes-empty')).toBe(unchanged)
+    await choose(/^目标/, '当前工作树')
+    await user.click(await screen.findByTestId(`change:${path}`))
+    expect(await screen.findByTestId('diff-new-added')).toHaveTextContent(local)
+    local = 'final version'
+    await returnToZone()
+    await waitFor(() => expect(screen.getByTestId('diff-new-added')).toHaveTextContent(local))
+    expect(screen.getByTestId('diff-old-removed')).toHaveTextContent(id)
+  })
+
+  it('选中版本失效时保留选择器，不把失败显示成零差异', async () => {
+    const user = userEvent.setup()
+    let deleted = false
+    mockFetch(url => {
+      if (url.pathname === '/api/zones/git-history') return jsonResponse(200, history)
+      if (url.pathname === '/api/zones/git-compare') return deleted
+        ? jsonResponse(400, { code: 'invalid-revision', message: '所选提交已不在本地分支历史中。' })
+        : jsonResponse(200, { changes: [CHANGES[0]], head: null })
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openChanges(user)
+    await user.click(screen.getByRole('button', { name: /^源/ }))
+    await user.click(await screen.findByText('固定版本'))
+    await user.click(await screen.findByTestId('change:src/added.txt'))
+    await screen.findByTestId('diff-pane')
+    deleted = true
+    await user.click(screen.getByTestId('browser-refresh'))
+    await screen.findByText('所选提交已不在本地分支历史中。')
+    expect(screen.queryByTestId('diff-pane')).toBeNull()
+    expect(screen.queryByTestId('changes-empty')).toBeNull()
+    expect(screen.getByTestId('browser-view-changes')).toHaveTextContent(/^变更$/)
+    await user.click(screen.getByRole('button', { name: '恢复默认' }))
+    expect(screen.getByTestId('change-list')).toBeVisible()
+  })
+})
+
 describe('窄屏变更审查：统一 diff 与明确返回', () => {
   beforeEach(() => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })

@@ -506,7 +506,8 @@ pub fn try_prepared_app(
         )
         // Git 状态只读查询：当前分支与待提交变更；普通目录明确返回 repository=false。
         .route("/api/zones/git-status", get(controllers::zone_git_controller::zone_git_status))
-        // 单个变更的审查 diff：旧侧是 HEAD，新侧是最终本地内容；两侧各自应用预览上限。
+        .route("/api/zones/git-history", get(controllers::zone_git_controller::zone_git_history))
+        .route("/api/zones/git-compare", get(controllers::zone_git_controller::zone_git_compare))
         .route("/api/zones/diff", get(controllers::zone_git_controller::zone_change_diff))
         // 经审查复核的整仓提交：确认后重查审查版本，再暂存全部符合 Git 规则的最终变更并提交。
         .route("/api/zones/commit", post(controllers::zone_git_controller::commit_zone))

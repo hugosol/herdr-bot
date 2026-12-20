@@ -14,6 +14,8 @@
 //! 的未合并文件条目，普通命令失败与单纯 ahead/behind 不会被标记为冲突。
 
 pub mod commit;
+pub(crate) mod comparison;
+pub(crate) mod history;
 pub(crate) mod operations;
 pub(crate) mod runner;
 pub mod scheduler;
@@ -58,7 +60,7 @@ impl WorktreeKey {
     }
 }
 
-/// 一个待提交变更的类别；只用于页面着色，不是 Git 的 A/M/D 字母。
+/// 变更视图与工作树状态共用的文件变更类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChangeKind {
@@ -69,7 +71,7 @@ pub enum ChangeKind {
     Conflicted,
 }
 
-/// 待提交变更的一项。
+/// 一项文件变更。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitChange {
@@ -90,6 +92,7 @@ pub struct GitStatus {
     pub repository: bool,
     /// 当前分支名；detached HEAD 时为 `null`。
     pub branch: Option<String>,
+    pub head: Option<String>,
     pub detached: bool,
     pub changes: Arc<[GitChange]>,
     /// Git 是否报告了未解决的冲突文件。
@@ -171,6 +174,7 @@ pub enum GitError {
     ZoneUnavailable(String),
     /// 找不到 `git` 可执行文件。
     GitUnavailable(String),
+    InvalidRevision(String),
     /// Git 命令失败；保留 Git 返回的诊断，不伪装成干净状态。
     Failed(String),
     /// Git 启动失败，且未能确认已创建的进程树终止。
@@ -191,6 +195,7 @@ impl GitError {
         match self {
             Self::ZoneUnavailable(_) => "zone-unavailable",
             Self::GitUnavailable(_) => "git-unavailable",
+            Self::InvalidRevision(_) => "invalid-revision",
             Self::Failed(_) | Self::TerminationUnconfirmed(_) => "git-command-failed",
             Self::TimedOut { .. } => "git-timeout",
         }
@@ -200,7 +205,7 @@ impl GitError {
         match self {
             Self::ZoneUnavailable(reason) => reason.clone(),
             Self::GitUnavailable(reason) => reason.clone(),
-            Self::Failed(reason) => reason.clone(),
+            Self::InvalidRevision(reason) | Self::Failed(reason) => reason.clone(),
             Self::TerminationUnconfirmed(reason) => {
                 format!("{reason}；终止尚未确认，在该仓库上的后续写操作不会被允许重叠执行。")
             }
@@ -260,10 +265,16 @@ pub fn status(
     let review_token = snapshot.review_token(&root, command)?;
     let blocked_reason = blocked_reason(&root, snapshot.conflict, detached, command)?;
     let sync = snapshot.tracking.facts(&root, command, sync_state)?;
+    let (branch, head) = match snapshot.head {
+        snapshot::Head::Unborn { branch } => (Some(branch), None),
+        snapshot::Head::Attached { branch, oid } => (Some(branch), Some(oid)),
+        snapshot::Head::Detached { oid } => (None, Some(oid)),
+    };
     Ok(GitStatus {
         zone: registered_root.to_string(),
         repository: true,
-        branch: snapshot.head.into_branch(),
+        branch,
+        head,
         detached,
         pending_count: snapshot.pending_count,
         conflict: snapshot.conflict,
@@ -314,6 +325,7 @@ fn plain_zone(registered_root: &str) -> GitStatus {
         zone: registered_root.to_string(),
         repository: false,
         branch: None,
+        head: None,
         detached: false,
         changes: Arc::default(),
         conflict: false,
@@ -448,9 +460,7 @@ pub enum DiffSide {
     },
 }
 
-/// 一次变更审查的完整事实：旧侧来自当前分支最新本地提交，新侧来自最终本地文件。
-///
-/// 合并观察已暂存与未暂存内容，不使用索引作为旧侧，也不比较远端。
+/// 两侧均为提交内容，或以工作树最终内容为新侧。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeDiff {
@@ -501,11 +511,7 @@ impl From<GitError> for DiffError {
     }
 }
 
-/// 读取一个变更的完整审查 diff：HEAD 内容与最终本地内容。
-///
-/// 边界（P14）与浏览入口相同：先校验新路径与旧路径的写法，再核对登记根；新侧只通过
-/// `browse::read_file` 读取，链接、目录联接、根外路径和根替换都不会被跟随。旧侧只从
-/// 已经核对过工作树根的 Git 对象库读取，不使用索引内容。
+/// 先校验两侧路径并核对登记根。提交内容只读 Git 对象，工作树内容沿用文件浏览的边界检查。
 ///
 /// 只读（P13）：`git ls-tree` / `git cat-file` 不写索引、不暂存、不改文件。
 /// 限额（P44）：新旧两侧各自在读取完整内容之前应用同一个预览上限。
@@ -513,6 +519,7 @@ pub(crate) fn change_diff(
     registered_root: &str,
     path: &str,
     old_path: Option<&str>,
+    revisions: Option<&Revisions>,
     preview_limit: u64,
     command: GitCommand<'_>,
 ) -> Result<ChangeDiff, DiffError> {
@@ -532,13 +539,30 @@ pub(crate) fn change_diff(
         )));
     };
 
-    let old = head_side(
+    let (source, target) = match revisions {
+        Some(range) => {
+            let pair = comparison::resolve(&root, &range.source, &range.target, command)?;
+            if let Some(expected) = &range.expected_head {
+                let actual = if range.source == "HEAD" { Some(&pair.source) } else { pair.target.as_ref() };
+                if actual != Some(expected) {
+                    return Err(GitError::InvalidRevision("HEAD 已变化，请刷新比较结果。".into()).into());
+                }
+            }
+            (Some(pair.source), pair.target)
+        }
+        None => (head_oid(&root, command)?, None),
+    };
+    let old = commit_side(
         &root,
+        source.as_deref(),
         old_relative.as_deref().unwrap_or(&new_relative),
         preview_limit,
         command,
     )?;
-    let new = worktree_side(registered_root, &new_relative, preview_limit)?;
+    let new = match target.as_deref() {
+        Some(oid) => commit_side(&root, Some(oid), &new_relative, preview_limit, command)?,
+        None => worktree_side(registered_root, &new_relative, preview_limit)?,
+    };
 
     if matches!((&old, &new), (DiffSide::Absent, DiffSide::Absent)) {
         // 两侧都没有内容：变更已经过期或被外部还原，不能伪造一份空 diff。
@@ -558,20 +582,26 @@ pub(crate) fn change_diff(
     })
 }
 
-/// HEAD 一侧的内容；仓库尚无首次提交时按空树处理，返回明确的 `Absent`。
-fn head_side(
+pub(crate) struct Revisions {
+    pub source: String,
+    pub target: String,
+    pub expected_head: Option<String>,
+}
+
+fn commit_side(
     root: &Path,
+    revision: Option<&str>,
     path: &str,
     preview_limit: u64,
     command: GitCommand<'_>,
 ) -> Result<DiffSide, DiffError> {
-    let Some(head) = head_oid(root, command)? else {
+    let Some(oid) = revision else {
         return Ok(DiffSide::Absent);
     };
 
-    let listing = command.run(root, &["ls-tree", "-l", "-z", &head, "--", path])?;
+    let listing = command.run(root, &["--literal-pathspecs", "ls-tree", "-l", "-z", oid, "--", path])?;
     if !listing.status.success() {
-        return Err(command_failed("git ls-tree HEAD", &listing).into());
+        return Err(command_failed("git ls-tree", &listing).into());
     }
     let (oid, size) = match ls_tree_entry(&listing.stdout, path)? {
         None => return Ok(DiffSide::Absent),
@@ -586,7 +616,7 @@ fn head_side(
     if size > preview_limit {
         return Ok(DiffSide::TooLarge {
             reason: format!(
-                "旧侧内容大小 {size} 字节，超过预览上限 {preview_limit} 字节；未加载完整内容。"
+                "提交内容大小 {size} 字节，超过预览上限 {preview_limit} 字节；未加载完整内容。"
             ),
             size,
             limit: preview_limit,
@@ -602,7 +632,7 @@ fn head_side(
     if actual_size > preview_limit {
         return Ok(DiffSide::TooLarge {
             reason: format!(
-                "旧侧内容大小 {actual_size} 字节，超过预览上限 {preview_limit} 字节；未加载完整内容。"
+                "提交内容大小 {actual_size} 字节，超过预览上限 {preview_limit} 字节；未加载完整内容。"
             ),
             size: actual_size,
             limit: preview_limit,

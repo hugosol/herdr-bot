@@ -17,6 +17,7 @@ const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
 pub(crate) struct GitCommand<'a> {
     pub(super) program: Result<&'a Path, &'a GitError>,
     pub(crate) timeout: Duration,
+    pub(super) local_review: bool,
 }
 
 struct GitProcess {
@@ -29,6 +30,10 @@ impl GitCommand<'_> {
     pub(crate) fn run(self, root: &Path, args: &[&str]) -> Result<Output, GitError> {
         let timeout = self.timeout;
         let mut command = Command::new(self.program.map_err(Clone::clone)?);
+        if self.local_review {
+            // A partial clone must not fetch missing objects or substitute another commit during review.
+            command.env("GIT_NO_LAZY_FETCH", "1").env("GIT_NO_REPLACE_OBJECTS", "1");
+        }
         command
             .arg("--no-optional-locks")
             .arg("-C")

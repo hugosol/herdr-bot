@@ -104,7 +104,7 @@ impl SyncState {
     }
 
     pub(crate) fn command(&self, timeout: Duration) -> GitCommand<'_> {
-        GitCommand { program: self.program.as_deref(), timeout }
+        GitCommand { program: self.program.as_deref(), timeout, local_review: false }
     }
 
     pub(crate) fn remote_checking(&self, key: &WorktreeKey) -> bool {
