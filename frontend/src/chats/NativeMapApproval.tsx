@@ -100,7 +100,7 @@ export function NativeMapApproval({ title, message, form, initial, busy, error, 
     <button type="button" disabled={busy} onClick={approve}>批准本次操作</button>
   </>
 
-  return <OperationConfirmation title={title} message={message} expiresAt={null} busy={busy} error={error}
+  return <OperationConfirmation dismissOnEscape={false} title={title} message={message} expiresAt={null} busy={busy} error={error}
     actions={rejecting ? rejectingActions : decidingActions} onApprove={approve} onReject={() => setRejecting(true)} onDismiss={onDismiss}>
     {fields}
     {rejecting && <label>拒绝反馈<textarea className="zone-form__input" rows={3} value={feedback} disabled={busy}

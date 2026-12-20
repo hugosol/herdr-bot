@@ -183,7 +183,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   }
 })
 
-test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', async ({ page }) => {
+test('已受理的创建按 Esc 保持打开，点击关闭只结束观察，不取消或重复投递', async ({ page }) => {
   server = await startServer({ herdr: { behavior: { agent_start_delay_ms: 1_500 } } })
   const zone = await prepareZone(server.baseURL)
   await prepareTask(server.baseURL)
@@ -192,6 +192,9 @@ test('Esc 关闭已受理的创建只结束观察，不取消或重复投递', a
   const accepted = await submitAndCapture(page, dialog, '关闭弹窗后继续的任务')
   await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在启动')
   await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await dialog.getByTestId('chat-create-close').click()
   await expect(dialog).toHaveCount(0)
   await expect(zoneRowFor(page, zone).getByTestId('zone-create-chat')).toBeFocused()
   const finished = await waitForCreationStage(server.baseURL, accepted.id, 'succeeded')

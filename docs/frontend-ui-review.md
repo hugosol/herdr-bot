@@ -48,7 +48,7 @@
 
 - [x] 发起 Chat 使用原生模态框。桌面和移动端已验证五个入口的初始焦点、Tab / Shift+Tab、背景隔离、Esc 和焦点恢复；已受理的创建在关闭后继续执行且不重复投递。
 - **原问题**：遮罩和 ARIA 声明未隔离背景。现保留标题、独立滚动区和底部操作栏，缩小可用高度时仍可读取长错误并关闭。
-- **验收**：从 Orchestrate、Zone、Task、历史记录及 chief bot 进入，检查 Tab/Shift+Tab、Esc、关闭后焦点、软键盘和长错误提示。关闭界面不得重复发起或误取消已受理的创建。参考 `tests/chats/chatCreation.test.tsx`、`browser-tests/app/mobileWorkflow.spec.ts`。
+- **验收**：从 Orchestrate、Zone、Task、历史记录及 chief bot 进入，检查 Tab/Shift+Tab、关闭后焦点、软键盘和长错误提示。连续按两次 Esc 应保留弹窗和输入。点击关闭后，应能从同一入口重新打开。关闭界面不得重复发起或误取消已受理的创建。参考 `tests/chats/chatCreation.test.tsx`、`browser-tests/app/mobileWorkflow.spec.ts`。
 
 ## 一致性与维护建议
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { serializedChatRule, switchToTaskList } from '../support/ui'
+import { expectDraftAfterDoubleEscape, serializedChatRule, switchToTaskList } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -42,6 +42,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await page.getByTestId('task-thinking').selectOption('high')
   await page.getByTestId('task-skill').selectOption('code-review')
   await page.getByTestId('task-prompt').fill(PRESET.prompt)
+  await expectDraftAfterDoubleEscape(page.getByTestId('task-prompt'), PRESET.prompt)
   await page.getByTestId('task-next').click()
   await expect(page.getByTestId('task-step')).toHaveText('2 / 3 · 扩展配置')
   await expect(page.getByTestId('task-fixed-extensions')).toHaveCount(0)
@@ -109,6 +110,7 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await page.getByTestId('task-thinking').selectOption('off')
   await page.getByTestId('task-skill').selectOption('teach')
   await page.getByTestId('task-prompt').fill('编辑首行\n编辑次行')
+  await expectDraftAfterDoubleEscape(page.getByTestId('task-prompt'), '编辑首行\n编辑次行')
   await page.getByTestId('task-next').click()
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   await page.getByTestId('task-next').click()

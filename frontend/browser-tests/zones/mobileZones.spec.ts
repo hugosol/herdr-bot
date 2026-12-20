@@ -7,6 +7,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import { startServer, type E2EServer } from '../support/support'
 import {
+  expectDraftAfterDoubleEscape,
   expectNoHorizontalOverflow,
   jsonPost,
   zoneRowFor,
@@ -23,6 +24,23 @@ test.afterEach(async () => {
       fs.rmSync(zoneRoot, { recursive: true, force: true })
       zoneRoot = null
     }
+  }
+})
+
+test('登记与新建 zone 按 Escape 保留输入，点击取消返回原入口', async ({ page }) => {
+  server = await startServer()
+  fs.appendFileSync(server.localConfigPath, `\n[zones]\ncreate_parent_directory = '${server.cwd}'\n`)
+  await server.restart()
+  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.getByTestId('tab-files').click()
+  for (const action of ['register', 'create']) {
+    const opener = page.getByTestId(`${action}-open`)
+    await opener.click()
+    const id = page.getByTestId('zone-id')
+    await id.fill('test/draft')
+    await expectDraftAfterDoubleEscape(id, 'test/draft')
+    await page.getByTestId(`${action}-cancel`).click()
+    await expect(opener).toBeFocused()
   }
 })
 

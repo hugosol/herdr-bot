@@ -8,6 +8,7 @@ type Props = {
   busy: boolean
   error: string | null
   approveDisabled?: boolean
+  dismissOnEscape?: boolean
   children?: ReactNode
   actions?: ReactNode
   onApprove: () => void
@@ -15,7 +16,7 @@ type Props = {
   onDismiss?: () => void
 }
 
-export function OperationConfirmation({ title, message, expiresAt, busy, error, approveDisabled, children, actions, onApprove, onReject, onDismiss = onReject }: Props) {
+export function OperationConfirmation({ title, message, expiresAt, busy, error, approveDisabled, dismissOnEscape = true, children, actions, onApprove, onReject, onDismiss = onReject }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const deadline = typeof expiresAt === 'string' ? Date.parse(expiresAt) : expiresAt
@@ -35,9 +36,10 @@ export function OperationConfirmation({ title, message, expiresAt, busy, error, 
   }, [deadline, expired])
 
   return <dialog className="operation-confirmation" ref={dialog} aria-labelledby={titleId} aria-busy={busy}
+    closedby={dismissOnEscape ? undefined : 'none'}
     onCancel={event => {
       event.preventDefault()
-      if (!busy) onDismiss()
+      if (dismissOnEscape && !busy) onDismiss()
     }}>
     <h2 id={titleId}>{title}</h2>
     <pre tabIndex={0} aria-label="完整操作预览">{message}</pre>

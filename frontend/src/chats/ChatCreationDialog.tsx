@@ -419,7 +419,8 @@ export function ChatCreationDialog({ chief = false, zone: initialZone = chief ? 
       className="zone-modal--native chat-modal"
       data-testid="chat-creation-dialog"
       aria-label={zone ? `从 ${zone} 发起 Chat` : '发起 Chat'}
-      onCancel={event => { event.preventDefault(); onClose() }}
+      closedby="none"
+      onCancel={event => event.preventDefault()}
     >
       <form className="zone-dialog nier-sheet nier-form nier-dialog chat-dialog" onSubmit={event => void submit(event)}>
         <h2 className="zone-dialog__title">

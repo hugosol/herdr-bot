@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { expectDraftAfterDoubleEscape } from '../../support/ui'
 
 const chatsPath = '/api/chats/orchestrate'
 
@@ -92,6 +93,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await expect(page.getByLabel('拒绝反馈')).toBeHidden()
     await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
     await page.getByLabel('拒绝反馈').fill('Please adjust the request.')
+    await expectDraftAfterDoubleEscape(page.getByLabel('拒绝反馈'), 'Please adjust the request.')
     const rejecting = page.waitForRequest(request => request.url() === chatUrl + '/confirm' && request.method() === 'POST')
     await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
     expect((await rejecting).postDataJSON()).toMatchObject({ approved: false })
@@ -102,6 +104,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
     await page.getByLabel('request text').fill('edited')
+    await expectDraftAfterDoubleEscape(page.getByLabel('request text'), 'edited')
     const confirming = page.waitForRequest(request => request.url() === chatUrl + '/confirm' && request.method() === 'POST')
     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
     const confirmation = await confirming

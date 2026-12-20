@@ -169,8 +169,8 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   const { taskOptions } = metadata
   const legacyFiles = kind === 'task' && sendInitialMessage ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
     ? draft.files.filter(file => !declarations.some(decl => decl.id === file.id)) : []
-  return <dialog ref={dialog} className="zone-dialog zone-modal--native nier-sheet trigger-launch-dialog" aria-labelledby="trigger-launch-title"
-    onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
+  return <dialog ref={dialog} className="zone-dialog zone-modal--native nier-sheet trigger-launch-dialog" aria-labelledby="trigger-launch-title" closedby="none"
+    onCancel={event => event.preventDefault()}>
     <form className="trigger-launch-form" noValidate onSubmit={event => { event.preventDefault(); void confirm() }}>
       <h2 id="trigger-launch-title" className="zone-dialog__title">发起配置</h2>
       <p className="zone-dialog__hint">确认后只更新当前草稿。已填写的发起选项优先；Map 未填写的管理者 Task 和 zone 使用 Map 默认值。</p>

@@ -9,6 +9,7 @@ import { registerChat, startServer, type E2EServer, type TaskView } from '../sup
 import {
   activate,
   expectDialogInsideViewport,
+  expectDraftAfterDoubleEscape,
   expectNoHorizontalOverflow,
   jsonPost,
   saveTask,
@@ -260,7 +261,10 @@ for (const profile of PROFILES) {
           const style = getComputedStyle(node)
           return [style.width, style.borderWidth, style.borderRadius, style.fontSize, style.padding]
         }))
-        await page.keyboard.press('Escape')
+        const input = dialog.getByTestId('chat-input')
+        await input.fill(MULTILINE_INPUT)
+        await expectDraftAfterDoubleEscape(input, MULTILINE_INPUT)
+        await dialog.getByTestId('chat-create-close').click()
         await expect(dialog).toHaveCount(0)
         await expect(opener).toBeFocused()
         return appearance
@@ -274,7 +278,11 @@ for (const profile of PROFILES) {
       await selectTab(page, 'tab-orchestrate', profile.hasTouch)
       expect(await checkEntry(page.getByRole('button', { name: '发起 Chat', exact: true }))).toEqual(standard)
       await selectTab(page, 'tab-tasks', profile.hasTouch)
-      expect(await checkEntry(page.getByTestId('task-create-chat'))).toEqual(standard)
+      const taskLaunch = page.getByTestId('task-create-chat')
+      expect(await checkEntry(taskLaunch)).toEqual(standard)
+      await activate(taskLaunch, profile.hasTouch)
+      await expect(page.getByTestId('chat-input')).toBeEditable()
+      await page.getByTestId('chat-create-close').click()
       await openFiles(page, profile.hasTouch)
       expect(await checkEntry(zoneRowFor(page, zone).getByTestId('zone-create-chat'))).toEqual(standard)
       expect(server.herdrTabs()).toEqual([])

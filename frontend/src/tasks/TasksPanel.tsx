@@ -605,9 +605,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       )}
 
       {dialog !== null && data !== null && (
-        <dialog ref={editorDialog} className="task-editor-shell"
+        <dialog ref={editorDialog} className="task-editor-shell" closedby="none"
           aria-label={dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}
-          onCancel={event => { event.preventDefault(); if (!saving) closeDialog() }}>
+          onCancel={event => event.preventDefault()}>
           <form
             className="zone-dialog task-dialog"
             data-testid="task-dialog"

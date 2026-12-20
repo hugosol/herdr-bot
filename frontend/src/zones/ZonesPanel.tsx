@@ -522,7 +522,7 @@ export function ZonesPanel({
       </div>
 
       {dialog === 'register' && (
-        <dialog className="zone-modal--native nier-sheet" ref={dialogRef} aria-label="登记 zone" onCancel={(event) => { event.preventDefault(); if (pending === null) closeDialog() }}>
+        <dialog className="zone-modal--native nier-sheet" ref={dialogRef} closedby="none" aria-label="登记 zone" onCancel={event => event.preventDefault()}>
           <form
             className="zone-dialog nier-dialog"
             data-testid="register-dialog"
@@ -583,7 +583,7 @@ export function ZonesPanel({
       )}
 
       {dialog === 'create' && (
-        <dialog className="zone-modal--native nier-sheet" ref={dialogRef} aria-label="新增 zone" onCancel={(event) => { event.preventDefault(); if (pending === null) closeDialog() }}>
+        <dialog className="zone-modal--native nier-sheet" ref={dialogRef} closedby="none" aria-label="新增 zone" onCancel={event => event.preventDefault()}>
           <form
             className="zone-dialog nier-dialog"
             data-testid="create-dialog"
