@@ -132,7 +132,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
         assert!(!package.join(file).exists(), "created {file} without a declaration");
     }
     fs::write(package.join("tasks.json"), r#"{"tasks":[]}"#).unwrap();
-    fs::write(package.join("setup.toml"), "[config.features.suite.dap]\ndebug = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[features.debug.config]\nfeatures.suite.dap.debug = '/*unset*/'\n").unwrap();
     fs::write(package.join("setup.md"), "Install the debugger.").unwrap();
     let preview = get(&server, "/api/suites/tools/removal").await;
     assert_eq!(preview["removed"], json!([]));
@@ -527,7 +527,7 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
     let edited = definition("existing", json!({"name":"Never updated","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
     for damage in [
         "invalid TOML [".to_owned(),
-        metadata.replace("${features.suite.extensions.pi_extensions}", "${core.roots.unknown}"),
+        metadata.replace("${features.suite.extensions.pi_extensions}", "${}"),
         metadata.replace("${features.suite.extensions.pi_extensions}/connect-bot.ts", ""),
     ] {
         fs::write(&config.tasks.metadata_file, damage).unwrap();

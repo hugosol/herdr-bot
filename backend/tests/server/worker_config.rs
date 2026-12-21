@@ -110,8 +110,8 @@ async fn missing_node_override_uses_only_the_configuration_page() {
     let dir = TempDir::new("missing Node");
     fs::write(dir.path().join("host.mts"), "import './direct.mjs'; export default {launch(){}};").unwrap();
     let settings = format!("local_file = 'config.toml'\n{SELECTED}\n{HOST}");
-    let node = dir.path().join("missing/node.exe");
-    fs::write(dir.path().join("config.toml"), format!("environment.core.node.path = '{}'\n", node.display())).unwrap();
+    let node = dir.path().join("missing/custom-runtime.exe");
+    fs::write(dir.path().join("config.toml"), format!("[environment.core.node.executable]\ntype = 'file'\nentry = '{}'\n", node.display())).unwrap();
     node_configuration_only(&dir, &settings, "", "environment.core.node").await;
 }
 

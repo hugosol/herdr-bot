@@ -70,7 +70,12 @@
   transform: rotate(-45deg);
 }
 .config-detail[open] > summary::before { transform: rotate(45deg); }
-.config-detail[open] > summary > code { font-weight: 600; }
+.config-detail[open] .config-name code { font-weight: 600; }
+.config-name, .config-legend > span, .environment-method { display: flex; align-items: center; gap: 4px; }
+.config-name, .config-name code { min-width: 0; }
+.config-required { color: var(--nier-info); font: 700 15px/1 var(--nier-code-font); }
+.environment-method { flex: none; color: var(--nier-muted); }
+.config-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px var(--config-pad); border-top: var(--config-rule); color: var(--nier-muted); font-size: 13px; }
 .config-sources .config-detail > summary { grid-template-columns: 10px minmax(0, 2fr) minmax(0, 3fr); padding-left: 0; }
 .config-source-head { display: flex; justify-content: space-between; padding: 4px var(--config-pad); color: var(--nier-muted); font-size: 13px; }
 .config-effective { text-align: right; white-space: pre-wrap; font: 14px/1.5 var(--nier-code-font); }
@@ -92,7 +97,7 @@
 .environment-dependency pre { margin: 0; padding: 8px 12px; max-height: 20rem; overflow: auto; white-space: pre-wrap; background: var(--nier-raised); font: 14px/1.5 var(--nier-code-font); }
 .environment-dependency pre:empty::before { content: '无输出'; color: var(--nier-muted); }
 .environment-suite h3 { margin: 0 0 4px; font-size: inherit; }
-.environment-requires { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
+.environment-dependencies { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
 .zone-dialog.environment-confirm { width: min(44rem, calc(100% - 2rem)); color: var(--nier-ink); }
 .environment-confirm ul { overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
 .environment-confirm li { padding-inline: 0; color: var(--nier-muted); }
@@ -140,7 +145,7 @@
   .config-tasks .inspector-bar > span:not([role]) { grid-column: 1 / -1; }
   .config-branch > .config-sources { padding-left: 6px; margin-left: 3px; }
   .config-sources .config-detail > summary { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-  .config-sources .config-detail > summary > code { max-width: calc(100% - 18px); }
+  .config-sources .config-detail > summary > .config-name { max-width: calc(100% - 18px); }
   .config-effective { margin-left: auto; max-width: 100%; text-align: left; }
   .environment-dependency dl, .config-diagnostics dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .environment-dependency dt:not(:first-child), .config-diagnostics dl > div + div { margin-top: 8px; }

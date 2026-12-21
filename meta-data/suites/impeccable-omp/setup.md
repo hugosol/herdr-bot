@@ -50,4 +50,4 @@ with TemporaryDirectory(prefix='jdtls-') as root:
 
 确认后，环境检测执行 `rust-analyzer --version` 和 `typescript-language-server --version`。其余工具只检查入口，不启动服务。
 
-如需覆盖 Pyright 入口，在 `config.toml` 的 `[environment.features.pyright-langserver]` 下将 `path` 设为 `pyright-langserver.cmd` 的绝对路径。
+如需覆盖 Pyright 入口，在 `config.toml` 的 `[environment.features.pyright-langserver.executable]` 下分两行填写 `type = "file"` 和 `entry = "D:/tools/lsp/node_modules/.bin/pyright-langserver.cmd"`。换成本机实际路径，保存后重启。

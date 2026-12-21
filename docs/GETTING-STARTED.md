@@ -13,14 +13,16 @@
 
 ## 2. 首次启动并填写 `config.toml`
 
-1. 双击 `herdr-bot.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。核心项未填时仅开放 **Config**，不启动会话和调度。页面打不开时，在安装目录的 PowerShell 运行 `.\herdr-bot.exe` 查看端口或静态文件错误。
-2. 用文本编辑器按 `setup.md` 填写 `core.chat.toolkit`、`core.chat.agents.omp` 和 `core.chat.agents.pi` 三个目录。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
+1. 双击 `herdr-bot.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\herdr-bot.exe` 查看端口或静态文件错误。
+2. 按 `setup.md` 填写要用的目录。终端对话需要 `core.chat.toolkit` 和对应的 `core.chat.agents.omp` 或 `core.chat.agents.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
 3. 保存，关闭服务再启动。**Config** 显示这次启动的原值、来源和诊断。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
+
+**Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js、Pi 和 toolkit，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
 
 `herdr-bot.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
 
-- `[core]` 的 `node` 默认从 `PATH` 查找 `node`。如果服务找不到它，填绝对路径，例如 `'C:/Program Files/nodejs/node.exe'`。
-- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Zone 登记、对话历史和运行记录保存在 `.data/`。把 `[features.roots]` 下的 `zone_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Zone。
+- 服务默认从 `PATH` 查找 `node`。要指定文件，在 `config.toml` 的 `[environment.core.node.executable]` 下分两行填写 `type = 'file'` 和 `entry = 'C:/Program Files/nodejs/node.exe'`。也可改用 `type = 'command'` 和 `command = 'node-dev'`。两种写法只选一种，换成本机实际入口。无效时不会回退。
+- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Zone 登记、对话历史和运行记录保存在 `.data/`。把 `[core.roots]` 下的 `zone_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Zone。
 - `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
 - `[core.agent_host]` 的 `active` 默认是 `'direct'`。Pi 和 OMP 共用这个入口，各自在独立的 Windows 终端中运行，不需要 Herdr。
 
@@ -28,7 +30,7 @@
 
 ## 3. 按使用方式准备工具
 
-填好三项核心路径后，查看示例定义不要求安装全部可选工具。要在 Zone 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
+查看示例定义无需安装全部可选工具。要在 Zone 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
 
 ### 在终端中使用 Pi 或 OMP
 
@@ -63,7 +65,7 @@
 auth_file = '${core.chat.agents.pi}/auth.json'
 ```
 
-也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[features.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
+也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
 
 要使用 chief 或 Map，按上节准备 pi-pidgin，在其根目录执行以下命令：
 
@@ -71,7 +73,7 @@ auth_file = '${core.chat.agents.pi}/auth.json'
 bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-workflow.mjs
 ```
 
-在 `[features.chat.pi-durable.native_workflow]` 中设置 `module = 'D:/Tools/pi-pidgin/native/durable-workflow.mjs'`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
+在 `[core.chat.pi-durable.native_workflow]` 中设置 `module = 'D:/Tools/pi-pidgin/native/durable-workflow.mjs'`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
 
 ## 4. 启动并发起第一次对话
 
@@ -80,11 +82,27 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 3. 在 **zone** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Agent 和可用的模型。第一次先不选 Suite 或初始 Skill。
 4. 点击 **发起 Chat**，选中 Zone，输入要求并点 **创建**。Pi 和 OMP 的会话在 **chat** 中查看，pi-durable 对话在 **Orchestrate** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
 
-使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Zone ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[features.operations]` 的 `streaming` 目录及其中的批处理文件。
+使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Zone ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
 
 ## 管理 Suite 和 Task
 
-将可信的 Suite 放在 `meta-data/suites/<id>/`。创建 Suite 不会生成声明。作者可手建 `setup.toml`，在 `config.features` 声明本机配置，在 `environment.features` 声明程序依赖，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
+将可信的 Suite 放在 `meta-data/suites/<id>/`。创建 Suite 不会生成声明。作者可手建 `setup.toml`，按 `features` 依赖声明程序和关联配置，在 `setup.md` 说明安装和填写方法。重启后只补缺，不覆盖已填值。工具需要单独安装。
+
+例如，下列 Suite 额外需要 Git，并使用一个 Python 解释器：
+
+```toml
+dependencies = ['core.git']
+
+[features.ok-use.python.executable]
+type = 'file'
+entry = '${features.suite.repositories.ok_use}/.venv/Scripts/python.exe'
+check_params = ['--version']
+
+[features.ok-use.python.config]
+features.suite.repositories.ok_use = '/*unset*/'
+```
+
+在 `config.toml` 填写 `features.suite.repositories.ok_use`。`mcp.json` 用 `"command": "${environment.features.ok-use.python}"` 引用入口。多个 Suite 可声明同一依赖，共用本机设置。每个包都要声明自己用到的 `features` 依赖，不能把同一配置键归给其他依赖。
 
 新建 Task 写入 `meta-data/tasks.json`。包内 `tasks.json` 与根文件统一分组，编辑和删除只改来源文件。运行时选择的 Suite 不决定存放位置。ID 重复或文件损坏时，按 **Config** 的路径和位置修复，重新读取 Task 即可。
 
@@ -139,8 +157,19 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
-1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。
-2. 旧 Suite 的 `setup.toml` 把 `[features.…]` 改为 `[config.features.…]`，原引用不变。移除 `core.node` 和 `core.chat.pi-durable.node`；自定义路径改填本机 `environment.core.node.path`。确认本机配置、Suite 包和普通 Chat 历史已使用当前格式。升级包不转换旧配置键、集中式 Suite 清单或历史 JSON，也不搬移 Task。若仍需转换，先用含迁移工具的历史版本在独立副本中完成并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。不要先启动新版写入历史。
+新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
+
+1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Chat 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。
+2. 从新升级包单独解压 `migrate-config.exe`。在安装目录中用 PowerShell 预览迁移。只列实际存在的旧文件，逐个追加同类参数。`--config` 指定本机或自管配置，`--suite-setup` 指定 Suite 声明，`--json` 指定含旧配置引用的定义。另有自管的根声明时才用 `--root-setup <文件>`。
+
+   ```powershell
+   .\migrate-config.exe --config config.toml --suite-setup meta-data/suites/scrapling-pi/setup.toml --json meta-data/suites/scrapling-pi/tasks.json
+   ```
+
+   默认只预览。核对归属、路径和引用，解决冲突后在同一命令末尾加 `--apply` 写入。工具把旧声明按依赖重组，把本机 `environment.<依赖键>.path` 转为 `executable` 下的 `type = 'file'` 和 `entry`。Suite 中的 `${environment.…}` 入口引用不改。更早的 `core.node`、`core.chat.pi-durable.node` 若仍存在，按 `setup.md` 核对并合并为一个 Node.js 入口，移除旧键。
+
+   工具仍将 streaming、Zone 父目录、代理和 pi-durable 原生工作流模块移至 `core`，更新对应引用，把 `requires` 改为 `dependencies`。不要把整个 `features` 表改为 `core`。
+
 3. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
 4. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。
 5. 重启后核对 **Config**、Task、Bot 引用、Zone 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。

@@ -51,6 +51,7 @@ use crate::config::keys::NATIVE_MODULE as NATIVE_WORKFLOW_MODULE;
 pub(crate) struct Runtime {
     config: Option<PiDurableConfig>,
     cli: PathBuf,
+    auth_error: Option<String>,
     workflow_error: Option<String>,
     proxy: Result<Option<String>, FailureCode>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
@@ -64,11 +65,12 @@ impl Runtime {
         let root = project.as_deref().unwrap_or(&config.base_directory);
         let cli = root.join("lib/pi-durable.mjs");
         let cli = if cli.is_file() { cli } else { root.join("pi-durable/dist/cli.mjs") };
-        let proxy = match config.feature_error("features.server.proxy") {
+        let proxy = match config.feature_error("core.server.proxy") {
             Some(_) => Err(FailureCode::ProxyConfiguration),
             None => Ok(config.proxy.clone()),
         };
         Self { config: config.pi_durable.clone(), cli, proxy, chats: Mutex::default(),
+            auth_error: config.feature_error(crate::config::keys::AUTH_FILE).map(str::to_owned),
             workflow_error: config.feature_error(NATIVE_WORKFLOW_MODULE).map(str::to_owned),
             host: std::sync::OnceLock::new(),
             native_launches: config.pi_durable.as_ref()
@@ -498,7 +500,7 @@ impl FailureCode {
             Self::NodeStartFailed => "无法启动受管 Node 进程。",
             Self::CliNotFound => "找不到 pi-durable 宿主。请恢复发布包中的 lib/pi-durable.mjs，或在项目根目录运行 npm --prefix pi-durable run build 生成 pi-durable/dist/cli.mjs。",
             Self::RuntimeDependency => "无法加载 pi-durable 宿主的固定版本依赖。",
-            Self::ProxyConfiguration => "无法配置 pi-durable 代理；features.server.proxy 必须使用 HTTP 代理，且 Node 必须支持 http.setGlobalProxyFromEnv。",
+            Self::ProxyConfiguration => "无法配置 pi-durable 代理；core.server.proxy 必须使用 HTTP 代理，且 Node 必须支持 http.setGlobalProxyFromEnv。",
             Self::AuthFile => "找不到或无法读取配置的 Pi 认证文件。",
             Self::AuthMissing => "指定的 Pi 认证文件没有所选 provider 的凭据。",
             Self::AuthInvalid => "无法使用指定文件中所选 provider 的 Pi 凭据。",
@@ -507,7 +509,7 @@ impl FailureCode {
             Self::StorageMissing => "找不到原 pi-durable 数据库。",
             Self::StorageCorrupt => "原 pi-durable 对话存储损坏或无法读取。",
             Self::StorageIncomplete => "原 pi-durable 对话存储未完整初始化。",
-            Self::WorkflowIncompatible => "无法加载 features.chat.pi-durable.native_workflow.module 指定的模块，或该模块与原 pi-durable workflow 不兼容；未修改历史存储。",
+            Self::WorkflowIncompatible => "无法加载 core.chat.pi-durable.native_workflow.module 指定的模块，或该模块与原 pi-durable workflow 不兼容；未修改历史存储。",
             Self::StorageOccupied => "此 Chat 的运行存储已被占用，尚不能恢复。",
             Self::CwdUnavailable => "原工作目录不可用；未在其他目录恢复此 Chat。",
             Self::InitializationTimeout => "未在时限内确认 pi-durable 对话就绪。",
@@ -725,7 +727,10 @@ pub(crate) struct ChiefBotFailure {
 
 async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -> Response {
     let runtime = Arc::clone(&state.pi_durable);
-    let Some(config) = runtime.config.clone() else { return not_configured(); };
+    let config = match launch_config(&runtime, None) {
+        Ok(config) => config.clone(),
+        Err(error) => return error.response(),
+    };
     if !history::valid_id(&id) { return not_found(); }
     if let Some(chat) = runtime.get(&id) { return existing_run(&chat); }
     let storage = config.data_directory.join(&id);
@@ -788,12 +793,12 @@ impl StartError {
     }
 }
 
-enum LaunchConfigError { NotConfigured, WorkflowNotConfigured(String) }
+enum LaunchConfigError { NotConfigured(String), WorkflowNotConfigured(String) }
 
 impl LaunchConfigError {
     fn diagnostic(self) -> (&'static str, String) {
         match self {
-            Self::NotConfigured => ("durable-not-configured", "未配置 pi-durable 运行环境。".into()),
+            Self::NotConfigured(message) => ("durable-not-configured", message),
             Self::WorkflowNotConfigured(message) => ("durable-workflow-not-configured", message),
         }
     }
@@ -805,7 +810,9 @@ impl LaunchConfigError {
 }
 
 fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurableConfig, LaunchConfigError> {
-    let config = runtime.config.as_ref().ok_or(LaunchConfigError::NotConfigured)?;
+    let config = runtime.config.as_ref().ok_or_else(|| LaunchConfigError::NotConfigured(
+        runtime.auth_error.clone().unwrap_or_else(|| format!("请配置 {}。", crate::config::keys::AUTH_FILE)),
+    ))?;
     if purpose.is_some() {
         let native = config.native_workflow.as_ref()
             .ok_or_else(|| LaunchConfigError::WorkflowNotConfigured(runtime.missing_workflow()))?;
@@ -814,10 +821,6 @@ fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurab
         }
     }
     Ok(config)
-}
-
-fn not_configured() -> Response {
-    LaunchConfigError::NotConfigured.response()
 }
 
 fn identity_failed() -> Response {

@@ -30,4 +30,4 @@ out.write_text(skill.render(sys.executable, current_version()), encoding='utf-8'
 
 ## 检查依赖
 
-确认后，环境检测对 `features.ok-use.python` 指向的解释器执行 `--version`，不加载 `ok_use`。若在 `config.toml` 中覆盖这个入口，请用同一个解释器重新生成技能。
+确认后，环境检测对 `features.ok-use.python` 指向的解释器执行 `--version`，不加载 `ok_use`。Pi 和 OMP 包都用 `${environment.features.ok-use.python}`。要换解释器，在 `config.toml` 的 `[environment.features.ok-use.python.executable]` 下分两行填写 `type = 'file'` 和 `entry = 'D:/projects/ok-use/.venv/Scripts/python.exe'`。换成实际路径，用同一个解释器重新生成技能并重启服务。

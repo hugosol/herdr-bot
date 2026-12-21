@@ -64,19 +64,21 @@ working_directory = '.'
 script = 'unused.cmd'
 working_directory = '.'
 "#, project.display()));
-    fixture.write("setup.toml", r#"[environment.core.node]
-[config.features]
-"a.b" = 10
-a.b = 20
-flag = true
-empty = 'default'
-list = []
-secret = 'hide-declaration'
-alias = '${features.secret}'
-chain = ['${features.alias}']
-choice = 'first'
+    fixture.write("setup.toml", r#"[core.node.executable]
+type = 'command'
+command = 'node'
+[features.demo.config]
+features."a.b" = 10
+features.a.b = 20
+features.flag = true
+features.empty = 'default'
+features.list = []
+features.secret = 'hide-declaration'
+features.alias = '${features.secret}'
+features.chain = ['${features.alias}']
+features.choice = 'first'
 "#);
-    fixture.write("meta-data/suites/demo/setup.toml", "config.features.choice = 'second'");
+    fixture.write("meta-data/suites/demo/setup.toml", "[features.demo.config]\nfeatures.choice = 'second'");
     let local = fixture.write("machine/settings.toml", r#"[features]
 "a.b" = 0
 flag = false
@@ -209,7 +211,7 @@ features.translate.script = '${features.translate.scripts[0]}'
 features.translate.active = '${core.values.enabled}'
 features.translate.args = '${features.translate.defaults}'
 features.translate.invalid = '${features.translate.active}/bad'
-features.server.proxy = '/*unset*/'"#));
+core.server.proxy = '/*unset*/'"#));
     let local = fixture.write("machine/local.toml", r#"[features.translate]
 root = 'packages'
 alias = '${features.translate.root}'
@@ -270,6 +272,9 @@ entrypoint = '${features.translate.root}/extension.ts'
     options.extensions[0].check_entrypoint().unwrap();
     let message = options.extensions[1].check_entrypoint().unwrap_err();
     assert!(message.contains("features.translate.root") && message.contains("未设置"), "{message}");
+    let options = Catalog::load(&catalog, &herdr_bot::paths::Roots::default()).unwrap();
+    let message = options.extensions[1].check_entrypoint().unwrap_err();
+    assert!(message.contains("features.translate.root") && message.contains("缺少配置键"), "{message}");
 }
 
 #[test]
@@ -280,17 +285,17 @@ core.chat.toolkit = 'tools'
 core.agent_host.active = 'custom'
 core.agent_host.implementations.custom.entry = 'custom.mjs'
 core.agent_host.implementations.custom.config.executable = 'host/${PRIVATE}'
-features.server.proxy = 'http://user:hide-proxy@example.test:1080'
+core.server.proxy = 'http://user:hide-proxy@example.test:1080'
 features.translate.public = '${core.agent_host.implementations.custom.config.executable}'"#);
     let file = fixture.write("main.toml", &raw);
     let loaded = Config::load(&file).unwrap();
     assert_eq!(loaded.agent_host.implementations["custom"].config["executable"].as_str(), Some("host/${PRIVATE}"));
     assert!(loaded.proxy.is_none());
-    let error = loaded.roots.resolve(Path::new("${features.server.proxy}"), &fixture.0).unwrap_err().to_string();
-    assert!(error.contains("features.server.proxy") && !error.contains("hide-proxy"), "{error}");
+    let error = loaded.roots.resolve(Path::new("${core.server.proxy}"), &fixture.0).unwrap_err().to_string();
+    assert!(error.contains("core.server.proxy") && !error.contains("hide-proxy"), "{error}");
     assert!(loaded.roots.resolve(Path::new("${features.translate.public}"), &fixture.0).is_err());
-    let valid = raw.replace("http://user:hide-proxy@example.test:1080", "${features.translate.proxy}")
-        .replace("features.translate.public =", "features.translate.proxy = 'http://localhost:1080'\nfeatures.translate.public =");
+    let valid = raw.replace("http://user:hide-proxy@example.test:1080", "${core.values.proxy}")
+        .replace("features.translate.public =", "core.values.proxy = 'http://localhost:1080'\nfeatures.translate.public =");
     assert_eq!(Config::from_toml_at(&valid, &file).unwrap().proxy.as_deref(), Some("http://localhost:1080"));
 }
 
@@ -318,7 +323,8 @@ features.translate.healthy = 'ok'"#));
     assert_eq!(loaded.roots.resolve(Path::new("${features.translate.healthy}"), &fixture.0).unwrap(), fixture.0.join("ok"));
     for target in ["${features.translate.healthy}", "${static_directory}", "/*unset*/"] {
         let raw = config(&format!("core.roots.checkout = '.'\ncore.chat.toolkit = '{target}'\nstatic_directory = '${{features.translate.healthy}}'\nfeatures.translate.healthy = 'ok'"));
-        let message = Config::from_toml_at(&raw, &file).unwrap_err().to_string();
+        let config = Config::from_toml_at(&raw, &file).unwrap();
+        let message = config.feature_error("operations.start.script").unwrap();
         assert!(message.contains("core.chat.toolkit"), "{message}");
     }
 }
@@ -370,23 +376,36 @@ fn retired_node_keys_require_an_environment_entry_in_either_layer() {
             fixture.write("local.toml", local);
             for error in [Config::load(&file).unwrap_err(), Config::load_for_startup(&file).unwrap_err()] {
                 let message = format!("{error:#}");
-                assert!(message.contains(key) && message.contains("environment.core.node.path"), "{message}");
+                assert!(message.contains(key) && message.contains("environment.core.node.executable"), "{message}");
             }
         }
     }
 }
 
 #[test]
-fn isolated_node_override_must_name_node_and_cannot_fall_back_to_path() {
+fn isolated_node_override_replaces_the_whole_executable_without_falling_back() {
     let fixture = Fixture::new();
-    let main = fixture.write("main.toml", &config(
-        "local_file = 'local.toml'\ncore.roots.checkout = '.'\ncore.chat.toolkit = 'tools'",
-    ));
-    fixture.write("local.toml", "environment.core.node.path = '${core.roots.checkout}/bin/not-node.exe'");
-    let error = format!("{:#}", Config::load(&main).unwrap_err());
-    assert!(error.contains("environment.core.node"), "{error}");
-    fixture.write("local.toml", "environment.core.node.path = '${core.roots.checkout}/bin/node'");
-    assert_eq!(Config::load(&main).unwrap().node.unwrap(), fixture.0.join("bin/node"));
+    let main = fixture.write("main.toml", &config(r#"local_file = 'local.toml'
+core.roots.checkout = '.'
+core.chat.toolkit = 'tools'
+environment.core.node.executable = { type = 'command', command = 'node' }"#));
+    fixture.write("local.toml", r#"[environment.core.node.executable]
+type = 'file'
+entry = '${core.roots.checkout}/bin/custom-runtime.exe'"#);
+    assert_eq!(Config::load(&main).unwrap().node.unwrap(), fixture.0.join("bin/custom-runtime.exe"));
+    fixture.write("local.toml", "[environment.core.node.executable]\ntype = 'command'\ncommand = 'node-dev'");
+    assert_eq!(Config::load(&main).unwrap().node.unwrap(), Path::new("node-dev"));
+    for invalid in [
+        "type = 'command'",
+        "command = 'node-dev'",
+        "type = 'file'\ncommand = 'node-dev'",
+        "type = 'command'\ncommand = 'node-dev'\nentry = 'bin/runtime.exe'",
+        "type = 'command'\ncommand = 'node-dev'\ncheck_params = []",
+    ] {
+        fixture.write("local.toml", &format!("[environment.core.node.executable]\n{invalid}"));
+        let error = format!("{:#}", Config::load(&main).unwrap_err());
+        assert!(error.contains("environment.core.node") && error.contains("executable"), "{invalid}: {error}");
+    }
 }
 
 #[test]
@@ -652,7 +671,7 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
 
     for invalid in [
         "api_key = 'hide-invalid-secret'".to_owned(),
-        original.replace("${core.chat.toolkit}/fixed.ts", "${core.roots.hide-invalid-root}/fixed.ts"),
+        original.replace("${core.chat.toolkit}/fixed.ts", "prefix/${core.roots.hide-invalid-root}/fixed.ts"),
     ] {
         std::fs::write(&catalog, invalid).unwrap();
         let broken = read(&app, EFFECTIVE).await;
@@ -685,20 +704,21 @@ fn config_load_reports_invalid_roots_instead_of_falling_back() {
         let fixture = Fixture::new();
         fixture.write("paths.toml", roots);
         let file = fixture.write("config.toml", &config("local_file = 'paths.toml'"));
-        let error = format!("{:#}", Config::load(&file).unwrap_err());
+        let loaded = Config::load(&file).unwrap();
+        let error = loaded.feature_error("operations.start.script").unwrap();
         assert!(error.contains(diagnostic), "{error}");
     }
 }
 
 #[test]
-fn config_load_rejects_missing_root_files_and_unconfigured_references() {
+fn config_load_rejects_missing_local_files_and_defers_unconfigured_operations() {
     let fixture = Fixture::new();
     let file = fixture.write("config.toml", &config("local_file = 'missing.toml'"));
     let error = format!("{:#}", Config::load(&file).unwrap_err());
     assert!(error.contains("missing.toml"), "{error}");
     fixture.write("config.toml", &config(""));
-    let error = format!("{:#}", Config::load(&file).unwrap_err());
-    assert!(error.contains("toolkit"), "{error}");
+    let loaded = Config::load(&file).unwrap();
+    assert!(loaded.feature_error("operations.start.script").unwrap().contains("core.chat.toolkit"));
 }
 
 #[cfg(windows)]
@@ -719,7 +739,8 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
     }
     fixture.write("paths.toml", "[core.roots]\ncheckout = 'C:relative'\n[core.chat]\ntoolkit = '${core.roots.checkout}/tools'\n");
     let file = fixture.write("config.toml", &config("local_file = 'paths.toml'"));
-    let error = format!("{:#}", Config::load(&file).unwrap_err());
+    let loaded = Config::load(&file).unwrap();
+    let error = loaded.feature_error("operations.start.script").unwrap();
     assert!(error.contains("驱动器相对路径"), "{error}");
 
     for absolute in ["C:/portable-test/start.cmd", r"\\server\share\portable-test\start.cmd"] {

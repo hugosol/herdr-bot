@@ -89,8 +89,8 @@ async fn unresolved_zone_parent_disables_creation_until_reconfigured() {
     let load = |value: &str| {
         let mut config = config_with_creation(&root.join("zones.json"), None);
         config.agent_host = common::tui(Path::new(env!("CARGO_BIN_EXE_herdr-fixture")));
-        config.zones.create_parent_directory = Some("${features.roots.zone_parent}/private-parent".into());
-        common::load_local_config(config, root, &format!("features.roots.zone_parent = '{value}'"))
+        config.zones.create_parent_directory = Some("${core.roots.zone_parent}/private-parent".into());
+        common::load_local_config(config, root, &format!("core.roots.zone_parent = '{value}'"))
     };
     let request = json!({ "id": "created-zone", "name": "project" }).to_string();
     let server = TestServer::start(&load("/*unset*/")).await;
@@ -98,13 +98,13 @@ async fn unresolved_zone_parent_disables_creation_until_reconfigured() {
     assert!(zones_of(&response).is_empty());
     let body: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(body["creation"]["available"], false);
-    assert!(body["creation"]["reason"].as_str().unwrap().contains("features.roots.zone_parent"));
+    assert!(body["creation"]["reason"].as_str().unwrap().contains("core.roots.zone_parent"));
 
     let response = post_json_over_tcp(server.addr(), "/api/zones/create", &request).await;
     assert_rejected(&response, 400, "create-parent-not-configured");
     let body: Value = serde_json::from_str(&response.body).unwrap();
     let message = body["message"].as_str().unwrap();
-    assert!(message.contains("zones.create_parent_directory") && message.contains("features.roots.zone_parent"), "{message}");
+    assert!(message.contains("zones.create_parent_directory") && message.contains("core.roots.zone_parent"), "{message}");
     assert!(!response.body.contains("private-parent"));
     assert!(!parent.join("project").exists());
     assert!(!root.join("project").exists());

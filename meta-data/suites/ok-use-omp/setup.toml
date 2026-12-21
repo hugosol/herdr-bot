@@ -1,6 +1,7 @@
-[config.features.suite.repositories]
-ok_use = "/*unset*/"
+[features.ok-use.python.executable]
+type = "file"
+entry = "${features.suite.repositories.ok_use}/.venv/Scripts/python.exe"
+check_params = ["--version"]
 
-[environment.features.ok-use.python]
-path = "${features.suite.repositories.ok_use}/.venv/Scripts/python.exe"
-probe = ["--version"]
+[features.ok-use.python.config]
+features.suite.repositories.ok_use = "/*unset*/"

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import { DetailList } from './DetailList'
+import { DetailList, DetailName } from './DetailList'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
 import { loadConfig, type ConfigDiagnostic, type ConfigSnapshot, type SourceTree } from '../controllers/configController'
@@ -96,14 +96,13 @@ function DiagnosticInfo({ item }: { item: ConfigDiagnostic }) {
 function DeclarationTree({ tree }: { tree: SourceTree }) {
   return <div className="config-sources">
     {Array.from(tree, ([label, { item, children }]) => {
-      const comparison = item?.comparison
       return <Fragment key={label}>
         {item && <details className="config-detail" aria-label={item.key}>
           <summary>
-            <code>{label}</code>
+            <DetailName label={label} required={item.comparison.required} />
             <span className="config-effective">
-              {!comparison ? '—' : comparison.state === 'effective' ? comparison.effective
-                : <span className="config-badge">{unavailableLabels[comparison.state]}</span>}
+              {item.comparison.state === 'effective' ? item.comparison.effective
+                : <span className="config-badge">{unavailableLabels[item.comparison.state]}</span>}
             </span>
           </summary>
           <div className="config-comparison"><DiagnosticInfo item={item} /></div>

@@ -334,7 +334,7 @@ pub fn try_prepared_app(
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
     let state = AppState {
         bound_service,
-        proxy: match config.feature_error("features.server.proxy") {
+        proxy: match config.feature_error("core.server.proxy") {
             Some(reason) => Err(Arc::from(reason)),
             None => Ok(config.proxy.as_deref().map(Arc::from)),
         },

@@ -356,7 +356,7 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     let host = HerdrFixture::new("durable-external");
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    fixture.append_local(&format!("features.chat.pi-durable.native_workflow.module = '{workflow}'"));
+    fixture.append_local(&format!("core.chat.pi-durable.native_workflow.module = '{workflow}'"));
     let setup = SchedulerFixture::configured(fixture, source);
     prepare(&setup, &host, end, skill);
     host.set_behavior(behavior);

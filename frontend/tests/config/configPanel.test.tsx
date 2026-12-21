@@ -125,7 +125,8 @@ it('places root values before groups without reordering mixed array members', as
 
 it('shows startup blockers, differences by key and successful writes above the read-only files', async () => {
   const diagnostics = [
-    { kind: 'source', key: 'features.docs.root', message: '', sources: [['docs/setup.toml', '']] },
+    { kind: 'source', key: 'features.docs.root', message: '', sources: [['docs/setup.toml', '']],
+      comparison: { ...comparison, state: 'unset', effective: null, local: '"/*unset*/"', overridden: false } },
     { kind: 'added', key: 'features.docs.root', message: '已创建占位符', sources: [] },
     { kind: 'filled', key: 'features.docs.output', message: '已填入初始值', sources: [['docs/setup.toml', 'out']] },
     { kind: 'override', key: 'features.shell.command', message: '保留本机值', sources: [['local.toml', 'custom'], ['setup.toml', 'default']] },
@@ -133,7 +134,7 @@ it('shows startup blockers, differences by key and successful writes above the r
     { kind: 'unset', key: 'features.docs.root', message: '需要填写', sources: [] },
     { kind: 'conflict', key: 'features.translate.languages', message: '数组顺序不同', sources: [['one/setup.toml', '["en", "zh"]'], ['two/setup.toml', '["zh", "en"]']] },
     { kind: 'error', key: '', message: '声明格式错误', sources: [['broken/setup.toml', '']] },
-    { kind: 'required', key: 'core.chat.toolkit', message: '缺少核心配置', sources: [] },
+    { kind: 'required', key: 'environment.core.node', message: '缺少 Node.js 入口', sources: [] },
   ]
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics, files: [
     { path: 'local.toml', entries: [{ key: 'features.shell.command', value: 'custom' }], error: null },
@@ -145,7 +146,7 @@ it('shows startup blockers, differences by key and successful writes above the r
   expect(screen.getByText('仅配置模式')).toBeVisible()
   expect(screen.getByText(/本次启动快照/)).toHaveTextContent('重启 herdr-bot')
   const blockers = screen.getByRole('group', { name: '阻止正常启动' })
-  expect(within(blockers).getByText('core.chat.toolkit')).toBeVisible()
+  expect(within(blockers).getByText('environment.core.node')).toBeVisible()
   expect(blockers.compareDocumentPosition(screen.getByRole('region', { name: '环境依赖' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(group('配置错误').getByText('broken/setup.toml')).toBeVisible()
   expect(group('配置错误').getByText('声明格式错误')).toBeVisible()
@@ -176,7 +177,7 @@ const source = {
 }
 const comparison = {
   localFile: 'C:\\bot\\station.toml', local: '"${features.docs.root}/output"',
-  state: 'effective', effective: '"D:/work/output"', overridden: true, conflict: false,
+  state: 'effective', effective: '"D:/work/output"', overridden: true, conflict: false, required: false,
 }
 
 async function openSources(diagnostics: unknown[], configOnly = false) {
@@ -189,6 +190,33 @@ async function openSources(diagnostics: unknown[], configOnly = false) {
   await user.click(group.getByText('output'))
   return group
 }
+
+it('marks both filled and unset startup requirements without adding blockers', async () => {
+  const diagnostics = [
+    { ...source, key: 'core.chat.toolkit', sources: [['/bot/setup.toml', '"/*unset*/"']],
+      comparison: { ...comparison, required: true, overridden: false, local: '"/*unset*/"', state: 'unset', effective: null } },
+    { ...source, key: 'core.chat.agents.pi', sources: [['/bot/setup.toml', '"/*unset*/"']],
+      comparison: { ...comparison, required: true, local: '"pi"', effective: '"pi"' } },
+    { ...source, comparison },
+  ]
+  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics })))
+  const user = userEvent.setup()
+  render(<ConfigPanel />)
+  const group = within(await screen.findByRole('group', { name: '声明来源' }))
+  expect(group.getByText('启动必需')).toBeVisible()
+  for (const key of ['core.chat.toolkit', 'core.chat.agents.pi']) {
+    const row = within(group.getByRole('group', { name: key }))
+    expect(row.getByRole('img', { name: '启动必需' })).toHaveTextContent('*')
+    expect(row.getByText('/bot/setup.toml')).not.toBeVisible()
+  }
+  const optional = within(group.getByRole('group', { name: source.key }))
+  expect(optional.queryByRole('img', { name: '启动必需' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: '阻止正常启动' })).not.toBeInTheDocument()
+  await user.click(group.getByText('toolkit'))
+  const toolkit = within(group.getByRole('group', { name: 'core.chat.toolkit' }))
+  expect(toolkit.getByText('/bot/setup.toml')).toBeVisible()
+  expect(toolkit.getByRole('img', { name: '启动必需' })).toBeVisible()
+})
 
 it('compares all declarations with one local expression and one resolved startup value', async () => {
   const group = await openSources([{ ...source, comparison }])
@@ -237,13 +265,13 @@ it('keeps a valid local value in effect despite conflicting declarations', async
   expect(group.getByText('声明冲突')).toBeVisible()
   expect(group.queryByText('本机覆盖')).not.toBeInTheDocument()
   expect(group.getByText('本机值 · config.toml').nextElementSibling).toHaveTextContent('"${features.docs.root}/output"')
-  expect(group.getByText('output').nextElementSibling).toHaveTextContent('"D:/work/output"')
+  expect(group.getByText('output').closest('summary')).toHaveTextContent('"D:/work/output"')
 })
 
 it.each(['""', 'false', '0', '[]', '[redacted]'])('preserves %s as a displayed value, not an unset key', async value => {
   const group = await openSources([{ ...source, comparison: { ...comparison, local: value, effective: value } }])
   expect(group.getByText('本机值 · station.toml').nextElementSibling?.textContent).toBe(value)
-  expect(group.getByText('output').nextElementSibling?.textContent).toBe(value)
+  expect(within(group.getByText('output').closest('summary')!).getByText(value)).toBeVisible()
   expect(group.queryByText('未填写')).not.toBeInTheDocument()
 })
 
@@ -258,12 +286,12 @@ it.each([
     ...source, comparison: { ...comparison, state, local, effective: null, overridden: state === 'dependency' },
   }], state === 'inactive')
   expect(group.getByText('本机值 · station.toml').nextElementSibling?.textContent).toBe(local ?? '无本机值')
-  expect(group.getByText('output').nextElementSibling?.textContent).toBe(label)
+  expect(group.getByText('output').closest('summary')?.textContent).toBe(`output${label}`)
   if (state === 'dependency') expect(group.getByText('本机覆盖')).toBeVisible()
 })
 
 it.each([
-  { localFile: null }, { local: false }, { overridden: 'false' }, { conflict: 1 },
+  { required: 'true' }, { required: undefined }, { localFile: null }, { local: false }, { overridden: 'false' }, { conflict: 1 },
   { state: 'unknown', effective: null }, { state: 'inactive' }, { effective: null },
 ])('rejects malformed comparisons without exposing raw values (%j)', async invalid => {
   mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics: [

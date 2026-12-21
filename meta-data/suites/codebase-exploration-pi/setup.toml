@@ -1,14 +1,21 @@
-[config.features.suite.skills]
-wayfinder = "/*unset*/"
-wayfinder_skills = "${features.suite.skills.wayfinder}/skills"
-expert_translate = "/*unset*/"
-pdf_book_translate = "/*unset*/"
+[features.suite.skills.wayfinder.config]
+features.suite.skills.wayfinder = "/*unset*/"
 
-[config.features.suite.mcp]
-codebase_memory_mcp = "/*unset*/"
+[features.suite.skills.wayfinder_skills.config]
+features.suite.skills.wayfinder_skills = "${features.suite.skills.wayfinder}/skills"
 
-[config.features.suite.extensions]
-pi_extensions = "/*unset*/"
+[features.suite.skills.expert_translate.config]
+features.suite.skills.expert_translate = "/*unset*/"
 
-[environment.features.codebase-memory-mcp]
-path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+[features.suite.skills.pdf_book_translate.config]
+features.suite.skills.pdf_book_translate = "/*unset*/"
+
+[features.suite.extensions.pi_extensions.config]
+features.suite.extensions.pi_extensions = "/*unset*/"
+
+[features.codebase-memory-mcp.executable]
+type = "file"
+entry = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[features.codebase-memory-mcp.config]
+features.suite.mcp.codebase_memory_mcp = "/*unset*/"

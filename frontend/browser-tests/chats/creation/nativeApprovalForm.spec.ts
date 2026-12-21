@@ -59,7 +59,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' +
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[core.chat.pi-durable.native_workflow]\nmodule = ' +
       JSON.stringify(module) + '\n')
     await server.restart()
     const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'form-zone', path: zone } })

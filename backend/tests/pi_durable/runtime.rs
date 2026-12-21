@@ -55,10 +55,11 @@ impl Fixture {
         fs::create_dir(self.path("local")).unwrap();
         fs::create_dir(self.path("zone")).unwrap();
         let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().to_owned()).to_string();
+        let filename = executable.file_name().unwrap().to_str().unwrap();
         fs::write(self.path("local/override.toml"), format!(r#"
             core.roots.project = {}
             core.roots.runtime = {}
-            environment.core.node.path = '${{core.roots.runtime}}/node.exe'
+            environment.core.node.executable = {{ type = 'file', entry = '${{core.roots.runtime}}/{filename}' }}
             core.roots.data = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
@@ -114,14 +115,14 @@ impl Fixture {
         let cli = self.path(CLI);
         fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(cli, driver).unwrap();
-        self.append_local(&format!("features.chat.pi-durable.native_workflow.module = '../{CLI}'"));
+        self.append_local(&format!("core.chat.pi-durable.native_workflow.module = '../{CLI}'"));
         source
     }
 
     fn remove_native_workflow(&self) {
         let local = self.path("local/override.toml");
         let config = fs::read_to_string(&local).unwrap();
-        let without_native = config.lines().filter(|line| !line.starts_with("features.chat.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
+        let without_native = config.lines().filter(|line| !line.starts_with("core.chat.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
         fs::write(local, without_native).unwrap();
     }
 
@@ -177,10 +178,13 @@ async fn initializes_real_conversation_without_herdr_or_session_registration() {
     // receipt must resolve to an independently readable native conversation
     // under the overridden data root before any input or registration.
     let fixture = Fixture::new();
-    let executable = fixture.path("node.exe");
+    let executable = fixture.path("custom-runtime.exe");
     fs::copy(node(), &executable).unwrap();
     let source = fixture.config_source(&executable);
-    fs::write(fixture.path("setup.toml"), "[environment.core.node]\npath = '${core.roots.runtime}/wrong/node.exe'\n").unwrap();
+    fs::write(fixture.path("setup.toml"), r#"[core.node.executable]
+type = 'file'
+entry = '${core.roots.runtime}/wrong/node.exe'
+"#).unwrap();
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
@@ -344,13 +348,28 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
 }
 
 #[tokio::test]
+async fn unset_pi_directory_reports_the_missing_key_only_when_launching() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fixture.append_local("core.chat.agents.pi = '/*unset*/'\ncore.chat.pi-durable.auth_file = '${core.chat.agents.pi}/auth.json'");
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let response = fixture.launch(&server).await;
+    assert_eq!(response.status, 503, "{}", response.body);
+    let error: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(error["code"], "durable-not-configured");
+    assert!(error["message"].as_str().unwrap().contains("core.chat.agents.pi"));
+    drop(server);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let key = "features.chat.pi-durable.native_workflow.module";
-    fixture.append_local(&format!("{key} = '${{features.roots.workflow}}/module.mjs'\nfeatures.server.proxy = '/*unset*/'"));
+    let key = "core.chat.pi-durable.native_workflow.module";
+    fixture.append_local(&format!("{key} = '${{core.roots.workflow}}/module.mjs'\ncore.server.proxy = '/*unset*/'"));
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
     fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{
@@ -367,7 +386,7 @@ async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
     let rejected: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(rejected["code"], "durable-workflow-not-configured");
     let message = rejected["message"].as_str().unwrap();
-    assert!(message.contains(key) && message.contains("features.roots.workflow"), "{message}");
+    assert!(message.contains(key) && message.contains("core.roots.workflow"), "{message}");
     assert_eq!(view(&server, direct["chatId"].as_str().unwrap()).await["status"], "ready");
     drop((server, provider));
     process.assert_exited().await;

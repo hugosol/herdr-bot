@@ -1,10 +1,9 @@
-[config.features.suite.extensions]
-pi_extensions = "/*unset*/"
+[features.suite.extensions.pi_extensions.config]
+features.suite.extensions.pi_extensions = "/*unset*/"
 
-[config.features.roots]
-myhub = "/*unset*/"
+[features.roots.myhub.config]
+features.roots.myhub = "/*unset*/"
 
-[config.features.server]
-proxy = "/*unset*/"
-
-[environment.features.scrapling-mcp]
+[features.scrapling-mcp.executable]
+type = "command"
+command = "scrapling-mcp"

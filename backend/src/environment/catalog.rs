@@ -10,19 +10,64 @@ use toml::{Table, Value};
 
 use crate::{config::setup::Manifest, paths::Roots};
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum Entry {
+    Command { command: String },
+    File { entry: String },
+}
+
+impl Entry {
+    fn parse(value: Value) -> Result<Self> {
+        let entry = value.try_into::<Self>().map_err(|_| anyhow::anyhow!(
+            "executable 必须同时指定 type 和对应的 command 或 entry，不能混用"
+        ))?;
+        match &entry {
+            Self::Command { command } => ensure!(
+                !command.is_empty() && command.trim() == command && !command.contains(['/', '\\', ':', '\0'])
+                    && !matches!(command.as_str(), "." | "..") && !command.contains("${"),
+                "executable.command 必须是命令名，不能包含路径或引用"
+            ),
+            Self::File { entry } => ensure!(!entry.trim().is_empty() && !entry.contains('\0'), "executable.entry 需要文件路径"),
+        }
+        Ok(entry)
+    }
+
+    fn resolve(&self, roots: &Roots, base: &Path) -> Result<PathBuf> {
+        match self {
+            Self::Command { command } => Ok(command.into()),
+            Self::File { entry } => roots.resolve(Path::new(entry), base),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
 pub(super) struct Declaration {
-    path: Option<String>,
-    pub probe: Option<Vec<String>>,
+    entry: Option<Entry>,
+    pub check_params: Option<Vec<String>>,
     pub expect_pattern: Option<String>,
-    #[serde(default)]
-    pub requires: BTreeSet<String>,
+    pub dependencies: BTreeSet<String>,
+    pub required: bool,
+}
+
+impl Declaration {
+    fn parse(value: &Value) -> Result<Self> {
+        let mut executable = value.clone();
+        let fields = executable.as_table_mut().context("executable 必须是表")?;
+        let check_params = fields.remove("check_params").map(|v| v.try_into::<Vec<String>>()).transpose()
+            .map_err(|_| anyhow::anyhow!("check_params 必须是字符串数组"))?;
+        if let Some(params) = &check_params {
+            ensure!(!params.iter().any(|p| p.contains('\0')), "check_params 不能包含空字符");
+        }
+        let expect_pattern = fields.remove("expect_pattern").map(|v| v.try_into::<String>()).transpose()
+            .map_err(|_| anyhow::anyhow!("expect_pattern 必须是字符串"))?;
+        Ok(Self { entry: Some(Entry::parse(executable)?), check_params, expect_pattern, ..Self::default() })
+    }
 }
 
 #[derive(Debug)]
 pub(super) struct Dependency {
-    pub sources: BTreeSet<String>,
+    pub sources: BTreeSet<Option<String>>,
     pub declaration: Declaration,
     pub pattern: Option<Regex>,
     pub entry: PathBuf,
@@ -44,17 +89,24 @@ pub(super) struct Requirements {
     pub errors: Vec<String>,
 }
 
-fn visit(table: &Table, prefix: &str, f: &mut impl FnMut(String, &Table)) {
+fn overrides<'a>(table: &'a Table, prefix: &str, entries: &mut BTreeMap<String, &'a Value>) {
     for (name, item) in table {
         let key = format!("{prefix}.{name}");
-        if let Some(children) = item.as_table() {
-            if children.is_empty() || children.values().any(|v| !v.is_table()) {
-                f(key, children);
-            } else {
-                visit(children, &key, f);
-            }
+        if let Some(children) = item.as_table()
+            && !children.is_empty() && !children.contains_key("executable") && children.values().all(Value::is_table)
+        {
+            overrides(children, &key, entries);
+        } else {
+            entries.insert(key, item);
         }
     }
+}
+
+fn local_entry(value: &Value) -> Result<Entry> {
+    let executable = value.as_table().filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("executable"))
+        .context("本机只允许覆盖 executable，请先离线迁移旧的 path")?;
+    Entry::parse(executable.clone())
 }
 
 pub(crate) fn valid_key(key: &str) -> bool {
@@ -63,199 +115,117 @@ pub(crate) fn valid_key(key: &str) -> bool {
     })
 }
 
-fn core_reference(key: &str) -> bool {
+pub(crate) fn core_reference(key: &str) -> bool {
     key.starts_with("core.") && valid_key(key)
-}
-
-fn resolve(roots: &Roots, path: &str, base: &Path, name: &str) -> Result<PathBuf> {
-    let path = roots.resolve(Path::new(path), base)?;
-    let file = path.file_name().and_then(|s| s.to_str()).context("需要程序文件名")?;
-    let matched = file.eq_ignore_ascii_case(name)
-        || (file.rsplit_once('.').is_some_and(|(stem, extension)| {
-            stem.eq_ignore_ascii_case(name)
-                && ["exe", "com", "cmd", "bat"].iter().any(|ext| extension.eq_ignore_ascii_case(ext))
-        }));
-    ensure!(matched, "程序文件名须与命令 {name} 一致");
-    Ok(path)
 }
 
 impl Catalog {
     pub(crate) fn build(
         files: &[Manifest],
         roots: &Roots,
-        overrides: Option<&Value>,
+        local: Option<&Value>,
         local_dir: &Path,
     ) -> Self {
         let mut catalog = Self::default();
-        for file in files {
-            let source = file.suite.as_deref().unwrap_or("产品");
-            if let Some(id) = &file.suite {
-                let group = catalog.suites.entry(id.clone()).or_default();
-                for (key, _) in roots.0.iter().filter(|(_, value)| value.value.is_err()) {
-                    let mut path = key.split('.');
-                    if file
-                        .config
-                        .get(path.next().unwrap())
-                        .and_then(|v| path.try_fold(v, |v, k| v.get(k)))
-                        .is_some()
-                    {
-                        group.settings.push(key.clone());
-                    }
-                }
-            }
-            for (section, value) in &file.environment {
-                if section == "requires" && file.suite.is_some() {
-                    let group = catalog.suites.get_mut(source).unwrap();
-                    match value.clone().try_into::<BTreeSet<String>>() {
-                        Ok(keys) if keys.iter().all(|k| core_reference(k)) => group.keys.extend(keys),
-                        _ => group.errors.push("environment.requires 只能引用核心环境依赖".into()),
-                    }
-                    continue;
-                }
-                if !(section == "features" || section == "core" && file.suite.is_none()) || !value.is_table()
-                {
-                    if let Some(table) = value.as_table().filter(|t| !t.is_empty()) {
-                        for name in table.keys() {
-                            catalog.error(file, format!("不允许声明 environment.{section}.{name}"));
-                        }
+        let mut entries = BTreeMap::new();
+        if let Some(local) = local {
+            if let Some(table) = local.as_table() {
+                for (scope, value) in table {
+                    if let Some(group) = value.as_table().filter(|_| matches!(scope.as_str(), "core" | "features")) {
+                        overrides(group, scope, &mut entries);
                     } else {
-                        catalog.error(file, format!("不允许声明 environment.{section}"));
-                    }
-                    continue;
-                }
-                let table = value.as_table().unwrap();
-                for (name, _) in table.iter().filter(|(_, v)| !v.is_table()) {
-                    catalog.error(file, format!("environment.{section}.{name} 必须是表"));
-                }
-                visit(table, section, &mut |key, fields| {
-                    if let Some(id) = &file.suite {
-                        catalog.suites.get_mut(id).unwrap().keys.insert(key.clone());
-                    }
-                    let name = key.rsplit('.').next().unwrap();
-                    let parsed = Value::Table(fields.clone()).try_into::<Declaration>();
-                    let mut error = None;
-                    let declaration = parsed.unwrap_or_else(|_| {
-                        error = Some("环境声明字段或类型无效".to_owned());
-                        Declaration::default()
-                    });
-                    if !valid_key(&key)
-                        || (!declaration.requires.is_empty() && section != "core")
-                        || !declaration.requires.iter().all(|k| core_reference(k))
-                        || declaration.probe.iter().flatten().any(|arg| arg.contains('\0'))
-                    {
-                        error = Some("环境依赖键、参数或 requires 无效".into());
-                    }
-                    if let Some(existing) = catalog.dependencies.get_mut(&key) {
-                        existing.sources.insert(source.to_owned());
-                        if error.is_some() || existing.declaration != declaration {
-                            existing.error = Some("环境声明冲突，检测方式不一致".into());
-                        }
-                        return;
-                    }
-                    let mut check_error = None;
-                    let pattern = declaration.expect_pattern.as_ref().and_then(|pattern| {
-                        if declaration.probe.is_none() {
-                            check_error = Some("expect_pattern 必须与 probe 一起使用".into());
-                            return None;
-                        }
-                        Regex::new(pattern)
-                            .map_err(|_| check_error = Some("expect_pattern 正则表达式无效".into()))
-                            .ok()
-                    });
-                    let entry = PathBuf::from(name);
-                    catalog.dependencies.insert(
-                        key,
-                        Dependency {
-                            sources: BTreeSet::from([source.to_owned()]),
-                            declaration,
-                            pattern,
-                            entry,
-                            error,
-                            check_error,
-                        },
-                    );
-                });
-            }
-        }
-        let mut paths = BTreeMap::new();
-        if let Some(overrides) = overrides {
-            if let Some(table) = overrides.as_table() {
-                for (section, group) in table {
-                    if let Some(entries) =
-                        group.as_table().filter(|_| matches!(section.as_str(), "core" | "features"))
-                    {
-                        visit(entries, section, &mut |key, fields| {
-                            paths.insert(
-                                key,
-                                (fields.len() == 1)
-                                    .then(|| fields.get("path")?.as_str())
-                                    .flatten()
-                                    .map(str::to_owned),
-                            );
-                        });
-                        for (key, _) in entries.iter().filter(|(_, value)| !value.is_table()) {
-                            paths.insert(format!("{section}.{key}"), None);
-                        }
-                    } else {
-                        catalog.errors.push(format!("environment.{section} 覆盖无效"));
+                        catalog.errors.push(format!("environment.{scope} 覆盖无效"));
                     }
                 }
             } else {
                 catalog.errors.push("environment 覆盖必须是表".into());
             }
         }
+        for file in files {
+            catalog.errors.extend(file.errors.iter().map(|message| format!("{}：{message}", file.path.display())));
+            let mut suite = file.suite.as_ref().map(|id| catalog.suites.entry(id.clone()).or_default());
+            if let Some(group) = &mut suite {
+                group.errors.extend(file.errors.iter().cloned());
+                group.keys.extend(file.dependencies.iter().cloned());
+                for (key, setting) in roots.0.iter() {
+                    if setting.value.is_ok() { continue; }
+                    if file.requirements.values().any(|requirement| {
+                        let mut path = key.split('.');
+                        requirement.config.get(path.next().unwrap())
+                            .and_then(|v| path.try_fold(v, |v, k| v.get(k))).is_some()
+                    }) {
+                        group.settings.push(key.clone());
+                    }
+                }
+            }
+            for (key, requirement) in &file.requirements {
+                let Some(executable) = &requirement.executable else { continue };
+                if let Some(group) = &mut suite {
+                    group.keys.insert(key.clone());
+                }
+                let (mut declaration, error) = match Declaration::parse(executable) {
+                    Ok(declaration) => (declaration, None),
+                    Err(error) => (Declaration::default(), Some(error.to_string())),
+                };
+                declaration.required = requirement.required;
+                declaration.dependencies.clone_from(&requirement.dependencies);
+                if let Some(existing) = catalog.dependencies.get_mut(key) {
+                    existing.sources.insert(file.suite.clone());
+                    if error.is_some() || existing.declaration != declaration {
+                        existing.error = Some("环境声明冲突，检测方式不一致".into());
+                    }
+                    continue;
+                }
+                let mut check_error = None;
+                let pattern = declaration.expect_pattern.as_ref().and_then(|pattern| {
+                    if declaration.check_params.is_none() {
+                        check_error = Some("expect_pattern 必须与 check_params 一起使用".into());
+                        return None;
+                    }
+                    Regex::new(pattern).map_err(|_| check_error = Some("expect_pattern 正则表达式无效".into())).ok()
+                });
+                let mut dependency = Dependency {
+                    sources: BTreeSet::from([file.suite.clone()]),
+                    declaration, pattern, entry: PathBuf::new(), error, check_error,
+                };
+                if dependency.error.is_none() && !entries.contains_key(key) {
+                    let entry = dependency.declaration.entry.as_ref().unwrap();
+                    match entry.resolve(roots, file.path.parent().unwrap()) {
+                        Ok(path) => dependency.entry = path,
+                        Err(error) => dependency.error = Some(error.to_string()),
+                    }
+                }
+                catalog.dependencies.insert(key.clone(), dependency);
+            }
+        }
         // A standalone service configuration can omit the product manifest.
-        if !catalog.dependencies.contains_key("core.node")
-            && !files.iter().any(|f| f.suite.is_none() && f.environment.contains_key("core"))
-        {
+        if !files.iter().any(|f| f.suite.is_none() && f.requirements.iter().any(|(key, dep)| {
+            key == "core.node" || core_reference(key) && dep.executable.is_some()
+        })) {
             catalog.dependencies.insert(
                 "core.node".into(),
                 Dependency {
-                    sources: BTreeSet::from(["产品".into()]),
-                    declaration: Declaration::default(),
-                    pattern: None,
-                    entry: "node".into(),
-                    error: None,
-                    check_error: None,
+                    sources: BTreeSet::from([None]), declaration: Declaration::default(), pattern: None,
+                    entry: "node".into(), error: None, check_error: None,
                 },
             );
         }
-        for (key, dependency) in &mut catalog.dependencies {
-            let name = key.rsplit('.').next().unwrap();
-            let path = match paths.remove(key) {
-                Some(Some(path)) => Some((path, local_dir)),
-                Some(None) => {
-                    dependency.error = Some("本机只允许覆盖 path 字符串".into());
-                    continue;
-                }
-                None => dependency.declaration.path.clone().map(|path| {
-                    let base = files
-                        .iter()
-                        .find(|file| dependency.sources.contains(file.suite.as_deref().unwrap_or("产品")))
-                        .and_then(|file| file.path.parent())
-                        .unwrap_or(local_dir);
-                    (path, base)
-                }),
+        for (key, value) in entries {
+            let Some(dependency) = catalog.dependencies.get_mut(&key) else {
+                catalog.errors.push(format!("environment.{key}：没有对应的可执行程序声明，未采用本机覆盖"));
+                continue;
             };
-            if let Some((path, base)) = path {
-                match resolve(roots, &path, base, name) {
-                    Ok(entry) => dependency.entry = entry,
-                    Err(reason) => dependency.error = Some(reason.to_string()),
+            if dependency.error.is_some() { continue; }
+            match local_entry(value).and_then(|entry| entry.resolve(roots, local_dir)) {
+                Ok(entry) => dependency.entry = entry,
+                Err(error) => {
+                    dependency.entry.clear();
+                    dependency.error = Some(format!("environment.{key}.executable：{error}"));
                 }
             }
         }
-        for key in paths.keys() {
-            catalog.errors.push(format!("environment.{key}：没有对应的依赖声明，未采用本机覆盖"));
-        }
         catalog.validate_graph();
         catalog
-    }
-
-    fn error(&mut self, file: &Manifest, message: String) {
-        if let Some(id) = &file.suite {
-            self.suites.get_mut(id).unwrap().errors.push(message.clone());
-        }
-        self.errors.push(format!("{}：{message}", file.path.display()));
     }
 
     fn validate_graph(&mut self) {
@@ -263,7 +233,7 @@ impl Catalog {
         let mut consumers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut ready = Vec::new();
         for (key, dep) in &self.dependencies {
-            let needs = &dep.declaration.requires;
+            let needs = &dep.declaration.dependencies;
             if needs.is_empty() {
                 ready.push(key.as_str());
             } else {
@@ -287,7 +257,7 @@ impl Catalog {
         for key in invalid {
             let missing = self.dependencies[&key]
                 .declaration
-                .requires
+                .dependencies
                 .iter()
                 .find(|k| !self.dependencies.contains_key(*k));
             let reason = missing
@@ -308,7 +278,7 @@ impl Catalog {
     pub(crate) fn command(&self, suite: &str, key: &str) -> Result<PathBuf> {
         if !core_reference(key) {
             ensure!(
-                self.dependencies.get(key).is_some_and(|d| d.sources.contains(suite)),
+                self.suites.get(suite).is_some_and(|group| group.keys.contains(key)),
                 "Suite {suite} 必须自行声明 environment.{key}"
             );
         }

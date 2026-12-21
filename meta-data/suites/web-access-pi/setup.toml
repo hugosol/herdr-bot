@@ -1,2 +1,2 @@
-[config.features.suite.extensions]
-pi_extensions = "/*unset*/"
+[features.suite.extensions.pi_extensions.config]
+features.suite.extensions.pi_extensions = "/*unset*/"

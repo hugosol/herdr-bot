@@ -27,7 +27,7 @@ impl Serialize for Roots {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         for (name, setting) in self.0.iter() {
-            if !setting.sensitive && (keys::core_path(name) || (keys::feature(name) && name != "features.server.proxy"))
+            if !setting.sensitive && (keys::core_path(name) || keys::feature(name))
                 && let Ok(toml::Value::String(text)) = &setting.value
                 && let Ok(path) = path_value(text, &setting.base, false)
             {
@@ -40,21 +40,27 @@ impl Serialize for Roots {
 
 impl Roots {
     pub fn load(path: &Path) -> Result<Self> {
-        let path = absolute(path, &std::env::current_dir()?)?;
-        let raw = FileStore::default().read_to_string(&path)
-            .with_context(|| format!("读取路径根配置失败：{}", path.display()))?;
-        let table = keys::parse(&raw).with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
-        let base = path.parent().context("路径根配置没有父目录")?;
-        keys::load_roots(table, base).with_context(|| format!("路径根配置 {}", path.display()))
+        Self::load_file(path, None)
     }
 
     pub fn load_with_suites(path: &Path, directory: &Path) -> Result<Self> {
-        let mut roots = Self::load(path)?;
+        Self::load_file(path, Some(directory))
+    }
+
+    fn load_file(path: &Path, suites: Option<&Path>) -> Result<Self> {
+        let path = absolute(path, &std::env::current_dir()?)?;
+        let raw = FileStore::default().read_to_string(&path)
+            .with_context(|| format!("读取路径根配置失败：{}", path.display()))?;
+        let mut table = keys::parse(&raw).with_context(|| format!("解析路径根配置失败：{}", path.display()))?;
         let base = path.parent().context("路径根配置没有父目录")?;
-        let mut diagnostics = Vec::new();
-        let files = crate::config::setup::read(base, Some(directory), &mut diagnostics);
-        if let Some(error) = diagnostics.first() { bail!("{error}"); }
-        roots.1 = crate::environment::Catalog::build(&files, &roots, None, base).into();
+        let overrides = table.remove("environment");
+        let mut roots = keys::load_roots(table, base).with_context(|| format!("路径根配置 {}", path.display()))?;
+        if let Some(directory) = suites {
+            let mut diagnostics = Vec::new();
+            let files = crate::config::setup::read(base, Some(directory), &mut diagnostics);
+            if let Some(error) = diagnostics.first() { bail!("{error}"); }
+            roots.1 = crate::environment::Catalog::build(&files, &roots, overrides.as_ref(), base).into();
+        }
         Ok(roots)
     }
 

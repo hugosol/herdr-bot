@@ -173,7 +173,7 @@ export function createNativeWorkflow(sdk, context, options) {
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[features.chat.pi-durable.native_workflow]\nmodule = ' +
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[core.chat.pi-durable.native_workflow]\nmodule = ' +
       JSON.stringify(selectedModule) + '\n')
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-handoff', path: zone } })

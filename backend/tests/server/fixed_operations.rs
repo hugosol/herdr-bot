@@ -103,21 +103,21 @@ async fn unresolved_streaming_only_blocks_the_selected_action() {
         config.agent_host = common::official_host(host, "bot-playground", executable, executable);
         if overrides {
             let mut stop = config.operations.stop.clone();
-            stop.working_directory = "${features.operations.streaming}/private-directory".into();
+            stop.working_directory = "${core.operations.streaming}/private-directory".into();
             config.operations.app = Some(herdr_bot::config::AppOperationBindings {
                 start: config.operations.start.clone(),
                 stop,
             });
         }
-        config.operations.start.script = "${features.operations.streaming}/private-script.bat".into();
-        let config = common::load_local_config(config, tree.root(), "features.operations.streaming = '/*unset*/'");
+        config.operations.start.script = "${core.operations.streaming}/private-script.bat".into();
+        let config = common::load_local_config(config, tree.root(), "core.operations.streaming = '/*unset*/'");
         let app = herdr_bot::app(&config);
 
         let (status, body) = common::post_operation(app.clone(), blocked).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(body["code"], "operation-not-configured");
         let message = body["message"].as_str().unwrap();
-        assert!(message.contains(key) && message.contains("features.operations.streaming"), "{message}");
+        assert!(message.contains(key) && message.contains("core.operations.streaming"), "{message}");
         assert!(!body.to_string().contains("private-"));
         assert!(tree.records().is_empty());
 

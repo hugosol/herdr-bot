@@ -34,7 +34,7 @@ const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--format-version
 const { version } = metadata.packages.find(pkg => pkg.name === 'herdr-bot');
 const stem = `herdr-bot-${version}-windows-x64`;
 const common = [
-    'herdr-bot.exe', 'herdr-bot.toml',
+    'herdr-bot.exe', 'herdr-bot.toml', 'migrate-config.exe',
     'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host',
 ];
 const archives = new Map([
@@ -43,7 +43,7 @@ const archives = new Map([
 ]);
 
 const target = 'x86_64-pc-windows-msvc';
-run('cargo', ['build', '--release', '--target', target, ...manifest, '--bin', 'herdr-bot']);
+run('cargo', ['build', '--release', '--target', target, ...manifest, '--bin', 'herdr-bot', '--bin', 'migrate-config']);
 run(process.execPath, ['build.mjs'], join(root, 'pi-durable'));
 
 mkdirSync(dist, { recursive: true });
@@ -52,7 +52,9 @@ try {
     const dir = join(stage, 'herdr-bot');
     mkdirSync(dir);
     await buildAgentHost(dir);
-    copyFileSync(join(metadata.target_directory, target, 'release', 'herdr-bot.exe'), join(dir, 'herdr-bot.exe'));
+    for (const name of ['herdr-bot.exe', 'migrate-config.exe']) {
+        copyFileSync(join(metadata.target_directory, target, 'release', name), join(dir, name));
+    }
     copyFileSync(join(root, 'pi-durable/dist/cli.mjs'), join(dir, 'lib/pi-durable.mjs'));
     run('cmd.exe', ['/d', '/c', `npm --prefix frontend run build -- --outDir ../dist/${basename(stage)}/herdr-bot/static`]);
 

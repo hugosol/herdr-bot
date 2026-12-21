@@ -10,7 +10,17 @@
 
 先停服，备份安装目录、配置、定义和运行数据。普通 Chat 历史只从 `herdr-bot.db` 读取。缺库时服务会新建空库，不导入旧 JSON。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
 
-如果还在使用旧格式，先在独立副本中使用包含转换工具的历史版本（源码提交 `acba8eb`），按该版本的说明完成转换并核对数据。不要先用新版写入历史。已使用当前格式的部署不需要这一步。
+新版只读取[按依赖组织的声明](adr/0030-unified-dependency-declarations.md)。仓库和新安装包中的根声明及随包 Suite 已更新。**只离线迁移自己保留的旧文件**，包括既有部署中继续使用的 Suite。不要用旧根声明覆盖新文件。没有旧文件可跳过这一步。
+
+在新版源码根目录运行以下命令预览。示例假定自定义部署放在 `D:/Bot`。按实际文件增删参数，每种都可重复。`--config` 用于本机配置或自管的主配置，`--root-setup` 仅用于自管的根声明，`--suite-setup` 用于各包声明，`--json` 用于含旧配置引用的定义。
+
+```powershell
+cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-config -- --config D:/Bot/config.toml --root-setup D:/Bot/setup.toml --suite-setup D:/Bot/meta-data/suites/review/setup.toml --json D:/Bot/meta-data/suites/review/tasks.json
+```
+
+默认只预览。核对每个键的归属、引用和本机值，有冲突先解决，再在同一命令末尾追加 `--apply` 写入。工具转换旧声明和本机 `environment.<依赖键>.path`，仍支持[四项内置配置及其引用](adr/0029-capability-scope-and-startup-requirements.md#一次性迁移配置键)和旧 `requires` 的迁移。Suite JSON 的 `${environment.…}` 入口引用保持不变。更早的 `core.node`、`core.chat.pi-durable.node` 若仍存在，先核对要保留的程序，按[手动指定程序](../setup.md#手动指定程序)合并为一个入口，移除旧键。
+
+如果还在使用旧的集中式 Suite 清单或历史 JSON，先在独立副本中使用包含转换工具的历史版本（源码提交 `acba8eb`），按该版本的说明完成转换并核对数据。不要先用新版写入历史。已使用当前格式的部署不需要这一步。
 
 ## Orchestrate 平台支持与工具权限
 
@@ -56,13 +66,13 @@ pi-durable 裸连 Chat 目前仅支持 Windows；Linux 尚未适配或验收。�
 bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
 ```
 
-构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。在 herdr-bot 本机配置中沿用 `[core]` 的 `node`，填写模块路径，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
+构建产物放在部署目录，不要放仓库的 `dist/` 或 `.data/`。pi-durable 与服务使用同一个 Node.js 入口。要更换程序，按[手动指定程序](../setup.md#手动指定程序)设置本机 `environment.core.node.executable`。在本机配置中填写模块路径，然后重启后端。Map 使用已有的 `scheduler.map_directory`。
 
 ```toml
 [core.chat.pi-durable]
 auth_file = 'C:/owned/native/auth.json'
 
-[features.chat.pi-durable.native_workflow]
+[core.chat.pi-durable.native_workflow]
 module = 'C:/owned/native/durable-workflow.mjs'
 ```
 
@@ -83,7 +93,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ## 本机根目录与解析规则
 
-源码版和发布版首次启动时都在 `herdr-bot.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)填写 toolkit、OMP 和 Pi 目录后重启。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
+源码版和发布版首次启动时都在 `herdr-bot.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)设置要用的目录后重启。三个目录未填写时仍可正常启动，使用相应能力时再提示缺失的配置键。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
 
 旧源码版如果只需更改文件名，停服备份后将 `config.local.toml` 重命名为 `config.toml`，再启动新版。若两个文件都存在，先核对并合并设置，不要直接覆盖。服务只读取 `local_file` 指定的文件，不自动查找旧名。
 
@@ -93,41 +103,46 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 - 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、zone 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
 - zone 本机绑定、Chat 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
-本机配置按 `core`（基础功能）与 `features`（按功能资源）分层，第二段表示用途。`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录，`features.operations.streaming` 指向固定按钮使用的脚本目录，`features.roots.zone_parent` 指向新建 Zone 的父目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类；代理位于 `features.server.proxy`，清理参考目录位于 `features.cleanup.temp`。Suite 也可以使用自行命名的 `features` 分组。启动不会因未使用的功能配置缺失而失败，使用受影响的功能时再检查对应值。
+`core` 表示 herdr-bot 的内置能力，`features` 表示用户无需修改 herdr-bot 源码就能通过 Suite 添加的扩展能力。Suite 能引用内置能力，不代表它能提供这项能力。不要按 `core` 前缀判断启动必需项。例如 `core.node` 和 `core.hc` 都是核心环境依赖，正常启动需要 Node.js，只有 Herdr App 托管用到 `hc`。
+
+`core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.chat` 保存固定接入工具与 agent 目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类，也可自行命名 `features` 分组。清理参考目录位于 `features.cleanup.temp`。
+
+streaming 启停、新建 Zone、代理和 pi-durable 原生编排使用 `core.operations.streaming`、`core.roots.zone_parent`、`core.server.proxy` 和 `core.chat.pi-durable.native_workflow.module`。按[本机填写说明](../setup.md)设置。Suite 直接引用共享代理，不在包内重复声明。
 
 ### 随包配置声明
 
-新建或升级 Suite 时不会自动生成声明。作者可在 Suite 目录中手动创建 `setup.toml`，并在 `setup.md` 说明每个键的用途、外部工具及安装方法。本机配置声明放在 `config` 下，环境声明放在 `environment` 下。Suite 只能定义 `features`，部署根还可定义 `core`。多个包可以独立声明同一键，不会自动加包名前缀。
+作者按需在 Suite 目录中手建 `setup.toml`，在 `setup.md` 说明安装和填写方法。创建或升级 Suite 不会自动生成声明。根和 Suite 都按完整依赖键组织声明，没有顶层 `config` 或 `environment`。根可定义 `core` 和 `features`，Suite 只能定义 `features`。下面的 Suite 额外需要 Git，使用 Rust Analyzer 和 CodeLLDB：
 
 ```toml
-[config.features.translate]
-repository = "/*unset*/"
-skills = "${features.translate.repository}/skills"
+dependencies = ["core.git"]
+
+[features.rust-analyzer.executable]
+type = "command"
+command = "rust-analyzer"
+check_params = ["--version"]
+expect_pattern = '^rust-analyzer'
+
+[features.codelldb.executable]
+type = "file"
+entry = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+
+[features.codelldb.config]
+features.suite.dap.codelldb = "/*unset*/"
 ```
 
-启动时汇总全部声明。请在本机文件中把 `repository` 的占位符换成实际目录，保留派生表达式。引用可以是整个值或带相对后缀的前缀，可以逐级传递，不能循环。`core` 不得依赖 `features`。路径相对提供值的文件解析。只有完整字符串 `"/*unset*/"` 表示未填，空字符串、`false`、`0` 和空数组都是已赋值。
+`config` 下用 TOML 点号键或子表写完整配置键，直接赋值。上例只向本机文件补入 `features.suite.dap.codelldb`，填写 VSIX 解压目录即可。引用可以是整个值或带相对后缀的前缀，可以逐级传递，不能循环。`core` 不得依赖 `features`。路径相对提供值的文件解析。只有完整字符串 `"/*unset*/"` 表示未填，空字符串、`false`、`0` 和空数组都是已赋值。
 
-声明只补缺键和未填值，不覆盖本机选择。不同声明给出不兼容的值时，服务跳过冲突分支并列出来源；填写本机值不能消除声明冲突。移除 Suite 不会清理本机配置。只使用可信的包，启动不批量执行探测命令。
+多个包可独立声明同一依赖，不自动加包名前缀。每个配置键只能归属一项依赖，其他依赖可引用它。即使值相同，也不要把同一键声明在不同依赖下。同一依赖的配置按键合并，只补缺键和未填值。值或结构冲突时跳过冲突分支并列出来源，已有本机值不能消除冲突。移除 Suite 不会清理本机配置。
 
 ### 环境依赖
 
-升级时把旧 `setup.toml` 的顶层配置表移到 `config` 下，引用不改。本机 TOML 不加该前缀。旧 Node.js 配置的替换方法见[本机填写说明](../setup.md)。
+每项依赖可只声明配置，也可声明一个 `executable`。`type = "command"` 必须配 `command`，按命令名查找服务的 `PATH`。`type = "file"` 必须配 `entry`，指定文件。两种字段互斥，命令名和文件名不必等于依赖键末段。不同命令分开声明。多个包共用同一依赖时，入口和验证方式必须一致。
 
-```toml
-[environment]
-requires = ["core.git"]
+在 DAP 的 JSON 中写 `"command": "${environment.features.codelldb}"`，检测和调用都使用[本机选定的入口](../setup.md#手动指定程序)。引用中不追加 `.executable`。普通配置引用只替换值，不采用入口覆盖，也不建立运行依赖。不要在普通配置中引用环境依赖。
 
-[environment.features.rust-analyzer]
-probe = ["--version"]
-expect_pattern = '^rust-analyzer'
+每个包自行声明所用的 `features` 依赖。Pi 或 OMP 随宿主自动加入，直接引用 `${environment.core.git}` 时也不必再列 Git。仅 Suite 可在文件开头用顶层 `dependencies` 列出额外的核心依赖。根声明把依赖关系写在具体依赖下，例如 `[core.pi]` 下的 `dependencies = ["core.node"]`。不能循环依赖。
 
-[environment.features.codelldb]
-path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
-```
-
-例如把 DAP 的 `command` 写为 `${environment.features.codelldb}` 才会采用本机入口覆盖。普通配置引用仍只替换配置值。每个包自行声明所引用的功能环境依赖。Pi 或 OMP 随宿主自动加入；直接引用 `${environment.core.git}` 时也不必再写 `requires`。不要在普通配置中引用环境依赖。
-
-依赖键的末段是命令名。省略 `path` 时查找 PATH。无 `probe` 时只查入口；空数组表示无参数执行。给出参数时逐项填写，不要拼接 Shell 命令。成功退出后，任一输出流匹配可选的 `expect_pattern` 即通过。无论是否匹配，都会显示两个输出流。超过 5 秒或合计超过 64 KiB 时终止并说明原因。
+省略 `check_params` 时只查入口，空数组表示无参数执行。有参数时逐项填写，不要拼接 Shell 命令。探测要求退出码为零。若声明 `expect_pattern`，还须有一个输出流去掉首尾空白后匹配正则。无论是否匹配，都会显示两个输出流。超过 5 秒或合计超过 64 KiB 时终止并说明原因。接口中的探测参数字段由 `probe` 改为 `checkParams`。
 
 本机在 Config 点击「检查依赖」才会全量检测。核对第三方程序和参数后确认执行。所有本机页面共享最近一次结果；重启后清空。检查无权替代真实业务验收，也不阻止发起操作。
 
@@ -141,7 +156,11 @@ path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
 
 下方文件树只显示各文件明确写出的 TOML 值，不合并文件、不补默认值，也不展开 `${core.roots.project}/meta-data` 等根引用。即使本机文件覆盖某个值，切回服务文件仍显示原值。服务文件和本机文件的内容以启动时读取的版本为准，改盘后须重启才会显示新值。Task 选项目录随页面请求重新读取，不需要重启。读取失败时，页面在该文件下显示错误，不显示为空配置。
 
-「依赖清单」按 `core` 和 `features` 分组，列出名称和检测状态，展开单项可查看验证方式、来源和探测输出。「依赖清单」和「声明来源」可以分别「展开全部」或「收起全部」明细，收起明细后仍能浏览各项结果。点击分组名可单独收起整个分支。
+「依赖清单」只列有 `executable` 的依赖，按 `core` 和 `features` 分组。组内先列「用命令验证」，再列「仅检查入口」，同类按名称升序。名称旁的图标对应底部图例。展开单项可查看入口、参数和探测输出。`features` 额外列出声明来源，`builtin` 表示系统内置声明，其他名称是 Suite ID。
+
+「依赖清单」和配置「声明来源」中的星号表示「启动必需」。只有根声明的 `core` 依赖可以设置 `required`，省略时为 `false`。例如 `[core.pi]` 下的 `required = true` 同时标记 Pi 入口和它的全部关联配置，不传递给 Node.js。默认标记 Pi、Node.js 和 toolkit，不标记 OMP。toolkit 只有配置，只在配置诊断中显示。
+
+星号不会随检测结果变化，不会触发命令或阻止启动。实际阻止正常启动的原因单独列出。「依赖清单」和「声明来源」可以分别「展开全部」或「收起全部」明细，收起明细后仍能浏览各项结果。点击分组名可单独收起整个分支。
 
 「配置诊断 → 声明来源」按配置树列出本次启动的生效值。展开配置项，可对照完整键名、每份 `setup.toml` 的声明值和本机配置文件中的原值。用 `${…}` 引用其他键时，本机一栏保留表达式，生效一栏显示解析结果。多个包声明同一键时只列一次本机值和生效值。本机覆盖、待填、引用失败和声明冲突会分别标注。声明有冲突时，已有的本机值仍可能生效。仅配置模式下不显示业务生效值。敏感值及其解析结果会隐藏。
 
@@ -149,7 +168,7 @@ path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
 
 Task 来源问题以最近一次读取为准。两个模式都可以在 Config 重新读取根文件和各包的 `tasks.json`。文件损坏时按路径修复；ID 重复时核对每个名称、文件和位置，保留正确的定义。重新读取不会改动本机配置，也不会更新启动时的配置值或诊断。
 
-核心配置未填或引用无效时，若产品提供了可用的页面和监听端口，服务只在本机回环地址开放 Config。此时不读取 Task 选项，不启动业务数据库、AgentHost 或调度，其他操作接口不可用。按页面提示修改文件并重启。主配置无法读取、页面无法定位或端口被占用时，请查看启动错误。
+本机配置文件不可读、TOML 语法损坏、找不到 Node.js 或 Node.js 不具备所需运行能力时，只要页面和监听端口可用，服务就只在本机回环地址开放 Config。此时不读取 Task 选项，不启动业务数据库、AgentHost 或调度，其他操作接口不可用。按页面提示修改文件并重启。主配置无法读取、页面无法定位或端口被占用时，请查看启动错误。
 
 ## 定义数据与运行数据
 
@@ -278,7 +297,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 1. 从 [CodeLLDB v1.12.3 发布页](https://github.com/vadimcn/codelldb/releases/tag/v1.12.3) 下载完整 `codelldb-win32-x64.vsix`，不是 bootstrap 包。按 ZIP 解压，保留整个 `extension` 目录及其 LLDB、DLL 和脚本，不要只复制 exe。
 2. 在本机配置 `[features.suite.dap]` 中设置 `codelldb = 'E:/实际解压目录'`，使 `${features.suite.dap.codelldb}/extension/adapter/codelldb.exe` 指向真实程序。启动补缺只添加配置项，不安装工具。修改配置后重启服务。
-3. 打开 `code-implementation-omp`，核对包内的 [dap.json](../meta-data/suites/code-implementation-omp/dap.json)。其他 OMP Suite 可将其中的 `adapters.codelldb` 合并到自己的 `dap.json` 并保存。用所选 Suite 发起新的 Chat。
+3. 打开 `code-implementation-omp`，核对包内的 [dap.json](../meta-data/suites/code-implementation-omp/dap.json)。其他 OMP Suite 合并 `adapters.codelldb` 时，也要在自己的 `setup.toml` 中[声明 `features.codelldb`](#随包配置声明)。保存并重启服务。用所选 Suite 发起新的 Chat。
 4. 用带调试符号的 Rust 构建产物，例如 `cargo build` 后的 `target/debug/app.exe`。明确让 OMP 使用 `adapter: "codelldb"`，以该 exe 为 `program`，在源码设置断点，再继续、单步和读取变量；不是以 `.rs` 文件充当可执行程序。
 
 [Suite 配置与装配检查](agents/testing.md#suite-配置与-task-api-格式)覆盖保存、修复和原生配置交付。它不启动 CodeLLDB，不能代替下面的原生调试验收。
@@ -302,7 +321,7 @@ uv tool install "scrapling[ai]"
 scrapling install
 ```
 
-包内定义使用 `command: "scrapling-mcp"`，不依赖源码目录、根路径配置或 exe 绝对路径。运行 herdr-bot 与 Pi 的进程必须能通过 PATH 找到 uv 的工具入口目录；可用 `uv tool dir --bin` 查看。安装不代表已有服务进程已获得更新后的 PATH。
+包内定义使用 `"command": "${environment.features.scrapling-mcp}"`。默认通过 `PATH` 查找 `scrapling-mcp`。用 `uv tool dir --bin` 查看工具入口目录，更新 `PATH` 后重启服务。也可以[手动指定程序](../setup.md#手动指定程序)。
 
 更新前结束使用 Scrapling 的 Chat，再执行：
 

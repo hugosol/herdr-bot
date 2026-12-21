@@ -185,8 +185,7 @@ impl Catalog {
                 if !extension.entrypoint.as_os_str().is_empty() {
                     match roots.resolve(&extension.entrypoint, base) {
                         Ok(path) => extension.entrypoint = path,
-                        Err(error) if crate::paths::expression(&extension.entrypoint).is_ok_and(|expr|
-                            expr.is_some_and(|(key, _)| crate::config::keys::feature(key))) => {
+                        Err(error) if matches!(crate::paths::expression(&extension.entrypoint), Ok(Some(_))) => {
                             extension.entrypoint_error = Some(format!("{error:#}"));
                         }
                         Err(error) => return Err(format!("扩展 {} 路径：{error:#}", extension.id)),

@@ -50,14 +50,14 @@ async fn invalid_optional_proxy_rejects_script_before_any_direct_connection() {
     let main = fs::read_to_string(&path).unwrap();
     let request = json!({"action":action("probe", "selected", "probe", json!([]))}).to_string();
     for proxy in ["http://user:private@127.0.0.1:8080", "${features.missing}", "/*unset*/"] {
-        fs::write(&path, format!("features.server.proxy = '{proxy}'\n{main}")).unwrap();
+        fs::write(&path, format!("core.server.proxy = '{proxy}'\n{main}")).unwrap();
         let backend = fixture.start().await;
         let response = post_json_over_tcp(backend.addr, "/api/triggers/validate-action", &request).await;
         if proxy == "/*unset*/" {
             assert_eq!(ok(response), json!({"valid":true}));
         } else {
             assert_eq!(response.status, 400, "{}", response.body);
-            assert!(response.body.contains("features.server.proxy") && !response.body.contains("private"));
+            assert!(response.body.contains("core.server.proxy") && !response.body.contains("private"));
         }
     }
 }

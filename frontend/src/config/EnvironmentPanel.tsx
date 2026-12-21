@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
-import { DetailList } from './DetailList'
+import { DetailList, DetailName } from './DetailList'
 import { needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
 
 const labels: Record<CheckState, string> = {
@@ -14,7 +14,7 @@ function Status({ state, suite = false }: { state: CheckState; suite?: boolean }
 }
 
 function Requirements({ keys, states }: { keys: string[]; states: Map<string, CheckState> }) {
-  return <ul className="environment-requires" aria-label="所需依赖">
+  return <ul className="environment-dependencies" aria-label="所需依赖">
     {keys.map(key => {
       const state = states.get(key)
       return <li key={key}><code>{key}</code> {state ? <Status state={state} /> : '未声明'}</li>
@@ -22,24 +22,41 @@ function Requirements({ keys, states }: { keys: string[]; states: Map<string, Ch
   </ul>
 }
 
-function Command({ dependency: { entry, probe } }: { dependency: Dependency }) {
+function Command({ dependency: { entry, checkParams } }: { dependency: Dependency }) {
   return <span className="environment-command">
     <code>{entry || '入口未解析'}</code>
-    {probe === null ? ' · 仅检查入口' : <> · 参数 <code>{JSON.stringify(probe)}</code></>}
+    {checkParams === null ? ' · 仅检查入口' : <> · 参数 <code>{JSON.stringify(checkParams)}</code></>}
+  </span>
+}
+
+function VerificationMethod({ command, legend = false }: { command: boolean; legend?: boolean }) {
+  const label = command ? '用命令验证' : '仅检查入口'
+  return <span className="environment-method" title={label} role={legend ? undefined : 'img'} aria-label={legend ? undefined : label}>
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {command ? <><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m6 9 3 3-3 3m6 0h5" /></>
+        : <><path d="M10 21H4V3h10l5 5v3m-5-8v6h5" /><circle cx="15" cy="16" r="4" /><path d="m18 19 3 3" /></>}
+    </svg>
+    {legend && label}
   </span>
 }
 
 function DependencyRow({ dependency, states }: { dependency: Dependency; states: Map<string, CheckState> }) {
-  const { key, state, message, probe, sources, expectPattern, requires, stdout, stderr } = dependency
-  const showOutput = probe !== null && state !== 'unchecked' && state !== 'invalid'
+  const { key, state, message, checkParams, sources, expectPattern, dependencies, stdout, stderr } = dependency
+  const showOutput = checkParams !== null && state !== 'unchecked' && state !== 'invalid'
   return <details aria-label={key} className="config-detail environment-dependency">
-    <summary><code>{key.slice(key.indexOf('.') + 1)}</code><Status state={state} /></summary>
+    <summary>
+      <DetailName label={key.slice(key.indexOf('.') + 1)} required={dependency.required}>
+        <VerificationMethod command={checkParams !== null} />
+      </DetailName>
+      <Status state={state} />
+    </summary>
     <dl>
       {message && <><dt>检测说明</dt><dd className="environment-message">{message}</dd></>}
       <dt>依赖键</dt><dd><code>{key}</code>{dependency.thirdParty && <span className="environment-origin">第三方</span>}</dd>
       <dt>验证方式</dt><dd><Command dependency={dependency} /></dd>
-      <dt>声明来源</dt><dd>{sources.join('\n')}</dd>
-      {requires.length > 0 && <><dt>所需依赖</dt><dd><Requirements keys={requires} states={states} /></dd></>}
+      {key.startsWith('features.') && <><dt>声明来源</dt><dd>{sources.join('\n')}</dd></>}
+      {dependencies.length > 0 && <><dt>所需依赖</dt><dd><Requirements keys={dependencies} states={states} /></dd></>}
       {expectPattern !== null && <><dt>预期输出</dt><dd><code>{expectPattern}</code></dd></>}
       {showOutput && <>
         <dt>标准输出</dt><dd><pre aria-label="标准输出" tabIndex={0}>{stdout}</pre></dd>
@@ -56,10 +73,14 @@ function Results({ snapshot: { dependencies, suites, errors } }: { snapshot: Env
       <strong>环境声明错误</strong>
       {errors.map((error, index) => <div key={index}>{error}</div>)}
     </div>}
-    <DetailList title="依赖清单" count={dependencies.length}>
+    <DetailList title="依赖清单" count={dependencies.length} legend={<>
+      <VerificationMethod command legend />
+      <VerificationMethod command={false} legend />
+    </>}>
       {dependencies.length === 0 && <p className="inspector-note">没有环境依赖声明。</p>}
       {['core', 'features'].map(scope => {
         const items = dependencies.filter(item => item.key.startsWith(`${scope}.`))
+        items.sort((a, b) => Number(a.checkParams === null) - Number(b.checkParams === null) || a.key.localeCompare(b.key, 'en'))
         return items.length > 0 && <details key={scope} className="config-branch" open>
           <summary>{scope} <span>{items.length}</span></summary>
           {items.map(item => <DependencyRow key={item.key} dependency={item} states={states} />)}
@@ -72,7 +93,7 @@ function Results({ snapshot: { dependencies, suites, errors } }: { snapshot: Env
       {suites.map(suite => <section key={suite.id} aria-label={suite.id} className="environment-suite">
         <h3><Status state={suite.state} suite /> {suite.name} · <code>{suite.id}</code></h3>
         {suite.issues.map((issue, index) => <p className="environment-message" key={index}>{issue}</p>)}
-        {suite.requires.length > 0 && <Requirements keys={suite.requires} states={states} />}
+        {suite.dependencies.length > 0 && <Requirements keys={suite.dependencies} states={states} />}
       </section>)}
     </details>}
   </>
@@ -95,7 +116,7 @@ function ConfirmProbes({ dependencies, cancel, approve }: {
       {dependencies.map(item => needsConfirmation(item) && <li key={item.key}>
         <strong>{item.key}</strong>
         <Command dependency={item} />
-        {item.sources.map(source => <div key={source}>{source}</div>)}
+        {item.sources.map((source, index) => <div key={index}>{source}</div>)}
       </li>)}
     </ul>
     <div className="zone-dialog__actions">

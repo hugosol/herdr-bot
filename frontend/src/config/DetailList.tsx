@@ -1,7 +1,15 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
 
-export function DetailList({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+const startupMark = <span className="config-required" role="img" aria-label="启动必需" title="启动必需">*</span>
+
+export function DetailName({ label, required, children }: { label: string; required: boolean; children?: ReactNode }) {
+  return <span className="config-name"><code>{label}</code>{required && startupMark}{children}</span>
+}
+
+export function DetailList({ title, count, legend, children }: {
+  title: string; count: number; legend?: ReactNode; children: ReactNode
+}) {
   const root = useRef<HTMLDetailsElement>(null)
   const [expanded, setExpanded] = useState(false)
 
@@ -23,6 +31,10 @@ export function DetailList({ title, count, children }: { title: string; count: n
     }}>
       <summary>{title} <span>{count}</span></summary>
       {children}
+      {count > 0 && <div className="config-legend">
+        {legend}
+        <span><span aria-hidden="true">{startupMark}</span>启动必需</span>
+      </div>}
     </details>
   </div>
 }

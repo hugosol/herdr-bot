@@ -17,7 +17,7 @@
 
 - Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
 - agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Chat（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
-- 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。非法服务配置或显式指定的本机文件缺失会阻止启动。
+- 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。首次启动缺少本机文件时，服务按声明补缺。未填写的对话目录不影响无关功能。
 
 ## 定义数据与运行数据
 
@@ -47,13 +47,14 @@ Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`�
 
 首次启动后，两版都修改 `herdr-bot.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
-Direct 使用 `environment.core.node`，默认在 PATH 查找 `node.exe`。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
+Direct 使用公共的 `core.node` 依赖，默认从服务的 `PATH` 查找 `node`。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
-已有部署升级前请将 `[core.herdr]` 的选择、命令和工作区显式写入 `core.agent_host`，避免被新版共享默认值取代。要改用指定实现，在服务 TOML 或本机覆盖文件中配置公共 Node 与一个选中项，例如：
+已有部署升级前请将 `[core.herdr]` 的选择、命令和工作区显式写入 `core.agent_host`，避免被新版共享默认值取代。要同时指定公共 Node 和宿主，在 `config.toml` 中按下例填写。入口覆盖只写 `type` 和对应字段。要改用 `PATH` 中的命令，将下例的 `type` 和 `entry` 两行替换成 `type = 'command'` 和 `command = 'node-dev'`，不要保留 `entry`。
 
 ```toml
-[environment.core.node]
-path = 'D:/Tools/nodejs/node.exe'
+[environment.core.node.executable]
+type = 'file'
+entry = 'D:/Tools/nodejs/node.exe'
 
 [core.agent_host]
 active = 'local'
@@ -103,7 +104,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Chat 使用公共 `environment.core.node` 以及 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。升级时删除 `core.node` 和 `core.chat.pi-durable.node`，需要保留的路径改填本机 `environment.core.node.path`。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Chat 使用公共 Node.js 入口和 `[core.chat.pi-durable]` 的 `auth_file`，运行数据固定在 `core.roots.data` 下的 `pi-durable-native/`。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Chat 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -255,7 +256,7 @@ context 提供 runId、executionId、zone（节点工作目录）、input（node
 
 Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `zone_id` 决定 Bun 的工作目录和 `context.zone`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Chat、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
-`context.proxy` 是本机配置 `features.server.proxy` 的 URL 字符串，未配置或保留 `/*unset*/` 时为 `null`。显式配置无效时，脚本和 pi-durable 都会报告代理配置错误，不会改为直连。例如在 `[features.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
+`context.proxy` 是本机配置 `core.server.proxy` 的 URL 字符串，未配置或保留 `/*unset*/` 时为 `null`。显式配置无效时，脚本和 pi-durable 都会报告代理配置错误，不会改为直连。例如在 `[core.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
 当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
 
@@ -439,10 +440,12 @@ directory = 'meta-data/suites'
 | --- | --- | --- |
 | `suite.json` | 两者，必需 | 非空 `name`、`harness`、`skills` 和 `extensions`。仅 Pi 可设 `prompts`，且 Pi 必须指定 `codemode` 为 `on` 或 `only`。路径数组省略时为 `[]`。不写 `id`。 |
 | `tasks.json` | 两者，可选 | [随包 Task](#随包-task)，可以选择其他 Suite 或不选择 Suite。 |
-| `setup.toml`、`setup.md` | 两者，可选 | 包作者提供的配置声明和填写说明。创建和读取 Suite 不会自动生成它们。 |
+| `setup.toml`、`setup.md` | 两者，可选 | 包作者提供的依赖声明和填写说明。创建和读取 Suite 不会自动生成它们。 |
 | `mcp.json` | 两者，可选 | `{"mcpServers":{"search":{"command":"search-server","args":["--stdio"]}}}` |
 | `lsp.json` | 仅 OMP，可选 | `{"servers":{"rust-analyzer":{"command":"rust-analyzer"}}}` |
 | `dap.json` | 仅 OMP，可选 | `{"adapters":{"codelldb":{"command":"codelldb","args":[],"connectMode":"stdio"}}}` |
+
+要让检查和实际调用都采用本机指定的入口，在 `setup.toml` 中[按依赖声明程序和关联配置](../../docs/usage.md#随包配置声明)。例如，`[features.ok-use.python.executable]` 的入口在 `mcp.json` 中写作 `"command": "${environment.features.ok-use.python}"`，不追加 `.executable`。Pi 和 OMP 的包可以声明同一依赖，但不能借用另一个包的 `features` 声明。
 
 例如，`meta-data/suites/review/suite.json` 定义 ID 为 `review` 的 OMP Suite：
 

@@ -8,18 +8,20 @@ type SourceComparison = {
   local: string | null
   overridden: boolean
   conflict: boolean
+  required: boolean
 } & (
   | { state: 'effective'; effective: string }
   | { state: 'unset' | 'dependency' | 'invalid' | 'inactive' | 'missing'; effective: null }
 )
-export type ConfigDiagnostic = {
+type Diagnostic = {
   kind: string
   key: string
   message: string
   sources: [source: string, value: string][]
-  comparison?: SourceComparison
 }
-export type SourceTree = Map<string, { item?: ConfigDiagnostic; children?: SourceTree }>
+type SourceDiagnostic = Diagnostic & { kind: 'source'; comparison: SourceComparison }
+export type ConfigDiagnostic = SourceDiagnostic | (Diagnostic & { comparison?: never })
+export type SourceTree = Map<string, { item?: SourceDiagnostic; children?: SourceTree }>
 export type ConfigSnapshot = {
   files: ConfigFile[]
   blockers: ConfigDiagnostic[]
@@ -30,7 +32,7 @@ export type ConfigSnapshot = {
 }
 
 // A conflicting declaration can be both a value and the parent of other keys.
-function addSource(tree: SourceTree, item: ConfigDiagnostic) {
+function addSource(tree: SourceTree, item: SourceDiagnostic) {
   const path = pathSegments(item.key)
   for (const [index, key] of path.entries()) {
     const label = configLabel(key)
@@ -59,6 +61,7 @@ function isComparison(value: unknown): value is SourceComparison {
     'local' in value && (value.local === null || typeof value.local === 'string') &&
     'overridden' in value && typeof value.overridden === 'boolean' &&
     'conflict' in value && typeof value.conflict === 'boolean' &&
+    'required' in value && typeof value.required === 'boolean' &&
     'state' in value && 'effective' in value && (value.state === 'effective'
       ? typeof value.effective === 'string'
       : value.effective === null && (value.state === 'unset' || value.state === 'dependency' ||
@@ -70,7 +73,7 @@ function isDiagnostic(value: unknown): value is ConfigDiagnostic {
     'kind' in value && typeof value.kind === 'string' &&
     'key' in value && typeof value.key === 'string' &&
     'message' in value && typeof value.message === 'string' &&
-    (!('comparison' in value) || (value.kind === 'source' && isComparison(value.comparison))) &&
+    (value.kind === 'source' ? 'comparison' in value && isComparison(value.comparison) : !('comparison' in value)) &&
     'sources' in value && Array.isArray(value.sources) && value.sources.every(pair =>
       Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string')
 }
@@ -109,7 +112,7 @@ export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
   let sourceCount = 0
   for (const item of value.diagnostics) {
     if (item.kind === 'required') blockers.push(item)
-    else if (item.kind === 'source') {
+    else if (item.comparison) {
       addSource(sources, item)
       sourceCount++
     } else diagnostics.push(item)

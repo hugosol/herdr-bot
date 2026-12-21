@@ -54,6 +54,7 @@ export type StartServerOptions = {
   separateCwd?: boolean
   /** Start without a local file. Append these declarations to the isolated fixture roots. */
   firstRunSetup?: string
+  nodePath?: string
   herdr?: HerdrFixtureSetup
   history?: HistoryFixture[]
   /** Axum 数值监听地址；普通入口只允许 127/8 或 [::1]，非回环仅供 startManualServer。 */
@@ -420,15 +421,21 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     const localConfigPath = path.join(directory, localConfigName)
     const dataDirectory = path.join(cwd, '.data')
     const roots = `data = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
-    const environment = `[environment.core.node]\npath = '${process.execPath}'\n`
-    const setup = options.firstRunSetup === undefined ? '' : `[config.core.roots]\n${roots}${options.firstRunSetup}`
-    fs.writeFileSync(path.join(directory, 'setup.toml'), environment + setup)
+    const node = `[core.node]
+required = true
+[core.node.executable]
+type = 'file'
+entry = '${options.nodePath ?? process.execPath}'
+check_params = ["--version"]
+`
+    const setup = options.firstRunSetup === undefined ? '' : `[core.browser.config.core.roots]\n${roots}${options.firstRunSetup}`
+    fs.writeFileSync(path.join(directory, 'setup.toml'), node + setup)
     if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, `[core.roots]\n${roots}`)
     else {
       const suite = path.join(directory, 'meta-data', 'suites', 'translate')
       fs.mkdirSync(suite, { recursive: true })
       fs.writeFileSync(path.join(suite, 'suite.json'), JSON.stringify({ name: 'Translate', harness: 'omp' }))
-      fs.writeFileSync(path.join(suite, 'setup.toml'), '[config.features.translate]\nroot = "/*unset*/"\n')
+      fs.writeFileSync(path.join(suite, 'setup.toml'), '[features.translate.config]\nfeatures.translate.root = "/*unset*/"\n')
     }
     if (options.history) {
       const { createHistory } = await import('./history')

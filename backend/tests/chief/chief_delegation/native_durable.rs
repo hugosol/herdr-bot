@@ -69,9 +69,9 @@ impl Chief {
         let local = root.join("config.toml");
         fs::write(&local, format!(r#"
             core.roots.project = {}
-            environment.core.node.path = {}
+            environment.core.node.executable = {{ type = 'file', entry = {} }}
             core.chat.pi-durable.auth_file = {}
-            features.chat.pi-durable.native_workflow.module = {}
+            core.chat.pi-durable.native_workflow.module = {}
         "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")), quote(cli))).unwrap();
         fixture.config.local_file = Some(local);
         drop(fixture.server);

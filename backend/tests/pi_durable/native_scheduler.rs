@@ -317,14 +317,14 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_pre
 async fn native_scheduler_reports_missing_workflow_file_before_launch() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    fixture.append_local("features.chat.pi-durable.native_workflow.module = 'missing.mjs'");
+    fixture.append_local("core.chat.pi-durable.native_workflow.module = 'missing.mjs'");
     let setup = SchedulerFixture::configured(fixture, source);
     fs::write(&setup.map, setup.definition("No launch").to_string()).unwrap();
     let server = setup.start().await;
     let rejected = body(post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await, 400);
     let issue = &rejected["issues"][0];
     assert_eq!(issue["code"], "durable-workflow-not-configured");
-    assert!(issue["message"].as_str().unwrap().contains("features.chat.pi-durable.native_workflow.module"));
+    assert!(issue["message"].as_str().unwrap().contains("core.chat.pi-durable.native_workflow.module"));
     drop(server);
     setup.fixture.close().await;
 }
@@ -664,7 +664,7 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
     let rejected = body(response, 400);
     assert_eq!(rejected["code"], "durable-workflow-not-configured");
-    assert!(rejected["message"].as_str().unwrap().contains("features.chat.pi-durable.native_workflow.module"));
+    assert!(rejected["message"].as_str().unwrap().contains("core.chat.pi-durable.native_workflow.module"));
     assert_eq!(body(get_over_tcp(server.addr(), CREATE).await, 200)["chats"], json!([]));
     drop(server);
     setup.fixture.close().await;

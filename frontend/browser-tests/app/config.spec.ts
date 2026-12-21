@@ -10,14 +10,41 @@ async function showFile(page: Page, name: string) {
   await browser.getByRole('button', { name, exact: true }).click()
 }
 
+const chatSetup = `
+[core.toolkit]
+required = true
+[core.toolkit.config]
+core.chat.toolkit = '/*unset*/'
+
+[core.pi]
+required = true
+dependencies = ['core.node']
+[core.pi.executable]
+type = 'command'
+command = 'pi'
+check_params = ['--version']
+[core.pi.config]
+core.chat.agents.pi = '/*unset*/'
+
+[core.omp.executable]
+type = 'command'
+command = 'omp'
+check_params = ['--version']
+[core.omp.config]
+core.chat.agents.omp = '/*unset*/'
+
+[core.pi-durable.config]
+core.chat.pi-durable.auth_file = '\${core.chat.agents.pi}/auth.json'
+core.chat.pi-durable.native_workflow.module = '/*unset*/'
+`
+
 for (const mode of ['normal', 'config-only']) {
   test(`Config rereads Suite Task issues without changing the startup snapshot (${mode})`, async ({ page }, testInfo) => {
     const configOnly = mode === 'config-only'
-    const server = await startServer({ separateCwd: true, firstRunSetup: `
-[config.features.diagnostics]
-workspace_note = 'startup-note'
-${configOnly ? '[config.core.chat]\ntoolkit = "/*unset*/"' : ''}
-` })
+    const server = await startServer({
+      separateCwd: true, nodePath: configOnly ? './missing/node.exe' : process.execPath,
+      firstRunSetup: `${chatSetup}[features.diagnostics.config]\nfeatures.diagnostics.workspace_note = 'startup-note'\n`,
+    })
     try {
       const sourceRequests: string[] = []
       page.on('request', request => {
@@ -47,7 +74,7 @@ ${configOnly ? '[config.core.chat]\ntoolkit = "/*unset*/"' : ''}
           expect(result.ok()).toBe(true)
           expect(await result.text()).not.toMatch(secret)
           await expect(tasks.getByRole('status')).toHaveText(`最近一次读取：${count ? `${count} 个问题` : '未发现问题'}`)
-          await expect(startup.getByText(configOnly ? 'core.chat.toolkit' : 'features.translate.root', { exact: true })).toBeVisible()
+          await expect(startup.getByText(configOnly ? 'environment.core.node' : 'features.translate.root', { exact: true })).toBeVisible()
           await showFile(page, path.basename(server.localConfigPath))
           await expect(local.getByText('startup-note', { exact: true })).toBeVisible()
           await expect(local).not.toContainText('changed-on-disk')
@@ -116,16 +143,16 @@ test('Config compares Suite declarations with local and effective startup values
   const server = await startServer({ separateCwd: true })
   try {
     const setup = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'setup.toml')
-    fs.writeFileSync(setup('alpha'), `[config.features]
-label = 'default'
-choice = 'first'
-api_token = 'PRIVATE-INITIAL'
-pending = '/*unset*/'
-derived = '\${features.pending}'
+    fs.writeFileSync(setup('alpha'), `[features.shared.config]
+features.label = 'default'
+features.choice = 'first'
+features.api_token = 'PRIVATE-INITIAL'
+features.pending = '/*unset*/'
+features.derived = '\${features.pending}'
 `)
-    fs.writeFileSync(setup('beta'), `[config.features]
-label = '/*unset*/'
-choice = 'second'
+    fs.writeFileSync(setup('beta'), `[features.shared.config]
+features.label = '/*unset*/'
+features.choice = 'second'
 `)
     fs.appendFileSync(server.localConfigPath, `\n[features]
 label = '\${features.name}'
@@ -176,11 +203,10 @@ api_token = 'PRIVATE-LOCAL'
   }
 })
 
-test('first launch stays in Config until core is filled and the service restarts', async ({ page }, testInfo) => {
-  const server = await startServer({ separateCwd: true, firstRunSetup: `
-[config.core.chat]
-toolkit = "/*unset*/"
-` })
+test('first launch stays in Config until Node is repaired, then starts with unset chat directories', async ({ page }, testInfo) => {
+  const server = await startServer({
+    separateCwd: true, nodePath: '${core.roots.unconfigured}/node.exe', firstRunSetup: chatSetup,
+  })
   try {
     const generated = fs.readFileSync(server.localConfigPath, 'utf8')
     const toolkit = /(toolkit\s*=\s*)["']\/\*unset\*\/["']/
@@ -196,7 +222,7 @@ toolkit = "/*unset*/"
     await expect(page.getByRole('heading', { name: 'Config', level: 1 })).toBeVisible()
     await expect(page.getByText('仅配置模式', { exact: true })).toBeVisible()
     const blockers = page.getByRole('group', { name: '阻止正常启动' })
-    await expect(blockers.getByText('core.chat.toolkit', { exact: true })).toBeVisible()
+    await expect(blockers.getByText('environment.core.node', { exact: true })).toBeVisible()
     await expect(page.getByRole('navigation', { name: '主导航' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'server', exact: true })).toHaveCount(0)
     await expect(page.getByRole('textbox')).toHaveCount(0)
@@ -219,19 +245,51 @@ toolkit = "/*unset*/"
     expect(fs.existsSync(path.join(server.dataDirectory, 'herdr-bot.db'))).toBe(false)
     expect(requests).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
 
-    fs.writeFileSync(server.localConfigPath, generated.replace(toolkit, (_, key) => `${key}'${server.cwd}'`))
+    fs.appendFileSync(server.localConfigPath, `\n[environment.core.node.executable]\ntype = 'file'\nentry = '${process.execPath}'\n`)
     await page.setViewportSize({ width: 1280, height: 900 })
     await page.reload()
-    await expect(blockers.getByText('core.chat.toolkit', { exact: true })).toBeVisible()
+    await expect(blockers.getByText('environment.core.node', { exact: true })).toBeVisible()
     expect(requests.slice(2)).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
     await server.restart()
     await page.goto(`${server.baseURL}?layout=expanded`)
     await page.getByRole('tab', { name: 'config', exact: true }).click()
     await expect(page.getByText('仅配置模式', { exact: true })).toHaveCount(0)
-    await expect(page.getByRole('group', { name: '待填项' }).getByText('features.translate.root', { exact: true })).toBeVisible()
+    const pending = page.getByRole('group', { name: '待填项' })
+    await expect(pending.getByText('features.translate.root', { exact: true })).toBeVisible()
     await expect(blockers).toHaveCount(0)
+    for (const [key, required] of [
+      ['core.chat.toolkit', true], ['core.chat.agents.pi', true], ['core.chat.agents.omp', false],
+      ['core.chat.pi-durable.native_workflow.module', false],
+    ] as const) {
+      await expect(pending.getByText(key, { exact: true })).toBeVisible()
+      const row = sources.getByRole('group', { name: key, exact: true })
+      const marker = row.getByRole('img', { name: '启动必需' })
+      if (required) await expect(marker).toHaveText('*')
+      else await expect(marker).toHaveCount(0)
+      await expect(row.getByText('未填写', { exact: true })).toBeVisible()
+    }
+    await expect(sources.getByText('启动必需')).toBeVisible()
+    await expect(data.getByRole('img', { name: '启动必需' })).toHaveCount(0)
+    const auth = sources.getByRole('group', { name: 'core.chat.pi-durable.auth_file' })
+    await expect(auth).toContainText('引用失败')
+    await expect(auth.getByRole('img', { name: '启动必需' })).toHaveCount(0)
+    const dependencies = page.getByRole('group', { name: '依赖清单' })
+    await expect(dependencies.getByRole('group', { name: 'core.pi', exact: true }).getByRole('img', { name: '启动必需' })).toHaveText('*')
+    const omp = dependencies.getByRole('group', { name: 'core.omp', exact: true })
+    await expect(omp).toBeVisible()
+    await expect(omp.getByRole('img', { name: '启动必需' })).toHaveCount(0)
+    for (const key of ['core.toolkit', 'core.pi-durable', 'features.translate']) {
+      await expect(dependencies.getByRole('group', { name: key, exact: true })).toHaveCount(0)
+    }
+    await page.setViewportSize({ width: 320, height: 900 })
+    await sources.screenshot({ path: testInfo.outputPath('config-startup-marks.png'), animations: 'disabled' })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const toolkitRow = sources.getByRole('group', { name: 'core.chat.toolkit' })
+    await toolkitRow.locator('summary').click()
+    await expect(toolkitRow.getByText(/[\\/]setup\.toml$/)).toBeVisible()
     await showFile(page, path.basename(server.localConfigPath))
-    await expect(local.getByText(server.cwd, { exact: true })).toBeVisible()
+    await expect(local.getByText(process.execPath, { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('config-after-restart.png'), animations: 'disabled' })
   } finally {
     await server.cleanup()

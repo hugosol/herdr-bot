@@ -299,7 +299,6 @@ Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × P
 为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `active = 'tui'`；App 改成 `active = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
 
 ```toml
-core.node = 'node'
 core.server.listen_addr = '127.0.0.1:51987'
 static_directory = 'C:/absolute/bot-worktree/backend/static'
 core.roots.data = '.data'

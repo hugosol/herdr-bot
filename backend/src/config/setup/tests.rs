@@ -48,7 +48,7 @@ fn keys<'a>(report: &'a [Diagnostic], kind: &str) -> Vec<&'a str> {
 #[test]
 fn setup_never_creates_or_fills_the_listener_url() {
     let deployment = Deployment::new();
-    deployment.write("setup.toml", "config.core.values.api_url = '/*unset*/'\nconfig.core.values.label = 'local'\n");
+    deployment.write("setup.toml", "core.values.config.core.values.api_url = '/*unset*/'\ncore.values.config.core.values.label = 'local'\n");
     let (raw, report) = deployment.run();
     assert_eq!(keys(&report, "added"), ["core.values.label"]);
     assert!(!raw.contains("api_url"));
@@ -56,10 +56,33 @@ fn setup_never_creates_or_fills_the_listener_url() {
 
     let original = "core.values.api_url = '/*unset*/' # retained until migration\n";
     deployment.write("local.toml", original);
-    deployment.write("setup.toml", "config.core.values.api_url = 'http://127.0.0.1:1'\n");
+    deployment.write("setup.toml", "core.values.config.core.values.api_url = 'http://127.0.0.1:1'\n");
     let (raw, report) = deployment.run();
     assert_eq!(raw, original);
     assert!(report.is_empty());
+}
+
+#[test]
+fn shipped_setup_marks_pi_and_toolkit_config_and_keeps_local_choices() {
+    let d = Deployment::new();
+    d.write("setup.toml", include_str!("../../../../setup.toml"));
+    d.write("local.toml", "core.chat.toolkit = 'tools'\ncore.chat.agents.pi = 'pi'\n");
+    let (raw, report) = d.run();
+    let local: toml::Table = toml::from_str(&raw).unwrap();
+    let chat = &local["core"]["chat"];
+    assert_eq!(chat["toolkit"].as_str(), Some("tools"));
+    assert_eq!(chat["agents"]["pi"].as_str(), Some("pi"));
+    assert_eq!(chat["agents"]["omp"].as_str(), Some("/*unset*/"));
+    assert_eq!(chat["pi-durable"]["auth_file"].as_str(), Some("${core.chat.agents.pi}/auth.json"));
+    let sources = keys(&report, "source");
+    for key in ["core.chat.pi-durable.native_workflow.module", "core.operations.streaming", "core.roots.zone_parent", "core.server.proxy"] {
+        assert!(sources.contains(&key), "{key}");
+    }
+    let marked: Vec<_> = report.iter().filter(|item| item.kind == "source")
+        .filter(|item| serde_json::to_value(item).unwrap()["comparison"]["required"].as_bool().unwrap())
+        .map(|item| item.key.as_str()).collect();
+    assert_eq!(marked, ["core.chat.agents.pi", "core.chat.toolkit"]);
+    assert!(!raw.contains("required") && !raw.contains("dependencies") && !raw.contains("environment"));
 }
 
 #[test]
@@ -104,7 +127,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
         match id {
             "scrapling-pi" => {
                 assert!(unset.contains(&"features.roots.myhub"));
-                assert!(unset.contains(&"features.server.proxy"));
+                assert!(local["features"].get("server").is_none());
             }
             "pi-codemode-pi" => assert!(unset.contains(&"features.cleanup.temp")),
             "codebase-exploration-omp" => assert!(unset.contains(&"features.suite.skills.zephinel")),
@@ -122,7 +145,6 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
             if expected == "/*unset*/" {
                 assert!(unset.contains(&key), "{id}: {key}");
                 *value = match key {
-                    "features.server.proxy" => "http://127.0.0.1:8080",
                     "features.suite.lsp.jdtls" => "tools/jdtls.cmd",
                     "features.suite.lsp.pyright" => "tools/pyright-langserver.cmd",
                     "features.suite.lsp.typescript_language_server" => "tools/typescript-language-server.cmd",
@@ -133,8 +155,10 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
         }
         assert!(local.get("environment").is_none(), "{id}: {raw}");
         single.write("setup.toml", include_str!("../../../../setup.toml"));
-        single
-            .write("filled.toml", &format!("core.chat.toolkit = 'toolkit'\n{}", toml::to_string(&local).unwrap()));
+        single.write(
+            "filled.toml",
+            &format!("core.chat.toolkit = 'toolkit'\ncore.server.proxy = 'http://127.0.0.1:8080'\n{}", toml::to_string(&local).unwrap()),
+        );
         let directory = single.0.join("suites");
         for file in ["suite.json", "mcp.json", "lsp.json", "dap.json"] {
             if source.join(file).is_file() {
@@ -171,28 +195,30 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     d.write(
         "setup.toml",
         r#"
-        [config.core.chat]
-        toolkit = "/*unset*/"
-        [config.features]
-        missing = 0
-        unknown = "/*unset*/"
-        keep = "/*unset*/"
-        fill = false
-        empty = "default"
-        zero = 1
-        no = true
-        list = [1]
-        near = "default"
-        derived = "${core.chat.toolkit}/index.js"
+        [core.toolkit]
+        required = true
+        [core.toolkit.config]
+        core.chat.toolkit = "/*unset*/"
+        [features.defaults.config]
+        features.missing = 0
+        features.unknown = "/*unset*/"
+        features.keep = "/*unset*/"
+        features.fill = false
+        features.empty = "default"
+        features.zero = 1
+        features.no = true
+        features.list = [1]
+        features.near = "default"
+        features.derived = "${core.chat.toolkit}/index.js"
     "#,
     );
     d.write(
         "suites/one/setup.toml",
         r#"
-        [config.features]
-        fill = "/*unset*/"
-        missing = 0
-        unknown = "/*unset*/"
+        [features.defaults.config]
+        features.fill = "/*unset*/"
+        features.missing = 0
+        features.unknown = "/*unset*/"
     "#,
     );
     d.write(
@@ -239,12 +265,16 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     assert_eq!(raw, again);
     assert_eq!(fs::metadata(local).unwrap().modified().unwrap(), timestamp);
     assert!(keys(&report, "added").is_empty() && keys(&report, "filled").is_empty());
+    for item in report.iter().filter(|item| item.kind == "source") {
+        let json = serde_json::to_value(item).unwrap();
+        assert_eq!(json["comparison"]["required"], item.key == "core.chat.toolkit", "{}", item.key);
+    }
 }
 
 #[test]
 fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure() {
     let d = Deployment::new();
-    let a = r#"[config.features]
+    let a = r#"[features.shared.config.features]
         missing = false
         placeholder = 12
         assigned = 12
@@ -255,10 +285,10 @@ fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure
         blocked.nested = 'no'
         local_table = 1
         good = true
-        [[config.features.steps]]
+        [[features.shared.config.features.steps]]
         name = 'a'
     "#;
-    let b = r#"[config.features]
+    let b = r#"[features.shared.config.features]
         missing = 0
         placeholder = 12.0
         assigned = 15
@@ -267,7 +297,7 @@ fn declaration_conflicts_are_order_independent_and_distinct_from_local_structure
         expr = '${core.b}'
         rows = [{ y = 2, x = 1 }]
         good = '/*unset*/'
-        [[config.features.steps]]
+        [[features.shared.config.features.steps]]
         name = 'b'
     "#;
     let original = "[features]\nplaceholder = '/*unset*/'\nassigned = 12\nblocked = 0\nlocal_table = { x = 2 }\n";
@@ -315,13 +345,16 @@ fn retains_dotted_inline_and_implicit_table_layout_and_literal_segments() {
     d.write(
         "setup.toml",
         r#"
-        config.features.'a.b' = 1
-        config.features.a.b = 2
-        config.features.a.c = 3
-        config.features.extra.other = true
-        config.features.extra.child.obj = { sub.x = 4, sub.y = 5, new = 6 }
-        config.features.extra.child.empty = { one = 1, two = 2 }
-        config.core.item = 7
+        features.layout.config.features.'a.b' = 1
+        features.layout.config.features.a.b = 2
+        features.layout.config.features.a.c = 3
+        features.layout.config.features.extra.other = true
+        features.layout.config.features.extra.child.obj = { sub.x = 4, sub.y = 5, new = 6 }
+        features.layout.config.features.extra.child.empty = { one = 1, two = 2 }
+        core.item.config.core.item = 7
+        features.layout.config.features.measurement.value = 8
+        [features.layout.config.features.group]
+        required = true
     "#,
     );
     let (raw, report) = d.run();
@@ -337,20 +370,172 @@ fn retains_dotted_inline_and_implicit_table_layout_and_literal_segments() {
     assert_eq!(extra["child"]["obj"]["new"].as_integer(), Some(6));
     assert_eq!(extra["child"]["empty"]["two"].as_integer(), Some(2));
     assert_eq!(result["core"]["item"].as_integer(), Some(7));
+    assert_eq!(result["features"]["measurement"]["value"].as_integer(), Some(8));
+    assert_eq!(result["features"]["group"]["required"].as_bool(), Some(true));
+}
+
+#[test]
+fn required_marks_all_owned_settings_but_not_dependencies_or_references() {
+    let d = Deployment::new();
+    d.write(
+        "setup.toml",
+        r#"
+        [core.client]
+        required = true
+        dependencies = ["core.runtime"]
+        [core.client.executable]
+        type = "command"
+        command = "client-cli"
+        [core.client.config]
+        core.paths.client = "/*unset*/"
+        core.chat.module = "${core.paths.runtime}/module"
+        [core.runtime.executable]
+        type = "command"
+        command = "runtime"
+        [core.runtime.config]
+        core.paths.runtime = "tools"
+        core.options = { value = 42, required = true }
+    "#,
+    );
+    let (raw, report) = d.run();
+    assert!(keys(&report, "error").is_empty(), "{report:?}");
+    assert_eq!(
+        keys(&report, "source"),
+        ["core.chat.module", "core.options.required", "core.options.value", "core.paths.client", "core.paths.runtime"]
+    );
+    for item in report.iter().filter(|item| item.kind == "source") {
+        let required = matches!(item.key.as_str(), "core.paths.client" | "core.chat.module");
+        assert_eq!(serde_json::to_value(item).unwrap()["comparison"]["required"], required, "{}", item.key);
+    }
+    let local: toml::Table = toml::from_str(&raw).unwrap();
+    assert_eq!(local["core"]["paths"]["client"].as_str(), Some("/*unset*/"));
+    assert_eq!(local["core"]["chat"]["module"].as_str(), Some("${core.paths.runtime}/module"));
+    assert_eq!(local["core"]["options"]["value"].as_integer(), Some(42));
+    assert_eq!(local["core"]["options"]["required"].as_bool(), Some(true));
+}
+
+#[test]
+fn distinct_owners_conflict_even_when_their_initial_values_agree() {
+    let d = Deployment::new();
+    d.write(
+        "setup.toml",
+        "[features.one.config]\nfeatures.paths.shared = 'same'\nfeatures.paths.first = 1",
+    );
+    d.write(
+        "suites/demo/setup.toml",
+        "[features.two.config]\nfeatures.paths.shared = 'same'\nfeatures.paths.second = 2",
+    );
+    let (raw, report) = d.run();
+    assert_eq!(keys(&report, "conflict"), ["features.paths.shared"]);
+    let conflict = report.iter().find(|item| item.kind == "conflict").unwrap();
+    assert!(conflict.message.contains("不同依赖"));
+    assert_eq!(conflict.sources.len(), 2);
+    let local: toml::Table = toml::from_str(&raw).unwrap();
+    let paths = &local["features"]["paths"];
+    assert!(paths.get("shared").is_none());
+    assert_eq!(paths["first"].as_integer(), Some(1));
+    assert_eq!(paths["second"].as_integer(), Some(2));
+
+    d.write("local.toml", "features.paths.shared = 'local'");
+    let (raw, report) = d.run();
+    assert_eq!(keys(&report, "conflict"), ["features.paths.shared"]);
+    assert!(keys(&report, "override").is_empty());
+    let local: toml::Table = toml::from_str(&raw).unwrap();
+    assert_eq!(local["features"]["paths"]["shared"].as_str(), Some("local"));
+}
+
+#[test]
+fn invalid_dependencies_report_the_source_and_keep_valid_siblings() {
+    for (path, key, declaration) in [
+        ("setup.toml", "core.tool", "required = 'yes'\nconfig.core.path = 'private-text'"),
+        ("setup.toml", "core.tool", "required = true"),
+        ("setup.toml", "core.tool", "typo = 0\nconfig.core.path = 'private-text'"),
+        ("setup.toml", "core.tool", "config.features.path = 'private-text'"),
+        ("setup.toml", "core.tool", "dependencies = ['features.demo']\nconfig.core.path = 'private-text'"),
+        ("setup.toml", "features.tool", "required = true\nconfig.features.path = 'private-text'"),
+        ("suites/demo/setup.toml", "features.tool", "required = true\nconfig.features.path = 'private-text'"),
+        ("suites/demo/setup.toml", "features.tool", "config.core.path = 'private-text'"),
+        ("suites/demo/setup.toml", "features.tool", "config.path = 'private-text'"),
+        ("suites/demo/setup.toml", "core.tool", "config.core.path = 'private-text'"),
+    ] {
+        let d = Deployment::new();
+        d.write(path, &format!("[{key}]\n{declaration}\n[features.good.config]\nfeatures.ready = 1"));
+        let (raw, report) = d.run();
+        assert_eq!(keys(&report, "source"), ["features.ready"], "{declaration}: {report:?}");
+        let error = report.iter().find(|d| d.kind == "error").unwrap();
+        assert_eq!(std::path::Path::new(&error.sources[0].0), d.0.join(path));
+        assert!(error.message.contains(key));
+        assert!(!serde_json::to_string(&report).unwrap().contains("private-text"));
+        assert_eq!(toml::from_str::<toml::Table>(&raw).unwrap()["features"]["ready"].as_integer(), Some(1));
+        assert!(!raw.contains("private-text"));
+    }
+}
+
+#[test]
+fn only_suites_can_list_extra_core_dependencies_at_the_top_level() {
+    let d = Deployment::new();
+    d.write("setup.toml", "dependencies = ['core.git']\n[core.git.executable]\ntype = 'command'\ncommand = 'git'");
+    d.write("suites/one/setup.toml", "dependencies = ['core.git']\nfeatures.one.config.features.one = 1");
+    d.write("suites/two/setup.toml", "dependencies = ['core.git']\nfeatures.two.config.features.two = 2");
+    d.write("suites/bad/setup.toml", "dependencies = ['features.one']");
+    let (_, report) = d.run();
+    assert_eq!(keys(&report, "added"), ["features.one", "features.two"]);
+    let errors: Vec<_> = report.iter().filter(|item| item.kind == "error").collect();
+    assert_eq!(errors.len(), 2, "{report:?}");
+    for path in ["setup.toml", "suites/bad/setup.toml"] {
+        assert!(errors.iter().any(|item| std::path::Path::new(&item.sources[0].0) == d.0.join(path)
+            && item.message.contains("dependencies")));
+    }
+}
+
+#[test]
+fn legacy_sections_require_offline_migration_and_publish_nothing() {
+    for path in ["setup.toml", "suites/demo/setup.toml"] {
+        for legacy in ["[config.features]\nold = { value = 1, required = false }", "[environment.features.tool]\nprobe = []"] {
+            let d = Deployment::new();
+            d.write(path, &format!("{legacy}\n[features.other.config]\nfeatures.other = 1"));
+            let (raw, report) = d.run();
+            assert!(raw.is_empty() && keys(&report, "source").is_empty(), "{report:?}");
+            let error = report.iter().find(|item| item.kind == "error").unwrap();
+            assert_eq!(std::path::Path::new(&error.sources[0].0), d.0.join(path));
+            for term in ["迁移", "core", "features"] {
+                assert!(error.message.contains(term), "{}", error.message);
+            }
+        }
+    }
+}
+
+#[test]
+fn required_sources_hide_sensitive_values_and_survive_an_unreadable_local_file() {
+    let d = Deployment::new();
+    d.write("setup.toml", "[core.credentials]\nrequired = true\nconfig.core.values.token = 'private-text'");
+    let mut report = Vec::new();
+    let files = super::read(&d.0, None, &mut report);
+    super::describe(&files, &d.0.join("local.toml"), &mut report);
+    assert!(!d.0.join("local.toml").exists());
+    let (raw, written) = d.run();
+    assert_eq!(toml::from_str::<toml::Table>(&raw).unwrap()["core"]["values"]["token"].as_str(), Some("private-text"));
+    for diagnostics in [&report, &written] {
+        assert_eq!(keys(diagnostics, "source"), ["core.values.token"]);
+        let source = diagnostics.iter().find(|item| item.kind == "source").unwrap();
+        assert_eq!(source.sources[0].1, "[redacted]");
+        assert_eq!(serde_json::to_value(source).unwrap()["comparison"]["required"], true);
+        assert!(!serde_json::to_string(diagnostics).unwrap().contains("private-text"));
+    }
 }
 
 #[test]
 fn isolates_invalid_sources_and_recomputes_without_removing_local_choices() {
     let d = Deployment::new();
-    d.write("setup.toml", "config.features.bad = 1\nextra = 'not allowed'");
-    d.write("suites/bad/setup.toml", "config.features.api_token = 'broken-secret' ]");
-    d.write("suites/over/setup.toml", "config.features.bad = 2\nconfig.core.bad = true");
-    d.write("suites/bad.id/setup.toml", "config.features.bad = 3");
-    d.write("suites/other/nested/setup.toml", "config.features.bad = 4");
+    d.write("setup.toml", "features.sample.config.features.bad = 1\nextra = 'not allowed'");
+    d.write("suites/bad/setup.toml", "features.sample.config.features.api_token = 'broken-secret' ]");
+    d.write("suites/over/setup.toml", "features.sample.config.features.bad = 2\nfeatures.sample.config.core.bad = true");
+    d.write("suites/bad.id/setup.toml", "features.sample.config.features.bad = 3");
+    d.write("suites/other/nested/setup.toml", "features.sample.config.features.bad = 4");
     d.write("suites/empty/setup.toml", "");
     d.write("suites/legacy/setup.toml", "[features]\nbad = 6");
-    d.write("suites/good/setup.md", "config.features.bad = 5");
-    d.write("suites/good/setup.toml", "config.features.api_token = 'private-value'");
+    d.write("suites/good/setup.md", "features.sample.config.features.bad = 5");
+    d.write("suites/good/setup.toml", "features.sample.config.features.api_token = 'private-value'");
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(result["features"]["api_token"].as_str(), Some("private-value"));
@@ -382,7 +567,7 @@ fn empty_manifests_need_no_file_and_failed_creation_reports_no_additions() {
     assert!(raw.is_empty() && report.is_empty());
     assert!(!local.exists());
 
-    d.write("setup.toml", "config.features.x = '/*unset*/'");
+    d.write("setup.toml", "features.x.config.features.x = '/*unset*/'");
     d.write("not-a-directory", "keep");
     let mut report = Vec::new();
     let target = d.0.join("not-a-directory/local.toml");
@@ -398,11 +583,11 @@ fn empty_manifests_need_no_file_and_failed_creation_reports_no_additions() {
 fn linked_package_directory_and_linked_manifest_cannot_supply_values() {
     use std::os::unix::fs::symlink;
     let d = Deployment::new();
-    d.write("outside/setup.toml", "features.crossed = true");
+    d.write("outside/setup.toml", "features.crossed.config.features.crossed = true");
     fs::create_dir(d.0.join("suites/linkedfile")).unwrap();
     symlink(d.0.join("outside"), d.0.join("suites/linkeddir")).unwrap();
     symlink(d.0.join("outside/setup.toml"), d.0.join("suites/linkedfile/setup.toml")).unwrap();
-    d.write("suites/valid/setup.toml", "config.features.good = 1");
+    d.write("suites/valid/setup.toml", "features.good.config.features.good = 1");
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(result["features"]["good"].as_integer(), Some(1));
@@ -419,7 +604,7 @@ fn linked_package_directory_and_linked_manifest_cannot_supply_values() {
 #[test]
 fn invalid_local_or_changed_revision_never_publishes_planned_values() {
     let d = Deployment::new();
-    d.write("setup.toml", "config.core.path = 'new'\nconfig.features.unset = '/*unset*/'");
+    d.write("setup.toml", "core.path.config.core.path = 'new'\nfeatures.unset.config.features.unset = '/*unset*/'");
     let local = d.0.join("local.toml");
     for (observed, disk, malformed) in [
         (None, "external = true", false),

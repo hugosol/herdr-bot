@@ -1,34 +1,49 @@
-[config.features.suite.skills]
-matt_pocock = "/*unset*/"
-matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
-wayfinder = "/*unset*/"
+[features.suite.skills.matt_pocock.config]
+features.suite.skills.matt_pocock = "/*unset*/"
 
-[config.features.suite.mcp]
-codebase_memory_mcp = "/*unset*/"
+[features.suite.skills.matt_pocock_skills.config]
+features.suite.skills.matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
 
-[config.features.suite.lsp]
-jdtls = "/*unset*/"
-pyright = "/*unset*/"
-typescript_language_server = "/*unset*/"
+[features.suite.skills.wayfinder.config]
+features.suite.skills.wayfinder = "/*unset*/"
 
-[config.features.suite.dap]
-codelldb = "/*unset*/"
+[features.codebase-memory-mcp.executable]
+type = "file"
+entry = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
 
-[environment.features.codebase-memory-mcp]
-path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+[features.codebase-memory-mcp.config]
+features.suite.mcp.codebase_memory_mcp = "/*unset*/"
 
-[environment.features.jdtls]
-path = "${features.suite.lsp.jdtls}"
+[features.jdtls.executable]
+type = "file"
+entry = "${features.suite.lsp.jdtls}"
 
-[environment.features.pyright-langserver]
-path = "${features.suite.lsp.pyright}"
+[features.jdtls.config]
+features.suite.lsp.jdtls = "/*unset*/"
 
-[environment.features.rust-analyzer]
-probe = ["--version"]
+[features.pyright-langserver.executable]
+type = "file"
+entry = "${features.suite.lsp.pyright}"
 
-[environment.features.typescript-language-server]
-path = "${features.suite.lsp.typescript_language_server}"
-probe = ["--version"]
+[features.pyright-langserver.config]
+features.suite.lsp.pyright = "/*unset*/"
 
-[environment.features.codelldb]
-path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+[features.rust-analyzer.executable]
+type = "command"
+command = "rust-analyzer"
+check_params = ["--version"]
+
+[features.typescript-language-server.executable]
+type = "file"
+entry = "${features.suite.lsp.typescript_language_server}"
+check_params = ["--version"]
+
+[features.typescript-language-server.config]
+features.suite.lsp.typescript_language_server = "/*unset*/"
+
+[features.codelldb.executable]
+type = "file"
+entry = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+
+[features.codelldb.config]
+features.suite.dap.codelldb = "/*unset*/"

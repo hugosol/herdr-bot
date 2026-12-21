@@ -71,7 +71,7 @@ metadata_file = '{}'
     for (name, content, reason) in [
         ("missing", None, "读取失败"),
         ("syntax", Some("[[models".to_owned()), "TOML"),
-        ("unknown-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.absent}/fixed.ts")), "absent"),
+        ("invalid-reference", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${}/fixed.ts")), "名称"),
         ("embedded-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "prefix/${core.roots.absent}/fixed.ts")), "路径"),
         (
             "duplicate",

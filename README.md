@@ -79,11 +79,11 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 ### Install the Windows x64 release
 
-Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click `herdr-bot.exe` to generate `config.toml`. Open **Config**, fill in the three directories listed in [setup.md](./setup.md) and restart. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
+Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click `herdr-bot.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. It does not migrate old keys or move Tasks. Keep custom hosts in separate files.
+To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Use `migrate-config` offline for local overrides and Suite declarations you keep. The update does not convert them or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 
@@ -130,13 +130,13 @@ From the repository root, run:
 .\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
 ```
 
-Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. Only Config is available until you set `core.chat.toolkit`, `core.chat.agents.omp` and `core.chat.agents.pi` in that file and restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or agent directories. Before starting a terminal Chat, set `core.chat.toolkit` and the matching `core.chat.agents.omp` or `core.chat.agents.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
 
 | To use | Set up |
 | --- | --- |
 | Browser chat in Orchestrate | `auth_file` defaults to `${core.chat.agents.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
 | Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
-| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `features.chat.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `core.chat.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App. If you still use `[core.herdr]`, record your choice and commands under `core.agent_host` before upgrading.
 
@@ -154,7 +154,7 @@ If you use another name, set `workspace_name` to match it exactly.
 
 ### Use a Suite
 
-A Suite author can add `setup.toml` and `setup.md` by hand. Restart to pick up new declarations. [Bundled Tasks](./meta-data/docs/usage.md#随包-task) appear alongside root Tasks and edits go back to their source. Review the deletion preview carefully. Deleting a Suite removes its bundled Tasks but keeps external references and local settings.
+Suite authors can [declare an executable and settings per dependency](./docs/usage.md#随包配置声明) in `setup.toml` and explain installation in `setup.md`. Restart to pick up new declarations. [Bundled Tasks](./meta-data/docs/usage.md#随包-task) appear alongside root Tasks and edits go back to their source. Review the deletion preview carefully. Deleting a Suite removes its bundled Tasks but keeps external references and local settings.
 
 For Rust, run `bun run rust:build` in pi-pidgin and select [Rust](./meta-data/suites/rust-omp/) for an OMP Task. You don't need pstack or Claude Code. Use `/rust-mode` to toggle automatic routing and `/sync-crate-skills` to generate project skills on demand. See the [Rust Suite setup](./meta-data/docs/usage.md#rust-omp) for optional tools and workspace discovery.
 

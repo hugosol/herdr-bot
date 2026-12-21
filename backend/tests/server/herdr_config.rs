@@ -51,12 +51,25 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     fs::write(root.join("backend/static/index.html"), "owned page").unwrap();
     fs::write(&main, include_str!("../../../herdr-bot.toml")).unwrap();
     fs::write(root.join("setup.toml"), include_str!("../../../setup.toml")).unwrap();
-    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("missing core") };
-    assert!(page.listen_addr.ip().is_loopback());
+    let Startup::Normal(initial) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
+    assert!(initial.pi_durable.is_none());
+    let reason = initial.feature_error("core.chat.pi-durable.auth_file").unwrap();
+    assert!(reason.contains("core.chat.agents.pi"), "{reason}");
+    let options = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/task-options.toml");
+    let catalog = herdr_bot::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
+    assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.chat.toolkit"))));
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
     let core = settings["core"].as_table_mut().unwrap();
-    assert!(!core.contains_key("roots") && !core.contains_key("agent_host"));
+    assert_eq!(core["roots"]["zone_parent"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["chat"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["operations"]["streaming"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));
+    for (toolkit, omp, pi) in [("/*unset*/", "omp", "pi"), ("tools", "/*unset*/", "pi"), ("tools", "omp", "/*unset*/")] {
+        fs::write(&local, format!("[core.chat]\ntoolkit = '{toolkit}'\n[core.chat.agents]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
+        let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("{toolkit} {omp} {pi}") };
+        assert_eq!(config.pi_durable.is_some(), pi != "/*unset*/");
+    }
     core["chat"]["toolkit"] = "toolkit".into();
     core["chat"]["agents"]["omp"] = "omp".into();
     core["chat"]["agents"]["pi"] = "pi".into();
@@ -68,7 +81,8 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert_eq!(config.data_directory, root.join(".data"));
     assert_eq!(fs::read_to_string(&local).unwrap(), filled);
 
-    let custom = format!("core.server.listen_addr = '127.0.0.1:0'\ncore.agent_host.active = 'direct'\n{filled}");
+    settings["core"]["server"].as_table_mut().unwrap().insert("listen_addr".into(), "127.0.0.1:0".into());
+    let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n", toml::to_string(&settings).unwrap());
     fs::write(&local, &custom).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("local overrides rejected") };
     assert_eq!(config.listen_addr, "127.0.0.1:0");
@@ -104,21 +118,31 @@ working_directory = '.'
 script = 'unused.cmd'
 working_directory = '.'
 "#).unwrap();
-    fs::write(root.join("setup.toml"), r#"config.core.chat.toolkit = '/*unset*/'
-config.features.share.temp = '/*unset*/'
-[environment.core.node]
+    fs::write(root.join("setup.toml"), r#"[core.toolkit]
+required = true
+[core.toolkit.config]
+core.chat.toolkit = '/*unset*/'
+[features.share.config]
+features.share.temp = '/*unset*/'
+[core.node]
+required = true
+[core.node.executable]
+type = 'command'
+command = 'node'
+check_params = ['--version']
 "#).unwrap();
     for (id, source) in [
-        ("a", "config.features.share.token = 'hide-alpha'\nconfig.features.share.temp = '/*unset*/'"),
-        ("b", "config.features.share.token = 'hide-beta'\nconfig.features.share.tool = '${features.share.temp}/tool'"),
-        ("c", "config.features.share.password = 'hide-parser-error"),
-        ("d", "config.core.chat.toolkit = 'unauthorized'\nconfig.features.share.other = 'ignored'"),
+        ("a", "[features.share.config]\nfeatures.share.token = 'hide-alpha'\nfeatures.share.temp = '/*unset*/'"),
+        ("b", "[features.share.config]\nfeatures.share.token = 'hide-beta'\nfeatures.share.tool = '${features.share.temp}/tool'"),
+        ("c", "[features.share.config]\nfeatures.share.password = 'hide-parser-error"),
+        ("d", "[features.share.config]\ncore.chat.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
     ] {
         let package = root.join("packages").join(id);
         fs::create_dir_all(&package).unwrap();
         fs::write(package.join("setup.toml"), source).unwrap();
     }
-    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("core pending") };
+    fs::write(&machine, "core.server.listen_addr = 'bad-address'\n").unwrap();
+    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("invalid listener") };
     assert!(page.listen_addr.ip().is_loopback());
     let app = page.into_router();
     for (method, route) in [("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/operations/start")] {
@@ -132,14 +156,23 @@ config.features.share.temp = '/*unset*/'
     assert!(table["features"]["share"].get("token").is_none());
     assert!(table["features"]["share"].get("other").is_none());
     assert!(!root.join("state").exists());
-    let read_config = || {
+    let read_config = |path: &'static str| {
         let router = app.clone();
         async move {
-            let response = router.oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
+            let peer = "127.0.0.1:49152".parse::<std::net::SocketAddr>().unwrap();
+            let request = Request::get(path).extension(axum::extract::ConnectInfo(peer)).body(Body::empty()).unwrap();
+            let response = router.oneshot(request).await.unwrap();
             assert_eq!(response.status(), 200);
             serde_json::from_slice::<serde_json::Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
         }
     };
+    let environment = read_config("/api/config/environment").await;
+    let dependencies = environment["dependencies"].as_array().unwrap();
+    assert_eq!(dependencies.len(), 1, "{environment}");
+    assert_eq!(dependencies[0]["key"], "core.node");
+    assert_eq!(dependencies[0]["required"], true);
+    assert_eq!(dependencies[0]["checkParams"], serde_json::json!(["--version"]));
+    assert!(dependencies[0].get("probe").is_none());
     let task = |name: &str| serde_json::json!({"tasks":[{
         "id":"shared", "name":name, "chatName":"{task.name}", "agent":"omp", "taskType":"normal",
         "model":"default", "thinking":"default", "skill":null, "prompt":"hide-prompt"
@@ -152,7 +185,7 @@ config.features.share.temp = '/*unset*/'
     fs::create_dir(root.join("meta-data")).unwrap();
     let broken = root.join("meta-data").join("tasks.json");
     fs::write(&broken, r#"{"tasks":[{"agent":"hide-invalid-agent"}]}"#).unwrap();
-    let data = read_config().await;
+    let data = read_config("/api/config/source").await;
     assert_eq!(data["taskIssues"][0]["code"], "tasks-corrupt");
     assert_eq!(data["taskIssues"][0]["path"], serde_json::json!(broken));
     assert_eq!(data["taskIssues"][1], serde_json::json!({
@@ -162,11 +195,11 @@ config.features.share.temp = '/*unset*/'
         ]
     }));
     assert_eq!(fs::read_to_string(&machine).unwrap(), generated);
-    let edited = generated.replace("/*unset*/", "tools");
+    let edited = generated.replace("bad-address", "127.0.0.1:0");
     fs::write(&machine, &edited).unwrap();
     fs::write(&broken, r#"{"tasks":[]}"#).unwrap();
     fs::remove_file(root.join("packages").join("b").join("tasks.json")).unwrap();
-    let repaired = read_config().await;
+    let repaired = read_config("/api/config/source").await;
     assert_eq!(repaired["taskIssues"], serde_json::json!([]));
     assert_eq!(repaired["diagnostics"], data["diagnostics"]);
     assert_eq!(repaired["files"], data["files"]);
@@ -174,13 +207,15 @@ config.features.share.temp = '/*unset*/'
     assert!(!root.join("state").exists());
     assert!(!data.to_string().contains("hide-"));
     let issues = data["diagnostics"].as_array().unwrap();
-    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.chat.toolkit"));
+    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.server.listen_addr"));
+    assert!(issues.iter().any(|d| d["kind"] == "unset" && d["key"] == "core.chat.toolkit"));
     assert_eq!(issues.iter().filter(|d| d["kind"] == "unset" && d["key"] == "features.share.temp").count(), 1);
     assert!(issues.iter().any(|d| d["kind"] == "conflict" && d["key"] == "features.share.token"));
     let comparison = |key: &str| {
         &issues.iter().find(|d| d["kind"] == "source" && d["key"] == key).unwrap()["comparison"]
     };
     assert_eq!(comparison("core.chat.toolkit")["state"], "unset");
+    assert_eq!(comparison("core.chat.toolkit")["required"], true);
     assert_eq!(comparison("features.share.temp")["localFile"], serde_json::json!(machine));
     assert_eq!(comparison("features.share.temp")["state"], "unset");
     assert_eq!(comparison("features.share.tool")["state"], "dependency");
@@ -194,6 +229,12 @@ config.features.share.temp = '/*unset*/'
         "core.chat.toolkit = 3",
         "core.chat.toolkit = '${features.share.temp}'",
         "core.chat.toolkit = ''",
+    ] {
+        fs::write(&machine, invalid).unwrap();
+        let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("{invalid}") };
+        assert!(config.feature_error("core.chat.toolkit").is_some(), "{invalid}");
+    }
+    for invalid in [
         "core.chat.toolkit = 'tools'\ncore.chat.teh_toolkit = 'typo'",
         "core.chat.toolkit = 'hide-parser-error",
     ] {

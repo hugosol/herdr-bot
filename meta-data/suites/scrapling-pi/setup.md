@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `features.suite.extensions.pi_extensions` | [pi-web-access](https://github.com/nicobailon/pi-web-access) 的父目录，包含 `pi-web-access/index.ts` | `D:/tools/pi-extensions` |
 | `features.roots.myhub` | “GitHub Trending 推荐”用来比对已下载项目的本地仓库父目录 | `D:/projects/github` |
-| `features.server.proxy` | “GitHub Trending 推荐”使用的代理地址，不含凭据、路径或查询参数 | `http://127.0.0.1:10808` |
+| `core.server.proxy` | “GitHub Trending 推荐”使用的代理地址，不含凭据、路径或查询参数 | `http://127.0.0.1:10808` |
 
 ## 安装 Scrapling MCP
 
@@ -20,7 +20,7 @@ Get-Command scrapling-mcp
 
 如果找不到命令，将 `uv tool dir --bin` 输出的目录加入服务进程的 `PATH`。重启服务使新环境生效。
 
-`features.roots.myhub` 和 `features.server.proxy` 是本机设置，不需要下载或构建。代理由多个功能共用，启用 pi-durable 时请用 HTTP 代理。
+`features.roots.myhub` 和 `core.server.proxy` 是本机设置，不需要下载或构建。代理由多个功能共用，启用 pi-durable 时请用 HTTP 代理。
 
 ## 准备依赖
 

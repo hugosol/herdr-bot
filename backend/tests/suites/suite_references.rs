@@ -156,7 +156,7 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     let local = root.path().join("config.toml");
     config.local_file = Some(local.clone());
     fs::write(&local, "[features.suite.mcp]\nsearch = 'controlled-search'\n").unwrap();
-    fs::write(package.join("setup.toml"), "[config.features.suite.mcp]\nsearch = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n").unwrap();
     let tool = root.path().join("controlled-search");
     fs::write(&tool, "installed tool").unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
@@ -248,7 +248,7 @@ async fn stale_removal_rejects_package_task_and_external_association_changes_bef
     let mut worker = stored_task("worker", "Worker", "shared-omp");
     fs::write(&bundled, json!({"tasks":[worker]}).to_string()).unwrap();
     fs::write(outside, r#"{"tasks":[]}"#).unwrap();
-    fs::write(&setup, "[config.features.suite.mcp]\n").unwrap();
+    fs::write(&setup, "[features.search.config]\nfeatures.suite.mcp.search = 'search'\n").unwrap();
     fs::write(&instructions, "Install search").unwrap();
     let server = TestServer::start(&config).await;
     let files = [&suite, &mcp, &setup, &instructions, &bundled, outside];
@@ -257,7 +257,7 @@ async fn stale_removal_rejects_package_task_and_external_association_changes_bef
     for (file, change) in [
         (&suite, r#"{"name":"Renamed","harness":"omp"}"#.to_owned()),
         (&mcp, r#"{"mcpServers":{}}"#.to_owned()),
-        (&setup, "[config.features.suite.mcp]\nsearch = '/*unset*/'\n".to_owned()),
+        (&setup, "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n".to_owned()),
         (&instructions, "Updated instructions".to_owned()),
         (&bundled, json!({"tasks":[worker]}).to_string()),
         (outside, json!({"tasks":[stored_task("new", "New", "shared-omp")]}).to_string()),

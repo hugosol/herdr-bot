@@ -227,7 +227,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   fs.writeFileSync(sibling, JSON.stringify({ tasks: [unrelated, other] }))
   fs.writeFileSync(bundled, JSON.stringify({ tasks: inside }))
   fs.writeFileSync(corrupt, '{"tasks":[')
-  fs.writeFileSync(path.join(directory, 'setup.toml'), '[config.features.example]\nvalue = "sample"\n')
+  fs.writeFileSync(path.join(directory, 'setup.toml'), '[features.example.config]\nfeatures.example.value = "sample"\n')
   fs.writeFileSync(path.join(directory, 'setup.md'), '安装说明')
   fs.writeFileSync(path.join(directory, 'entry.ts'), 'user-owned extension')
   const zone = 'removal'

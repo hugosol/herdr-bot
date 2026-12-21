@@ -23,13 +23,14 @@ pub(super) struct Comparison {
     local: Option<String>,
     effective: Option<String>,
     state: Resolution,
+    required: bool,
     overridden: bool,
     conflict: bool,
 }
 
 impl Comparison {
-    pub(super) fn new(local_file: Arc<str>, overridden: bool, conflict: bool) -> Self {
-        Self { local_file, local: None, effective: None, state: Resolution::Missing, overridden, conflict }
+    pub(super) fn new(local_file: Arc<str>, required: bool, overridden: bool, conflict: bool) -> Self {
+        Self { local_file, local: None, effective: None, state: Resolution::Missing, required, overridden, conflict }
     }
 }
 

@@ -11,12 +11,14 @@ const FIELDS: [(&str, &str); 5] = [
     ("agent_host", "core.agent_host"),
     ("pi_durable", "core.chat.pi-durable"),
     ("values", "core.values"),
-    ("proxy", "features.server.proxy"),
+    ("proxy", PROXY),
 ];
 const PATH_GROUPS: [&str; 2] = ["core.roots", "core.chat.agents"];
 const TOOLKIT: &str = "core.chat.toolkit";
-pub(crate) const NATIVE_MODULE: &str = "features.chat.pi-durable.native_workflow.module";
-const PROXY: &str = "features.server.proxy";
+const STREAMING: &str = "core.operations.streaming";
+pub(crate) const AUTH_FILE: &str = "core.chat.pi-durable.auth_file";
+pub(crate) const NATIVE_MODULE: &str = "core.chat.pi-durable.native_workflow.module";
+const PROXY: &str = "core.server.proxy";
 pub(crate) const UNSET: &str = "/*unset*/";
 pub(crate) const API_URL: &str = "core.values.api_url";
 
@@ -25,7 +27,7 @@ pub(super) fn runtime_key(key: &str) -> bool {
 }
 
 pub(crate) fn core_path(key: &str) -> bool {
-    key == TOOLKIT || PATH_GROUPS.iter().any(|group| {
+    matches!(key, TOOLKIT | STREAMING | NATIVE_MODULE) || PATH_GROUPS.iter().any(|group| {
         key.strip_prefix(group).is_some_and(|rest| rest.starts_with(['.', '[']))
     })
 }
@@ -38,7 +40,12 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
         if let Some(root) = table.get(parts.next().unwrap())
             && parts.try_fold(root, |value, name| value.get(name)).is_some()
         {
-            bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.path");
+            bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.executable");
+        }
+    }
+    for key in ["operations.streaming", "roots.zone_parent", "chat.pi-durable.native_workflow.module", "server.proxy"] {
+        if table.get("features").and_then(|v| key.split('.').try_fold(v, |v, part| v.get(part))).is_some() {
+            bail!("配置键 features.{key} 已迁移到 core.{key}，请先离线迁移配置和引用");
         }
     }
     for key in [
@@ -73,6 +80,10 @@ fn put(table: &mut Table, path: &str, value: Value) {
     if let Some((head, tail)) = path.split_once('.') {
         let child = table.entry(head.to_owned()).or_insert_with(|| Value::Table(Table::new()));
         put(child.as_table_mut().expect("configuration groups are tables"), tail, value);
+    } else if let Some(Value::Table(existing)) = table.get_mut(path)
+        && let Value::Table(fields) = value
+    {
+        existing.extend(fields);
     } else {
         table.insert(path.to_owned(), value);
     }
@@ -80,6 +91,19 @@ fn put(table: &mut Table, path: &str, value: Value) {
 
 pub(crate) fn feature(key: &str) -> bool {
     key == "features" || key.starts_with("features.") || key.starts_with("features[")
+}
+
+const GROUPS: &[&str] = &[
+    "core", "features", "core.chat", "core.roots", "core.chat.agents", "core.server",
+    "core.values", "core.agent_host", "core.chat.pi-durable", "core.operations",
+];
+
+pub(super) fn service_input(key: &str) -> bool {
+    if binding_path(key) { return false; }
+    GROUPS.contains(&key)
+        || matches!(key, "core.server.listen_addr" | "core.roots.data" | "static_directory" | "local_file")
+        || key.starts_with("core.agent_host.")
+        || matches!(key.split('.').next(), Some("mdns" | "shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "zones"))
 }
 
 fn binding_path(key: &str) -> bool {
@@ -152,7 +176,13 @@ impl<'a> Inputs<'a> {
         let mut sensitive = false;
         let value = self.follow(key, base_for, &mut base, &mut sensitive, &mut chain)
             .map_err(|error| format!("{}：{error}", chain.join(" → ")));
-        let deferred = feature(key) || (binding_path(key) && chain.iter().any(|name| feature(name)));
+        // Only consumers needed to construct the service can block startup.
+        // A referenced operation path is checked when that operation is used.
+        let deferred = if binding_path(key) {
+            chain.len() > 1
+        } else {
+            !service_input(key)
+        };
         let unset = value.is_err() && self.0.get(key).and_then(|input| input.value.as_str()) == Some(UNSET);
         let chain = (chain.len() > 1 && value.is_ok()).then(|| chain.join(" → "));
         Setting { value, chain, base: base.to_owned(), sensitive, deferred, unset }
@@ -252,13 +282,12 @@ fn validate(key: &str, value: &Value, base: &Path) -> Result<()> {
     let implementation = key.starts_with("core.agent_host.implementations");
     let command = implementation && key.contains(".config.") && key.rsplit('.').next().is_some_and(|field| super::HOST_COMMANDS.contains(&field));
     if command || (implementation && key.ends_with(".entry")) ||
-        key == "core.chat.pi-durable.auth_file"
+        key == AUTH_FILE
     {
         paths::path_value(value.as_str().context("类型错误：需要路径字符串")?, base, command)?;
     }
     match key {
-        "features" | "core" | "core.chat" | "core.roots" | "core.chat.agents" | "core.server" |
-        "core.values" | "core.agent_host" | "core.chat.pi-durable" => bail!("配置必须是表"),
+        _ if GROUPS.contains(&key) => bail!("配置必须是表"),
         "core.server.listen_addr" if !value.as_str().is_some_and(|v| v.parse::<std::net::SocketAddr>().is_ok()) =>
             bail!("监听地址必须是 IP:端口"),
         "core.agent_host.active" if !value.as_str().is_some_and(|v| !v.trim().is_empty()) => bail!("需要非空字符串"),
@@ -314,7 +343,7 @@ fn apply(table: &mut Table, prefix: &str, roots: &Roots) {
         if let Some(setting) = roots.0.get(&key) {
             match &setting.value {
                 Ok(resolved) => *value = resolved.clone(),
-                Err(_) => return !feature(&key),
+                Err(_) => return binding_path(&key) || !setting.deferred,
             }
         } else if let Value::Table(children) = value {
             apply(children, &key, roots);
@@ -348,7 +377,10 @@ pub(super) fn diagnostics(merged: &Table) -> Vec<Diagnostic> {
         },
     };
     match config {
-        Err(issue) if !issues.iter().any(|d| d.key == issue.key) => issues.push(issue),
+        Err(mut issue) if !issues.iter().any(|d| d.key == issue.key) => {
+            issue.kind = "required";
+            issues.push(issue);
+        }
         Ok(config) if !config.agent_host.implementations.contains_key(&config.agent_host.active) => {
             issues.push(diagnostic("core.agent_host.active", "error", "未注册选中的宿主实现".into()));
         }
@@ -382,7 +414,7 @@ pub(super) fn deserialize(table: Table) -> Result<Config, Diagnostic> {
 fn take_extra(table: &mut Table) -> Result<Table> {
     let mut extra = Table::new();
     if let Some(value) = table.remove("environment") { extra.insert("environment".into(), value); }
-    for key in PATH_GROUPS.into_iter().chain([TOOLKIT]) {
+    for key in PATH_GROUPS.into_iter().chain([TOOLKIT, STREAMING, NATIVE_MODULE]) {
         if let Some(value) = take(table, key)? {
             if PATH_GROUPS.contains(&key) {
                 let entries = value.as_table().with_context(|| format!("配置 {key} 必须是表"))?;
@@ -403,6 +435,7 @@ pub(crate) fn load_roots(mut table: Table, base: &Path) -> Result<Roots> {
     let (roots, diagnostics) = snapshot(&mut table, |_| base);
     require_service(&roots, &diagnostics)?;
     take_extra(&mut table)?;
+    take(&mut table, PROXY)?;
     if !table.is_empty() { bail!("路径配置包含未知字段"); }
     Ok(roots)
 }
@@ -417,11 +450,9 @@ pub(super) fn into_runtime(mut table: Table) -> Result<(Table, Table)> {
         super::merge_local(&mut toolchain, overrides, "toolchain", &mut Default::default());
         table.insert("toolchain".into(), Value::Table(toolchain));
     }
-    let mut extra = take_extra(&mut table)?;
+    let extra = take_extra(&mut table)?;
     for (field, key) in FIELDS {
-        let source = if key == PROXY { &mut extra } else { &mut table };
-        if key == PROXY && !source.get("features").and_then(|v| v.get("server")).is_some_and(Value::is_table) { continue; }
-        if let Some(value) = take(source, key)? { table.insert(field.to_owned(), value); }
+        if let Some(value) = take(&mut table, key)? { table.insert(field.to_owned(), value); }
     }
     if let Some(mut remaining) = table.get("core") {
         let mut key = String::from("core");

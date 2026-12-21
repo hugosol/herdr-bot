@@ -169,14 +169,14 @@ pub(crate) fn environment_suites(directory: &std::path::Path, roots: &crate::pat
         for document in suite.documents() {
             keys.extend(document.fields().filter_map(|field| field.environment));
         }
-        let requires = keys.into_iter().map(str::to_owned).collect();
+        let dependencies = keys.into_iter().map(str::to_owned).collect();
         let issues = suite.warnings(directory, roots, if check { Inspection::Resources } else { Inspection::References });
         let (Definition::Omp { name, .. } | Definition::Pi { name, .. }) = suite.definition;
-        statuses.push(SuiteStatus { id: suite.id, name, requires, issues, state: State::Unchecked });
+        statuses.push(SuiteStatus { id: suite.id, name, dependencies, issues, state: State::Unchecked });
     }
     for BrokenSuite { id, message } in broken {
         statuses.push(SuiteStatus {
-            name: id.clone(), id, requires: Vec::new(), issues: vec![message], state: State::Unchecked,
+            name: id.clone(), id, dependencies: Vec::new(), issues: vec![message], state: State::Unchecked,
         });
     }
     statuses

@@ -179,6 +179,10 @@ pub struct ConfigSource {
 fn merge_local(main: &mut toml::Table, local: toml::Table, parent: &str, keys: &mut BTreeSet<String>) {
     for (name, value) in local {
         let key = view::field_key(parent, &name);
+        if parent.starts_with("environment.") && name == "executable" {
+            // The discriminator and its payload must come from the same source.
+            main.remove(&name);
+        }
         if let toml::Value::Table(value) = value {
             if value.is_empty() {
                 keys.insert(key.clone());
@@ -945,7 +949,7 @@ impl Config {
                 .and_then(|setting| setting.value.as_ref().ok()?.as_str())
                 .map(|module| NativeWorkflowConfig { module: module.into() });
             durable.data_directory = config.data_directory.join("pi-durable-native");
-            let key = "core.chat.pi-durable.auth_file";
+            let key = keys::AUTH_FILE;
             durable.auth_file = roots.resolve(&durable.auth_file, base_for(key))
                 .with_context(|| format!("解析配置路径 {key} 失败"))?;
         }
@@ -971,7 +975,7 @@ impl Config {
 
     pub fn feature_error(&self, key: &str) -> Option<&str> {
         let setting = self.roots.0.get(key)?;
-        if key == "features.server.proxy" && setting.unset { return None; }
+        if key == "core.server.proxy" && setting.unset { return None; }
         setting.value.as_ref().err().map(String::as_str)
     }
 
@@ -1014,7 +1018,7 @@ working_directory = 'C:\work'
         let config = Config::from_toml_at(&raw, &source).unwrap().pi_durable.unwrap();
         assert!(config.native_workflow.is_none());
 
-        let candidate = format!("{raw}\n[features.chat.pi-durable.native_workflow]\nmodule = 'bundle.mjs'\n");
+        let candidate = format!("{raw}\n[core.chat.pi-durable.native_workflow]\nmodule = 'bundle.mjs'\n");
         let config = Config::from_toml_at(&candidate, &source).unwrap().pi_durable.unwrap();
         let native = config.native_workflow.unwrap();
         let root = source.parent().unwrap();
@@ -1025,8 +1029,12 @@ working_directory = 'C:\work'
             assert!(config.feature_error(keys::NATIVE_MODULE).unwrap().contains(keys::NATIVE_MODULE));
             assert!(config.pi_durable.unwrap().native_workflow.is_none());
         }
-        let retired = format!("{raw}native_workflow = {{ module = 'bundle.mjs' }}\n");
-        assert!(Config::from_toml_at(&retired, &source).is_err());
+        let inline = format!("{raw}native_workflow = {{ module = 'bundle.mjs' }}\n");
+        let config = Config::from_toml_at(&inline, &source).unwrap();
+        let document = config.to_document().unwrap();
+        let durable = &document["core"]["chat"]["pi-durable"];
+        assert_eq!(durable["native_workflow"]["module"].as_str(), root.join("bundle.mjs").to_str());
+        assert_eq!(durable["auth_file"].as_str(), root.join("auth.json").to_str());
     }
 
     #[test]
@@ -1048,7 +1056,7 @@ working_directory = 'C:\work'
             "socks5://localhost:1/",
             "SOCKS5H://proxy-1.example.:65535",
         ] {
-            let raw = format!("features.server.proxy = '{url}'\n{LEGACY_CONFIG}");
+            let raw = format!("core.server.proxy = '{url}'\n{LEGACY_CONFIG}");
             assert_eq!(Config::from_toml(&raw).unwrap().proxy.as_deref(), Some(url));
         }
     }
@@ -1078,7 +1086,7 @@ working_directory = 'C:\work'
             "'http://127.0.0.1:10808/#'",
             "' http://127.0.0.1:10808'",
         ] {
-            let raw = format!("features.server.proxy = {value}\n{LEGACY_CONFIG}");
+            let raw = format!("core.server.proxy = {value}\n{LEGACY_CONFIG}");
             let error = Config::from_toml(&raw).expect_err(value);
             assert!(error.to_string().contains("proxy"), "{value}: {error}");
         }

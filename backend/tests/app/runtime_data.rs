@@ -151,6 +151,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
         ("meta_data".into(), toml::Value::String("${core.roots.project}/meta-data".into())),
         ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
+        ("zone_parent".into(), toml::Value::try_from(root).unwrap()),
     ]);
     let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
     let local = json!({
@@ -159,7 +160,6 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
             "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
-        "features": {"roots": {"zone_parent": root}},
         "mdns": {"enabled": false},
     });
     fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
