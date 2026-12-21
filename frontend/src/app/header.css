@@ -13,39 +13,34 @@
   box-shadow: 0 5px 12px -6px rgb(63 61 54 / 23%);
 }
 
-/* The ruler starts under the mark. Only the light is clipped, not the focus rings or feedback. */
-.layout-header::before, .layout-header::after, .layout-light {
-  position: absolute;
-  inset: auto 0 0;
-  pointer-events: none;
-}
 .layout-header::before {
   content: '';
+  position: absolute;
+  inset: auto 0 0;
   height: 1px;
-  background: linear-gradient(90deg, var(--nier-border), var(--nier-line) 35%, rgb(128 123 104 / 30%));
+  background: linear-gradient(90deg, transparent, rgb(128 123 104 / 44%) 35% 65%, transparent);
+  pointer-events: none;
 }
-.layout-header::after {
-  content: '';
-  left: var(--header-inset);
-  width: 202px;
-  height: 5px;
-  background:
-    linear-gradient(var(--nier-muted) 0 0) left bottom / 66px 2px no-repeat,
-    repeating-linear-gradient(90deg, var(--nier-border) 0 1px, transparent 1px 12px) 72px bottom / 130px 100% no-repeat,
-    repeating-linear-gradient(90deg, var(--nier-border) 0 1px, transparent 1px 12px) 78px bottom / 124px 3px no-repeat;
-  mask-image: linear-gradient(90deg, black 30%, transparent);
+
+/* One moving layer keeps the warm reflection aligned with the light above it. */
+.layout-light {
+  --spill: 9px;
+  position: absolute;
+  inset: 0 0 calc(-1 * var(--spill));
+  overflow: hidden;
+  pointer-events: none;
 }
-.layout-light { top: 0; overflow: hidden; }
 .layout-light::before {
   content: '';
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(90deg, transparent 44%, var(--nier-raised), transparent 56%) bottom / 100% 1px no-repeat,
-    linear-gradient(115deg, transparent 28%, rgb(255 252 234 / 26%), transparent 72%);
-  animation: header-light 20s linear infinite;
+    linear-gradient(90deg, transparent 25%, #fffcea, transparent 75%) center bottom var(--spill) / 100% 1px no-repeat,
+    radial-gradient(ellipse 28% var(--spill) at 50% calc(100% - var(--spill)), rgb(255 252 234 / 42%), transparent),
+    linear-gradient(115deg, transparent 24%, rgb(255 252 234 / 22%), transparent 76%) top / 100% calc(100% - var(--spill)) no-repeat;
+  animation: header-light 14s ease-in-out -5s infinite alternate;
 }
-@keyframes header-light { from { transform: translateX(-80%); } to { transform: translateX(80%); } }
+@keyframes header-light { from { transform: translateX(-36%); } to { transform: translateX(36%); } }
 
 .layout-header-start, .layout-header-actions, .layout-brand {
   display: flex;
@@ -161,7 +156,6 @@
   gap: 6px;
   box-shadow: 0 3px 8px -5px rgb(63 61 54 / 20%);
 }
-.layout-header:has([data-action='layout'])::after { left: calc(var(--header-inset) + 54px); }
 :where([data-viewport='mobile']) .layout-header button[data-action] { min-height: 44px; padding-inline: 8px; gap: 5px; }
 @media (max-width: 600px) {
   .layout-brand { font-size: 18px; gap: 8px; letter-spacing: .035em; }
