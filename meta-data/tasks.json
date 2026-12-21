@@ -351,14 +351,15 @@
       "name": "MengTo 网页与 UI 设计",
       "group": "developer",
       "cardStyle": {
-        "front": "starfield"
+        "front": "lights",
+        "back": "lights"
       },
       "chatName": "{zone.name} · {task.name} · {chat.no}",
       "agent": "omp",
       "taskType": "normal",
       "model": "gpt-6.3-astra",
       "thinking": "high",
-      "skill": null,
+      "skill": "grill-with-docs",
       "prompt": "",
       "suite": "mengto-omp"
     }
