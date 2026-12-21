@@ -35,7 +35,7 @@ test('browses configured Trigger definitions without changing files or executing
       if (new URL(request.url()).pathname.startsWith('/api/') && request.method() !== 'GET') writes.push(`${request.method()} ${request.url()}`)
     })
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'zone', exact: true }).click()
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
@@ -103,7 +103,7 @@ test('creates Trigger rules from an empty list using the shared editor without d
       id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
     }))
     fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', nodes: {} }))
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     const create = panel.getByRole('button', { name: '新增 Trigger', exact: true })
@@ -230,7 +230,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     fs.writeFileSync(triggerFile, original)
     await server.restart()
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await panel.getByRole('button', { name: 'edit-me', exact: true }).click()

@@ -132,7 +132,6 @@ it('orchestrate:launch selects each new initialized Chat and keeps failed attemp
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
   vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
-  window.history.replaceState(null, '', '/?layout=expanded')
   const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', agent: 'pi-durable',
     chatName: '{zone.name} · {task.name}', defaultZone: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
   let pending = Promise.withResolvers<Response>()
@@ -250,7 +249,6 @@ it('orchestrate:auth_errors displays a failed startup in the launch alert, not a
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
-  window.history.replaceState(null, '', '/?layout=expanded')
   const preset = { ...TASK, agent: 'pi-durable', defaultZone: 'test/alpha', chatName: 'Auth feedback', model: 'pi-model', thinking: 'medium' }
   mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {

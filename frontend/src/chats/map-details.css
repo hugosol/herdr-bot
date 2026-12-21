@@ -35,7 +35,7 @@
 .orchestrate-map-details .orchestrate-script-preview pre { background: var(--nier-surface); }
 .orchestrate-map-details .map-report p { margin: 4px 0 0; white-space: pre-wrap; }
 .orchestrate-map-details .map-node-facts strong { color: var(--nier-ink); }
-@media (max-width: 700px) {
+:where([data-viewport="mobile"]) {
   .orchestrate-map-details .map-call-info > summary { box-sizing: border-box; min-height: 44px; padding-block: 12px; }
 }
 .orchestrate-map-details .map-outputs ul { margin: 2px 0 0; padding-inline-start: 18px; }

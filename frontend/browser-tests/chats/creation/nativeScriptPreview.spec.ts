@@ -110,7 +110,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
       return chat as { chatId: string; name: string }
     }
     const [success, failure] = await Promise.all([launch('success'), launch('failure')])
-    await page.goto(endpoint + '?layout=expanded')
+    await page.goto(endpoint)
     async function select(chat: { name: string }) {
       await page.getByRole('tab', { name: chat.name, exact: true }).click()
       return page.getByRole('tabpanel', { name: chat.name, exact: true })

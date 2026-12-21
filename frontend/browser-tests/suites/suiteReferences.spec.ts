@@ -21,7 +21,7 @@ function definitions(server: E2EServer) {
 test('P1 browser offers only one compatible Suite or none and never silently changes it', async ({ page }) => {
   server = await startServer()
   definitions(server)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-tasks').click()
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('Browser source')
@@ -119,7 +119,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   const registered = await page.request.post(`${baseURL}/api/zones`, { data: { id: zone, path: zonePath } })
   expect(registered.ok(), await registered.text()).toBe(true)
 
-  await page.goto(`${baseURL}?layout=expanded`)
+  await page.goto(baseURL)
   await page.getByTestId('tab-tasks').click()
   await page.getByTestId('task-create-open').click()
   await page.getByTestId('task-name').fill('P1 pstack Task')
@@ -236,7 +236,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   await jsonPost(baseURL, '/api/zones', { id: zone, path: zonePath })
   const selection = { zone, taskId: root[0].id }
   const { chatNo, name } = await jsonPost(baseURL, '/api/chats/preview', selection)
-  await page.goto(`${baseURL}?layout=expanded`)
+  await page.goto(baseURL)
   await page.getByTestId('tab-suite').click()
   const suite = page.getByRole('button', { name: '共享工具 · shared-omp', exact: true })
   await suite.click()
@@ -340,7 +340,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
   const { options } = await server.getTasks()
   expect(options).toMatchObject({ suites: [piSuite] })
   expect(options).not.toHaveProperty('mcp')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-tasks').click()
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()

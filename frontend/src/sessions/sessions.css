@@ -70,7 +70,7 @@
   line-height: 1.55;
 }
 .monitoring-bar .monitoring-bar__clear { border-color: currentColor; color: var(--nier-warning); }
-@media (max-width: 700px) {
+:where([data-viewport="mobile"]) {
   .session-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .session-card__meta { grid-template-columns: minmax(0, 1fr); }
   .session-card__meta div:nth-child(2):last-child { grid-column: auto; }

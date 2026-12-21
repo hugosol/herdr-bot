@@ -601,7 +601,7 @@ describe('zone 只读文件浏览', () => {
   })
 
   it('恢复链接在服务不可达时保留目标，重试后直接打开原文件', async () => {
-    window.history.replaceState(null, '', '/?layout=expanded&readerZone=test%2Fzone&readerFile=page.html&readerScroll=420')
+    window.history.replaceState(null, '', '/?other=keep&readerZone=test%2Fzone&readerFile=page.html&readerScroll=420')
     let unavailable = true
     mockFetch(url => {
       if (url.pathname === '/api/zones' && unavailable) throw new Error('offline')
@@ -619,7 +619,7 @@ describe('zone 只读文件浏览', () => {
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByTestId('exit-html-reader'))
     expect(new URL(window.location.href).searchParams.has('readerFile')).toBe(false)
-    expect(new URL(window.location.href).searchParams.get('layout')).toBe('expanded')
+    expect(new URL(window.location.href).searchParams.get('other')).toBe('keep')
   })
 
   it('HTML 文件可进入整页阅读模式，脚本被隔离且退出恢复原文件', async () => {

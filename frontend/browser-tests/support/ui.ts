@@ -63,6 +63,22 @@ export async function activate(locator: Locator, touch: boolean) {
   }
 }
 
+export async function swipe(handle: Locator, { x: dx = 0, y: dy = 0 }: { x?: number; y?: number }) {
+  await expect(handle).toBeInViewport({ ratio: 1 })
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  const page = handle.page()
+  const session = await page.context().newCDPSession(page)
+  try {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally {
+    await session.detach()
+  }
+}
+
 export async function switchToTaskList(page: Page, touch = false) {
   await activate(page.getByRole('button', { name: '切换到列表视图', exact: true }), touch)
 }

@@ -31,7 +31,7 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   await jsonPost(server.baseURL, '/api/zones', { id: 'test/reader', path: root })
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(`${server.baseURL}?layout=expanded&other=keep#anchor`)
+  await page.goto(`${server.baseURL}?source=library&collection=guides#anchor`)
   await page.getByTestId('tab-files').click()
   await zoneRowFor(page, 'test/reader').getByTestId('open-zone').click()
   await page.getByTestId(`entry:${first}`).click()
@@ -76,8 +76,8 @@ test('手机恢复 HTML 文件与滚动位置，切换文件和退出保持其�
   expect(exited.searchParams.has('readerZone')).toBe(false)
   expect(exited.searchParams.has('readerFile')).toBe(false)
   expect(exited.searchParams.has('readerScroll')).toBe(false)
-  expect(exited.searchParams.get('layout')).toBe('expanded')
-  expect(exited.searchParams.get('other')).toBe('keep')
+  expect(exited.searchParams.get('source')).toBe('library')
+  expect(exited.searchParams.get('collection')).toBe('guides')
   expect(exited.hash).toBe('#anchor')
 })
 
@@ -86,7 +86,7 @@ test('失效 HTML 链接保留恢复目标，可重试或返回 zone', async ({ 
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-reader-errors-'))
   await jsonPost(server.baseURL, '/api/zones', { id: 'test/reader', path: root })
   const url = new URL(server.baseURL)
-  url.search = new URLSearchParams({ layout: 'expanded', readerZone: 'test/reader', readerFile: 'missing.html', readerScroll: '300' }).toString()
+  url.search = new URLSearchParams({ source: 'library', readerZone: 'test/reader', readerFile: 'missing.html', readerScroll: '300' }).toString()
   await page.goto(url.href)
   await expect(page.getByTestId('html-reader-error')).toBeVisible()
   expect(new URL(page.url()).searchParams.get('readerFile')).toBe('missing.html')
@@ -100,6 +100,7 @@ test('失效 HTML 链接保留恢复目标，可重试或返回 zone', async ({ 
   await page.getByRole('button', { name: '返回 zone', exact: true }).click()
   await expect(page.getByTestId('zone-browser')).toBeVisible()
   expect(new URL(page.url()).searchParams.has('readerFile')).toBe(false)
+  expect(new URL(page.url()).searchParams.get('source')).toBe('library')
 
   const removed = await page.request.delete(`${server.baseURL}/api/zones`, { data: { id: 'test/reader' } })
   expect(removed.ok()).toBe(true)
@@ -109,4 +110,5 @@ test('失效 HTML 链接保留恢复目标，可重试或返回 zone', async ({ 
   await page.getByRole('button', { name: '返回 zone', exact: true }).click()
   await expect(page.getByTestId('zone-empty')).toBeVisible()
   expect(new URL(page.url()).searchParams.has('readerZone')).toBe(false)
+  expect(new URL(page.url()).searchParams.get('source')).toBe('library')
 })

@@ -89,7 +89,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   fs.mkdirSync(maps, { recursive: true })
   const child = { title: '页面 Map 目标', description: '', nodes: {} }
   fs.writeFileSync(path.join(maps, 'page-child.json'), JSON.stringify(child))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('script-page-only')
@@ -163,7 +163,7 @@ test('P30 P32 scheduler saves empty-input script nodes and refuses Chat-only pol
   fs.writeFileSync(path.join(bots, 'only-script.json'), JSON.stringify({ id: 'script-page-only', ...guides, script: 'create-blank-bot.ts' }))
   const mapFile = path.join(maps, 'script-page.json')
   fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', nodes: { script: { title: '文件业务', bot_id: 'draft-unbound', input: '', zone: 'test/script', blocked_by: [] } } }))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '文件业务 script', exact: true }).click()
@@ -215,7 +215,7 @@ test('P32 existing script policy conflict retains original values until the user
   const node = { title: '修正策略', bot_id: 'repair-script', input: '', zone: 'test/script', blocked_by: [], auto_approved: false, auto_close: true, manager_task_id: 'old-manager' }
   const mapFile = path.join(maps, 'repair-script.json'), original = JSON.stringify({ title: '显式修正脚本策略', description: '', nodes: { script: node } })
   fs.writeFileSync(mapFile, original)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '显式修正脚本策略', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '修正策略 script', exact: true }).click()

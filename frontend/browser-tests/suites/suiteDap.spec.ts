@@ -20,7 +20,7 @@ test('OMP edits only the changed native file and can clear it without deleting s
   fs.writeFileSync(file('lsp.json'), lsp)
   fs.writeFileSync(file('dap.json'), before)
 
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   await page.getByRole('button', { name: '调试工具 · debug', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
@@ -81,7 +81,7 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   const external = '{"adapters":{"remote":{"command":"external"}}}'
   const draft = '{"adapters":{"local":{"command":"draft"}}}'
   fs.writeFileSync(target, original)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })

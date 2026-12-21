@@ -58,7 +58,7 @@ for (const entry of ['manual', 'trigger']) {
         }
         await page.setViewportSize({ width: 1280, height: 1200 })
         const stream = page.waitForResponse(r => r.url() === server.baseURL + '/api/sessions/events')
-        await page.goto(server.baseURL + '?layout=expanded')
+        await page.goto(server.baseURL)
         expect((await stream).headers()['content-type']).toContain('text/event-stream')
         let surface: Locator
         let id: string

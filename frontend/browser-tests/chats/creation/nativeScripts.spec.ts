@@ -123,7 +123,7 @@ else process.exit(97);
     const endBot = path.join(definitions, 'bots', 'bot-1795076981245555700-2236-2.json')
     fs.writeFileSync(endBot, JSON.stringify({ ...JSON.parse(fs.readFileSync(endBot, 'utf8')), task_id: endTask }))
 
-    await page.goto(endpoint + '?layout=expanded')
+    await page.goto(endpoint)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     await page.getByRole('button', { name: 'GitHub 仓库拉取与探索', exact: true }).click()
     await page.getByRole('button', { name: '开始', exact: true }).click()

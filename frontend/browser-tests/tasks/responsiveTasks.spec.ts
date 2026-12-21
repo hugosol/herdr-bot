@@ -47,8 +47,8 @@ for (const profile of [
       prompt: '第一行：检查发布\n第二行：保留中文、"引号" 与 C:\\alpha',
     }
     try {
-      await page.goto(`${server.baseURL}?layout=expanded`)
-      if (profile.width <= 700) await page.getByRole('button', { name: '展开导航' }).click()
+      await page.goto(server.baseURL)
+      if (profile.name === 'mobile-viewport') await page.getByRole('button', { name: '展开导航' }).click()
       await action('tab-tasks')
       await action('task-create-open')
       await page.getByTestId('task-name').fill(draft.name)
@@ -160,7 +160,7 @@ for (const profile of [
       const zonePath = path.join(path.dirname(server.metadataFile), 'p49-zone')
       fs.mkdirSync(zonePath)
       const zone = (await jsonPost(server.baseURL, '/api/zones', { id: 'test/zone', path: zonePath })).zones[0].id
-      if (profile.width <= 700) await page.getByRole('button', { name: '展开导航' }).click()
+      if (profile.name === 'mobile-viewport') await page.getByRole('button', { name: '展开导航' }).click()
       await action('tab-files')
       await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
       await expect(page.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')

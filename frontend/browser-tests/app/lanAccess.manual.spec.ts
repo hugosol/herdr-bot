@@ -88,9 +88,11 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
     }
   })
 
-  await page.goto(`${lanURL}?layout=expanded`)
+  await page.goto(lanURL)
   expect(new URL(page.url()).origin).toBe(new URL(lanURL).origin)
-  await expect(page.getByText('herdr-bot', { exact: true })).toBeVisible()
+  const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
+  await expect(brand).toBeVisible()
+  await expect(brand).toHaveText('herdr-bot')
   expect(await page.locator('input[type="password"]').count(), '页面不应要求登录或密码').toBe(0)
   await expectNoHorizontalOverflow(page)
 

@@ -21,7 +21,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.mkdirSync(root, { recursive: true })
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
@@ -477,7 +477,7 @@ test('another node or external editor changing the whole Map rejects old drafts 
     await (await openNodeJson(page)).fill(raw)
     if (mode === 'other-node-client') {
       const other = await context.newPage()
-      await other.goto(`${server!.baseURL}?layout=expanded`)
+      await other.goto(server!.baseURL)
       await other.getByTestId('tab-scheduler').click()
       await other.locator('[data-map-file="work.JSON"]').click()
       await other.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留的工作 B', exact: true }).click()

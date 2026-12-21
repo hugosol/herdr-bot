@@ -230,7 +230,7 @@ for (const profile of PROFILES) {
       const { zone, cwd } = await prepareZone(server.baseURL)
       await jsonPost(server.baseURL, '/api/tasks', CREATION_TASK)
       await registerChat(server, 'modal-history', { agentType: 'omp', cwd, sessionName: '历史来源' })
-      await page.goto(`${server.baseURL}?layout=expanded`)
+      await page.goto(server.baseURL)
 
       async function checkEntry(opener: Locator) {
         await opener.press('Enter')
@@ -239,6 +239,8 @@ for (const profile of PROFILES) {
         await expect(fields).toBeFocused()
         const zoneField = dialog.getByRole('combobox', { name: 'zone', exact: true })
         await expect(zoneField).toBeEnabled()
+        // The Task choices load independently of zones and populate the title's tab stops.
+        await expect(dialog.getByTestId('task')).toBeEnabled()
         await page.keyboard.press('Tab')
         const title = dialog.getByRole('textbox', { name: '标题' })
         await expect(title).toBeFocused()
@@ -295,7 +297,7 @@ for (const profile of PROFILES) {
         },
       })
       const { zone, cwd } = await prepareZone(server.baseURL)
-      await page.goto(`${server.baseURL}?layout=expanded`)
+      await page.goto(server.baseURL)
       await expectNoHorizontalOverflow(page)
 
       // Task 新增：字段插入、配置联动、多行 prompt 与示例预览都在该尺寸可用。
@@ -462,7 +464,7 @@ test.describe('移动尺寸失败结果', () => {
     const { zone, cwd } = await prepareZone(server.baseURL)
     await jsonPost(server.baseURL, '/api/tasks', CREATION_TASK)
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await openFiles(page, true)
     const zoneRow = zoneRowFor(page, zone)
     await zoneRow.getByTestId('zone-create-chat').tap()

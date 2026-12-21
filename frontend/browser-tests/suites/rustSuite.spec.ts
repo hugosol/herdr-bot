@@ -42,7 +42,7 @@ codelldb = '${codelldb}'
     fs.writeFileSync(path.join(workspace, 'Cargo.toml'), '[workspace]\nmembers = ["member"]\n')
     fs.writeFileSync(path.join(member, 'Cargo.toml'), '[package]\nname = "member"\nversion = "0.1.0"\n[dependencies]\nserde = "1"\n')
     await server.restart()
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByTestId('tab-suite').click()
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()

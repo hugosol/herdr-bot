@@ -30,7 +30,7 @@ test('selected creation Map is visible with only a textual business request', as
     expect(definition.map_input_rule).toBeUndefined()
     expect(definition.map_output_rule.files.map((file: { id: string }) => file.id)).toEqual(['created_map'])
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     await page.getByRole('button', { name: '创建map', exact: true }).click()
     for (const title of ['概要规划与用户确认', '概要方案转换为业务 Map', 'prompt优化者——Map维度']) {

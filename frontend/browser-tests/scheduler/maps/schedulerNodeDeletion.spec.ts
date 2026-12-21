@@ -18,7 +18,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.mkdirSync(root, { recursive: true })
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
@@ -57,7 +57,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
 
   // Legacy Runs are offline archives. The live graph is reopened in nativeScheduler.spec.ts.
   await server!.restart()
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.locator('[data-map-file="untouched.json"]')).toBeVisible()
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveCount(0)

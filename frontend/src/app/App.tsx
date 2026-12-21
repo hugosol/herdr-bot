@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent as ReactTouchEvent } from 'react'
 import './navigation.css'
+import { useIsMobile } from './viewport'
 import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
 import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
@@ -96,15 +97,13 @@ export default function App({
   const [orchestrate, setOrchestrate] = useState<{ chats: OrchestrateChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
   const [orchestrateDiscoveryError, setOrchestrateDiscoveryError] = useState<string>()
   const orchestrateActive = tab === 'orchestrate'
-  const [desktopLayout, setDesktopLayout] = useState(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
-  const [mobileQuery] = useState(() => window.matchMedia?.('(max-width: 700px)'))
-  const [mobile, setMobile] = useState(() => mobileQuery?.matches ?? false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const layout = mobile ? (drawerOpen ? 'drawer' : 'compact') : desktopLayout
+  const mobile = useIsMobile()
+  const [drawer, setDrawer] = useState<'closed' | 'open' | 'closing'>('closed')
+  const drawerOpen = mobile && drawer === 'open'
+  const layout = mobile ? (drawer === 'closed' ? 'compact' : 'drawer') : 'expanded'
   const layoutToggle = useRef<HTMLButtonElement>(null)
   const [group, setGroup] = useState<NavigationGroup>('work')
   const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
-  const [navigationFade, setNavigationFade] = useState(false)
   const [serverOpen, setServerOpen] = useState(false)
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
   const [taskDetailRequest, setTaskDetailRequest] = useState<{ id: string }>()
@@ -112,6 +111,7 @@ export default function App({
   const schedulerNavigationGuard = useRef<(() => boolean) | null>(null)
   const acceptedHash = useRef(window.location.hash)
   const touchStart = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null)
+  const navigation = useRef<HTMLElement>(null)
   const navTrack = useRef<HTMLDivElement>(null)
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
@@ -173,28 +173,10 @@ export default function App({
     }
   }, [conversationVisible])
 
-  useEffect(() => {
-    const url = new URL(window.location.href)
-    // The mobile drawer is transient; only the persistent layout belongs in shared URLs.
-    url.searchParams.set('layout', desktopLayout)
-    window.history.replaceState(window.history.state, '', url)
-  }, [desktopLayout])
-
-  useEffect(() => {
-    if (!mobileQuery) return
-    const sync = () => {
-      setMobile(mobileQuery.matches)
-      setDrawerOpen(false)
-    }
-    mobileQuery.addEventListener('change', sync)
-    return () => mobileQuery.removeEventListener('change', sync)
-  }, [mobileQuery])
-
-  useEffect(() => {
-    if (!navigationFade) return
-    const timer = window.setTimeout(() => setNavigationFade(false), 200)
-    return () => window.clearTimeout(timer)
-  }, [navigationFade, layout, group])
+  useLayoutEffect(() => {
+    if (!mobile || serverOpen) setDrawer('closed')
+    cancelSwipe()
+  }, [mobile, serverOpen])
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -202,17 +184,8 @@ export default function App({
   }, [drawerOpen, tab])
 
   function dismissDrawer() {
-    setDrawerOpen(false)
+    setDrawer(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'closed' : 'closing')
     layoutToggle.current?.focus({ preventScroll: true })
-  }
-
-  function toggleNavigation() {
-    if (mobile) {
-      setDrawerOpen(!drawerOpen)
-      return
-    }
-    setNavigationFade(true)
-    setDesktopLayout(desktopLayout === 'expanded' ? 'compact' : 'expanded')
   }
 
   function selectTab(next: TabKey, guarded = true) {
@@ -299,29 +272,37 @@ export default function App({
     touchStart.current = null
   }
 
-  function moveSwipe(event: TouchEvent<HTMLElement>) {
-    const start = touchStart.current
-    const track = navTrack.current
-    if (!start || !track || layout !== 'compact') return
-    if (event.touches.length !== 1 || event.touches[0].identifier !== start.id) { cancelSwipe(); return }
-    const dx = event.touches[0].clientX - start.x
-    const dy = event.touches[0].clientY - start.y
-    if (!start.horizontal) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
-      if (Math.abs(dx) <= Math.abs(dy) * 1.5) { cancelSwipe(); return }
-      start.horizontal = true
-      track.dataset.dragging = 'true'
+  useEffect(() => {
+    const nav = navigation.current
+    if (!nav || layout !== 'compact') return
+    function moveSwipe(event: TouchEvent) {
+      const start = touchStart.current
+      const track = navTrack.current
+      if (!start || !track) return
+      if (event.touches.length !== 1 || event.touches[0].identifier !== start.id) { cancelSwipe(); return }
+      const dx = event.touches[0].clientX - start.x
+      const dy = event.touches[0].clientY - start.y
+      if (!start.horizontal) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
+        if (Math.abs(dx) <= Math.abs(dy) * 1.5) { cancelSwipe(); return }
+        start.horizontal = true
+        track.dataset.dragging = 'true'
+      }
+      // Claim only horizontal drags before Chrome starts a fling and consumes the next tap.
+      if (event.cancelable) event.preventDefault()
+      const width = navViewport.current?.clientWidth ?? 0
+      const offset = group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx))
+      track.style.setProperty('--drag-offset', `${offset}px`)
     }
-    const width = navViewport.current?.clientWidth ?? 0
-    const offset = group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx))
-    track.style.setProperty('--drag-offset', `${offset}px`)
-  }
+    nav.addEventListener('touchmove', moveSwipe, { passive: false })
+    return () => nav.removeEventListener('touchmove', moveSwipe)
+  }, [layout, group])
 
-  function finishSwipe(event: TouchEvent<HTMLElement>) {
+  function finishSwipe(event: ReactTouchEvent<HTMLElement>) {
     const start = touchStart.current
     cancelSwipe()
     if (!start?.horizontal || layout !== 'compact' || event.touches.length !== 0 || event.changedTouches.length !== 1) return
-    event.preventDefault()
+    if (event.cancelable) event.preventDefault()
     const end = event.changedTouches[0]
     const width = navViewport.current?.clientWidth ?? 0
     if (end.identifier !== start.id || width === 0) return
@@ -344,7 +325,7 @@ export default function App({
   useLayoutEffect(() => {
     if (shutdownTakeover && drawerOpen) {
       interruptedDrawer.current = true
-      setDrawerOpen(false)
+      setDrawer('closed')
     } else if (!shutdownTakeover && interruptedDrawer.current) {
       interruptedDrawer.current = false
       layoutToggle.current?.focus({ preventScroll: true })
@@ -397,30 +378,40 @@ export default function App({
   const feedback = feedbackFor(state)
 
   return (
-    <div ref={appLayout} className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group} data-drawer={drawerOpen || undefined}
+    <div ref={appLayout} className="app-layout" data-layout={layout} data-group={group} data-drawer={layout === 'drawer' ? drawer : undefined}
       onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
       <header className="layout-header">
         <div className="layout-header-start">
-          <button type="button" ref={layoutToggle} hidden={mobile && serverOpen} data-action="layout" aria-label={layout === 'compact' ? '展开导航' : '收起导航'} aria-expanded={layout !== 'compact'} aria-controls="main-navigation" onClick={toggleNavigation}>
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6h16M4 12h16M4 18h16" /></svg><span className="layout-toggle-label">{layout === 'compact' ? '展开' : '收起'}</span>
-          </button>
-          <p className="layout-brand">herdr-bot</p>
+          {mobile && !serverOpen && <button type="button" ref={layoutToggle} data-action="layout" aria-label={drawerOpen ? '收起导航' : '展开导航'} aria-expanded={drawerOpen} aria-controls="main-navigation" onClick={() => drawerOpen ? dismissDrawer() : setDrawer('open')}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
+          </button>}
+          <p className="layout-brand">
+            <svg aria-hidden="true" viewBox="0 0 18 24"><path d="M0 0h5v24H0z" /><path d="M7 4h5v20H7z" /><path d="M14 0h4v12h-4z" /></svg>
+            <NierTitleText>herdr-bot</NierTitleText>
+          </p>
         </div>
         <div className="layout-header-actions" inert={drawerOpen}>
-        <ChiefEntry onOrchestrateLaunched={openOrchestrateChat} />
-        <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>{serverOpen ? '返回' : 'server'}</button>
+          <ChiefEntry onOrchestrateLaunched={openOrchestrateChat} />
+          <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24">{serverOpen
+              ? <path d="M20 12H4m7-7-7 7 7 7" />
+              : <><rect x="2" y="3" width="20" height="7" rx="2" /><rect x="2" y="14" width="20" height="7" rx="2" /><circle cx="6" cy="6.5" r="1" /><circle cx="6" cy="17.5" r="1" /></>}
+            </svg>
+            {serverOpen ? '返回' : 'server'}
+          </button>
         </div>
+        <div className="layout-light" aria-hidden="true" />
       </header>
       <div className="layout-shell">
-        {drawerOpen && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
-        <nav id="main-navigation" className="layout-nav" hidden={serverOpen} aria-label="主导航"
+        {layout === 'drawer' && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
+        <nav ref={navigation} id="main-navigation" className="layout-nav" hidden={serverOpen} aria-label="主导航" inert={drawer === 'closing'}
+          onAnimationEnd={event => { if (drawer === 'closing' && event.target === event.currentTarget) setDrawer('closed') }}
           onTouchStart={(event) => { cancelSwipe(); const touch = event.touches[0]; touchStart.current = layout === 'compact' && event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false } : null }}
-          onTouchMove={moveSwipe}
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
           <div className="layout-nav-viewport" ref={navViewport}>
           <div role="tablist" aria-label="herdr-bot 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + var(--drag-offset, 0px)))` } : undefined}>
             {(['work', 'config'] as const).map((navGroup) => <div key={navGroup} className="layout-nav-group" inert={layout === 'compact' && group !== navGroup} aria-hidden={layout === 'compact' && group !== navGroup ? true : undefined}>
-              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) setDrawerOpen(false) }}>
+              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
               </button>)}
             </div>)}

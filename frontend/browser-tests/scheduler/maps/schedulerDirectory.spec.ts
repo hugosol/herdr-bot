@@ -16,7 +16,7 @@ test('P7 Map default directory is created empty and preserves user files', async
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   expect(fs.existsSync(maps)).toBe(false)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   expect(fs.readdirSync(maps)).toEqual([])
@@ -37,7 +37,7 @@ test('P7 Map default directory is created empty and preserves user files', async
 // creation order, including filename ties and an explicit refresh after retiming.
 test('Maps list newest modifications first with filename ties and refresh after timestamp changes', async ({ page }) => {
   server = await startServer()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
@@ -87,7 +87,7 @@ test('Map titles display and filter independently of filenames with duplicate se
     fs.writeFileSync(file, bytes)
     fs.utimesSync(file, modified, modified)
   }
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   const list = page.getByTestId('scheduler-map-list')
   await expect(list.locator('[data-map-file]')).toHaveText(['empty.json', 'Shared itinerary', 'invalid.json', 'Shared itinerary', 'whitespace.json'])
@@ -167,7 +167,7 @@ test('P5 P6 P9 two browsers share only configured top-level Maps regardless of z
     const a = await first.newPage()
     const b = await second.newPage()
     for (const page of [a, b]) {
-      await page.goto(`${server.baseURL}?layout=expanded`)
+      await page.goto(server.baseURL)
       await page.getByTestId('tab-scheduler').click()
       await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['alpha.json', 'beta.JSON'])
       const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
@@ -203,7 +203,7 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
   const initialCatalogs = await Promise.all(Array.from({ length: 8 }, (_, index) =>
     page.request.get(`${server.baseURL}/api/scheduler/${index % 2 === 0 ? 'maps' : 'bots'}`)))
   for (const response of initialCatalogs) expect(response.status()).toBe(200)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   expect(fs.readdirSync(maps)).toEqual([])
@@ -232,7 +232,7 @@ test('P7 P8 missing parents are created and an obstructing file produces a visib
 test('P8 actual unreadable directory reports a read error and can recover', async ({ page }) => {
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   fs.writeFileSync(path.join(maps, 'before-denial.json'), '{}')
@@ -265,7 +265,7 @@ test('Map listing rejects path injection and real directory junctions without wr
   const outside = path.join(server.cwd, 'outside')
   fs.mkdirSync(outside)
   fs.writeFileSync(path.join(outside, 'outside-secret.json'), 'PRIVATE OUTSIDE BYTES')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-empty')).toBeVisible()
   fs.writeFileSync(path.join(maps, 'inside.json'), 'KEEP INSIDE BYTES')

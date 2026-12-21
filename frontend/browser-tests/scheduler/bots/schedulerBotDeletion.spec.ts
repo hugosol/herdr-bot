@@ -18,7 +18,7 @@ async function prepare() {
   return { bots, maps, file }
 }
 async function open(page: Page) {
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '共享审计 · shared', exact: true }).click()
@@ -208,7 +208,7 @@ test('deleting an unused bot still permits a later node with that missing bot re
     expect(actual).toMatchObject(map({ allowedMissing: node }))
     expect(Object.keys(actual.nodes)).toEqual(['allowedMissing'])
   }
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="later.json"]').click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '审计任务 allowedMissing', exact: true }).click()

@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import App from './app/App'
+import { bindViewport } from './app/viewport'
 import { ConfigPanel } from './config/ConfigPanel'
 import { loadConfigMode } from './controllers/configController'
 import { createSseSessionFeed } from './sessions/sseSessionFeed'
@@ -18,6 +19,7 @@ if (!root) {
   throw new Error('缺少 #root 挂载点')
 }
 
+bindViewport()
 const page = createRoot(root)
 page.render(<main className="panel"><p role="status">正在读取启动模式……</p></main>)
 void loadConfigMode().then(mode => {

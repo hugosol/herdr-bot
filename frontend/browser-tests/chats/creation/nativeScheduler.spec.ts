@@ -134,7 +134,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     writeMap(rootMap, mapTitle, 'nested', 'Gather results', 'scheduler-nested', '', manager)
     writeMap(childMap, 'Native scheduler child', 'worker', 'Prepare file', 'scheduler-external', 'External scheduler leaf input.')
 
-    await page.goto(endpoint + '?layout=expanded')
+    await page.goto(endpoint)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     await page.getByRole('button', { name: mapTitle, exact: true }).click()
     await page.getByRole('button', { name: '开始', exact: true }).click()

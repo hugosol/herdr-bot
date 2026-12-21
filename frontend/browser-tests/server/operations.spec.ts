@@ -19,7 +19,7 @@ create_parent_directory = '\${core.roots.zone_parent}'
 streaming = '/*unset*/'
 `)
   await server.restart()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('server-button').click()
   await page.getByTestId('start-button').click()
   await expect(page.getByTestId('operation-result')).toContainText('core.operations.streaming')
@@ -74,7 +74,7 @@ test('P3: relocated server preserves success, failure, pending and authoritative
   const records = () => fs.existsSync(path.join(recordRoot, 'calls.tsv'))
     ? fs.readFileSync(path.join(recordRoot, 'calls.tsv'), 'utf8').trim().split('\n').map(line => line.trim().split('\t').slice(3, 5))
     : []
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('server-button').click()
   await expect(page.getByTestId('server-page')).toContainText('不表示后台程序已经启动、已经就绪或已经彻底停止')
   await page.getByTestId('start-button').click()
@@ -93,7 +93,7 @@ test('P3: relocated server preserves success, failure, pending and authoritative
   const heldScript = path.resolve('../fixtures/operations/long-running.bat')
   fs.writeFileSync(server.configPath, originalConfig.replace(/(\[operations.start\]\nscript = ')[^']+'/, `$1${heldScript}'`))
   await server.restart()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('server-button').click()
   const ended = page.waitForResponse(response => response.url().endsWith('/api/operations/start'))
   await page.getByTestId('start-button').click()

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
 
@@ -8,12 +8,20 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
+afterEach(() => { vi.unstubAllGlobals() })
+
+function mobileViewport() {
+  const media = Object.assign(new EventTarget(), { matches: true })
+  vi.stubGlobal('matchMedia', (query: string) => query.includes('max-width') ? media : { matches: false })
+  return media
+}
+
 describe('App navigation', () => {
   it('opens Orchestrate conversations first and returns there after reloading from Chat', async () => {
     const user = userEvent.setup()
     const page = render(<App />)
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
-    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Orchestrate', 'chat', 'zone', 'trigger'])
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Orchestrate', 'chat', 'zone', 'trigger', 'task', 'suite', 'bot', 'scheduler', 'config'])
     expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('Orchestrate')
     expect(screen.getByRole('tabpanel', { name: '对话' })).toBeVisible()
     await user.click(nav.getByRole('tab', { name: 'chat' }))
@@ -24,7 +32,8 @@ describe('App navigation', () => {
     expect(screen.getByTestId('panel-sessions')).not.toBeVisible()
   })
 
-  it('retains native keyboard activation and wraps through visible entries', async () => {
+  it('retains native keyboard activation and wraps through visible mobile entries', async () => {
+    mobileViewport()
     const user = userEvent.setup()
     render(<App />)
     screen.getByRole('tab', { name: 'chat' }).focus()
@@ -46,6 +55,7 @@ describe('App navigation', () => {
   })
 
   it('switches groups only from a deliberate navigation-strip swipe and remembers each group selection', async () => {
+    mobileViewport()
     const user = userEvent.setup()
     render(<App />)
     const nav = screen.getByRole('navigation', { name: '主导航' })
@@ -81,26 +91,33 @@ describe('App navigation', () => {
     expect(screen.getByRole('tab', { name: 'config' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('persists only layout in the URL without replacing mounted page instances or query/hash data', async () => {
+  it('closes the mobile drawer at desktop width without replacing the current page or changing the URL', async () => {
     window.history.replaceState(null, '', '/?other=keep#anchor')
+    const media = mobileViewport()
+    const resize = (mobile: boolean) => act(() => {
+      media.matches = mobile
+      media.dispatchEvent(new Event('change'))
+    })
     const user = userEvent.setup()
-    const first = render(<App />)
+    render(<App />)
+    await user.click(screen.getByRole('tab', { name: 'chat' }))
     const chat = screen.getByTestId('panel-sessions')
     await user.click(screen.getByRole('button', { name: '展开导航' }))
-    expect(screen.getByRole('tab', { name: 'bot' })).toBeVisible()
-    expect(screen.getByTestId('panel-sessions')).toBe(chat)
-    expect(window.location.search).toContain('other=keep')
-    expect(window.location.search).toContain('layout=expanded')
-    expect(window.location.hash).toBe('#anchor')
-    await user.click(screen.getByRole('tab', { name: 'scheduler' }))
-    first.unmount()
-    render(<App />)
-    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('button', { name: '收起导航' })).toBeVisible()
+    resize(false)
+    expect(screen.queryByRole('button', { name: /导航$/ })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'bot' })).toBeVisible()
+    expect(screen.getByRole('main')).not.toHaveAttribute('inert')
+    resize(true)
+    expect(screen.getByRole('button', { name: '展开导航' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'bot' })).toBeNull()
+    expect(screen.getByTestId('panel-sessions')).toBe(chat)
+    expect(chat).toBeVisible()
+    expect(window.location.search).toBe('?other=keep')
+    expect(window.location.hash).toBe('#anchor')
   })
 
   it('returns from Server to the selected scheduler subview and restores focus', async () => {
-    window.history.replaceState(null, '', '/?layout=expanded')
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('tab', { name: 'bot' }))

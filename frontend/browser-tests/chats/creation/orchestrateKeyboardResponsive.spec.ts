@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page, TestInfo } from '@playwright/test'
 import { startServer } from '../../support/support'
 import type { E2EServer } from '../../support/support'
-import { expectDialogInsideViewport, expectNoHorizontalOverflow } from '../../support/ui'
+import { expectDialogInsideViewport, expectNoHorizontalOverflow, swipe } from '../../support/ui'
 
 const CHATS = '/api/chats/orchestrate'
 const chatId = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
@@ -110,22 +110,6 @@ async function expectTreeFits(tree: Locator) {
   expect(overflow.bodyScrollWidth).toBeLessThanOrEqual(overflow.innerWidth)
   expect(overflow.treeScrollWidth).toBeLessThanOrEqual(overflow.treeClientWidth + 1)
   return overflow
-}
-
-async function swipe(handle: Locator, deltaY: number) {
-  await expect(handle).toBeInViewport({ ratio: 1 })
-  const box = (await handle.boundingBox())!
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  const page = handle.page()
-  const session = await page.context().newCDPSession(page)
-  try {
-    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
-    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + deltaY }] })
-    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  } finally {
-    await session.detach()
-  }
 }
 
 test('orchestrate:390px keeps the session tree navigable without horizontal scrolling', async ({ page }, testInfo) => {
@@ -386,12 +370,12 @@ test.describe('orchestrate:mobile drawer', () => {
       await inspect.tap()
       await expect(worker).toBeVisible()
       await expect(tree).toBeHidden()
-      await swipe(expand, -160)
+      await swipe(expand, { y: -160 })
       await expect(shrink).toBeVisible()
       await expect.poll(heightRatio).toBeGreaterThan(0.8)
       await expectDialogInsideViewport(dialog)
       await page.screenshot({ path: info.outputPath('06-details.png') })
-      await swipe(shrink, 160)
+      await swipe(shrink, { y: 160 })
       await expect(dialog).toBeHidden()
       await expect(transcript).toContainText(transcripts['2'])
 

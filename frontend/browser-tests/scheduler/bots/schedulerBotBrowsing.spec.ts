@@ -9,7 +9,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // An actual empty directory and same-page navigation, not a stub response.
 test('P1 bot tab opens an empty list in the same page', async ({ page, context }) => {
   server = await startServer({ separateCwd: true })
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   const originalURL = page.url()
   const openedPages: unknown[] = []
@@ -47,7 +47,7 @@ test('bot list sorts by descending mtime, breaks ties by filename, and reorders 
     const modified = file === 'z.json' ? newest : tied
     fs.utimesSync(filename, modified, modified)
   }
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-bot').click()
   const buttons = page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('listitem').getByRole('button')
   await expect(buttons).toHaveCount(3)
@@ -98,7 +98,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
     catalog.bots.sort((left: { id: string }, right: { id: string }) => right.id.localeCompare(left.id))
     return catalog
   }
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '人工核对能力 · catalog-life', exact: true }).click()

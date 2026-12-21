@@ -89,7 +89,7 @@ for (const mode of ['normal', 'config-only']) {
       }
 
       await page.setViewportSize({ width: 1280, height: 1000 })
-      const goto = () => page.goto(`${server.baseURL}?layout=expanded`)
+      const goto = () => page.goto(server.baseURL)
       if (!configOnly) await goto()
       await readConfig(configOnly ? goto : () => config.click(), 0, 'initial')
       const packageFile = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'tasks.json')
@@ -165,7 +165,7 @@ api_token = 'PRIVATE-LOCAL'
     fs.writeFileSync(server.localConfigPath, local.replace('${features.name}', 'edited-on-disk').replace('startup-name', 'new-name'))
 
     await page.setViewportSize({ width: 1280, height: 1000 })
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/config/source')
     await page.getByRole('tab', { name: 'config', exact: true }).click()
     expect(await (await response).text()).not.toMatch(/PRIVATE-|edited-on-disk|new-name/)
@@ -218,7 +218,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
       if (pathname === '/api/config/environment' && request.method() === 'GET') return
       if (pathname.startsWith('/api/')) requests.push(`${request.method()} ${pathname}`)
     })
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await expect(page.getByRole('heading', { name: 'Config', level: 1 })).toBeVisible()
     await expect(page.getByText('仅配置模式', { exact: true })).toBeVisible()
     const blockers = page.getByRole('group', { name: '阻止正常启动' })
@@ -251,7 +251,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     await expect(blockers.getByText('environment.core.node', { exact: true })).toBeVisible()
     expect(requests.slice(2)).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
     await server.restart()
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'config', exact: true }).click()
     await expect(page.getByText('仅配置模式', { exact: true })).toHaveCount(0)
     const pending = page.getByRole('group', { name: '待填项' })
@@ -336,7 +336,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     fs.writeFileSync(server.configPath, changedMain)
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')

@@ -74,7 +74,7 @@ async function setup() {
   return { zone, saved: saved.body.tasks[0] as TaskView }
 }
 async function edit(page: Page, id: string) {
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-tasks').click()
   await switchToTaskList(page)
   await page.locator(`[data-task-id="${id}"]`).getByTestId('task-edit').click()
@@ -171,7 +171,7 @@ for (const scenario of [
     await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
     await expect(page.getByTestId('task-thinking')).toHaveValue('high')
     const creator = await context.newPage()
-    await creator.goto(`${server.baseURL}?layout=expanded`)
+    await creator.goto(server.baseURL)
     await creator.getByTestId('tab-files').click()
     await zoneRowFor(creator, zone).getByTestId('zone-create-chat').click()
     await expect(creator.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
@@ -246,7 +246,7 @@ for (const fault of ['损坏', '移走']) {
     const originalURL = server.baseURL
     await edit(page, saved.id)
     const creator = await context.newPage()
-    await creator.goto(`${server.baseURL}?layout=expanded`)
+    await creator.goto(server.baseURL)
     await creator.getByTestId('tab-files').click()
     await zoneRowFor(creator, zone).getByTestId('zone-create-chat').click()
     await expect(creator.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')

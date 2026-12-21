@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { NierButton } from '../app/NierButton'
+import { useIsMobile } from '../app/viewport'
 import './orchestrate-chat.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
@@ -704,14 +705,7 @@ export function OrchestrateChatWorkspace({ chats, selectedId, active = true, onS
   const selectedConversation = selected && (views[selected.runId]?.focusedConversationId ?? selected.conversationId)
   useLayoutEffect(() => setShowTools(false), [active, selected?.runId, selectedConversation])
   const [desktopPanel, setDesktopPanel] = useState(readDesktopPanel)
-  const [mobileQuery] = useState(() => window.matchMedia?.('(max-width: 700px)'))
-  const [mobile, setMobile] = useState(mobileQuery?.matches ?? false)
-  useEffect(() => {
-    if (!mobileQuery) return
-    const update = () => setMobile(mobileQuery.matches)
-    mobileQuery.addEventListener('change', update)
-    return () => mobileQuery.removeEventListener('change', update)
-  }, [mobileQuery])
+  const mobile = useIsMobile()
 
   const [drawer, setDrawer] = useState<{ runId: string; page: DrawerPage }>()
   const [tall, setTall] = useState(() => {

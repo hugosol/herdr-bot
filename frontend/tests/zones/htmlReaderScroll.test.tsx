@@ -37,9 +37,9 @@ it('记录无 scroll 事件的阅读位置，卸载后不再覆盖其他链接',
   scroller.scrollTop = 1200
   act(() => { vi.advanceTimersByTime(100) })
   view.unmount()
-  window.history.replaceState(null, '', '/?layout=expanded')
+  window.history.replaceState(null, '', '/?other=keep')
   act(() => { vi.advanceTimersByTime(500) })
-  expect(window.location.search).toBe('?layout=expanded')
+  expect(window.location.search).toBe('?other=keep')
 })
 
 it('离开页面前立即保存尚未采样的阅读位置', () => {

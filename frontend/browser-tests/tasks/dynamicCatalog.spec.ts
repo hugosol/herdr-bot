@@ -20,7 +20,7 @@ test('同一真实进程重新打开编辑、保存和创建各自读取当前�
   const savedResponse = await post('/api/tasks', literal)
   expect(savedResponse.ok).toBe(true)
   const saved = (await savedResponse.json()).tasks[0]
-  await page.goto(`${current.baseURL}?layout=expanded`)
+  await page.goto(current.baseURL)
   await page.getByTestId('tab-tasks').click()
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()

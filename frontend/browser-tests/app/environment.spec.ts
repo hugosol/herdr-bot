@@ -31,7 +31,7 @@ for (const mode of ['normal', 'config-only']) {
         if (request.url() === `${environment}/check`) checks.push(request.postDataJSON())
       })
       async function open(target: Page) {
-        await target.goto(`${server.baseURL}?layout=expanded`)
+        await target.goto(server.baseURL)
         if (!configOnly) await target.getByRole('tab', { name: 'config', exact: true }).click()
         const panel = target.getByRole('region', { name: '环境依赖' })
         await expect(panel.getByText('尚未检测')).toBeVisible()

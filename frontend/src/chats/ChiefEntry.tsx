@@ -32,7 +32,13 @@ export function ChiefEntry({ onOrchestrateLaunched }: { onOrchestrateLaunched: (
   }
 
   return <>
-    <button type="button" data-action="chief" aria-disabled={pending} onClick={() => void open()} aria-label="chief bot">{pending ? '正在打开…' : 'chief bot'}</button>
+    <button type="button" data-action="chief" aria-disabled={pending} onClick={() => void open()} aria-busy={pending} aria-label="chief bot">
+      <svg aria-hidden="true" viewBox="0 0 24 24">
+        <path d="M12 6v6l-6 5m6-5 6 5" /><circle cx="12" cy="12" r="2" />
+        <circle cx="12" cy="4" r="2.3" /><circle cx="5" cy="19" r="2.3" /><circle cx="19" cy="19" r="2.3" />
+      </svg>
+      {pending ? '正在打开…' : 'chief bot'}
+    </button>
     {feedback && <p className="chief-entry-feedback" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}{feedback.chatId && <> <a href={chatHistoryHref(feedback.chatId)}>查看历史记录</a></>}</p>}
     {creating && <ChatCreationDialog chief onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setCreating(false)} />}
   </>

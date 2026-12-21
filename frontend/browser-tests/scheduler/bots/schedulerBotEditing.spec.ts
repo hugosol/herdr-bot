@@ -8,7 +8,7 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const content = { name: '人工审计', when: '', description: '只核对账目，不查询天气', input_rule: '已授权账目', output_rule: '差异报告' }
 async function open(page: Page) {
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
 }
@@ -404,9 +404,17 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
     await expect(page.getByTestId('tab-bot')).toHaveAttribute('aria-selected', 'true')
     if (action === 'map') {
       const url = page.url()
-      await page.getByRole('button', { name: '收起导航' }).click()
+      const desktop = page.viewportSize()!
+      await page.setViewportSize({ width: 900, height: desktop.height })
+      const menu = page.getByRole('button', { name: '展开导航' })
+      await menu.click()
+      await expect(page.getByRole('tab', { name: 'bot', exact: true })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeFocused()
       await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
-      await page.getByRole('button', { name: '展开导航' }).click()
+      await page.setViewportSize(desktop)
+      await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toBeVisible()
+      await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
       expect(page.url()).toBe(url)
       await expect(page.getByTestId('tab-bot')).toHaveAttribute('aria-selected', 'true')
     }
@@ -495,7 +503,7 @@ test('saving a shared capability updates all references and tab refresh invalida
   fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify(first))
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify(second))
   const mapBytes = inventory(maps)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '原 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对账目 A', exact: true }).click()

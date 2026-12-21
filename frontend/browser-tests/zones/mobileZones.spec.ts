@@ -31,7 +31,7 @@ test('登记与新建 zone 按 Escape 保留输入，点击取消返回原入口
   server = await startServer()
   fs.appendFileSync(server.localConfigPath, `\n[zones]\ncreate_parent_directory = '${server.cwd}'\n`)
   await server.restart()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-files').click()
   for (const action of ['register', 'create']) {
     const opener = page.getByTestId(`${action}-open`)
@@ -58,7 +58,7 @@ test('手机宽度下同名 zone 可区分且 Git 状态与操作不溢出', asy
   await jsonPost(server.baseURL, '/api/zones', { id: 'test/second', path: second })
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-files').click()
   await expect(page.getByTestId('zone-list')).toBeVisible()
 

@@ -5,26 +5,6 @@ body {
   color: var(--nier-ink);
 }
 ::selection { background: var(--nier-muted); color: var(--nier-raised); }
-.layout-header { border-bottom: 3px double var(--nier-border); }
-.layout-brand { letter-spacing: .06em; }
-.layout-brand::before {
-  content: '';
-  width: 5px;
-  height: 22px;
-  margin-right: 12px;
-  background: var(--nier-muted);
-  box-shadow: 4px 0 var(--nier-control);
-}
-.layout-header button, .layout-nav-item, .layout-nav-icon { border-radius: 0; }
-.layout-nav-item { transition: background-color var(--nier-motion), color var(--nier-motion); }
-.layout-nav-item[aria-selected='true'],
-.app-layout[data-layout='compact'] .layout-nav-item[aria-selected='true'] {
-  color: var(--nier-raised);
-  background-color: var(--nier-muted);
-  border-bottom-color: var(--nier-muted);
-  font-weight: 600;
-}
-.app-layout[data-layout='expanded'] .layout-nav-item[aria-selected='true'] { box-shadow: none; }
 .layout-content h1 {
   color: var(--nier-ink);
   font-size: 32px;

@@ -1,13 +1,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
 import { TasksPanel } from '../../src/tasks/TasksPanel'
-
-beforeEach(() => {
-  window.history.replaceState(null, '', '/?layout=expanded')
-})
 
 /** 一个只提供客户端真正用到的成员的 JSON 答复。 */
 function jsonResponse(status: number, body: unknown): Response {

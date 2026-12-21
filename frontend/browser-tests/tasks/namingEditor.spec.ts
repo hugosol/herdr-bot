@@ -40,7 +40,7 @@ test.afterEach(async () => {
 
 test('顶层标签、变量块增删、光标插入和下拉开字对比度', async ({ page }) => {
   server = await startServer()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
 
   await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
 
