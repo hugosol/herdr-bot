@@ -34,9 +34,11 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     assert!((200..300).contains(&response.status), "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
+const SHARED_TITLE: &str = "[Demo] shared · Same name";
+
 async fn register(server: &TestServer, root: &TempDir, id: &str) -> ChatCredentials {
     ChatCredentials::register(server.addr(), id, json!({
-        "cwd":root.path(),"sessionName":"Same name","agentType":"pi"
+        "cwd":root.path(),"sessionName":SHARED_TITLE,"agentType":"pi"
     })).await
 }
 async fn clear(server: &TestServer, credentials: &ChatCredentials) {
@@ -48,7 +50,7 @@ fn native(herdr: &HerdrFixture, root: &TempDir, id: &str) {
 }
 async fn create_chat(server: &TestServer, zone: &str, task: &str) {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"expectedName":preview["name"],"input":"test"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"expectedName":SHARED_TITLE,"quickTitle":"  Same name  ","input":"test"})).await;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let view = get(server, &format!("/api/chats/{}", accepted["id"].as_str().unwrap())).await;
@@ -75,20 +77,20 @@ async fn tab_uses_the_selected_name_at_open_and_resume_refreshes_the_same_sessio
     let herdr = HerdrFixture::new("name-sync");
     let config = config(&root, &herdr);
     let server = start(&config).await;
-    let zones = post(&server, "/api/zones", json!({"id":root.path(),"path":root.path()})).await;
-    let tasks = post(&server, "/api/tasks", json!({"name":"Demo","chatName":"Launch name","agent":"pi","model":"default","thinking":"default","prompt":""})).await;
+    let zones = post(&server, "/api/zones", json!({"id":"team/shared","path":root.path()})).await;
+    let tasks = post(&server, "/api/tasks", json!({"name":"Demo","agent":"pi","model":"default","thinking":"default","prompt":""})).await;
     let id = "native-named";
     native(&herdr, &root, id);
     create_chat(&server, zones["zones"][0]["id"].as_str().unwrap(), tasks["tasks"][0]["id"].as_str().unwrap()).await;
     let chat = herdr.chat_registration(id);
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
-    assert_eq!(feed.next_event("snapshot").await.json()["sessions"][0]["displayName"], "Launch name");
-    for (name, expected) in [(json!("Temporary"), "Temporary"), (Value::Null, "Launch name"), (json!("Last known"), "Last known")] {
+    assert_eq!(feed.next_event("snapshot").await.json()["sessions"][0]["displayName"], SHARED_TITLE);
+    for (name, expected) in [(json!("Temporary"), "Temporary"), (Value::Null, SHARED_TITLE), (json!("Last known"), "Last known")] {
         assert_eq!(chat.event(server.addr(), "heartbeat", Some(json!({"sessionName":name}))).await.status, 200);
         let history = get(&server, "/api/chats/history").await;
-        assert_eq!(history["sessions"][0]["title"], "Launch name");
+        assert_eq!(history["sessions"][0]["title"], SHARED_TITLE);
         assert_eq!(history["sessions"][0]["records"][0]["displayName"], expected);
-        assert_eq!(history["sessions"][0]["records"][0]["launchTitle"], "Launch name");
+        assert_eq!(history["sessions"][0]["records"][0]["launchTitle"], SHARED_TITLE);
     }
     clear(&server, &chat).await;
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":id},
@@ -96,13 +98,13 @@ async fn tab_uses_the_selected_name_at_open_and_resume_refreshes_the_same_sessio
     let result = post(&server, "/api/chats/resume", chat.selection(id, "pi")).await;
     assert_eq!(result["outcome"], "restored");
     let history = get(&server, "/api/chats/history").await;
-    assert_eq!(history["sessions"][0]["title"], "Launch name");
+    assert_eq!(history["sessions"][0]["title"], SHARED_TITLE);
     assert_eq!(history["sessions"][0]["records"][0]["displayName"], "Reported at Resume");
     let mut current = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     assert_eq!(current.next_event("snapshot").await.json()["sessions"][0]["displayName"], "Reported at Resume");
     let calls = herdr.calls();
     let labels: Vec<_> = calls.iter().filter(|call| call["kind"] == "tab_create").map(|call| call["label"].as_str().unwrap()).collect();
-    assert_eq!(labels, ["Launch name", "Last known"]);
+    assert_eq!(labels, [SHARED_TITLE, "Last known"]);
 }
 
 #[tokio::test]
@@ -113,23 +115,23 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "other".into());
     let server = start(&config).await;
     std::fs::write(herdr.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
-    let zones = post(&server, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
+    let zones = post(&server, "/api/zones", json!({"id":"team/shared", "path":root.path()})).await;
     let zone = zones["zones"][0]["id"].as_str().unwrap();
-    let tasks = post(&server, "/api/tasks", json!({"name":"Same name","chatName":"Same name","agent":"pi","model":"default","thinking":"default","prompt":""})).await;
+    let tasks = post(&server, "/api/tasks", json!({"name":"Demo","agent":"pi","model":"default","thinking":"default","prompt":""})).await;
     let task = tasks["tasks"][0]["id"].as_str().unwrap();
     native(&herdr, &root, "native-full-001");
     create_chat(&server, zone, task).await;
     let first = herdr.chat_registration("native-full-001");
     let history = wait_identities(&server, &[&first.chat_id]).await;
     let group = &history["sessions"][0];
-    assert_eq!(group["title"], "Same name");
+    assert_eq!(group["title"], SHARED_TITLE);
     for key in ["cwd", "sourceTaskId", "launchOptions", "nameFromZone", "originalWorkspaceId"] {
         assert!(group.get(key).is_none(), "unexpected group field {key}");
     }
     assert_eq!(group["records"].as_array().unwrap().len(), 1);
     let record = &group["records"][0];
     assert_eq!(record["sourceTaskId"], task);
-    assert_eq!(record["launchOptions"]["chatNameRule"], "Same name");
+    assert_eq!(record["launchOptions"]["quickTitle"], "Same name");
     assert_eq!(record["launchOptions"]["zoneId"], zone);
     assert_eq!(record["launchOptions"]["input"], "test");
     let memo = common::request_json_over_tcp(server.addr(), "PUT", "/api/chats/history/memo",
@@ -152,7 +154,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     let disk = common::history_snapshot(&config.data_directory);
     let managed = disk["chats"].as_array().unwrap().iter().find(|chat| chat["chatId"] == first.chat_id).unwrap();
     let manual = disk["chats"].as_array().unwrap().iter().find(|chat| chat["chatId"] == external.chat_id).unwrap();
-    assert_eq!(managed["title"], "Same name");
+    assert_eq!(managed["title"], SHARED_TITLE);
     let saved = disk["sessions"].as_array().unwrap().iter().find(|session| session["sessionId"] == "native-full-001").unwrap();
     assert_eq!(saved["launchOptions"], record["launchOptions"]);
     assert_eq!(saved["sourceTaskId"], task);
@@ -170,7 +172,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
         else { assert!(row.get("memo").is_none()); }
         assert!(row["records"][0].get("originalWorkspaceId").is_none());
         assert_eq!(row["records"][0]["sessionId"], if row["chatId"] == second.chat_id { "native-full-002" } else if row["chatId"] == external.chat_id { "other-native-same-title" } else { "native-full-001" });
-        assert_eq!(row["title"], "Same name");
+        assert_eq!(row["title"], SHARED_TITLE);
         assert_eq!(row["records"][0]["cwd"], json!(root.path()));
         assert_eq!(row["agentType"], "pi");
         if row["chatId"] == first.chat_id {
@@ -185,7 +187,7 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
             assert_eq!(row["records"].as_array().unwrap().len(), 1);
         }
         let title = if row["chatId"] == external.chat_id { "sessionName" } else { "launchTitle" };
-        assert_eq!(row["records"][0][title], "Same name");
+        assert_eq!(row["records"][0][title], SHARED_TITLE);
     }
     let restored = post(&server, "/api/chats/resume", second.selection("native-full-002", "pi")).await;
     assert_eq!(restored["outcome"], "restored");

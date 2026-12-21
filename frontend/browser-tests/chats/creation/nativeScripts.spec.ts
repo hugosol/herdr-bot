@@ -113,11 +113,11 @@ else process.exit(97);
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'default/bot-playground', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     const created = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G2 manager', taskType: 'manager', agent: 'pi-durable',
-      chatName: '{task.name}', model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
+      model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
     expect(created.ok(), await created.text()).toBe(true)
     const manager = (await created.json()).tasks.find((task: { name: string }) => task.name === 'G2 manager').id as string
     const endCreated = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G3 end task', taskType: 'normal', agent: 'pi',
-      chatName: '{task.name}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+      model: 'default', thinking: 'default', skill: null, prompt: '' } })
     expect(endCreated.ok(), await endCreated.text()).toBe(true)
     const endTask = (await endCreated.json()).tasks.find((task: { name: string }) => task.name === 'G3 end task').id as string
     const endBot = path.join(definitions, 'bots', 'bot-1795076981245555700-2236-2.json')

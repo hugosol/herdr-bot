@@ -87,7 +87,7 @@ fn expected_args(agent: &str, mut expected: Value) -> Value {
     expected
 }
 fn task(agent: &str, name: &str) -> Value {
-    json!({"name":name,"chatName":"Same name {chat.no}","agent":agent,"model":"launch-model","thinking":"high","skill":"launch-skill","prompt":"INITIAL ONLY"})
+    json!({"name":name,"agent":agent,"model":"launch-model","thinking":"high","skill":"launch-skill","prompt":"INITIAL ONLY"})
 }
 async fn post(panel: &Panel, path: &str, body: Value) -> Value {
     let response = post_json_over_tcp(panel.addr, path, &body.to_string()).await;
@@ -271,7 +271,6 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     let panel = Panel::start(root.path(), &herdr);
     post(&panel, "/api/zones", json!({"id":"chat-zone","path":root.path()})).await;
     let mut preset = task("omp", "Source");
-    preset["chatName"] = json!("{agent} {chat.no}");
     preset["suite"] = json!("saved-omp");
     let saved = post(&panel, "/api/tasks", preset).await;
     let source = saved["tasks"][0]["id"].as_str().unwrap();
@@ -289,9 +288,9 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "task-suite-invalid");
     let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":null})).await;
     assert_eq!(preview["agent"], "pi");
-    assert_eq!(preview["name"], format!("pi {}", preview["chatNo"].as_str().unwrap()));
+    assert_eq!(preview["name"], format!("[Source] chat-zone · {}", preview["chatNo"].as_str().unwrap()));
     let stale = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":"chat-zone","taskId":source,
-        "chatNo":preview["chatNo"],"expectedName":preview["name"],"suite":null}).to_string()).await;
+        "chatNo":preview["chatNo"],"expectedName":preview["name"],"quickTitle":"changed","agent":"pi","suite":null,"model":"pi-model","thinking":"high","skill":null}).to_string()).await;
     assert_eq!(stale.status, 409, "{}", stale.body);
     assert_eq!(serde_json::from_str::<Value>(&stale.body).unwrap()["code"], "name-preview-stale");
     let invalid = post_json_over_tcp(panel.addr, "/api/chats", &json!({"zone":"chat-zone","taskId":source,
@@ -311,7 +310,8 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let file = native(root.path(), &herdr, "pi", session);
         let preview = post(&panel, preview_url, json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite})).await;
         let mut request = json!({"zone":"chat-zone","taskId":source,"agent":"pi","suite":suite,
-            "model":"pi-model","thinking":"high","skill":null,"chatNo":preview["chatNo"],"expectedName":preview["name"]});
+            "model":"pi-model","thinking":"high","skill":null,"chatNo":preview["chatNo"],
+            "quickTitle":"  再次检查  ","expectedName":"[Source] chat-zone · 再次检查"});
         if let Some(input) = input { request["input"] = json!(input); }
         if !send { request["sendInitialMessage"] = json!(false); }
         let offset = herdr.calls().len();
@@ -334,7 +334,7 @@ async fn manual_agent_and_suite_overrides_survive_switch_and_restart() {
         let mut expected = json!({"agent":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
             "providerModel":"provider/launch-model","suite":suite,"zoneId":"chat-zone",
-            "chatNameRule":"{agent} {chat.no}","origin":{"kind":"task"}});
+            "quickTitle":"再次检查","origin":{"kind":"task"}});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
         let listed = history(&panel, index + 1).await;

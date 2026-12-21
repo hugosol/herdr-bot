@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
 import type { ScriptOutputObservation } from '../../src/controllers/chatController'
+import { pickLaunchOption, showLaunchOptions } from '../support/chatLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 const base = '/api/chats/orchestrate'
@@ -20,13 +21,13 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     if (custom) return custom
     if (url === '/api/tasks') return Response.json({
       tasks: [{ id: 'preset', name: 'Preset', agent: 'pi-durable', taskType: 'normal', defaultZone: 'zone',
-        chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
+        model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
     if (url === '/api/zones') return Response.json({ zones: [{ id: 'zone', path: 'C:\\owned' }] })
-    if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: 'Preset', zone: 'C:\\owned',
-      taskId: 'preset', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Preset', zoneName: 'zone' })
+    if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: '[Preset] zone · a7f3c2', zone: 'C:\\owned',
+      taskId: 'preset', agent: 'pi-durable', taskName: 'Preset', zoneName: 'zone' })
     if (url === base && !init?.method) return Response.json({ chats: [] })
     if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
     if (url.startsWith('/api/chats/history')) return Response.json({ sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
@@ -38,7 +39,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
 
 async function submitLaunch(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: '发起 Chat' }))
-  expect(await screen.findByText('Preset', { selector: 'output' })).toBeVisible()
+  await vi.waitFor(() => expect(screen.getByTestId('chat-name-preview')).toHaveTextContent('[Preset] zone · a7f3c2'))
   await user.click(screen.getByTestId('chat-create-submit'))
 }
 
@@ -2462,21 +2463,20 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
     if (url === '/api/chief') return Response.json({ current: null })
     if (url === '/api/tasks') return Response.json({
       tasks: [{ id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', defaultZone: 'zone',
-        chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
+        model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { agents: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: 'Durable chief', zone: 'C:\\owned',
-      taskId: 'durable-chief-bot', agent: 'pi-durable', chatNameRule: '{task.name}', taskName: 'Durable chief', zoneName: 'zone' })
+    if (url === '/api/chats/preview') return Response.json({ chatNo: 'a7f3c2', name: '[Durable chief] zone · a7f3c2', zone: 'C:\\owned',
+      taskId: 'durable-chief-bot', agent: 'pi-durable', taskName: 'Durable chief', zoneName: 'zone' })
     if (url === base && init?.method === 'POST') {
       submitted = JSON.parse(String(init.body))
       return Response.json(alpha, { status: 201 })
     }
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
-  await screen.findByRole('option', { name: 'Durable chief（pi-durable）' })
-  await user.selectOptions(screen.getByTestId('task'), 'durable-chief-bot')
-  await user.selectOptions(screen.getByTestId('chat-zone'), 'zone')
-  expect(await screen.findByText('Durable chief', { selector: 'output' })).toBeVisible()
+  await pickLaunchOption(user, await screen.findByTestId('task'), 'durable-chief-bot')
+  await pickLaunchOption(user, screen.getByTestId('chat-zone'), 'zone')
+  await vi.waitFor(() => expect(screen.getByTestId('chat-name-preview')).toHaveTextContent('[Durable chief] zone · a7f3c2'))
   await user.click(screen.getByTestId('chat-create-submit'))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', zoneId: 'zone' })
@@ -2491,8 +2491,8 @@ it('selects only the pi-durable chief in the shared chief dialog', async () => {
     ] })
     if (url === '/api/tasks') return Response.json({
       tasks: [
-        { id: 'chief-bot', name: 'OMP chief', agent: 'omp', taskType: 'chief', chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
-        { id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', chatName: '{task.name}', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
+        { id: 'chief-bot', name: 'OMP chief', agent: 'omp', taskType: 'chief', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
+        { id: 'durable-chief-bot', name: 'Durable chief', agent: 'pi-durable', taskType: 'chief', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' },
       ],
       options: { agents: ['omp', 'pi-durable'], models: ['fixture/model'],
         thinking: { omp: { 'fixture/model': ['medium'] }, 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
@@ -2500,9 +2500,13 @@ it('selects only the pi-durable chief in the shared chief dialog', async () => {
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   const tasks = await screen.findByTestId('task')
-  await vi.waitFor(() => expect(within(tasks).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['', 'durable-chief-bot']))
-  await user.selectOptions(tasks, 'durable-chief-bot')
+  await vi.waitFor(() => expect(tasks).toBeEnabled())
+  await user.click(tasks)
+  const choices = within(screen.getByRole('listbox', { name: 'Task' })).getAllByRole('option')
+  expect([...new Set(choices.map(option => option.dataset.value))]).toEqual(['durable-chief-bot', ''])
+  await user.click(choices[0])
   expect(tasks).toHaveValue('durable-chief-bot')
+  await showLaunchOptions(user)
   expect(screen.getByTestId('chat-agent')).toHaveValue('pi-durable')
   expect(within(screen.getByTestId('chat-agent')).getAllByRole('option').map(option => (option as HTMLOptionElement).value)).toEqual(['pi-durable'])
 })

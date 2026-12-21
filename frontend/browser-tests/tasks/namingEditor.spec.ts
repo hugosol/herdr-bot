@@ -3,10 +3,6 @@
 import { expect, test } from '@playwright/test'
 
 import { startServer, type E2EServer } from '../support/support'
-import {
-
-  serializedChatRule,
-} from '../support/ui'
 
 let server: E2EServer | null = null
 
@@ -32,13 +28,10 @@ function contrastRatio(foreground: string, background: string): number {
 
 test.afterEach(async () => {
   try { await server?.cleanup() }
-  finally {
-    server = null
-
-  }
+  finally { server = null }
 })
 
-test('顶层标签、变量块增删、光标插入和下拉开字对比度', async ({ page }) => {
+test('顶层标签、Task 预设选择和下拉文字对比度', async ({ page }) => {
   server = await startServer()
   await page.goto(server.baseURL)
 
@@ -87,38 +80,6 @@ test('顶层标签、变量块增删、光标插入和下拉开字对比度', as
   ).toBe('沿用 Agent 默认值')
   expect(await skill.evaluate((select) => select.selectedOptions[0]?.textContent)).toBe('无')
 
-  // 变量编辑：光标位于 A 与 B 之间时插入，而不是追加到末尾。
-  const chatName = page.getByTestId('task-chat-name')
-  await chatName.fill('AB')
-  await page.keyboard.press('ArrowLeft')
-  await page.getByTestId('insert-zone-name').click()
-  expect(await serializedChatRule(chatName)).toBe('A{zone.name}B')
-  await expect(page.getByTestId('chat-name-preview')).toHaveText('AalphaB')
-
-  // × 删除变量块，前后固定文字保留。
-  await chatName.getByRole('button', { name: '删除变量 zone.name' }).click()
-  expect(await serializedChatRule(chatName)).toBe('AB')
-  await expect(chatName.getByTestId('chat-name-token')).toHaveCount(0)
-  await expect(page.getByTestId('chat-name-preview')).toHaveText('AB')
-
-  // × 按钮本身也可用键盘激活，不被编辑器的 Enter 单行限制吞掉。
-  await chatName.fill('K')
-  await page.getByTestId('insert-chat-no').click()
-  const keyboardRemove = chatName.getByRole('button', { name: '删除变量 chat.no' })
-  await keyboardRemove.focus()
-  await page.keyboard.press('Enter')
-  expect(await serializedChatRule(chatName)).toBe('K')
-  await expect(chatName.getByTestId('chat-name-token')).toHaveCount(0)
-
-  // 变量块后按退格会整块删除，而不是只删除 × 或一个字符。
-  await chatName.fill('X')
-  await page.getByTestId('insert-agent').click()
-  expect(await serializedChatRule(chatName)).toBe('X{agent}')
-  await expect(chatName).toBeFocused()
-  await page.keyboard.press('Backspace')
-  expect(await serializedChatRule(chatName)).toBe('X')
-  await expect(chatName.getByTestId('chat-name-token')).toHaveCount(0)
-  await expect(page.getByTestId('chat-name-preview')).toHaveText('X')
 })
 
 

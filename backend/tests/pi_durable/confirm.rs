@@ -75,9 +75,9 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
         .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
     fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
-        {"id":"chief-bot","name":"Chief","chatName":"Chief",
+        {"id":"chief-bot","name":"Chief",
             "agent":"pi-durable","taskType":"chief","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":""},
-        {"id":"manager","name":"Manager","chatName":"Manager",
+        {"id":"manager","name":"Manager",
             "agent":"pi-durable","taskType":"manager","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":"Controlled workflow test"}]}).to_string()).unwrap();
     let server = Backend::start(&fixture, &source).await;
     body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await, 200);

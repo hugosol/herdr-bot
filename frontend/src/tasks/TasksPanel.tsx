@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
-import { ChatNameRuleEditor } from './ChatNameRuleEditor'
 import { TaskCard, TaskCardPreview, cardStyles, defaultCardStyle } from './TaskCard'
 import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
@@ -11,23 +10,22 @@ import { NierButton } from '../app/NierButton'
 import { VisibilityFilter, WorkbenchHeading } from '../app/Workbench'
 import { EditableTitle } from '../app/EditableTitle'
 import {
-  createTask,
-  deleteTask,
-  fetchTasks,
-  missingTaskReason,
-  updateTask,
-  updateTaskGroup,
-  type Task,
-  type TaskInput,
-  type TaskList,
-  type TaskOptions,
-  type TaskResult,
+    createTask,
+    deleteTask,
+    fetchTasks,
+    missingTaskReason,
+    updateTask,
+    updateTaskGroup,
+    type Task,
+    type TaskInput,
+    type TaskList,
+    type TaskOptions,
+    type TaskResult,
 } from '../controllers/taskController'
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
-import { INITIAL_CHAT_NAME, renderChatNameExample } from './chatNaming'
 import { suiteOption } from '../controllers/suiteController'
 
 const cardFaces = [
@@ -72,7 +70,6 @@ function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
 function emptyDraft(): TaskInput {
   return {
     name: '',
-    chatName: INITIAL_CHAT_NAME,
     agent: 'omp',
     taskType: 'normal',
     model: 'default',
@@ -88,7 +85,6 @@ function emptyDraft(): TaskInput {
 function draftFrom(task: Task): TaskInput {
   return {
     name: task.name,
-    chatName: task.chatName,
     agent: task.agent,
     taskType: task.taskType,
     model: task.model,
@@ -371,14 +367,6 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       setFormError('请填写 Task 显示名。')
       return
     }
-    if (draft.chatName.trim() === '') {
-      setFormError('请填写 chat-name 命名规则。')
-      return
-    }
-    if (/[\r\n]/.test(draft.chatName)) {
-      setFormError('chat-name 必须是单行规则：固定文字与占位符不能包含换行。')
-      return
-    }
 
     setSaving(true)
     setFormError(null)
@@ -560,10 +548,6 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   <div><dt>Task 类型</dt><dd>{task.taskType}</dd></div>
                   <div><dt>Suite</dt><dd className="task-item__reference">{suiteLabel(task, data.options)}</dd></div>
                   <div>
-                    <dt>chat-name 示例</dt>
-                    <dd className="task-item__reference">{renderChatNameExample(task.chatName, task.name, task.agent)}</dd>
-                  </div>
-                  <div>
                     <dt>agent</dt>
                     <dd>{task.agent}</dd>
                   </div>
@@ -638,122 +622,99 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               </p>
             )}
 
-            {step === 1 && <>
-            <section className="task-preview-card" aria-label="Chat 名称实时示例">
-              <span className="task-preview-card__label">Chat 名称 · 实时示例</span>
-              <output
-                className="task-preview"
-                data-testid="chat-name-preview"
-                aria-live="polite"
-              >
-                {renderChatNameExample(draft.chatName, draft.name, draft.agent) || '（空规则）'}
-              </output>
-              <small className="task-preview-card__hint">
-                示例 zone：alpha；示例短标识：a7f3c2。发起 Chat 时由后端使用真实值。
-              </small>
-            </section>
+            {step === 1 && (
+            <fieldset className="task-settings">
+              <legend>Agent 与 Task 设置</legend>
 
-            <div className="task-compose">
-              <fieldset className="task-settings">
-                <legend>Agent 与 Task 设置</legend>
+              <label className="zone-form__label" htmlFor="task-name">
+                Task 显示名
+              </label>
+              <input
+                id="task-name"
+                className="zone-form__input"
+                data-testid="task-name"
+                type="text"
+                value={draft.name}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, name: event.target.value }))
+                }
+                autoComplete="off"
+                disabled={saving}
+              />
+              <p className="task-hint">
+                必填；只是 Task 的显示名，不是新 Chat 的固定名字。
+              </p>
 
-                <label className="zone-form__label" htmlFor="task-name">
-                  Task 显示名
-                </label>
-                <input
-                  id="task-name"
-                  className="zone-form__input"
-                  data-testid="task-name"
-                  type="text"
-                  value={draft.name}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, name: event.target.value }))
-                  }
-                  autoComplete="off"
-                  disabled={saving}
-                />
-                <p className="task-hint">
-                  必填；只是 Task 的显示名，不是新 Chat 的固定名字。
-                </p>
-
-                <div className="task-card-styles">
-                  {cardFaces.map(face => {
-                    const selected = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
-                    return <label key={face.id} className="zone-form__label">
-                      {face.label}样式
-                      <select className="zone-form__input zone-form__select" disabled={saving} value={selected}
-                        onFocus={() => setPreviewFace(face)}
-                        onChange={event => {
-                          const id = event.currentTarget.value
-                          setPreviewFace(face)
-                          setDraft(current => ({ ...current, cardStyle: { ...current.cardStyle, [face.id]: id } }))
-                        }}>
-                        {!cardStyles.some(style => style.id === selected) &&
-                          <option value={selected} disabled>{selected}（不可用）</option>}
-                        {cardStyles.map(style => <option key={style.id} value={style.id}>{style.label}</option>)}
-                      </select>
-                    </label>
-                  })}
-                  <figure className="task-card-styles__preview">
-                    <TaskCardPreview task={draft} model={modelLabel(draft)} thinking={thinkingLabel(draft)} face={previewFace.id} />
-                    <figcaption>{previewFace.label}预览</figcaption>
-                  </figure>
-                </div>
-
-                <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
-                <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
-                  value={draft.defaultZone ?? ''} disabled={saving}
-                  onChange={event => setDraft(current => ({ ...current, defaultZone: event.target.value || null }))}>
-                  <option value="">未配置</option>
-                  {draft.defaultZone && !zones?.some(zone => zone.id === draft.defaultZone) &&
-                    <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
-                  {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
-                </select>
-                <p className="task-hint">仅从 Task 列表发起 Chat 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
-                {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
-                {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
-
-                <label className="zone-form__label" htmlFor="task-type">Task 类型</label>
-                <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
-                  value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
-                  <option value="normal">普通（normal）</option>
-                  <option value="manager" disabled={draft.agent !== 'pi-durable'}>流程管理者（manager）</option>
-                  <option value="chief" disabled={draft.agent !== 'pi-durable'}>需求分流者（chief）</option>
-                </select>
-                <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
-
-                <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
-                  notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
-
-                <label className="zone-form__label" htmlFor="task-prompt">
-                  固定 prompt（可多行、可为空）
-                </label>
-                <textarea
-                  id="task-prompt"
-                  className="zone-form__input task-prompt"
-                  data-testid="task-prompt"
-                  value={draft.prompt}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, prompt: event.target.value }))
-                  }
-                  rows={5}
-                  disabled={saving}
-                />
-              </fieldset>
-              <div className="task-compose__primary">
-                <ChatNameRuleEditor
-                  value={draft.chatName}
-                  onChange={(chatName) => setDraft((current) => ({ ...current, chatName }))}
-                  disabled={saving}
-                />
+              <div className="task-card-styles">
+                {cardFaces.map(face => {
+                  const selected = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
+                  return <label key={face.id} className="zone-form__label">
+                    {face.label}样式
+                    <select className="zone-form__input zone-form__select" disabled={saving} value={selected}
+                      onFocus={() => setPreviewFace(face)}
+                      onChange={event => {
+                        const id = event.currentTarget.value
+                        setPreviewFace(face)
+                        setDraft(current => ({ ...current, cardStyle: { ...current.cardStyle, [face.id]: id } }))
+                      }}>
+                      {!cardStyles.some(style => style.id === selected) &&
+                        <option value={selected} disabled>{selected}（不可用）</option>}
+                      {cardStyles.map(style => <option key={style.id} value={style.id}>{style.label}</option>)}
+                    </select>
+                  </label>
+                })}
+                <figure className="task-card-styles__preview">
+                  <TaskCardPreview task={draft} model={modelLabel(draft)} thinking={thinkingLabel(draft)} face={previewFace.id} />
+                  <figcaption>{previewFace.label}预览</figcaption>
+                </figure>
               </div>
-            </div>
-            </>}
+
+              <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
+              <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
+                value={draft.defaultZone ?? ''} disabled={saving}
+                onChange={event => setDraft(current => ({ ...current, defaultZone: event.target.value || null }))}>
+                <option value="">未配置</option>
+                {draft.defaultZone && !zones?.some(zone => zone.id === draft.defaultZone) &&
+                  <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
+                {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
+              </select>
+              <p className="task-hint">仅从 Task 列表发起 Chat 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
+              {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
+              {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
+
+              <label className="zone-form__label" htmlFor="task-type">Task 类型</label>
+              <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
+                value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
+                <option value="normal">普通（normal）</option>
+                <option value="manager" disabled={draft.agent !== 'pi-durable'}>流程管理者（manager）</option>
+                <option value="chief" disabled={draft.agent !== 'pi-durable'}>需求分流者（chief）</option>
+              </select>
+              <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
+
+              <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
+                notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
+
+              <label className="zone-form__label" htmlFor="task-prompt">
+                固定 prompt（可多行、可为空）
+              </label>
+              <textarea
+                id="task-prompt"
+                className="zone-form__input task-prompt"
+                data-testid="task-prompt"
+                value={draft.prompt}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, prompt: event.target.value }))
+                }
+                rows={5}
+                disabled={saving}
+              />
+            </fieldset>
+            )}
 
             {step === 2 && <section aria-label="扩展配置">
               <TaskSuiteControl value={draft} options={data.options} prefix="task" disabled={saving}
                 onChange={suite => setDraft(current => ({ ...current, suite }))} />
-              <p>Suite 不替代初始 Skill、固定 prompt、模型或命名规则。切换 Agent 不会自动更换 Suite。</p>
+              <p>Suite 不替代初始 Skill、固定 prompt、模型。切换 Agent 不会自动更换 Suite。</p>
               <p>{durable ? 'pi-durable 不支持扩展选择。' : '扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。'}</p>
             </section>}
 
@@ -761,8 +722,6 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               <h3>确认保存</h3>
               <dl className="task-item__fields">
                 <div><dt>Task 显示名</dt><dd data-testid="summary-name">{draft.name}</dd></div>
-                <div><dt>chat-name 命名规则</dt><dd data-testid="summary-chatName">{draft.chatName}</dd></div>
-                <div><dt>Chat 名称示例</dt><dd>{renderChatNameExample(draft.chatName, draft.name, draft.agent)}</dd></div>
                 <div><dt>Task 类型</dt><dd data-testid="summary-taskType">{draft.taskType}</dd></div>
                 {cardFaces.map(face => {
                   const id = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]

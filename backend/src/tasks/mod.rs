@@ -1,6 +1,6 @@
 //! Task：由后端以文件持久保存，电脑与手机共享同一份。
 //!
-//! Task 是创建 Chat 时复用的预设：显示名、Chat 自动命名规则、agent、模型、思考级别、可选 Skill
+//! Task 是创建 Chat 时复用的预设：显示名、agent、模型、思考级别、可选 Skill
 //! 与固定 prompt。新 Chat 的 Resume 使用发起时选定的模型、思考级别和 Suite ID，不重放初始指示。
 //! 没有发起配置记录的历史 Chat 仍按来源 Task 恢复。编辑或删除不改变已经运行的 Chat。
 //!
@@ -71,8 +71,6 @@ pub struct Task {
     /// Task 列表发起 Chat 时的初始 zone ID；允许保留未登记的 ID。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_zone: Option<String>,
-    /// Chat 自动命名规则：单行固定文字与占位符。
-    pub chat_name: String,
     pub agent: Agent,
     pub task_type: TaskType,
     // Flattening preserves the existing HTTP and persisted Task format; these
@@ -125,7 +123,6 @@ pub struct TaskInput {
     group: Option<Option<String>>,
     card_style: Option<TaskCardStyle>,
     default_zone: Option<String>,
-    chat_name: Option<String>,
     agent: Option<String>,
     task_type: Option<String>,
     model: Option<String>,
@@ -143,7 +140,6 @@ struct TaskFields {
     group: Option<Option<String>>,
     card_style: Option<TaskCardStyle>,
     default_zone: Option<String>,
-    chat_name: String,
     agent: Agent,
     task_type: TaskType,
     model: String,
@@ -173,14 +169,6 @@ impl TaskInput {
         let name = self.name.unwrap_or_default();
         if name.trim().is_empty() {
             return Err(TaskError::NameRequired);
-        }
-
-        let chat_name = self.chat_name.unwrap_or_default();
-        if chat_name.trim().is_empty() {
-            return Err(TaskError::ChatNameRequired);
-        }
-        if chat_name.contains(|c| c == '\n' || c == '\r') {
-            return Err(TaskError::ChatNameNotSingleLine);
         }
 
         let agent = self
@@ -235,7 +223,6 @@ impl TaskInput {
             group: self.group,
             card_style: self.card_style,
             default_zone: self.default_zone,
-            chat_name,
             agent,
             task_type,
             model,
@@ -252,8 +239,6 @@ impl TaskInput {
 pub enum TaskError {
     NameRequired,
     InvalidGroup,
-    ChatNameRequired,
-    ChatNameNotSingleLine,
     AgentRequired,
     UnknownAgent(String),
     InvalidTaskType,
@@ -285,8 +270,6 @@ impl TaskError {
         match self {
             Self::NameRequired => "task-name-required",
             Self::InvalidGroup => "group-invalid",
-            Self::ChatNameRequired => "task-chat-name-required",
-            Self::ChatNameNotSingleLine => "task-chat-name-not-single-line",
             Self::AgentRequired => "task-agent-required",
             Self::UnknownAgent(_) => "task-agent-invalid",
             Self::InvalidTaskType => "invalid-task-type",
@@ -313,10 +296,6 @@ impl TaskError {
         match self {
             Self::NameRequired => "Task显示名不能为空。".to_string(),
             Self::InvalidGroup => "分组名称不能为空或包含首尾空白。".to_string(),
-            Self::ChatNameRequired => "chat-name 命名规则不能为空。".to_string(),
-            Self::ChatNameNotSingleLine => {
-                "chat-name 必须是单行规则：固定文字与占位符不能包含换行。".to_string()
-            }
             Self::AgentRequired => "请选择当前选项目录中的 agent。".to_string(),
             Self::InvalidTaskType => "Task 类型必须为 normal、manager 或 chief。".to_string(),
             Self::UnknownAgent(value) => {
@@ -486,7 +465,6 @@ impl Tasks {
                 group: fields.group.flatten(),
                 card_style: fields.card_style,
                 default_zone: fields.default_zone,
-                chat_name: fields.chat_name,
                 agent: fields.agent,
                 task_type: fields.task_type,
                 trigger: TriggerConfig {
@@ -520,7 +498,6 @@ impl Tasks {
             if let Some(group) = fields.group { target.group = group; }
             if let Some(style) = fields.card_style { target.card_style = Some(style); }
             target.default_zone = fields.default_zone;
-            target.chat_name = fields.chat_name;
             target.agent = fields.agent;
             target.task_type = fields.task_type;
             target.trigger = TriggerConfig {
@@ -571,14 +548,6 @@ fn parse_tasks(raw: &[u8]) -> Result<TasksDocument, TaskError> {
         if task.name.trim().is_empty() {
             return Err(TaskError::Corrupt(format!(
                 "Task {} 缺少显示名",
-                task.id
-            )));
-        }
-        if task.chat_name.trim().is_empty()
-            || task.chat_name.contains(|c| c == '\n' || c == '\r')
-        {
-            return Err(TaskError::Corrupt(format!(
-                "Task {} 的 chat-name 不是合法单行规则",
                 task.id
             )));
         }

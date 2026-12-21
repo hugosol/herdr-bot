@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
-import { serializedChatRule } from '../../support/ui'
+import { selectChatOption } from '../../support/ui'
 import { registerChat, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
@@ -15,7 +15,7 @@ async function request(endpoint: string, body: unknown, method = 'POST') {
 }
 
 const taskInput = {
-  name: 'Rerun source', chatName: 'Source {chat.no}', taskType: 'normal',
+  name: 'Rerun source', taskType: 'normal',
   agent: 'omp', model: 'default', thinking: 'default', skill: null, suite: null,
   prompt: 'Original fixed instruction\nSecond line',
 }
@@ -26,10 +26,11 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   await request('/api/zones', { id: zone, path: path.dirname(server.configPath) })
   const saved = await request('/api/tasks', taskInput)
   const taskId = saved.tasks[0].id as string
+  const quickTitle = 'Release {task.name}'
   const preview = await request('/api/chats/preview', { zone, taskId })
   const original = await request('/api/chats', {
-    zone, taskId, chatNo: preview.chatNo, expectedName: preview.name,
-    chatNameRule: taskInput.chatName, input: 'Original user input',
+    zone, taskId, chatNo: preview.chatNo, expectedName: '[Rerun source] rerun · Release {task.name}',
+    quickTitle, input: 'Original user input',
   })
   await expect.poll(async () => {
     const response = await fetch(`${server!.baseURL}/api/chats/${original.id}`)
@@ -40,16 +41,17 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   await page.goto(server.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
   await page.getByRole('button', { name: '查看历史会话' }).click()
-  const row = page.getByRole('row').filter({ hasText: preview.name })
+  const row = page.getByRole('row').filter({ hasText: '[Rerun source] rerun · Release {task.name}' })
   await row.getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('chat-creation-dialog')
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByTestId('task')).toHaveValue(taskId)
-  await expect(dialog.getByTestId('chat-zone')).toHaveValue(zone)
-  await expect(dialog.getByTestId('chat-zone').locator('option').filter({ hasText: zone })).toHaveText(zone)
+  await expect(dialog.getByTestId('task')).toHaveJSProperty('value', taskId)
+  await expect(dialog.getByTestId('chat-zone')).toHaveJSProperty('value', zone)
+  await expect(dialog.getByTestId('chat-zone')).toContainText(zone)
   await expect(dialog.getByTestId('chat-input')).toHaveValue('Original user input')
   await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
-  await expect.poll(() => serializedChatRule(dialog.getByRole('textbox', { name: '标题' }))).toBe(taskInput.chatName)
+  await expect(dialog.getByTestId('chat-quick-title')).toHaveValue(quickTitle)
+  await expect(dialog.getByTestId('chat-name-preview')).toHaveText('[Rerun source] rerun · Release {task.name}')
   const prompt = dialog.locator('details').filter({ has: page.locator('summary', { hasText: 'Task prompt' }) })
   await expect(prompt).not.toHaveAttribute('open', '')
   await prompt.locator('summary').click()
@@ -64,6 +66,7 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   const submitted = accepted.request().postDataJSON()
   expect(submitted.prompt).toBe(taskInput.prompt)
   expect(submitted.input).toBe('Edited rerun input')
+  expect(submitted.quickTitle).toBe(quickTitle)
   expect(submitted.chatNo).toMatch(/^[0-9a-f]{6}$/)
   expect(submitted.chatNo).not.toBe(preview.chatNo)
   expect(submitted).not.toHaveProperty('role')
@@ -94,9 +97,11 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   const dialog = page.getByTestId('chat-creation-dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog.getByTestId('chat-input')).toHaveValue('')
-  await dialog.getByTestId('task').selectOption(saved.tasks[0].id)
-  await dialog.getByTestId('chat-zone').selectOption(zone)
+  await expect(dialog.getByTestId('chat-quick-title')).toHaveValue('')
+  await selectChatOption(dialog.getByTestId('task'), saved.tasks[0].id)
+  await selectChatOption(dialog.getByTestId('chat-zone'), zone)
   await dialog.getByTestId('chat-input').fill('Manually supplied input')
+  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^\[Rerun source\] manual-rerun · [0-9a-f]{6}$/)
   await expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
   expect(server.herdrTabs()).toEqual([])
   await page.screenshot({ path: info.outputPath('rerun-missing-metadata-mobile.png'), fullPage: true })

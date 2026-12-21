@@ -12,7 +12,7 @@ fn package(config: &herdr_bot::Config, id: &str) -> PathBuf {
 
 fn task(id: &str, name: &str) -> Value {
     json!({
-        "id":id, "name":name, "group":"Operations", "chatName":"{task.name}",
+        "id":id, "name":name, "group":"Operations",
         "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default",
         "skill":null, "prompt":""
     })
@@ -58,7 +58,7 @@ async fn writes_follow_the_source_file_not_the_selected_suite() {
     assert_clean(&list);
     assert_eq!(list["tasks"], json!([first, target, sibling, last]));
 
-    let input = json!({"name":"New", "agent":"omp", "chatName":"{task.name}", "suite":"alpha-omp"});
+    let input = json!({"name":"New", "agent":"omp", "suite":"alpha-omp"});
     let created = ok_body(&post_json_over_tcp(addr, "/api/tasks", &input.to_string()).await);
     let new_task = &created["tasks"][1];
     assert_eq!(new_task["name"], "New");
@@ -72,7 +72,7 @@ async fn writes_follow_the_source_file_not_the_selected_suite() {
     let root_after_create = fs::read(&root).unwrap();
 
     let path = "/api/tasks/second";
-    let edit = json!({"name":"Edited", "agent":"omp", "chatName":"{task.name}", "suite":"zulu-omp"});
+    let edit = json!({"name":"Edited", "agent":"omp", "suite":"zulu-omp"});
     let updated = ok_body(&request_json_over_tcp(addr, "PUT", path, Some(&edit.to_string())).await);
     target["name"] = json!("Edited");
     target["suite"] = json!("zulu-omp");
@@ -145,7 +145,7 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
         let group = format!("{route}/group");
         let preview = json!({"zone":"zone", "taskId":id}).to_string();
         let launch = json!({"zone":"zone", "taskId":id, "chatNo":"a12345"}).to_string();
-        let edit = r#"{"name":"Changed","chatName":"{task.name}","agent":"omp"}"#;
+        let edit = r#"{"name":"Changed","agent":"omp"}"#;
         for (method, path, payload) in [
             ("GET", route.as_str(), None),
             ("PUT", &route, Some(edit)),
@@ -203,7 +203,7 @@ async fn a_corrupt_file_is_excluded_as_a_unit_and_reloaded_after_repair() {
     assert_eq!(list["tasks"], json!([first]));
     assert_eq!(ok_body(&get_over_tcp(addr, "/api/tasks/root").await)["task"], first);
     assert_rejected(&get_over_tcp(addr, "/api/tasks/bundled").await, 500, "tasks-corrupt");
-    let input = r#"{"name":"Created","chatName":"{task.name}","agent":"omp"}"#;
+    let input = r#"{"name":"Created","agent":"omp"}"#;
     let created = ok_body(&post_json_over_tcp(addr, "/api/tasks", input).await);
     let new_task = &created["tasks"][1];
     assert_eq!(new_task["name"], "Created");

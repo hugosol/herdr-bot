@@ -22,8 +22,6 @@ impl IntoResponse for TaskErrorContext<'_> {
             | TaskError::WriteFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
             TaskError::InvalidGroup
             | TaskError::NameRequired
-            | TaskError::ChatNameRequired
-            | TaskError::ChatNameNotSingleLine
             | TaskError::AgentRequired
             | TaskError::UnknownAgent(_)
             | TaskError::InvalidTaskType

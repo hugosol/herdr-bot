@@ -9,7 +9,7 @@ export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string 
 export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
 export type TriggerFile = { id: string; zone_id: string; path: string }
 export type TaskLaunchSnapshot = (ChatLaunchOptions & { agent: 'omp' | 'pi' }) |
-  (Pick<ChatLaunchOptions, 'model' | 'thinking' | 'prompt' | 'chatNameRule' | 'sendInitialMessage'> & { agent: 'pi-durable' })
+  (Pick<ChatLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { agent: 'pi-durable' })
 export type MessageTarget = { type: 'current_chief' } | { type: 'chat'; chat_id: string }
 export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
 export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>> }
@@ -60,10 +60,10 @@ export function conditionDetails(condition: TriggerCondition | null): [name: str
 function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
   const launch = object(value)
   if (!launch) return
-  const { agent, suite, model, thinking, skill, prompt, chatNameRule, sendInitialMessage } = launch
-  if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' || typeof chatNameRule !== 'string' ||
+  const { agent, suite, model, thinking, skill, prompt, sendInitialMessage } = launch
+  if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' ||
     (sendInitialMessage !== undefined && typeof sendInitialMessage !== 'boolean')) return
-  const fields = { model, thinking, prompt, chatNameRule, ...(sendInitialMessage === false && { sendInitialMessage }) }
+  const fields = { model, thinking, prompt, ...(sendInitialMessage === false && { sendInitialMessage }) }
   if (agent === 'pi-durable') return { ...fields, agent }
   if ((agent === 'omp' || agent === 'pi') && (suite === null || typeof suite === 'string') &&
     (skill === null || typeof skill === 'string')) {

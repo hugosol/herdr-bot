@@ -44,7 +44,7 @@ async fn creation(server: &TestServer, path: &str) -> Value {
 async fn create_pending(server: &TestServer, fixture: &HerdrFixture, zone: &str, task: &str) -> String {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
     let offset = fixture.calls().len();
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"input":"/settings"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"quickTitle":"Cross-source launch","input":"/settings"})).await;
     let path = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -90,16 +90,17 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let zone = root.path().join("zone"); fs::create_dir(&zone).unwrap();
         let zones = post(&server, "/api/zones", json!({"id": zone, "path":zone})).await;
         let zone = zones["zones"][0]["id"].as_str().unwrap();
-        let tasks = post(&server, "/api/tasks", json!({"name":"Cross source", "chatName":"Zone first literal", "agent":agent,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
+        let tasks = post(&server, "/api/tasks", json!({"name":"Cross source", "agent":agent,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
         let first = tasks["tasks"][0]["id"].as_str().unwrap();
-        let renamed = post(&server, "/api/tasks", json!({"name":"Cross source renamed", "chatName":"Zone final literal", "agent":agent,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
+        let renamed = post(&server, "/api/tasks", json!({"name":"Cross source renamed", "agent":agent,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
         let renamed = renamed["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Cross source renamed").unwrap()["id"].as_str().unwrap();
         let chat = common::ChatCredentials::register(server.addr(), id, json!({"cwd":"C:/current","sessionName":"Connect first literal","agentType":agent})).await;
         let original = by_chat(&history(&server).await, &chat.chat_id).clone();
         event(&server, &chat, "state", Some(json!({"value":"working"}))).await;
         post(&server, "/api/shutdown/monitor", json!({"chatId":chat.chat_id,"selected":true})).await;
         let mut managed_ids = Vec::new();
-        for (round, task, name) in [(1,first,"Zone first literal"), (2,renamed,"Zone final literal")] {
+        for (round, task, name) in [(1,first,"[Cross source] zone · Cross-source launch"),
+            (2,renamed,"[Cross source renamed] zone · Cross-source launch")] {
             let release = root.path().join(format!("release-{round}"));
             let managed_native = format!("{id}-managed-{round}");
             fixture.set_behavior(json!({"native_session":{"source":format!("herdr:{agent}"),"agent":agent,"kind":"id","value":managed_native},"native_session_gate":{"wait_for_file":release,"timeout_ms":40000}}));

@@ -176,7 +176,7 @@ fn users(request: &Value) -> Vec<&str> {
 async fn save_task(server: &TestServer, model: &str, thinking: &str, prompt: &str) {
     let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
         "name":"pi-durable-test", "agent":"pi-durable", "taskType":"normal", "defaultZone":"runtime-zone",
-        "chatName":"Original name", "model":model, "thinking":thinking, "prompt":prompt,
+        "model":model, "thinking":thinking, "prompt":prompt,
     }).to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
 }
@@ -197,7 +197,7 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     }).to_string()).await, 200);
     save_task(&server, "gpt-6.2-sol", "default", "Saved directive").await;
     let mut request = json!({
-        "taskId":"pi-durable-test", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
+        "taskId":"pi-durable-test", "quickTitle":"  Review {chat.no}  ", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
     });
     let rejected = post_json_over_tcp(server.addr(), CREATE, &request.to_string()).await;
     assert_eq!(body(rejected, 400)["code"], "invalid-orchestrate-input");
@@ -217,6 +217,8 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     process.assert_exited().await;
 
     let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
+    assert_eq!(history["name"], "[pi-durable-test] runtime-zone · Review {chat.no}");
+    assert_eq!(history["launchOptions"]["quickTitle"], "Review {chat.no}");
     assert_eq!(history["launchOptions"]["sendInitialMessage"], false);
     assert_eq!(history["launchOptions"]["prompt"], "Launch directive");
     assert!(history["launchOptions"]["input"].is_null());

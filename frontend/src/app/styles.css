@@ -682,52 +682,6 @@ html:has(.shutdown-takeover[open]) { overflow: hidden; }
   overflow-wrap: anywhere;
 }
 
-/* 预览优先：名称示例置顶，命名规则与 agent/Task 设置在其后并排。 */
-.task-preview-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 1rem 1.1rem;
-  border: 1px solid var(--nier-info);
-  border-left: 0.3rem solid var(--nier-info);
-  border-radius: 0;
-  background: var(--nier-surface);
-}
-
-.task-preview-card__label {
-  color: var(--nier-info);
-  font-size: 0.82rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.task-preview {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--nier-ink);
-  font-size: 1.35rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.task-preview-card__hint {
-  color: var(--nier-muted);
-  line-height: 1.5;
-}
-
-.task-compose {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 1.25rem;
-  align-items: start;
-}
-
-.task-compose__primary {
-  min-width: 0;
-}
-
 .task-settings {
   display: flex;
   flex-direction: column;
@@ -748,126 +702,6 @@ html:has(.shutdown-takeover[open]) { overflow: hidden; }
 
 .task-settings .task-hint {
   margin-top: -0.2rem;
-}
-
-.chat-name-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.chat-name-editor__surface {
-  min-height: 4.5rem;
-  padding: 0.75rem;
-  border: 1px solid var(--nier-info);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-  font-size: 1rem;
-  line-height: 2.3;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  cursor: text;
-}
-
-.chat-name-editor__surface:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: 2px;
-}
-
-.chat-name-editor__surface[aria-disabled='true'] {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.chat-name-editor__surface:empty::before {
-  content: attr(data-placeholder);
-  color: var(--nier-info);
-  pointer-events: none;
-}
-
-.chat-name-token {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.1rem;
-  margin: 0 0.08rem;
-  padding: 0.15rem 0.3rem 0.15rem 0.4rem;
-  border: 1px solid var(--nier-info);
-  border-radius: 0;
-  background: var(--nier-info-bg);
-  color: var(--nier-ink);
-  font-size: 0.9rem;
-  line-height: 1.5;
-  white-space: nowrap;
-  vertical-align: middle;
-  user-select: none;
-}
-
-.chat-name-token__remove {
-  display: inline-grid;
-  place-items: center;
-  width: 1.55rem;
-  height: 1.55rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--nier-info);
-  font: inherit;
-  font-size: 1.05rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.chat-name-token__remove:hover:enabled {
-  background: var(--nier-info-bg);
-}
-
-.chat-name-token__remove:focus-visible,
-.task-field-buttons button:focus-visible {
-  outline: 2px solid var(--nier-info);
-  outline-offset: 2px;
-}
-
-.chat-name-editor > .task-hint {
-  margin: 0;
-}
-
-.chat-name-editor .task-fields {
-  margin: 0;
-}
-
-.task-fields {
-  margin: 0.75rem 0;
-  padding: 0.75rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-}
-
-.task-fields legend {
-  padding: 0 0.35rem;
-  color: var(--nier-info);
-  font-size: 0.85rem;
-}
-
-.task-field-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.task-field-buttons button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
-  background: var(--nier-surface);
-  color: var(--nier-ink);
-  cursor: pointer;
 }
 
 .task-hint {
@@ -902,28 +736,8 @@ html:has(.shutdown-takeover[open]) { overflow: hidden; }
   }
 }
 
-@media (max-width: 720px) {
-  .task-compose {
-    grid-template-columns: 1fr;
-  }
-
-  .task-preview {
-    font-size: 1.15rem;
-  }
-
-  /* 变量旁的 × 是触控删除入口，手机上保留 44px 的可点击区域。 */
-  .chat-name-token__remove {
-    width: 2.75rem;
-    height: 2.75rem;
-  }
-}
-
 @media (max-width: 640px) {
   .task-item__fields {
     grid-template-columns: 1fr;
-  }
-
-  .task-field-buttons button {
-    flex: 1 1 auto;
   }
 }

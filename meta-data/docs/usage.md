@@ -37,11 +37,11 @@ Run、Chat 历史和 zone 登记是本机运行数据，默认在 `.data`。Map 
 
 ## Chat 显示编号与身份
 
-Chat 命名规则支持 `{zone.name}`、`{task.name}`、`{agent}`、`{chat.no}`。`{chat.no}` 是本次发起的六位小写十六进制显示编号，不保证递增或全局唯一；它只参与名称展示，不用于查询、关联或消息投递。
+使用 Task 发起时，名称统一为 `[Task 名称] zone ID 末段 · 显示编号`。例如 `myhub/herdr-bot` 对应 `[审查] herdr-bot · a7f3c2`，与登记目录无关。快捷标题只替换末尾的编号。自动发起不设快捷标题；Map 管理者等原本独立命名的场景不变。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
 
 发起预览返回 `chatNo`，手动创建请求原样提交该 `chatNo`，保持预览名称与实际名称一致。创建结果、历史、chief 和 Run 关联中的 `chatId` 仍是持久 Chat 身份，与显示编号无关。
 
-升级时同步更新页面、调用方及现有 Task／Trigger 发起配置中的名称模板，将旧占位符 `{chat.id}` 改为 `{chat.no}`；旧占位符不再展开，旧的预览／创建请求字段不提供别名。已经创建的 Chat 名称、历史身份和原生会话记录不重写。
+旧 Task 和 Trigger 配置请在停服并备份后[离线迁移](../../docs/usage.md#升级前检查)。已有的发起名称、历史身份和原生会话记录不重写。
 
 ## 本机 AgentHost 选择
 
@@ -120,7 +120,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 新表单用目标默认值预填，用户可以修改；编辑已有配置时回填保存值。窗口确认只更新草稿，最终“保存规则”才校验、写入并更新运行中的规则。校验失败不写文件；配置被其他页面或外部修改时拒绝覆盖，需刷新后重新编辑。取消不保存，也不发起 Bot。
 
-保存的发起配置快照与手动发起、Rerun 使用相同的参数含义，不另设一份 Trigger 专属提示词。pi-durable chief 的快照保存 agent、模型、思考级别、固定指示与命名规则，不包含 Suite、初始 Skill 或 Herdr Workspace；zone、本次输入与文件材料保存在动作中。chief 的固定指示、本次输入与材料地址按既有提示词规则合并为一次初始提交；恢复不重放。快照中已保存的参数不随目标默认值改变；Task、Map、Suite、脚本及文件内容仍通过引用使用当前资源。每次触发发起新的执行，不恢复历史 Chat。
+保存的发起配置快照与手动发起、Rerun 使用相同的参数含义，不另设一份 Trigger 专属提示词。pi-durable chief 的快照保存 agent、模型、思考级别与固定指示，不包含 Suite、初始 Skill 或 Herdr Workspace；zone、本次输入与文件材料保存在动作中。chief 的固定指示、本次输入与材料地址按既有提示词规则合并为一次初始提交；恢复不重放。快照中已保存的参数不随目标默认值改变；Task、Map、Suite、脚本及文件内容仍通过引用使用当前资源。每次触发发起新的执行，不恢复历史 Chat。
 
 已有手工维护的 Task 调用若未记录发起配置快照，仍按原方式使用 Task 设置。仅修改启停或条件不会替它补写快照；通过“编辑发起配置”确认并最终保存后，才保存本次选定的 Task 发起设置。
 
@@ -555,7 +555,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 - Task 列表与编辑器重新读取当前 Suite 权威定义；失效引用仍显示原 ID 及原因。切换 agent 不会偷偷清空或改选 Suite，不兼容的原选择保留为不可用项，必须显式修正。
 - 保存 Task 和发起 Chat 时检查所选包及宿主是否匹配，不以本机依赖是否齐备为条件。新进程 Resume 优先使用 Chat 发起选项里的 ID 读取当前包，不跟随 Task 改选。只有未记录发起选项的旧 Chat 才按[历史恢复规则](#历史-chat-resume)查找来源 Task。
-- Suite 不替换 Task 的初始 Skill、固定 prompt、模型、思考级别或命名规则。修改定义不会主动重配已运行的 Chat。
+- Suite 不替换 Task 的初始 Skill、固定 prompt、模型或思考级别。修改定义不会主动重配已运行的 Chat。
 - 删除前核对清单。包内所有 Task 都随包移除，包括未选择该 Suite 的定义。包外选择该 Suite 的 Task 保持原样，使用时会报告缺失。清单保留每处重号定义，并标出无法读取的来源。取消不写入。
 - 确认后即使有 Task 或 Bot 引用也会删除 `suite.json`、`mcp.json`、`lsp.json`、`dap.json`、`tasks.json`、`setup.toml` 和 `setup.md`。目录为空才移除。其他文件、本机配置、工具、缓存和历史记录不变。需要时恢复原包或手动修正引用。
 - 确认时重新检查包文件和关联清单。若已变化，返回 `409 suite-conflict`，须重新预览。多个文件不保证事务或失败回滚。
@@ -634,7 +634,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ## Task 模型与删除
 
-Task 页以紧凑清单展示名称、用途、Agent、模型／思考级别与 Suite。搜索支持名称、Agent、类型、模型、Skill 和 Suite 名称／ID，可与 Agent 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取命名示例、Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
+Task 页以紧凑清单展示名称、用途、Agent、模型／思考级别与 Suite。搜索支持名称、Agent、类型、模型、Skill 和 Suite 名称／ID，可与 Agent 筛选组合；计数显示当前匹配数与总数，清除筛选不会修改任何 Task。展开“查看配置与提示词”可读取Task 设置与完整 prompt；固定扩展统一在 Suite 页面查看，失效 Suite 的错误不必展开即可看到。
 
 新增与编辑仍经过“Task 预设 → 扩展配置 → 确认保存”三步，只有明确保存并收到后端成功响应才更新共享定义。编辑器自动聚焦显示名、限制键盘焦点在弹窗内，按 Escape 不关闭弹窗，点击“取消”放弃修改，关闭后焦点回到原入口；保存期间不能取消。底部操作保持可达。Task、Suite 与其他入口共用[主界面导航](../../docs/usage.md#页面导航)。桌面布局可直接在侧栏选择；手机布局可在导航条内左滑到配置组，或从左上角菜单选择。
 
@@ -665,19 +665,23 @@ Chat 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保�
 
 Zone 行与 Task 行的“发起 Chat”打开同一个弹窗，zone 与 Task 均可重新选择。从 zone 打开时预选该 zone；从 Task 打开时预选该 Task 和已登记的默认 zone；没有可用默认值时需手动选择。
 
+点选 zone 或 Task 可浏览列表，Task 按分组展示。方向键移动，Enter 确认，Esc 取消；手机上使用独立选择面板。顶部“最近使用”按当前浏览器分别保留最多 3 个成功发起的 zone 和 Task，仅显示当前可用项，不改变默认选择或原分组。
+
+**发起选项** 默认收起，摘要分两行显示 agent、模型、思考级别和 Suite、初始 Skill。点开即可修改；选择不兼容时自动展开。“仅启动”不展示初始 Skill。
+
 发起弹窗用亮紫色边框标出入口带入的 zone、Task 和 Suite。弹窗自动选择的首个 Task 及其默认值不标色。修改选项后，对应边框恢复普通样式，改回原值也不再标色。切换 Task 会同时取消 Task 和 Suite 的标色，即使两个 Task 使用相同的 Suite；未变的 zone 保留标色。关闭后重新打开弹窗，按本次入口重新标色。
 
-默认勾选 **发送初始指示**。取消勾选后点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口重新勾选可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
+默认选择 **启动并发送**。改选并点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口切回“启动并发送”可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
 
-历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、补充说明和命名规则预填。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
+历史 Chat 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、agent、Suite、model、thinking、初始 Skill、固定 prompt、zone、补充说明和快捷标题预填。没有已记录的快捷标题时使用新的显示编号，不从旧名称猜测标题。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能创建。确认后发起独立 Chat，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
 
-发起弹窗的 zone 选项只显示稳定 ID，不显示本机绝对路径。选择 Task 后可展开默认收起的 **Task prompt** 区域，只读查看本次固定指示；Rerun 有历史 prompt 时显示该历史值，可在下方填写 **补充说明**，不修改固定指示或 Task。选择初始 Skill 后可展开 **Skill 参数** 单独填写。
+发起弹窗的 zone 选项只显示稳定 ID，不显示本机绝对路径。选择 Task 后可展开默认收起的 **Task prompt** 区域，只读查看本次固定指示；Rerun 有历史 prompt 时显示该历史值，可填写 **补充说明**，不修改固定指示或 Task。选择初始 Skill 后可展开 **Skill 参数** 单独填写。
 
 首次选择和每次切换 Task 都将 agent、Suite、model、thinking 和初始 Skill 刷新为该 Task 的设置，之后仍可手动修改。发起弹窗与 Task 编辑器共用选项联动和兼容性校验：切换 agent 将 model、thinking 重置为“沿用 Agent 默认值”，保留 Suite 和 Skill；不兼容的选择须显式修正。切换模型保留兼容的思考级别，不兼容则重置并提示。
 
-**标题** 初始使用来源 Task 的命名规则或 Rerun 记录的规则。切换 Task、zone、agent 或 Suite 不会替换标题规则，弹窗顶部直接预览本次发起名称。点击标题旁的 **＋** 在光标处插入变量，也可直接输入文字。点击变量旁的 **×**、选中变量后按 Delete 或退格、或在变量后按退格，只删除该变量，保留分隔符。误删可用 Ctrl+Z 或 **＋** 中的 **撤销** 恢复。补充说明随内容伸缩，达到可视区域高度的一半（手机为 40%）后可在框内滚动，不截断输入。只切换 zone 不重置 agent、Suite、model、thinking、Skill 或补充说明。重复选择当前 Task 或 zone 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Chat，不回写 Task；关闭后重新打开不保留临时修改。点击创建或仅启动后，弹窗底部显示进度。进度条按实际阶段推进，不代表剩余时间；失败或无法确认状态时请查看提示。
+弹窗顶部预览发起名称，点击编号即可填写 **快捷标题**。单行纯文本，忽略首尾空白，允许重名，清空后恢复显示编号。切换 Task 和 zone 不清空快捷标题。补充说明随内容伸缩，达到可视区域高度的一半（手机为 40%）后可在框内滚动，不截断输入。长文可切换到 **专注编辑**，点击退出或按 Escape 回到表单。只切换 zone 不重置 agent、Suite、model、thinking、Skill 或补充说明。重复选择当前 Task 或 zone 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Chat，不回写 Task；关闭后重新打开不保留临时修改。点击创建或仅启动后，弹窗底部显示进度。进度条按实际阶段推进，不代表剩余时间；失败或无法确认状态时请查看提示。
 
-名称预览与创建请求均接受可选 `agent` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。创建请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Chat 的覆盖值。
+名称预览与创建请求均接受可选 `agent` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。创建请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。手动创建可提交可选的 `quickTitle`，`expectedName` 应为替换后的完整预览名称。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Chat 的覆盖值。
 
 手动发起、Rerun、Trigger 与委派只指定 zone，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。所选宿主启动目标后，页面会显示“正在初始化输入”，直到后端确认本次原生会话的输入管线已就绪。确认身份和接入后，只向本次会话的 connect-bot 提交一次初始指示，不操作终端。没有正文和初始 Skill 时无需发送。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
@@ -701,7 +705,7 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决定是否另行创建能力或停止；同意创建不等于授权执行原业务。启动委派后，chief 不阻塞等待业务完成，也不把启动回执当作交付；收到报告后呈现结果，不自动发起下一项工作。
 
-仅启动 chief 时仍取得当前 chief 身份，不自动发起首轮对话。勾选「发送初始指示」但合成内容为空时，同样等待用户输入。
+仅启动 chief 时仍取得当前 chief 身份，不自动发起首轮对话。选择「启动并发送」但合成内容为空时，同样等待用户输入。
 
 ## 当前 chief 的后端权威
 
@@ -756,7 +760,7 @@ Task 配置分为两组：
 
 创建 normal Task 前，用 `GET /api/tasks` 读取已有 `tasks` 与当前 `options`，按本次需求选择合法执行配置。
 
-`POST /api/tasks` 接收 `name`、`chatName`、`agent`、`taskType`、`model`、`thinking`、`skill`、`prompt`、`suite`，可选 `group`、`defaultZone`、[卡面样式 `cardStyle`](#task-卡片和列表)；创建普通 Task 时 `taskType` 为 `normal`，无初始 Skill 或 Suite 时对应值为 null。ID 由服务分配，不提交 `id` 或已退役的 `extensions`。字段校验以当前 `backend/src/tasks/mod.rs` 的 `TaskInput` 为准。
+`POST /api/tasks` 接收 `name`、`agent`、`taskType`、`model`、`thinking`、`skill`、`prompt`、`suite`，可选 `group`、`defaultZone`、[卡面样式 `cardStyle`](#task-卡片和列表)；创建普通 Task 时 `taskType` 为 `normal`，无初始 Skill 或 Suite 时对应值为 null。ID 由服务分配，不提交 `id` 或已退役的 `extensions`。字段校验以当前 `backend/src/tasks/mod.rs` 的 `TaskInput` 为准。
 
 创建成功返回保存后的 `tasks/options`，不是单个 Task。核实新增对象的真实 ID，再以 `GET /api/tasks/{URL编码ID}` 从响应 `task` 完整读回；配置由服务持久化，不绕过接口写底层配置文件。此接口只创建定义，不启动 Chat 或执行目标业务。
 
@@ -767,7 +771,7 @@ Task 配置分为两组：
 1. `GET /api/tasks/{URL编码ID}` 取得完整 `task`，与本次修改前的完整配置比较。查询 Bot 目录核实全部绑定及共享影响；目录问题妨碍判断则阻塞，新增共享影响须确认。目标身份不得从名称或 cwd 推断。
 2. 按 `meta-data/docs/workflow-runtime.md` 的“公开接口与持久字段参考”检查真实执行关联及运行使用：目标不是执行者或本流程执行者的 Task，不受 running/paused Run 的配置不变约束。覆盖管理者 Task、保存的执行 taskId 和关联 Map/Bot 的 Task 引用；记录或定义不可读则阻塞。暂停、未接管、节点完成或 Chat 空闲不解除禁写，不操作运行状态绕过。
 3. 核实本次仅改 prompt 的保存授权，保存前重读完整配置、绑定与运行使用，变化则停止。Task 接口不提供 Bot 式 revision；使用原配置比较，不自造版本号或宣称跨进程锁。
-4. `PUT /api/tasks/{URL编码ID}` 完整提交 name、chatName、agent、taskType、model、thinking、skill、prompt、suite，仅替换 prompt。ID 只用于 URL，suite 原样保留稳定 ID 或 null；不发送已退役 extensions。请求／响应以当前契约为准，不明时核实 `backend/src/tasks/mod.rs` 的 TaskInput 和 `backend/src/lib.rs` 路由；字段不能无损保留则停止。PUT 返回 tasks/options 列表。
+4. `PUT /api/tasks/{URL编码ID}` 完整提交 name、agent、taskType、model、thinking、skill、prompt、suite，仅替换 prompt。ID 只用于 URL，suite 原样保留稳定 ID 或 null；不发送已退役 extensions。请求／响应以当前契约为准，不明时核实 `backend/src/tasks/mod.rs` 的 TaskInput 和 `backend/src/lib.rs` 路由；字段不能无损保留则停止。PUT 返回 tasks/options 列表。
 5. 再次 GET，核对 prompt 与已确认的目标文本逐字一致、全部非目标字段及绑定不变。失败或效果不明时先查询实际效果，保留错误和部分生效事实，不盲重试或回滚。按本次交付要求提供完整读回配置与核对结论。
 
 适用于独立 Chat 与 workflow 中获准的 Task.prompt 修改；只读核实与保存读回不能证明实际模型或业务效果。

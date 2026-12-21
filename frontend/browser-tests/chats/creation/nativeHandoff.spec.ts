@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { activate, expectDialogInsideViewport, scrollToDialogAction } from '../../support/ui'
+import { activate, expectDialogInsideViewport, scrollToDialogAction, selectChatOption } from '../../support/ui'
 
 type Observation = {
   pid: number
@@ -179,7 +179,7 @@ export function createNativeWorkflow(sdk, context, options) {
     const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-handoff', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native handoff manager', taskType: 'manager', agent: 'pi-durable', chatName: '{task.name}',
+      name: 'Native handoff manager', taskType: 'manager', agent: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
@@ -191,15 +191,16 @@ export function createNativeWorkflow(sdk, context, options) {
       } },
     }))
     const task = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native handoff chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'native-handoff',
+      name: 'Native handoff chief', taskType: 'chief', agent: 'pi-durable', defaultZone: 'native-handoff',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(task.ok(), await task.text()).toBe(true)
     await page.goto(server.baseURL)
     await activate(page.getByRole('button', { name: 'chief bot', exact: true }), touch)
     const creation = page.getByTestId('chat-creation-dialog')
-    await creation.getByTestId('task').selectOption({ label: 'Native handoff chief（pi-durable）' })
-    await creation.getByTestId('chat-zone').selectOption('native-handoff')
+    const chiefTask = (await task.json()).tasks.find((item: { name: string }) => item.name === 'Native handoff chief')
+    await selectChatOption(creation.getByTestId('task'), chiefTask.id, touch)
+    await selectChatOption(creation.getByTestId('chat-zone'), 'native-handoff', touch)
     const input = creation.getByTestId('chat-input')
     if (touch) await input.tap()
     await input.fill('Produce and return the nested result.')
@@ -260,7 +261,7 @@ export function createNativeWorkflow(sdk, context, options) {
       const historyPanel = page.getByRole('region', { name: 'Orchestrate 历史' })
       await historyPanel.locator('summary').click()
       const resumedResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
-      await historyPanel.getByRole('button', { name: 'Resume Native handoff chief', exact: true }).click()
+      await historyPanel.getByRole('button', { name: `Resume ${identity.name}`, exact: true }).click()
       const resumed = await resumedResponse
       expect(resumed.ok(), await resumed.text()).toBe(true)
       const restored = await resumed.json()

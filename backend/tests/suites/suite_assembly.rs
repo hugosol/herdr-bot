@@ -39,7 +39,7 @@ async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
         let original = fs::read(&manifest).unwrap();
         let server = start(&config, &root).await;
         let task = post(&server, "/api/tasks", json!({"name":"Project", "agent":agent, "suite":"shared",
-            "model":"default", "thinking":"default", "chatName":"Project {chat.no}", "prompt":""})).await;
+            "model":"default", "thinking":"default", "prompt":""})).await;
         assert_eq!(task.status, 200, "{}", task.body);
         let saved: Value = serde_json::from_str(&task.body).unwrap();
         let release = root.path().join("release");
@@ -524,7 +524,7 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
     let lsp = json!({"servers":{"fixture":{"command":"server-command"}}});
     fs::write(package.join("mcp.json"), mcp.to_string()).unwrap();
     fs::write(package.join("lsp.json"), lsp.to_string()).unwrap();
-    let task: Task = serde_json::from_value(json!({"id":"task-1","name":"Cache","chatName":"{task.name}",
+    let task: Task = serde_json::from_value(json!({"id":"task-1","name":"Cache",
         "agent":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"tools"})).unwrap();
     let prepare = || {
         let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),

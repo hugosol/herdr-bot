@@ -40,7 +40,7 @@ async fn setup(server: &TestServer, root: &TempDir) -> (String, String) {
     fs::create_dir_all(&zone).unwrap();
     let zones = post(server, "/api/zones", json!({"id": zone, "path":zone})).await;
     let zone = zones["zones"][0]["id"].as_str().unwrap().to_owned();
-    let tasks = post(server, "/api/tasks", json!({"name":"OMP history", "chatName":"OMP exact {chat.no}", "agent":"omp", "model":"default", "thinking":"default", "skill":null, "prompt":""})).await;
+    let tasks = post(server, "/api/tasks", json!({"name":"OMP history", "agent":"omp", "model":"default", "thinking":"default", "skill":null, "prompt":""})).await;
     (zone, tasks["tasks"][0]["id"].as_str().unwrap().to_owned())
 }
 async fn create(server: &TestServer, zone: &str, task: &str) -> Value {
@@ -177,7 +177,8 @@ async fn pending_omp_identity_does_not_hold_creation_registration_or_current_sta
     let pending = history["sessions"].as_array().unwrap().iter().find(|r| r["chatId"]==pending_chat.chat_id).unwrap();
     assert_eq!(pending["records"][0]["sessionId"], "omp-pending-exact-id");
     assert_eq!(pending["records"][0]["cwd"],zone);
-    assert!(pending["records"][0]["launchTitle"].as_str().unwrap().starts_with("OMP exact "));
+    assert_eq!(pending["records"][0]["launchTitle"], accepted["name"]);
+    assert!(pending["records"][0]["launchOptions"]["quickTitle"].is_null());
     let after = current(&server).await;
     let after_rows = after["sessions"].as_array().unwrap();
     assert_eq!(after_rows.len(), before.len() + 1);

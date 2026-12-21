@@ -834,7 +834,7 @@ async fn app_resume_with_correlated_identity(agent: &str, scenario: &str) {
     app.set_behavior(app_behavior("tab-real", "pane-real", "t27"));
     core.set_behavior(core_behavior("t27", "tab-real"));
     let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
-    let stored = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"App origin","chatName":"Original", "agent":agent, "model":"default", "thinking":"default","prompt":""}).to_string()).await;
+    let stored = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"App origin","agent":agent, "model":"default", "thinking":"default","prompt":""}).to_string()).await;
     assert!((200..300).contains(&stored.status), "{}", stored.body);
     let stored: Value = serde_json::from_str(&stored.body).unwrap();
     let native = cwd.join("history-native.jsonl");

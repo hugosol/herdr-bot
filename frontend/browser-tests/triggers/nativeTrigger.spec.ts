@@ -45,7 +45,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     expect(registered.ok(), await registered.text()).toBe(true)
     async function task(name: string, taskType: 'chief' | 'manager' | 'normal', prompt: string) {
       const response = await page.request.post(server.baseURL + '/api/tasks', { data: {
-        name, taskType, agent: taskType === 'normal' ? 'pi' : 'pi-durable', chatName: '{task.name}',
+        name, taskType, agent: taskType === 'normal' ? 'pi' : 'pi-durable',
         model: taskType === 'normal' ? 'default' : 'native-model', thinking: taskType === 'normal' ? 'default' : 'off', skill: null, prompt,
       } })
       expect(response.ok(), await response.text()).toBe(true)
@@ -88,12 +88,13 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).chats
     }
-    await expect.poll(async () => (await chats()).map(chat => chat.name).sort()).toEqual(['Trigger native chief', '[M]Trigger native Map'])
+    const chiefName = /^\[Trigger native chief\] native-trigger · [0-9a-f]{6}$/
+    await expect.poll(async () => (await chats()).map(chat => chat.name).sort()).toEqual(['[M]Trigger native Map', expect.stringMatching(chiefName)])
     await expect.poll(() => received.some(text => text.includes('CHIEF-FIXED-INSTRUCTIONS') && text.includes('CHIEF-TRIGGER-INPUT') && text.includes(brief))).toBe(true)
     await expect.poll(() => received.filter(text => text.startsWith('Workflow work input:\n')).map(text => JSON.parse(text.slice(text.indexOf('\n') + 1)))
       .find(work => work.request === 'MAP-TRIGGER-INPUT')?.files).toEqual([{ id: 'brief', path: brief }])
     const initialChats = await chats()
-    const chief = initialChats.find(chat => chat.name === 'Trigger native chief')!
+    const chief = initialChats.find(chat => chiefName.test(chat.name))!
     async function messages() {
       const response = await page.request.get(server.baseURL + '/api/chats/orchestrate/history/' + chief.chatId)
       expect(response.ok(), await response.text()).toBe(true)

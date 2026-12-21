@@ -97,7 +97,7 @@ for (const mode of ['normal', 'config-only']) {
       const beta = packageFile('beta')
       const broken = packageFile('broken')
       const task = {
-        id: 'shared-id', name: 'Alpha task', agent: 'omp', taskType: 'normal', chatName: '{task.name}',
+        id: 'shared-id', name: 'Alpha task', agent: 'omp', taskType: 'normal',
         model: 'default', thinking: 'default', skill: null, prompt: 'PRIVATE-PROMPT',
       }
       const sibling = { ...task, id: 'sibling', name: 'Sibling' }

@@ -206,7 +206,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
       const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
         name, taskType: 'normal', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
-        defaultZone: 'work', chatName: '{task.name} {chat.no}',
+        defaultZone: 'work',
       } })
       expect(response.status()).toBe(200)
       const tasks: { name: string; id: string }[] = (await response.json()).tasks
@@ -221,7 +221,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
         { on: { domain: 'chat', error: 'AgentStartRejected' }, action: {
           type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'backup input', file_inputs: [],
           task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-            prompt: 'independent fallback', chatNameRule: 'Backup {chat.no}' },
+            prompt: 'independent fallback' },
         } },
       ] },
       { id: 'read-message', enabled: false, condition: { type: 'startup' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'original chief message' }, fallbacks: [] },
@@ -265,12 +265,10 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await expect(dialog.getByLabel('zone', { exact: true })).toHaveValue('work')
     await dialog.getByLabel('Task prompt').fill('frozen instruction')
     await dialog.getByLabel('初始 input（可为空）').fill('frozen input')
-    await dialog.getByLabel('本次 Chat 名称（可编辑规则）').fill('Scheduled {chat.no}')
     await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
     await dialog.getByLabel('Bot', { exact: true }).selectOption('second')
     await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
     await expect(dialog.getByLabel('初始 input（可为空）')).toHaveValue('frozen input')
-    await expect(dialog.getByLabel('本次 Chat 名称（可编辑规则）')).toHaveValue('Scheduled {chat.no}')
     await dialog.getByLabel('zone', { exact: true }).selectOption('')
     await dialog.getByRole('button', { name: '确认发起配置' }).click()
     await expect(dialog.getByRole('alert')).toBeVisible()
@@ -303,7 +301,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     expect(saved[0].fallbacks).toEqual(rules[0].fallbacks)
     expect(saved[0]).toMatchObject({ enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
       bot_id: 'second', input: 'frozen input', task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-        prompt: 'frozen instruction', chatNameRule: 'Scheduled {chat.no}' },
+        prompt: 'frozen instruction' },
     } })
 
     await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()

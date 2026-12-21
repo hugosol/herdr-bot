@@ -317,7 +317,6 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
         {launch.agent !== 'pi-durable' &&
           <div><dt>初始 Skill</dt><dd>{launch.skill ?? '无'}</dd></div>
         }
-        <div><dt>Chat 名称规则</dt><dd>{launch.chatNameRule}</dd></div>
         {launch.sendInitialMessage === false && <div><dt>初始指示</dt><dd>仅启动</dd></div>}
       </>}
       {action.parameters && Object.keys(action.parameters).length > 0 && <>{Object.entries(action.parameters).map(([id, value]) =>

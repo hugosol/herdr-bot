@@ -63,10 +63,10 @@ pub struct CreateChatRequest {
     skill_args: Option<String>,
     #[serde(default, deserialize_with = "present_value")]
     prompt: Option<String>,
-    /// 仅用于本次创建的命名规则；省略时使用 Task 规则，不写回 Task。
-    #[serde(default)]
-    chat_name_rule: Option<String>,
-    /// 预览时看到的名称；若有效规则渲染出的名称变化，明确拒绝而不是悄悄改名。
+    /// 本次发起的快捷标题；留空时显示短编号。
+    #[serde(default, deserialize_with = "present_value")]
+    quick_title: Option<String>,
+    /// 预览时看到的名称；若发起名称变化，明确拒绝而不是悄悄改名。
     #[serde(default)]
     expected_name: Option<String>,
 }
@@ -76,7 +76,7 @@ fn nullable_override<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Resul
     Option::deserialize(deserializer).map(Some)
 }
 
-fn present_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+pub(crate) fn present_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
@@ -95,7 +95,6 @@ pub(crate) struct ChatPreviewResponse {
     zone_name: String,
     task_id: String,
     task_name: String,
-    chat_name_rule: String,
     agent: &'static str,
 }
 
@@ -107,20 +106,15 @@ pub(crate) async fn preview_chat(state: &AppState, input: ChatPreviewRequest) ->
         return Err(Error::Task(error, ""));
     }
     let chat_no = new_chat_no();
-    let name = render_chat_name(&task.chat_name, &zone, &task, &chat_no);
-    let agent = task.agent.label();
+    let name = render_chat_name(&task.name, &input.zone, &chat_no, None);
     Ok(ChatPreviewResponse {
-            chat_no,
-            name,
-            zone_name: std::path::Path::new(&zone)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            zone,
-            task_id: task.id,
-            task_name: task.name,
-            chat_name_rule: task.chat_name,
-            agent,
+        chat_no,
+        name,
+        zone_name: launch_zone_name(&input.zone).to_owned(),
+        zone,
+        task_id: task.id,
+        task_name: task.name,
+        agent: task.agent.label(),
     })
 }
 
@@ -250,7 +244,6 @@ pub(crate) struct ChatLaunchSnapshot {
     #[serde(deserialize_with = "Option::<String>::deserialize")]
     skill: Option<String>,
     prompt: String,
-    chat_name_rule: String,
 }
 
 pub async fn create_chat(state: AppState, input: CreateChatRequest) -> Result<AcceptedChatCreation, ChatPreparationError> {
@@ -278,7 +271,7 @@ impl BotChat {
             skill: snapshot.map(|selection| selection.skill.clone()),
             skill_args: None,
             prompt: snapshot.map(|selection| selection.prompt.clone()),
-            chat_name_rule: snapshot.map(|selection| selection.chat_name_rule.clone()),
+            quick_title: None,
         };
         prepare_creation(state, input, CreationSource::Bot { task: self.task, files: self.files }).await
     }
@@ -344,29 +337,8 @@ async fn prepare_creation(
         return Err(Error::Invalid("skill-required", "请先选择初始 Skill 再填写参数。".into()).into());
     }
     if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
-    if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
-    let rule = &task.chat_name;
-    if rule.trim().is_empty() {
-        return Err(Error::Invalid(
-            "chat-name-rule-required",
-            "本次 chat-name 命名规则不能为空。未创建 Herdr Tab、未启动 agent、未提交输入。"
-                .to_string(),
-        ).into());
-    }
-    if rule.contains(|c| c == '\n' || c == '\r') {
-        return Err(Error::Invalid(
-            "chat-name-rule-not-single-line",
-            "本次 chat-name 必须是单行规则，不能包含换行。未创建 Herdr Tab、未启动 agent、未提交输入。".to_string(),
-        ).into());
-    }
-    let name = render_chat_name(rule, &zone, &task, &input.chat_no);
-    if name.trim().is_empty() {
-        return Err(Error::Invalid(
-            "chat-name-required",
-            "命名规则生成的 Chat 名称不能为空。未创建 Herdr Tab、未启动 agent、未提交输入。"
-                .to_string(),
-        ).into());
-    }
+    let quick_title = normalize_quick_title(input.quick_title)?;
+    let name = render_chat_name(&task.name, &input.zone, &input.chat_no, quick_title.as_deref());
     if let Some(expected) = input.expected_name {
         if expected != name {
             return Err(Error::Conflict(
@@ -391,6 +363,7 @@ async fn prepare_creation(
     };
     let selection = CreationSelection {
         zone_id: input.zone.trim().to_owned(),
+        quick_title,
         send_initial_message: input.send_initial_message,
         skill_args: input.skill_args,
         input: input.input.filter(|_| input.send_initial_message),
@@ -522,7 +495,7 @@ pub struct ChatCreationView {
     /// 启动后登记的持久 Chat 标识，与显示名短编号无关。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_id: Option<String>,
-    /// 按本次有效命名规则（创建覆盖或 Task 默认）生成并实际用作 Tab 显示名的名称。
+    /// 本次发起名称，也是新建 Herdr Tab 的标题。
     pub name: String,
     /// 发起创建的已登记 zone 目录。
     pub zone: String,
@@ -600,7 +573,7 @@ impl Default for ChatCreations {
     }
 }
 
-/// 生成 `{chat.no}` 使用的短编号，不是持久 Chat 标识或 Herdr Tab ID。
+/// 生成 Chat 显示编号，不是持久 Chat 标识或 Herdr Tab ID。
 pub fn new_chat_no() -> String {
     format!("{:06x}", next_token() & 0xff_ffff)
 }
@@ -618,39 +591,26 @@ pub fn is_valid_chat_no(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// 按 Task 的命名规则渲染展示名。
-///
-/// 只替换四个已知占位符，其余保留原样。`{chat.no}` 是本次的显示名短编号，
-/// `{zone.name}` 是 zone 目录的末级名称。
-pub fn render_chat_name(rule: &str, zone: &str, task: &Task, chat_no: &str) -> String {
-    let zone_name = Path::new(zone)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    // 只扫描规则本身一次；替换值中的占位符按字面保留，与页面本地预览一致。
-    let mut rendered = String::with_capacity(rule.len());
-    let mut remaining = rule;
-    while let Some(start) = remaining.find('{') {
-        rendered.push_str(&remaining[..start]);
-        remaining = &remaining[start..];
-        let replacement = [
-            ("{zone.name}", zone_name.as_str()),
-            ("{task.name}", task.name.as_str()),
-            ("{agent}", task.agent.label()),
-            ("{chat.no}", chat_no),
-        ]
-        .into_iter()
-        .find(|(placeholder, _)| remaining.starts_with(*placeholder));
-        if let Some((placeholder, value)) = replacement {
-            rendered.push_str(value);
-            remaining = &remaining[placeholder.len()..];
-        } else {
-            rendered.push('{');
-            remaining = &remaining[1..];
-        }
+fn launch_zone_name(zone_id: &str) -> &str {
+    let id = zone_id.trim();
+    id.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(id)
+}
+
+pub(crate) fn normalize_quick_title(input: Option<String>) -> Result<Option<String>, Error> {
+    let Some(title) = input else { return Ok(None) };
+    let trimmed = title.trim();
+    if trimmed.is_empty() { return Ok(None); }
+    if trimmed.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+        return Err(Error::Invalid("invalid-quick-title", "快捷标题必须是单行文本。".into()));
     }
-    rendered.push_str(remaining);
-    rendered
+    Ok(Some(if trimmed.len() == title.len() { title } else { trimmed.to_owned() }))
+}
+
+/// 使用 zone ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。
+pub(crate) fn render_chat_name(task_name: &str, zone_id: &str, chat_no: &str, quick_title: Option<&str>) -> String {
+    let zone_name = launch_zone_name(zone_id);
+    let suffix = quick_title.unwrap_or(chat_no);
+    format!("[{task_name}] {zone_name} · {suffix}")
 }
 
 /// 目标 agent 的原生启动参数：只有显式配置时才传 `--model` / `--thinking`。
@@ -689,6 +649,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
 pub(crate) struct CreationSelection {
     pub(crate) send_initial_message: bool,
     pub(crate) zone_id: String,
+    pub(crate) quick_title: Option<String>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
     pub(crate) file_inputs: Vec<crate::scheduler::maps::ResolvedFile>,
@@ -725,13 +686,13 @@ pub(crate) async fn run_creation(
         view.agent_start_outcome = Some(effect);
         view.stage = Stage::Initializing;
     };
-    let CreationSelection { zone_id, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
+    let CreationSelection { zone_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
             else if delegation.is_some() { herdr::launch::LaunchRole::Business }
             else { herdr::launch::LaunchRole::Standalone },
         zone_id: Some(&zone_id),
-        chat_name_rule: Some(&task.chat_name), send_initial_message, input, skill_args, retro,
+        quick_title, send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
             Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
             None => history::LaunchOrigin::Task,
@@ -981,59 +942,26 @@ fn next_token() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tasks::{Agent, Task};
 
-    fn task(rule: &str) -> Task {
-        Task {
-            id: "tpl-literal".to_string(),
-            group: None,
-            card_style: None,
-            default_zone: None,
-            task_type: crate::tasks::TaskType::Normal,
-            name: "审查".to_string(),
-            chat_name: rule.to_string(),
-            agent: Agent::Omp,
-            trigger: crate::tasks::TriggerConfig {
-                model: "default".into(),
-                thinking: "default".into(),
-                skill: None,
-                prompt: String::new(),
-            },
-            env: crate::tasks::EnvConfig { suite: None },
+    #[test]
+    fn launch_name_uses_the_last_nonempty_zone_id_segment() {
+        for zone in ["alpha", "team/alpha//", r" team/work\alpha\/ "] {
+            assert_eq!(render_chat_name("审查", zone, "a7f3c2", None), "[审查] alpha · a7f3c2");
         }
-    }
-
-    /// P8：四个已承诺字段与固定文字按预写的完整名称渲染，不依赖实现计算期望。
-    #[test]
-    fn renders_the_four_fields_with_literal_expected_names() {
-        let task = task("{zone.name} · {task.name} · {agent} · {chat.no}");
-        assert_eq!(
-            render_chat_name(
-                &task.chat_name,
-                r"C:\Projects\alpha",
-                &task,
-                "a7f3c2"
-            ),
-            "alpha · 审查 · omp · a7f3c2"
-        );
-        assert_eq!(
-            render_chat_name(
-                &task.chat_name,
-                r"D:\work\团队 目录",
-                &task,
-                "0f1e2d"
-            ),
-            "团队 目录 · 审查 · omp · 0f1e2d"
-        );
+        assert_eq!(render_chat_name("审查", "///", "a7f3c2", None), "[审查] /// · a7f3c2");
     }
 
     #[test]
-    fn leaves_unknown_placeholders_literal() {
-        let task = task("{task.name} · {chat.no} · {chat.id} · {unknown} · {zone.name}");
+    fn quick_title_is_trimmed_single_line_literal_text() {
+        let title = normalize_quick_title(Some("  登录 {chat.no}  ".into())).unwrap();
         assert_eq!(
-            render_chat_name(&task.chat_name, "/tmp/beta", &task, "00a1b2"),
-            "审查 · 00a1b2 · {chat.id} · {unknown} · beta"
+            render_chat_name("审查", "team/项目", "00a1b2", title.as_deref()),
+            "[审查] 项目 · 登录 {chat.no}"
         );
+        assert_eq!(normalize_quick_title(Some(" \t ".into())).unwrap(), None);
+        for invalid in ["a\rb", "a\nb", "a\u{2028}b", "a\u{2029}b"] {
+            assert!(matches!(normalize_quick_title(Some(invalid.into())), Err(Error::Invalid("invalid-quick-title", _))));
+        }
     }
 
     #[test]

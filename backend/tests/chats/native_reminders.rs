@@ -22,7 +22,7 @@ async fn tui_loads_its_pane_state_extension_once_and_does_not_forward_panel_stat
             &server,
             json!({
                 "name": format!("Reminder {agent}"),
-                "chatName": "{task.name}",
+                
                 "agent": agent,
                 "model": "default",
                 "thinking": "default",

@@ -101,7 +101,7 @@ async fn ah19_migration_cannot_make_a_duplicate_action_field_executable() {
     let raw = r#"[{"id":"duplicate","enabled":true,"condition":{"type":"startup"},"fallbacks":[],
         "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","zone_id":"selected",
         "input":"must not run","file_inputs":[],"task_launch":{"agent":"omp","suite":null,"model":"default",
-        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Old","workspaceTarget":"current"}}}]"#;
+        "thinking":"default","skill":null,"prompt":"","workspaceTarget":"current"}}}]"#;
     fs::write(&file, raw).unwrap();
     let backend = fixture.start().await;
     let list = ok(get_over_tcp(backend.addr, API).await);
@@ -318,7 +318,7 @@ async fn ah19_live_edit_action_validation_checks_live_suite_resources_without_as
     let backend = fixture.start().await;
     let mut action = bot_action("worker", "DO NOT SUBMIT");
     action["task_launch"] = json!({"agent":"omp","suite":"validation-only","model":"default",
-        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Validated {chat.no}"});
+        "thinking":"default","skill":null,"prompt":""});
     let url = "/api/triggers/validate-action";
     let body = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await), json!({"valid":true}));

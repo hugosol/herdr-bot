@@ -13,7 +13,7 @@ test('同一真实进程重新打开编辑、保存和创建各自读取当前�
   server = await startServer({ herdr: {} })
   const current = server
   const original = fs.readFileSync(current.metadataFile, 'utf8')
-  const literal = { name: '动态模型 Bot', chatName: '{zone.name}-{chat.no}', agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
+  const literal = { name: '动态模型 Bot', agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
   async function post(endpoint: string, body: unknown) {
     return fetch(`${current.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   }
@@ -67,7 +67,7 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
   expect(prompts[0].input).toEqual({ name: 'updated-teach', args: '', instructions: '固定第一行\n固定第二行\n\n本次第一行\n本次第二行' })
   expect((await current.getTasks()).tasks[0]).toEqual(saved)
   const persisted = JSON.parse(fs.readFileSync(current.storageFile, 'utf8')).tasks[0]
-  expect(Object.keys(persisted).sort()).toEqual(['agent', 'chatName', 'id', 'model', 'name', 'prompt', 'skill', 'taskType', 'thinking'])
+  expect(Object.keys(persisted).sort()).toEqual(['agent', 'id', 'model', 'name', 'prompt', 'skill', 'taskType', 'thinking'])
 
   // Saving rechecks current capabilities independently from the options previously displayed.
   const restricted = original.replace(

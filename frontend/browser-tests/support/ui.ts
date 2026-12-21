@@ -36,17 +36,17 @@ export async function openNodeJson(scope: Page | Locator): Promise<Locator> {
   return json
 }
 
-/** 从变量编辑器 DOM 读取保存格式；变量块按占位符计算，不把删除按钮的 × 计入。 */
-export async function serializedChatRule(locator: Locator): Promise<string> {
-  return locator.evaluate((element) =>
-    Array.from(element.childNodes)
-      .map((node) =>
-        node instanceof HTMLElement && node.dataset.chatNameToken !== undefined
-          ? node.dataset.chatNameToken
-          : (node.textContent ?? ''),
-      )
-      .join(''),
-  )
+/** 最近使用和原分组可同时包含同一 ID。 */
+export async function selectChatOption(field: Locator, value: string, touch = false) {
+  await activate(field, touch)
+  const list = field.page().getByRole('listbox')
+  await activate(list.locator(`[role="option"][data-value=${JSON.stringify(value)}]`).first(), touch)
+  await expect(field).toHaveJSProperty('value', value)
+}
+
+export async function openChatOptions(dialog: Locator) {
+  const summary = dialog.locator('summary[aria-label="发起选项"]')
+  if (!(await summary.evaluate(node => node.parentElement!.hasAttribute('open')))) await summary.click()
 }
 
 /** 按稳定 ID 定位 zone 行，目录路径可重绑。 */

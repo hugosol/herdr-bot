@@ -7,7 +7,7 @@ connect-bot 的身份词义采用已接受的 [ADR 0022](docs/adr/0022-session-i
 ## Task 与 Chat
 
 **Task**:
-用于发起 Chat 的可复用预设，包含目标 agent、模型与思考级别、Suite 选择、Chat 命名规则及固定初始指示；同一个 Task 可以用于多次发起 Chat。
+用于发起 Chat 的可复用预设，包含目标 agent、模型与思考级别、Suite 选择及固定初始指示；同一个 Task 可以用于多次发起 Chat。
 _Avoid_: Bot, bot-template, 模板, 对话实例
 
 **Task 卡面样式**:
@@ -150,8 +150,12 @@ _Avoid_: Chat 分组显示名称, 会话 ID, Herdr Tab 标识
 Pi 或 OMP 为某条原生会话维护的名称。herdr-bot 只读取该名称用于展示，不向原生会话写回名称。
 _Avoid_: 发起名称, Chat 分组名称
 
+**快捷标题**:
+用户为本次 Chat 输入的可选单行文字，在发起名称中代替 Chat 显示编号，可与其他 Chat 重名。它不作为初始指示发送；Rerun 只预填已记录的快捷标题，不从历史名称推断。
+_Avoid_: 命名规则, 原生会话名称, Chat 备忘
+
 **发起名称**:
-发起 Chat 时按本次命名规则生成的名称。它与原生会话名称相互独立，不随原生会话改名或来源 Task 的修改而改变。
+使用 Task 发起 Chat 时统一采用「[Task 名称] zone ID 末段 · 快捷标题」的名称；未填写快捷标题时，末项为 Chat 显示编号。它与原生会话名称相互独立，不随原生会话改名或来源 Task 的修改而改变。
 _Avoid_: 原生会话名称, Task 名称
 
 **会话 agent 类型**:

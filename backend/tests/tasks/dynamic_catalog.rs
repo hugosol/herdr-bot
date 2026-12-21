@@ -260,7 +260,7 @@ entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
 
 fn payload(thinking: &str) -> String {
-    json!({"name":"动态样例", "chatName":"{zone.name}-{chat.no}", "agent":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
+    json!({"name":"动态样例", "agent":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
 }
 
 // P25/P26: independent literals distinguish current metadata from compiled/cached choices.
@@ -303,11 +303,7 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     assert_eq!(task["prompt"], "第一行\n第二行");
     assert!(task.get("extensions").is_none());
     assert_eq!(task["taskType"], "normal");
-    assert_eq!(
-        task.as_object().unwrap().len(),
-        9,
-        "persist stable fields only"
-    );
+    assert!(task.get("chatName").is_none());
     fs::write(
         &metadata,
         CATALOG

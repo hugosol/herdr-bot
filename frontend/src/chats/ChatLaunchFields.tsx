@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ZoneRegistration } from '../controllers/zoneController'
 import type { Task, TaskSelection } from '../controllers/taskController'
 
-export type ChatLaunchOptions = Required<TaskSelection> & { prompt: string; chatNameRule: string; sendInitialMessage?: boolean }
+export type ChatLaunchOptions = Required<TaskSelection> & { prompt: string; sendInitialMessage?: boolean }
 
 export function ChatInitialMessageField({ value, disabled, onChange }: {
   value: boolean; disabled: boolean; onChange: (value: boolean) => void
@@ -37,10 +37,41 @@ export function ChatZoneField({ id, value, zones, disabled = false, prefilled, o
 
 type TextField = { id: string; value: string; disabled: boolean; onChange: (value: string) => void }
 
-export function ChatInputField({ id, value, disabled, onChange, label = '初始 input（可为空）', autoGrow = false }: TextField & { label?: string; autoGrow?: boolean }) {
+export function ChatInputField({ id, value, disabled, onChange, label = '初始 input（可为空）' }: TextField & { label?: string }) {
+  return <>
+    <label className="zone-form__label" htmlFor={id}>{label}</label>
+    <textarea id={id} className="zone-form__input chat-input" data-testid={id} rows={4} value={value}
+      onChange={event => onChange(event.target.value)} disabled={disabled} spellCheck={false} />
+  </>
+}
+
+/** Keep the same textarea (and its undo stack) in both writing layouts. */
+export function ChatComposer({ id, value, disabled, onChange, label }: TextField & { label: string }) {
   const input = useRef<HTMLTextAreaElement>(null)
+  const [focused, setFocused] = useState(false)
+  const scroll = useRef<{ editor: number; panel: number; expanded?: number } | null>(null)
+  function toggle() {
+    const field = input.current!
+    if (!focused) {
+      scroll.current = { editor: field.scrollTop, panel: field.closest('.chat-dialog__scroll')!.scrollTop }
+    } else if (scroll.current && field.scrollTop !== scroll.current.expanded) {
+      // The taller viewport may clamp scrollTop. Only replace the saved position if the writer moved.
+      const atEnd = field.scrollTop + field.clientHeight >= field.scrollHeight - 1
+      scroll.current.editor = atEnd ? field.scrollHeight : field.scrollTop
+    }
+    setFocused(!focused)
+  }
   useLayoutEffect(() => {
-    if (!autoGrow || typeof ResizeObserver === 'undefined') return
+    const field = input.current!
+    const saved = scroll.current
+    if (!saved) return
+    field.focus({ preventScroll: true })
+    field.scrollTop = saved.editor
+    if (focused) saved.expanded = field.scrollTop
+    else field.closest('.chat-dialog__scroll')!.scrollTop = saved.panel
+  }, [focused])
+  useLayoutEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return
     const field = input.current!
     const nativeSizing = CSS.supports('field-sizing', 'content')
     let width = 0
@@ -61,21 +92,23 @@ export function ChatInputField({ id, value, disabled, onChange, label = '初始 
       observer.disconnect()
       field.removeEventListener('input', fit)
     }
-  }, [autoGrow])
-  return <>
+  }, [])
+  return <div className="chat-composer" data-focused={focused || undefined} onKeyDown={event => {
+    if (focused && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      toggle()
+    }
+  }}>
     <label className="zone-form__label" htmlFor={id}>{label}</label>
-    <textarea ref={input} id={id} className="zone-form__input chat-input" data-testid={id} rows={autoGrow ? 3 : 4} value={value}
-      onChange={event => onChange(event.target.value)} disabled={disabled} spellCheck={false} />
-  </>
-}
-
-export function ChatNameRuleField({ id, value, disabled, onChange, label = '本次 Chat 名称（可编辑规则）', hint }: TextField & { label?: string; hint?: string }) {
-  return <>
-    <label className="zone-form__label" htmlFor={id}>{label}</label>
-    <input id={id} className="zone-form__input" value={value} onChange={event => onChange(event.target.value)}
-      disabled={disabled} spellCheck={false} aria-describedby={hint ? `${id}-hint` : undefined} />
-    {hint && <p id={`${id}-hint`} className="zone-dialog__hint">{hint}</p>}
-  </>
+    <button type="button" disabled={disabled} aria-pressed={focused} onClick={toggle}>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <path d={focused ? 'M1 5h4V1m6 0v4h4M1 11h4v4m6 0v-4h4' : 'M2 6V2h4m4 0h4v4M2 10v4h4m4 0h4v-4'} />
+      </svg>
+      {focused ? '退出专注编辑' : '专注编辑'}
+    </button>
+    <textarea ref={input} id={id} className="zone-form__input chat-input" data-testid={id} rows={5} value={value}
+      placeholder="输入本次 Chat 的补充说明…" onChange={event => onChange(event.target.value)} disabled={disabled} spellCheck={false} />
+  </div>
 }
 
 export function ChatPrompt({ value, id, disabled, onChange }: { value: string } & (

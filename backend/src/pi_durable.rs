@@ -161,7 +161,8 @@ struct TaskRequest {
     zone_id: Option<String>,
     chat_no: Option<String>,
     expected_name: Option<String>,
-    chat_name_rule: Option<String>,
+    #[serde(default, deserialize_with = "crate::chats::present_value")]
+    quick_title: Option<String>,
     model: Option<String>,
     thinking: Option<String>,
     prompt: Option<String>,
@@ -177,7 +178,8 @@ struct TaskLaunchOptions {
     agent: Agent,
     #[serde(flatten)]
     trigger: TriggerConfig,
-    chat_name_rule: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quick_title: Option<String>,
     input: Option<String>,
     #[serde(default = "crate::chats::default_send_initial_message")]
     send_initial_message: bool,
@@ -191,7 +193,6 @@ pub(crate) struct ChiefLaunchSnapshot {
     model: String,
     thinking: String,
     prompt: String,
-    chat_name_rule: String,
     #[serde(default = "crate::chats::default_send_initial_message")]
     pub(crate) send_initial_message: bool,
 }
@@ -239,15 +240,12 @@ impl LaunchRequest {
                 if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
                 if let Some(model) = input.model { task.trigger.model = model; }
                 if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
-                if let Some(rule) = input.chat_name_rule { task.chat_name = rule; }
-                if task.chat_name.trim().is_empty() || task.chat_name.contains(['\r', '\n']) {
-                    return Err(Error::Invalid("invalid-chat-name-rule", "命名规则必须为非空单行文本。".into()));
-                }
+                let quick_title = chats::normalize_quick_title(input.quick_title)?;
                 let chat_no = input.chat_no.unwrap_or_else(chats::new_chat_no);
                 if !chats::is_valid_chat_no(&chat_no) {
                     return Err(Error::Invalid("chat-no-invalid", "短编号必须为 6 个小写十六进制字符。".into()));
                 }
-                let name = chats::render_chat_name(&task.chat_name, &cwd, &task, &chat_no);
+                let name = chats::render_chat_name(&task.name, &zone_id, &chat_no, quick_title.as_deref());
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }
@@ -266,7 +264,7 @@ impl LaunchRequest {
                 } else {
                     (String::new(), None)
                 };
-                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, chat_name_rule: task.chat_name,
+                let options = TaskLaunchOptions { agent: task.agent, trigger: task.trigger, quick_title,
                     input: user_input, send_initial_message };
                 (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
             }
@@ -286,7 +284,7 @@ pub(crate) async fn prepare_chief_bot(state: &AppState, chat: chats::BotChat, sn
     let chats::BotChat { task, zone, input, files } = chat;
     let request = LaunchRequest::Task(TaskRequest {
         task_id: String::new(), zone_id: Some(zone), chat_no: None, expected_name: None,
-        chat_name_rule: snapshot.map(|selection| selection.chat_name_rule.clone()),
+        quick_title: None,
         model: snapshot.map(|selection| selection.model.clone()),
         thinking: snapshot.map(|selection| selection.thinking.clone()),
         prompt: snapshot.map(|selection| selection.prompt.clone()),

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Request, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { jsonPost } from '../../support/ui'
+import { jsonPost, selectChatOption } from '../../support/ui'
 
 const CHATS = '/api/chats/orchestrate'
 const A = 'Alpha fixed draft'
@@ -243,24 +243,28 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
       const zone = 'owned-browser-parallel'
       await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
       for (const name of ['Alpha', 'Beta', ...OTHER_CHATS]) await jsonPost(server.baseURL, '/api/tasks', {
-        name, chatName: '{task.name}', agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
+        name, agent: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      const tab = (name: string) => page.getByRole('tab', { name, exact: true })
-      const panel = (name: string) => page.getByRole('tabpanel', { name, exact: true })
+      const title = (name: string) => `[${name}] owned-browser-parallel · Parallel`
+      const tab = (name: string) => page.getByRole('tab', { name: title(name), exact: true })
+      const panel = (name: string) => page.getByRole('tabpanel', { name: title(name), exact: true })
       const draft = (name: string) => panel(name).getByRole('textbox', { name: '消息' })
       const send = (name: string) => panel(name).getByRole('button', { name: '发送' }).click()
       const openChat = async (name: string) => {
         await page.getByRole('button', { name: '发起 Chat' }).click()
         const dialog = page.getByTestId('chat-creation-dialog')
-        await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
+        await selectChatOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
+        await dialog.getByTestId('chat-quick-title').fill('Parallel')
         // Allow the backend's 30-second initialization deadline to settle before ending the scenario.
         const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 35_000 })
         await dialog.getByTestId('chat-create-submit').click()
         const response = await receipt
         const launch = await response.json()
         expect(response.status(), JSON.stringify(launch)).toBe(201)
+        expect(response.request().postDataJSON().quickTitle).toBe('Parallel')
+        expect(launch.name).toBe(title(name))
         nodes.push(await holdNode(launch.pid))
         await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
         await expect(draft(name)).toHaveValue('')
@@ -330,8 +334,8 @@ test('orchestrate:interaction follows two real Chats across tab switches, stream
         touch.on('request', recordFocus)
         await touch.goto(server.baseURL)
         await touch.getByRole('button', { name: '切换会话' }).tap()
-        await touch.getByRole('tab', { name: 'Alpha', exact: true }).tap()
-        const alpha = touch.getByRole('tabpanel', { name: 'Alpha', exact: true })
+        await touch.getByRole('tab', { name: title('Alpha'), exact: true }).tap()
+        const alpha = touch.getByRole('tabpanel', { name: title('Alpha'), exact: true })
         await expect(alpha.getByText('Alpha partial and final.', { exact: true })).toBeVisible()
         await expectPlainChat(alpha)
         const touchDraft = alpha.getByRole('textbox', { name: '消息' })
@@ -413,7 +417,7 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
       await server.restart()
       await jsonPost(server.baseURL, '/api/zones', { id: 'owned-reconnect', path: directory })
       await jsonPost(server.baseURL, '/api/tasks', {
-        name, chatName: name, agent: 'pi-durable', defaultZone: 'owned-reconnect',
+        name, agent: 'pi-durable', defaultZone: 'owned-reconnect',
         model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: initial,
       })
       const { tasks } = await server.getTasks()
@@ -472,7 +476,7 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
       })
       let current = page
       try {
-        const panel = () => current.getByRole('tabpanel', { name, exact: true })
+        const panel = () => current.getByRole('tabpanel', { name: /^\[Owned reconnect Chat\] owned-reconnect · [0-9a-f]{6}$/ })
         const screenshot = async (stage: string) => {
           const output = testInfo.outputPath(stage + '.png')
           await current.screenshot({ path: output, fullPage: true })
@@ -481,7 +485,7 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
         await current.goto(relay.baseURL)
         await current.getByRole('button', { name: '发起 Chat' }).click()
         const dialog = current.getByTestId('chat-creation-dialog')
-        await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === name)!.id)
+        await selectChatOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
         const receipt = current.waitForResponse(reply => reply.url() === relay.baseURL + CHATS && reply.request().method() === 'POST', { timeout: 35_000 })
         await dialog.getByTestId('chat-create-submit').click()
         const launch = await receipt

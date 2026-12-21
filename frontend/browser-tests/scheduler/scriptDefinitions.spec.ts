@@ -81,7 +81,7 @@ for (const capability of ['create-blank-bot.ts', 'save-bot-guides.ts', 'custom/d
 test(`P30 ${capability} is maintained and reloaded without copying Task or Map configuration`, async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasksBefore = await taskResponse.json()
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')

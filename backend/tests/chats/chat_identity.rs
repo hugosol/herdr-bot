@@ -51,7 +51,7 @@ async fn register(server: &TestServer, path: &Path) -> String {
         .expect("登记响应必须包含刚登记的目录")
 }
 
-/// 保存一个 Task 并返回本次保存的完整对象（按预写的显示名匹配，不取列表第一项）。
+/// 同名 Task 按创建顺序追加，取本次保存的最后一个。
 async fn save_task(server: &TestServer, task: Value) -> Value {
     let saved_name = task["name"]
         .as_str()
@@ -65,7 +65,7 @@ async fn save_task(server: &TestServer, task: Value) -> Value {
         .as_array()
         .expect("Task响应必须有 tasks")
         .iter()
-        .find(|saved| saved["name"] == saved_name.as_str())
+        .rfind(|saved| saved["name"] == saved_name.as_str())
         .expect("保存后必须包含刚保存的Task")
         .clone()
 }
@@ -141,9 +141,13 @@ async fn create_succeeded(
     zone: &str,
     task_id: &str,
     input: &str,
+    quick_title: &str,
 ) -> Value {
     let preview = preview(server, zone, task_id).await;
-    let response = create(server, create_body(zone, task_id, &preview, input)).await;
+    let response = create(server, json!({
+        "zone": zone, "taskId": task_id, "chatNo": preview["chatNo"],
+        "quickTitle": quick_title, "input": input,
+    })).await;
     assert_eq!(
         response.status, 202,
         "创建应被接受并返回后端拥有的生命周期：{}",
@@ -174,7 +178,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_create
     }));
     let server = TestServer::start(&config).await;
     let zone = register(&server, storage.path()).await;
-    let task = save_task(&server, task("pi", "Analyze history", "Analysis Chat")).await;
+    let task = save_task(&server, task("pi", "Analyze history")).await;
     let task_id = task["id"].as_str().unwrap();
     let preview = preview(&server, &zone, task_id).await;
     let mut request = create_body(&zone, task_id, &preview, "Look for recovery decisions");
@@ -242,15 +246,17 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
         herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":native_file},
             "fork_sources":source,"session_name":native_name}));
         let zone = register(&server, &cwd).await;
-        let task = save_task(&server, task("pi", title, title)).await;
+        let task = save_task(&server, task("pi", title)).await;
         let task_id = task["id"].as_str().unwrap();
-        let created = create_succeeded(&server, &zone, task_id, input).await;
+        let created = create_succeeded(&server, &zone, task_id, input, "Review").await;
+        let launch_title = format!("[{title}] {id} · Review");
+        assert_eq!(created["name"], launch_title);
         let registration = herdr.chat_registration(id);
         assert_eq!(created["chatId"], registration.chat_id);
         if let Some(group) = &group { assert_eq!(&registration.chat_id, group); }
         else { group = Some(registration.chat_id.clone()); }
         assert_eq!(registration.event(server.addr(), "unregister", None).await.status, 200);
-        samples.push((id, native_name, title, cwd, native_file, task_id.to_owned(), input, registration.token));
+        samples.push((id, native_name, launch_title, cwd, native_file, task_id.to_owned(), input, registration.token));
     }
     let manual_cwd = storage.path().join("manual");
     fs::create_dir(&manual_cwd).unwrap();
@@ -266,8 +272,8 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
     let public: Value = serde_json::from_str(&response.body).unwrap();
     let stored = common::history_snapshot(&config.data_directory);
     let bytes = stored.to_string();
-    assert_eq!(public["sessions"][0]["title"], "Root title");
-    assert_eq!(stored["chats"][0]["title"], "Root title");
+    assert_eq!(public["sessions"][0]["title"], "[Root title] confirmed-root · Review");
+    assert_eq!(stored["chats"][0]["title"], "[Root title] confirmed-root · Review");
     assert_eq!(public["sessions"][0]["records"].as_array().unwrap().len(), 3);
     assert_eq!(stored["chats"].as_array().unwrap().len(), 1);
     assert_eq!(stored["sessions"].as_array().unwrap().len(), 3);
@@ -412,10 +418,9 @@ fn string_args(call: &Value) -> Vec<String> {
         .collect()
 }
 
-fn task(agent: &str, name: &str, chat_name: &str) -> Value {
+fn task(agent: &str, name: &str) -> Value {
     json!({
         "name": name,
-        "chatName": chat_name,
         "agent": agent,
         "model": "default",
         "thinking": "default",
@@ -444,13 +449,9 @@ async fn each_agent_keeps_its_native_storage_selection_without_allocating_direct
 
     let mut names = Vec::new();
     for (agent, task_name) in [("omp", "会话 OMP"), ("pi", "会话 Pi")] {
-        let task = save_task(
-            &server,
-            task(agent, task_name, "{zone.name} · 新对话"),
-        )
-        .await;
+        let task = save_task(&server, task(agent, task_name)).await;
         let task_id = task["id"].as_str().expect("Task标识");
-        let finished = create_succeeded(&server, &zone_path, task_id, "独立任务").await;
+        let finished = create_succeeded(&server, &zone_path, task_id, "独立任务", "新对话").await;
         let input = calls_of_kind(&herdr, "connect_input").into_iter().find(|c| c["chatId"] == finished["chatId"]).unwrap();
         names.push(input["target"].as_str().unwrap().to_owned());
     }
@@ -479,7 +480,7 @@ async fn each_agent_keeps_its_native_storage_selection_without_allocating_direct
     assert_eq!(fs::read_dir(&zone).unwrap().count(), 1);
 }
 
-/// P12 / P24：移除命名规则中的实例标识后连续创建，两个对象显示名完全相同且各自独立。
+/// P12 / P24：使用同一快捷标题连续创建，两个对象显示名完全相同且各自独立。
 ///
 /// 身份取自受控 Herdr 返回的 Tab / Pane 与内部生成的 agent 控制别名，不按显示名定位。
 #[tokio::test(flavor = "multi_thread")]
@@ -491,25 +492,22 @@ async fn two_creations_in_one_zone_are_distinct_objects_under_the_same_display_n
     let zone = storage.path().join("alpha");
     fs::create_dir_all(&zone).expect("创建 zone");
     let zone_path = register(&server, &zone).await;
-    let task = save_task(&server, task("omp", "同名Task", "{zone.name} · 同名")).await;
+    let task = save_task(&server, task("omp", "同名Task")).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    // 两次独立预览产生同一个预写字面名称，没有自动后缀。
-    let first_preview = preview(&server, &zone_path, task_id).await;
-    let second_preview = preview(&server, &zone_path, task_id).await;
-    assert_eq!(first_preview["name"], "alpha · 同名");
-    assert_eq!(second_preview["name"], "alpha · 同名");
-
-    let first = create_succeeded(&server, &zone_path, task_id, "第一任务").await;
-    let second = create_succeeded(&server, &zone_path, task_id, "第二任务").await;
+    let first = create_succeeded(&server, &zone_path, task_id, "第一任务", "  同名  ").await;
+    let second = create_succeeded(&server, &zone_path, task_id, "第二任务", "同名").await;
+    assert_eq!(first["name"], "[同名Task] alpha · 同名");
+    assert_eq!(second["name"], first["name"]);
+    assert_ne!(first["chatId"], second["chatId"]);
 
     let tabs = herdr.tabs();
     assert_eq!(tabs.len(), 2, "两次创建必须各自新建 Tab");
-    assert_eq!(tabs[0]["label"], "alpha · 同名");
-    assert_eq!(tabs[1]["label"], "alpha · 同名");
+    assert_eq!(tabs[0]["label"], "[同名Task] alpha · 同名");
+    assert_eq!(tabs[1]["label"], "[同名Task] alpha · 同名");
     assert_eq!(
         tabs[0]["label"], tabs[1]["label"],
-        "命名规则去掉实例标识后不得自动追加去重后缀"
+        "相同快捷标题不得自动追加去重后缀"
     );
     assert_ne!(tabs[0]["tab_id"], tabs[1]["tab_id"], "Tab 对象不得复用");
     assert_ne!(tabs[0]["pane_id"], tabs[1]["pane_id"], "初始 Pane 不得复用");
@@ -574,8 +572,8 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
     let omp = save_task(
         &server,
         json!({
-            "name": "OMP 配置",
-            "chatName": "{zone.name} · 同名",
+            "name": "同名Task",
+            
             "agent": "omp",
             "model": "deepseek-flash",
             "thinking": "high",
@@ -587,8 +585,8 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
     let pi = save_task(
         &server,
         json!({
-            "name": "Pi 配置",
-            "chatName": "{zone.name} · 同名",
+            "name": "同名Task",
+            
             "agent": "pi",
             "model": "gpt-6.1-sol",
             "thinking": "medium",
@@ -600,18 +598,15 @@ async fn same_name_creations_receive_their_own_configuration_and_input() {
     let omp_id = omp["id"].as_str().expect("OMP Task标识");
     let pi_id = pi["id"].as_str().expect("Pi Task标识");
 
-    let omp_preview = preview(&server, &zone_path, omp_id).await;
-    let pi_preview = preview(&server, &zone_path, pi_id).await;
-    assert_eq!(omp_preview["name"], "alpha · 同名");
-    assert_eq!(pi_preview["name"], "alpha · 同名");
-
-    let omp_finished = create_succeeded(&server, &zone_path, omp_id, "OMP 本次任务").await;
-    let pi_finished = create_succeeded(&server, &zone_path, pi_id, "Pi 本次任务").await;
+    assert_ne!(omp_id, pi_id);
+    let omp_finished = create_succeeded(&server, &zone_path, omp_id, "OMP 本次任务", "同名").await;
+    let pi_finished = create_succeeded(&server, &zone_path, pi_id, "Pi 本次任务", "同名").await;
+    assert_eq!(omp_finished["name"], pi_finished["name"]);
 
     let tabs = herdr.tabs();
     assert_eq!(tabs.len(), 2);
-    assert_eq!(tabs[0]["label"], "alpha · 同名");
-    assert_eq!(tabs[1]["label"], "alpha · 同名");
+    assert_eq!(tabs[0]["label"], "[同名Task] alpha · 同名");
+    assert_eq!(tabs[1]["label"], "[同名Task] alpha · 同名");
     assert_ne!(tabs[0]["tab_id"], tabs[1]["tab_id"]);
     assert_ne!(tabs[0]["pane_id"], tabs[1]["pane_id"]);
 
@@ -678,7 +673,7 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         &server,
         json!({
             "name": "旧Task",
-            "chatName": "{zone.name} · {task.name}",
+            
             "agent": "omp",
             "model": "deepseek-flash",
             "thinking": "high",
@@ -690,7 +685,8 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
     let task_id = old["id"].as_str().expect("Task标识");
 
     let old_preview = preview(&server, &zone_path, task_id).await;
-    assert_eq!(old_preview["name"], "alpha · 旧Task");
+    let old_name = format!("[旧Task] alpha · {}", old_preview["chatNo"].as_str().unwrap());
+    assert_eq!(old_preview["name"], old_name);
     let accepted = create(
         &server,
         create_body(
@@ -718,7 +714,7 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         task_id,
         json!({
             "name": "新Task",
-            "chatName": "{zone.name} · {task.name}",
+            
             "agent": "pi",
             "model": "gpt-6.1-sol",
             "thinking": "medium",
@@ -731,10 +727,10 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
 
     let finished = wait_stage(&server, &creation_id, "succeeded").await;
     assert_eq!(
-        finished["name"], "alpha · 旧Task",
+        finished["name"], old_name,
         "本次创建的名称必须保持接受时的快照"
     );
-    assert_eq!(herdr.tabs()[0]["label"], "alpha · 旧Task");
+    assert_eq!(herdr.tabs()[0]["label"], old_name);
 
     let starts = calls_of_kind(&herdr, "agent_start");
     assert_eq!(starts.len(), 1, "本次创建只启动一次");
@@ -756,10 +752,8 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
     );
 
     // 下一次创建才使用编辑后的配置，期望值来自预写的新字面样例。
-    let new_preview = preview(&server, &zone_path, task_id).await;
-    assert_eq!(new_preview["name"], "alpha · 新Task");
-    let next = create_succeeded(&server, &zone_path, task_id, "新任务").await;
-    assert_eq!(next["name"], "alpha · 新Task");
+    let next = create_succeeded(&server, &zone_path, task_id, "新任务", "新标题").await;
+    assert_eq!(next["name"], "[新Task] alpha · 新标题");
 
     let starts = calls_of_kind(&herdr, "agent_start");
     assert_eq!(starts.len(), 2);
@@ -785,7 +779,7 @@ async fn an_accepted_creation_keeps_its_task_snapshot_while_another_client_edits
         prompts[1]["input"], json!({"name":"code-review","args":"","instructions":"新固定指示\n\n新任务"}),
         "下一次必须使用新配置的 Skill 与 prompt"
     );
-    assert_eq!(herdr.tabs()[1]["label"], "alpha · 新Task");
+    assert_eq!(herdr.tabs()[1]["label"], "[新Task] alpha · 新标题");
 }
 
 /// P39：创建后编辑并删除 Task，已有 Chat 的显示名、对象目标与运行不被重写或关闭。
@@ -800,14 +794,10 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_chat() {
     let zone = storage.path().join("alpha");
     fs::create_dir_all(&zone).expect("创建 zone");
     let zone_path = register(&server, &zone).await;
-    let task = save_task(
-        &server,
-        task("omp", "保留Task", "{zone.name} · {chat.no}"),
-    )
-    .await;
+    let task = save_task(&server, task("omp", "保留Task")).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    let finished = create_succeeded(&server, &zone_path, task_id, "已有任务").await;
+    let finished = create_succeeded(&server, &zone_path, task_id, "已有任务", "已有标题").await;
     let creation_id = finished["id"].as_str().expect("创建标识");
     let calls_before = control_calls(&herdr);
     let tabs_before = herdr.tabs();
@@ -818,7 +808,7 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_chat() {
         task_id,
         json!({
             "name": "改名的Task",
-            "chatName": "{zone.name} · {task.name}",
+            
             "agent": "pi",
             "model": "gpt-6.1-sol",
             "thinking": "medium",

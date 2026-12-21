@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureChatId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { selectChatOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
@@ -85,7 +86,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
     const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'external-zone', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     const leafReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Original leaf', taskType: 'normal', agent, chatName: '{task.name}', model: 'default', thinking: 'default',
+      name: 'Original leaf', taskType: 'normal', agent, model: 'default', thinking: 'default',
       skill: 'code-review', prompt: 'PRESERVED-TASK-PROMPT', suite: 'selected-' + agent,
     } })
     expect(leafReply.ok(), await leafReply.text()).toBe(true)
@@ -98,7 +99,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       nodes: { worker: { title: 'Original leaf', bot_id: 'external', input: 'EXTERNAL-WORK-INPUT', zone: 'external-zone',
         blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native external manager', taskType: 'manager', agent: 'pi-durable', chatName: '{task.name}',
+      name: 'Native external manager', taskType: 'manager', agent: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
@@ -107,14 +108,15 @@ for (const agent of ['pi', 'omp'] as const) test(`native nested Map retains ${ag
       nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input: '', zone: 'external-zone',
         blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native external chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'external-zone',
+      name: 'Native external chief', taskType: 'chief', agent: 'pi-durable', defaultZone: 'external-zone',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
-    await page.getByTestId('task').selectOption({ label: 'Native external chief（pi-durable）' })
-    await page.getByTestId('chat-zone').selectOption('external-zone')
+    const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Native external chief')
+    await selectChatOption(page.getByTestId('task'), chiefTask.id)
+    await selectChatOption(page.getByTestId('chat-zone'), 'external-zone')
     await page.getByTestId('chat-input').fill('Run external.json and return its result.')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()

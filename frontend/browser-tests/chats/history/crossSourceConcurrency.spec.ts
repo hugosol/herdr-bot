@@ -38,13 +38,13 @@ async function history() {
   return response.json()
 }
 async function task(agent: string, name: string) {
-  const saved = await post('/api/tasks', { name, chatName: name, agent, model: 'default', thinking: 'default', skill: null, prompt: '' })
+  const saved = await post('/api/tasks', { name, agent, model: 'default', thinking: 'default', skill: null, prompt: '' })
   return saved.tasks.find((item: { name: string }) => item.name === name).id as string
 }
-async function startCreation(zone: string, taskId: string): Promise<string> {
+async function startCreation(zone: string, taskId: string): Promise<{ id: string; name: string }> {
   const preview = await post('/api/chats/preview', { zone, taskId })
   const accepted = await post('/api/chats', { zone, taskId, chatNo: preview.chatNo, input: '/settings' })
-  return accepted.id
+  return { id: accepted.id, name: preview.name }
 }
 async function waitForCreation(id: string, stage: 'submitting' | 'succeeded') {
   const started = Date.now()
@@ -144,7 +144,8 @@ for (const agent of ['pi', 'omp'] as const) {
         await server.restart()
         const zone = (await post('/api/zones', { id: 'test/zone', path: root })).zones[0]
         const taskId = await task(agent, 'Durable zone before failure')
-        await waitForCreation(await startCreation(zone.id, taskId), 'succeeded')
+        const originalLaunch = await startCreation(zone.id, taskId)
+        await waitForCreation(originalLaunch.id, 'succeeded')
         const original = fixtureChatConnection(server, { sessionId: id })
         await retireChat(server, original)
         const control = await registerChat(server, 'monitor-control', { cwd: root, agentType: agent, sessionName: 'Current original literal' })
@@ -156,7 +157,7 @@ for (const agent of ['pi', 'omp'] as const) {
         expect(before.shutdown.monitoredChatIds).toEqual(intent === 'monitoring' ? [control.chatId] : [])
         const rejected = `${agent}-rejected-write`
         server.setHerdrBehavior({ manual_launch_events: true, native_session: { ...behavior.native_session, value: rejected } })
-        const creation = await startCreation(zone.id, taskId)
+        const { id: creation } = await startCreation(zone.id, taskId)
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/chats/${creation}`)).json()).stage).toBe('initializing')
         const reporter = launchReporter(server, agent, zone.path, rejected)
         const saved = await history()
@@ -191,7 +192,7 @@ for (const agent of ['pi', 'omp'] as const) {
         await server.restart()
         expect(await history()).toEqual(saved)
         expect((await currentSnapshot()).sessions).toEqual([])
-        await displayedNames(page, ['Durable zone before failure', 'Current original literal'])
+        await displayedNames(page, [originalLaunch.name, 'Current original literal'])
         await evidence(info, 'combined-failure-history', saved)
       })
     }
@@ -220,7 +221,8 @@ for (const agent of ['pi', 'omp'] as const) {
       const connectData = { cwd: root, sessionName: 'Native title', agentType: agent }
       const first = order === 'connect-zone' ? await registerChat(server, id, connectData) : undefined
       if (first) await retireChat(server, first)
-      const creation = await startCreation(zone, taskId)
+      const { id: creation, name: launchTitle } = await startCreation(zone, taskId)
+      expect(launchTitle).toMatch(/^\[Zone original literal\] zone · [0-9a-f]{6}$/)
       await waitForCreation(creation, 'submitting')
       const managed = fixtureChatConnection(server, { sessionId: id })
       if (first) expect(managed.chatId).toBe(first.chatId)
@@ -243,11 +245,11 @@ for (const agent of ['pi', 'omp'] as const) {
       const saved = await history()
       expect(saved.total).toBe(2)
       const byId = (chatId: string) => saved.sessions.find((row: { chatId: string }) => row.chatId === chatId)
-      expect(byId(managed.chatId).records).toMatchObject([{ sessionId: id, agentType: agent, sessionName: 'Native title', launchTitle: 'Zone original literal', sourceTaskId: taskId }])
+      expect(byId(managed.chatId).records).toMatchObject([{ sessionId: id, agentType: agent, sessionName: 'Native title', launchTitle, sourceTaskId: taskId }])
       expect(byId(otherHost.chatId).records).toMatchObject([{ sessionId: id, agentType: otherAgent, sessionName: 'Other host title' }])
       await server.restart()
       expect(await history()).toEqual(saved)
-      await displayedNames(page, ['Zone original literal', 'Other host title'])
+      await displayedNames(page, [launchTitle, 'Other host title'])
       await evidence(info, 'durable-history', saved)
     })
   }

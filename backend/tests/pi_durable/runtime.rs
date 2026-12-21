@@ -373,7 +373,7 @@ async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
     fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{
-        "id":"chief-bot", "name":"Chief", "chatName":"Chief", "agent":"pi-durable", "taskType":"chief",
+        "id":"chief-bot", "name":"Chief", "agent":"pi-durable", "taskType":"chief",
         "model":"gpt-6.2-sol", "thinking":"medium", "skill":null, "prompt":""
     }]}).to_string()).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
@@ -472,7 +472,7 @@ mod launch {
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
         let saved = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
-            "name":"Owned launch Task", "chatName":"{task.name} at {zone.name}", "agent":"pi-durable",
+            "name":"Owned launch Task", "agent":"pi-durable",
             "taskType":"normal", "model":"gpt-6.2-sol", "thinking":"medium", "prompt":"Fixed launch directive"
         }).to_string()).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
@@ -500,7 +500,7 @@ mod launch {
             "name":"Fixture","harness":"pi","codemode":"on"
         }));
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
-        let original = json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol"});
+        let original = json!({"name":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol"});
         for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {
             let mut task = original.clone();
             task[field] = value.clone();
@@ -512,12 +512,12 @@ mod launch {
             assert_eq!(response.status, 422, "{field}: {}", response.body);
         }
         let legacy = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
-            "name":"Existing Pi Task", "chatName":"Fixture", "agent":"pi", "skill":"teach", "suite":"pi-tools"
+            "name":"Existing Pi Task", "agent":"pi", "skill":"teach", "suite":"pi-tools"
         }).to_string()).await;
         assert_eq!(legacy.status, 200, "{}", legacy.body);
         let saved: Value = serde_json::from_str(&legacy.body).unwrap();
         let route = format!("/api/tasks/{}", saved["tasks"][0]["id"].as_str().unwrap());
-        for change in [original.clone(), json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol", "suite":null})] {
+        for change in [original.clone(), json!({"name":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol", "suite":null})] {
             let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&change.to_string())).await;
             assert_eq!(response.status, 400, "omission cannot clear previous choices: {}", response.body);
         }
@@ -560,7 +560,7 @@ mod launch {
         tui.entry = fixture.observe_worker(&tui.entry);
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
-        let task = |id, agent, role, model| json!({"id":id,"name":id,"chatName":"{chat.no}","agent":agent,
+        let task = |id, agent, role, model| json!({"id":id,"name":id,"agent":agent,
             "taskType":role,"model":model,"thinking":"default","skill":null,"prompt":""});
         fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
             task("chief-bot", "pi-durable", "chief", "gpt-6.2-sol"),
@@ -592,7 +592,7 @@ mod launch {
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
             "type":"call_bot", "bot_id":"worker", "zone_id":"selected", "input":"Do not run", "file_inputs":[],
             "task_launch":{"agent":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
-                "prompt":"", "chatNameRule":"{chat.no}"}
+                "prompt":""}
         }}).to_string()).await;
         assert_eq!(trigger.status, 400, "{}", trigger.body);
         assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
@@ -647,17 +647,17 @@ mod launch {
         }
         let saved = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
             "name":"pi-durable-test", "agent":"pi-durable", "taskType":"normal", "defaultZone":"north",
-            "chatName":"{zone.name} · {task.name} · {agent} · {chat.no}", "prompt":"Default directive",
+            "prompt":"Default directive",
             "model":"gpt-6.2-sol", "thinking":"medium"
         }).to_string())).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let mut owned = Vec::new();
         for (input, name, zone, model, thinking, text) in [
             (json!({"taskId":"pi-durable-test", "chatNo":"a7f3c2"}),
-                "north · pi-durable-test · pi-durable · a7f3c2", "north", "mechanical", "medium", "Default directive"),
-            (json!({"taskId":"pi-durable-test", "zoneId":"south", "chatNo":"00a1b2", "chatNameRule":"{zone.name} · overridden · {chat.no}",
+                "[pi-durable-test] north · a7f3c2", "north", "mechanical", "medium", "Default directive"),
+            (json!({"taskId":"pi-durable-test", "zoneId":"south", "chatNo":"00a1b2", "quickTitle":"  overridden {chat.no}  ",
                 "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.3-astra", "thinking":"max"}),
-                "south · overridden · 00a1b2", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
+                "[pi-durable-test] south · overridden {chat.no}", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
         ] {
             let response = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &input.to_string())).await.unwrap();
             assert_eq!(response.status, 201, "{}", response.body);
@@ -678,16 +678,17 @@ mod launch {
             assert_eq!(user_messages[0]["content"], text);
             let storage = fixture.durable_root().join(&id);
             let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
+            assert_eq!(metadata["name"], name);
             assert_eq!(metadata["launchOptions"], actual["launchOptions"]);
             assert_eq!(metadata["sourceTaskId"], "pi-durable-test");
             assert_eq!(Path::new(metadata["cwd"].as_str().unwrap()).canonicalize().unwrap(), fixture.path(zone).canonicalize().unwrap());
             assert_eq!(metadata["model"], if zone == "north" { "fixture/mechanical" } else { "fixture/other" });
             if zone == "north" {
                 assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
-                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null, "sendInitialMessage":true}));
+                    "skill":null, "prompt":"Default directive", "input":null, "sendInitialMessage":true}));
             } else {
                 assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.3-astra", "thinking":"max",
-                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  ", "sendInitialMessage":true}));
+                    "skill":null, "prompt":"New directive\nLine two", "quickTitle":"overridden {chat.no}", "input":"  Typed input\t尾  ", "sendInitialMessage":true}));
             }
             assert!(!owned.iter().any(|(previous, _)| previous == &id));
             owned.push((id, process));

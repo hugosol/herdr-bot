@@ -113,7 +113,7 @@ metadata_file = '{}'
         let mut tasks = Vec::new();
         for (agent, bot) in [("omp", "worker"), ("pi", "other-worker")] {
             let mut input = json!({
-                "name":bot,"chatName":"{task.name} {chat.no}","agent":agent,
+                "name":bot,"agent":agent,
                 "model":"default","thinking":"default","prompt":"固定 Task 指示","defaultZone":"task-default"
             });
             if bot == "worker" {
@@ -407,10 +407,10 @@ async fn ah19_migrates_primary_and_fallback_snapshots_before_dispatch() {
     fixture.configure_bots(json!({})).await;
     let mut main = rule("first", false, "worker", "selected", "do not send");
     main["action"]["task_launch"] = json!({"agent":"omp","model":"default","thinking":"default","skill":null,
-        "suite":null,"prompt":"fixed","sendInitialMessage":false,"chatNameRule":"First {chat.no}"});
+        "suite":null,"prompt":"fixed","sendInitialMessage":false});
     let mut backup = rule("", true, "other-worker", "disabled", "  fallback\ninput  ")["action"].clone();
     backup["task_launch"] = json!({"agent":"pi","model":"default","thinking":"default","skill":null,
-        "suite":null,"prompt":"Saved fallback","chatNameRule":"Fallback {chat.no}"});
+        "suite":null,"prompt":"Saved fallback"});
     let expected = json!([main, {"id":"second","enabled":true,"condition":{"type":"startup"},
         "action":{"type":"send_message","target":{"type":"current_chief"},"input":"no chief"},
         "fallbacks":[{"on":{"domain":"chat","error":"ChiefAbsent"},"action":backup}]}]);

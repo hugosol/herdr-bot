@@ -117,7 +117,7 @@ async fn lan_source_manages_tasks_and_creates_chats_but_cannot_write_session_eve
 
     let task = json!({
         "name": "审查",
-        "chatName": "{zone.name} · {task.name} · {chat.no}",
+        
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -251,7 +251,7 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
     let (status, response) = post("/api/zones", json!({"id":root.path(),"path":root.path()})).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let zone = body_of(status, &response)["zones"][0]["id"].clone();
-    let (status, response) = post("/api/tasks", json!({"name":"Retro ticket fixture","chatName":"Retro on demand","agent":"omp","model":"default","thinking":"default","prompt":""})).await;
+    let (status, response) = post("/api/tasks", json!({"name":"Retro ticket fixture","agent":"omp","model":"default","thinking":"default","prompt":""})).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let task = body_of(status, &response)["tasks"][0]["id"].clone();
     let (status, response) = post("/api/chats/preview", json!({"zone":zone,"taskId":task})).await;

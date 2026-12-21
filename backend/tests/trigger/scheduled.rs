@@ -314,7 +314,7 @@ async fn live_edit_reload_after_rollback_does_not_rearm_retired_once_or_cron_occ
 
 fn task_snapshot() -> Value {
     json!({"agent":"omp","suite":null,"model":"default","thinking":"default","skill":null,
-        "prompt":"","chatNameRule":"Snapshot Chat {chat.no}"})
+        "prompt":""})
 }
 
 #[tokio::test]
@@ -366,7 +366,7 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
     assert_eq!(saved["items"][0]["definition"], candidate);
     timeline.waiting().await;
 
-    let body = json!({"name":"later task","chatName":"LATER NAME","agent":"omp","taskType":"normal",
+    let body = json!({"name":"later task","agent":"omp","taskType":"normal",
         "model":"gpt-6.1-sol","thinking":"high","skill":"teach","prompt":"LATER PROMPT","suite":"snapshot-fixture"}).to_string();
     let url = format!("/api/tasks/{}", source_task.as_str().unwrap());
     ok(crate::common::request_json_over_tcp(backend.addr(), "PUT", &url, Some(&body)).await);
@@ -380,7 +380,7 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
     let chat_no = chat["records"][0]["launchTitle"]
         .as_str()
         .unwrap()
-        .strip_prefix("Snapshot Chat ")
+        .strip_prefix("[later task] selected · ")
         .unwrap();
     assert_eq!(chat_no.len(), 6);
     assert!(chat_no.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
@@ -390,6 +390,7 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
     assert!(launch.get("workspaceTarget").is_none());
     assert!(launch.get("workspaceName").is_none());
     assert_eq!(launch["zoneId"], "selected");
+    assert!(launch["quickTitle"].is_null());
     assert_eq!(fixture.host.tabs()[0]["workspace"], "workspace-selected");
     assert_eq!(launch["suite"], Value::Null);
     assert_eq!(launch["trigger"], json!({"model":"default","thinking":"default","skill":null,"prompt":""}));

@@ -30,7 +30,7 @@ async function prepare(behavior: Record<string, unknown>, monitor = false) {
   server = await startServer({ safeShutdown: monitor, herdr: { behavior: { ...behavior, manual_launch_events: true } } })
   if (monitor) await keepControlSessionOnline(server)
   const zones = await post('/api/zones', { id: 'test/zone', path: root })
-  await post('/api/tasks', { name: 'Pi history browser', chatName: 'Pi Browser Chat', agent: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  await post('/api/tasks', { name: 'Pi history browser', agent: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
   return zones.zones[0] as { id: string; path: string }
 }
 function nativeId(value: string) { return { source: 'herdr:pi', agent: 'pi', kind: 'id', value } }
@@ -42,7 +42,7 @@ test('Pi managed startup survives page close and retains history after retiremen
   const zone = await prepare({ native_session: nativeId(sessionId) })
   const historyRequests: string[] = []
   page.on('request', r => { if (r.url().includes('/api/chats/history')) historyRequests.push(r.url()) })
-  const { dialog, id } = await beginZoneChat(page, server!, zone.id)
+  const { dialog, id, name } = await beginZoneChat(page, server!, zone.id)
   const report = launchReporter(server!, 'pi', zone.path, sessionId)
   await expect(dialog).not.toContainText(/历史|收录/)
   expect(historyRequests).toEqual([])
@@ -55,7 +55,8 @@ test('Pi managed startup survives page close and retains history after retiremen
   expect(await readCreation(server!, id)).toMatchObject({ stage: 'initializing', inputSubmitted: false })
   const connection = await report.register({ sessionName: 'Connect display name' })
   await expect.poll(() => readCreation(server!, id)).toMatchObject({ chatId: connection.chatId, stage: 'succeeded', inputSubmitted: true })
-  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, title: 'Pi Browser Chat', records: [{ sessionId, cwd: zone.path, displayName: 'Connect display name', sessionName: 'Connect display name', launchTitle: 'Pi Browser Chat' }] }])
+  expect(name).toMatch(/^\[Pi history browser\] zone · [0-9a-f]{6}$/)
+  await expect.poll(async () => (await history()).sessions).toMatchObject([{ chatId: connection.chatId, title: name, records: [{ sessionId, cwd: zone.path, displayName: 'Connect display name', sessionName: 'Connect display name', launchTitle: name }] }])
   expect((await currentSnapshot(server!)).sessions).toMatchObject([{ chatId: connection.chatId, sessionId }])
   const reopened = await browser.newPage()
   try {

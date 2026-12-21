@@ -40,7 +40,7 @@ pub(crate) struct LaunchOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) zone_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) chat_name_rule: Option<String>,
+    pub(crate) quick_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) input: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -100,7 +100,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await server.restart()
     await json(await page.request.post(endpoint + '/api/zones', { data: { id: 'preview-zone', path: zone } }))
     const task = await json(await page.request.post(endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', agent: 'pi-durable',
-      chatName: '{task.name}', model: 'script-preview', thinking: 'off', skill: null, prompt: '' } }))
+      model: 'script-preview', thinking: 'off', skill: null, prompt: '' } }))
     const managerTaskId = task.tasks.find((entry: { name: string }) => entry.name === 'Preview manager').id
     async function launch(mode: Mode) {
       const { previewId } = await json(await page.request.post(`${endpoint}/api/scheduler/maps/${mode}.json/launch-preview`, {

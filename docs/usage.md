@@ -10,6 +10,12 @@
 
 先停服，备份安装目录、配置、定义和运行数据。普通 Chat 历史只从 `herdr-bot.db` 读取。缺库时服务会新建空库，不导入旧 JSON。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
 
+Task 不再保存 Chat 命名规则。升级旧定义前，逐个列出主 Task 文件、各 Suite 的 Task 文件以及 Trigger 文件，先预览，再核对并追加 `--apply`。只传实际存在的文件；两类参数均可重复。迁移仅移除 Task 的 `chatName` 和 Trigger 主动作、降级动作发起快照的 `chatNameRule`，不要传入历史文件或数据库。
+
+```powershell
+cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-chat-names -- --tasks D:/Bot/meta-data/tasks.json --tasks D:/Bot/meta-data/suites/review/tasks.json --triggers D:/Bot/meta-data/triggers.json
+```
+
 新版只读取[按依赖组织的声明](adr/0030-unified-dependency-declarations.md)。仓库和新安装包中的根声明及随包 Suite 已更新。**只离线迁移自己保留的旧文件**，包括既有部署中继续使用的 Suite。不要用旧根声明覆盖新文件。没有旧文件可跳过这一步。
 
 在新版源码根目录运行以下命令预览。示例假定自定义部署放在 `D:/Bot`。按实际文件增删参数，每种都可重复。`--config` 用于本机配置或自管的主配置，`--root-setup` 仅用于自管的根声明，`--suite-setup` 用于各包声明，`--json` 用于含旧配置引用的定义。

@@ -209,7 +209,7 @@ fn call_kinds(herdr: &HerdrFixture) -> Vec<String> {
 fn default_task(name: &str) -> Value {
     json!({
         "name": name,
-        "chatName": "{zone.name} · {task.name} · {chat.no}",
+        
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -597,7 +597,7 @@ async fn a_creation_blocked_before_readiness_does_not_queue_another() {
         &server,
         json!({
             "name": "启动受阻",
-            "chatName": "{zone.name} · {task.name} · {chat.no}",
+            
             "agent": "omp",
             "model": "deepseek-flash",
             "thinking": "high",
@@ -681,7 +681,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &server,
         json!({
             "name": "并发旧版 A",
-            "chatName": "{zone.name} · {task.name} · {chat.no}",
+            
             "agent": "omp",
             "model": "deepseek-flash",
             "thinking": "high",
@@ -694,7 +694,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &server,
         json!({
             "name": "并发旧版 B",
-            "chatName": "{zone.name} · {task.name} · {chat.no}",
+            
             "agent": "pi",
             "model": "gpt-6.1-sol",
             "thinking": "low",
@@ -743,7 +743,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &task_a_id,
         json!({
             "name": "并发新版 A",
-            "chatName": "{zone.name} · {task.name} · {chat.no}",
+            
             "agent": "pi",
             "model": "default",
             "thinking": "default",
@@ -757,7 +757,7 @@ async fn concurrent_creations_keep_their_own_accepted_task_snapshots() {
         &task_b_id,
         json!({
             "name": "并发新版 B",
-            "chatName": "{zone.name} · {task.name} · {chat.no}",
+            
             "agent": "omp",
             "model": "default",
             "thinking": "default",
@@ -874,12 +874,12 @@ entrypoint = '{}'
 fn snapshot_task(revision: &str) -> Value {
     match revision {
         "old" => json!({
-            "name": "旧快照", "chatName": "old-{task.name}-{chat.no}", "agent": "omp",
+            "name": "旧快照", "agent": "omp",
             "model": "mapped-model", "thinking": "high", "skill": "mapped-skill",
             "prompt": "旧固定指示\n第二行",
         }),
         "new" => json!({
-            "name": "新快照", "chatName": "new-{task.name}-{chat.no}", "agent": "omp",
+            "name": "新快照", "agent": "omp",
             "model": "mapped-model", "thinking": "low", "skill": "mapped-skill",
             "prompt": "新固定指示\n第二行",
         }),
@@ -921,7 +921,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
     let start_release = release_path(&herdr, "release-old-start");
     let prompt_release = release_path(&herdr, "release-old-prompt");
     herdr.set_behavior(json!({
-        "tab_create_gate": { "match": "old-旧快照-", "wait_for_file": tab_release, "timeout_ms": 25_000 },
+        "tab_create_gate": { "match": "[旧快照] alpha · ", "wait_for_file": tab_release, "timeout_ms": 25_000 },
         "agent_start_gate": { "match": "old-provider/old-model", "wait_for_file": start_release, "timeout_ms": 25_000 },
         "prompt_gate": { "match": "旧本次输入", "wait_for_file": prompt_release, "timeout_ms": 25_000 },
     }));
@@ -964,7 +964,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
         new_tab["label"]
             .as_str()
             .unwrap()
-            .starts_with("new-新快照-")
+            .starts_with("[新快照] alpha · ")
     );
     assert_eq!(new_tab["cwd"], zone);
     assert_snapshot_launch(
@@ -1030,7 +1030,7 @@ async fn p36_accepted_creation_keeps_full_mapping_while_new_creation_finishes_in
         old_tab["label"]
             .as_str()
             .unwrap()
-            .starts_with("old-旧快照-")
+            .starts_with("[旧快照] alpha · ")
     );
     assert_eq!(old_tab["cwd"], zone);
     assert_snapshot_launch(
@@ -1217,7 +1217,7 @@ async fn chat_creation_does_not_take_the_fixed_operation_execution_slot() {
     assert_eq!(herdr.tabs().len(), 1);
 }
 
-/// 并发创建的名称仍然遵守各自 zone 的末级目录名，而不是被另一请求覆盖。
+/// 并发创建的名称仍然遵守各自 zone ID 的末段，而不是被另一请求覆盖。
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_zone_creations_render_their_own_zone_names() {
     let herdr = HerdrFixture::new("task concurrent zone names");
@@ -1250,13 +1250,13 @@ async fn concurrent_zone_creations_render_their_own_zone_names() {
     let two_chat_no = two_preview["chatNo"].as_str().expect("预览短编号");
     assert_eq!(
         one_finished["name"],
-        format!("one · 命名 · {one_chat_no}"),
-        "名称必须使用本次 zone 的末级目录名"
+        format!("[命名] one · {one_chat_no}"),
+        "名称必须使用本次 zone ID 的末段"
     );
     assert_eq!(
         two_finished["name"],
-        format!("two · 命名 · {two_chat_no}"),
-        "名称必须使用本次 zone 的末级目录名"
+        format!("[命名] two · {two_chat_no}"),
+        "名称必须使用本次 zone ID 的末段"
     );
     assert_eq!(zone_leaf(&one_path), "one");
     assert_eq!(zone_leaf(&two_path), "two");

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Arc};
 
 fn task() -> Task {
-    serde_json::from_value(json!({"id":"task-1","name":"Web","chatName":"{task.name}","agent":"pi","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"web-pi"})).unwrap()
+    serde_json::from_value(json!({"id":"task-1","name":"Web","agent":"pi","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"web-pi"})).unwrap()
 }
 
 fn runtime(root: &TempDir) -> Tasks {

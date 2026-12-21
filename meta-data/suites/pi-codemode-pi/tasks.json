@@ -7,7 +7,6 @@
         "front": "lights"
       },
       "defaultZone": "default/bot-playground",
-      "chatName": " {task.name} · {chat.no}",
       "agent": "pi",
       "taskType": "normal",
       "model": "gpt-6.1-sol",

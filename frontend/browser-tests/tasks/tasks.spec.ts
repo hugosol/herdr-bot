@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
-import { jsonPost, saveTask, serializedChatRule, switchToTaskList } from '../support/ui'
+import { jsonPost, saveTask, selectChatOption, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -40,7 +40,7 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   const beta = path.join(writeSuite(server, { id: 'bundle-b', name: 'First', harness: 'omp' }), 'tasks.json')
   const alpha = path.join(writeSuite(server, { id: 'bundle-a', name: 'Last', harness: 'omp' }), 'tasks.json')
   const defaults = {
-    chatName: '{zone.name} · {task.name} · {chat.no}', agent: 'omp', taskType: 'normal',
+    agent: 'omp', taskType: 'normal',
     model: 'default', thinking: 'default', skill: null, prompt: '',
   }
   const lower = { ...defaults, id: 'lower', name: 'Lower', group: 'shared' }
@@ -94,13 +94,17 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await expect(headings).toHaveText(groups.flatMap(group => group.names))
   await list.screenshot({ path: testInfo.outputPath('bundle-task-groups.png') })
   await row('Z first').getByTestId('task-create-chat').click()
-  await expect(selector).toHaveValue('z')
-  const options = selector.locator('optgroup')
-  await expect(options).toHaveCount(groups.length)
-  for (const [index, { label, names }] of groups.entries()) {
-    await expect(options.nth(index)).toHaveAttribute('label', label)
-    await expect(options.nth(index).locator('option')).toHaveText(names.map(name => `${name}（omp）`))
+  await expect(selector).toHaveJSProperty('value', 'z')
+  await selector.click()
+  const listbox = launch.getByRole('listbox', { name: 'Task' })
+  const options = listbox.locator('[role="group"]:not([aria-label="最近使用"]) [role="option"]')
+  const taskLabels = (names: string[]) => names.map(name => `${name}omp`)
+  for (const { label, names } of groups) {
+    const group = listbox.getByRole('group', { name: label.replace('组：', ''), exact: true })
+    await expect(group.getByRole('option')).toHaveText(taskLabels(names))
   }
+  await expect(options).toHaveText(groups.flatMap(({ names }) => taskLabels(names)))
+  await page.keyboard.press('Escape')
   await launch.getByTestId('chat-create-close').click()
 
   await row('Z first').getByRole('button', { name: 'group：Z first（Shared）' }).click()
@@ -127,10 +131,11 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   fs.writeFileSync(alpha, broken)
   await row('Root').getByTestId('task-create-chat').click()
   await expect(launch.getByRole('alert')).toContainText(/root.*冲突.*Root.*Beta/)
-  await expect(selector).toHaveValue('')
-  await expect(selector.locator('optgroup option')).toHaveText(['Lower（omp）', 'New root（omp）'])
-  await selector.selectOption('lower')
-  await launch.getByTestId('chat-zone').selectOption('test/preview')
+  await expect(selector).toHaveJSProperty('value', '')
+  await selector.click()
+  await expect(options).toHaveText(taskLabels(['Lower', 'New root']))
+  await options.filter({ hasText: 'Lower' }).click()
+  await selectChatOption(launch.getByTestId('chat-zone'), 'test/preview')
   await expect(launch.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
   await expect(launch.getByTestId('chat-create-submit')).toBeEnabled()
   await expect(launch.getByRole('alert')).toHaveCount(0)
@@ -160,8 +165,9 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await expect(row('Lower').getByTestId('task-prompt-view')).toHaveText('Still writable')
   await list.screenshot({ path: testInfo.outputPath('bundle-task-recovered.png') })
   await row('Root').getByTestId('task-create-chat').click()
-  await expect(selector).toHaveValue('root')
-  await expect(selector.locator('optgroup option')).toHaveText(remaining.map(name => `${name}（omp）`))
+  await expect(selector).toHaveJSProperty('value', 'root')
+  await selector.click()
+  await expect(options).toHaveText(taskLabels(remaining))
 })
 
 test('Task default zone persists and is used only while registered', async ({ page }, testInfo) => {
@@ -201,7 +207,7 @@ test('Task default zone persists and is used only while registered', async ({ pa
 
   const launch = page.getByTestId('chat-creation-dialog')
   await row.getByTestId('task-create-chat').click()
-  await expect(launch.getByTestId('chat-zone')).toHaveValue(preferred)
+  await expect(launch.getByTestId('chat-zone')).toHaveJSProperty('value', preferred)
   await expect(launch.getByTestId('chat-create-submit')).toBeEnabled()
   await launch.screenshot({ path: testInfo.outputPath('chat-default-zone.png') })
   await launch.getByTestId('chat-create-close').click()
@@ -212,8 +218,10 @@ test('Task default zone persists and is used only while registered', async ({ pa
   await row.getByTestId('task-create-chat').click()
   const launchZone = launch.getByTestId('chat-zone')
   await expect(launchZone).toBeEnabled()
-  await expect(launchZone.locator('option', { hasText: alternative })).toHaveCount(1)
-  await expect(launchZone).toHaveValue('')
+  await launchZone.click()
+  await expect(launch.getByRole('listbox', { name: 'zone' }).getByRole('option', { name: alternative, exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(launchZone).toHaveJSProperty('value', '')
   await expect(launch.getByTestId('chat-create-submit')).toBeDisabled()
   await expect(launch.getByRole('alert')).toHaveCount(0)
   await launch.getByTestId('chat-create-close').click()
@@ -233,7 +241,6 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   server = await startServer()
 
   const literal = { name: '发布检查',
-  chatName: '{zone.name} · {task.name} · {agent} · {chat.no}',
   agent: 'pi',
     taskType: 'normal',
   model: 'deepseek-flash',
@@ -253,28 +260,8 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await expect(page.getByTestId('task-empty')).toBeVisible()
 
   await createOpen(page)
-  const dialog = page.getByTestId('task-dialog')
   await page.getByTestId('task-name').fill('发布检查')
 
-  // 四个已承诺字段的插入与示例预览。
-  const chatName = page.getByTestId('task-chat-name')
-  await chatName.fill('')
-  await page.getByTestId('insert-zone-name').click()
-  await expect.poll(() => serializedChatRule(chatName)).toBe('{zone.name}')
-  await page.getByTestId('insert-task-name').click()
-  await expect.poll(() => serializedChatRule(chatName)).toBe('{zone.name}{task.name}')
-  await page.getByTestId('insert-agent').click()
-  await page.getByTestId('insert-chat-no').click()
-  await expect
-    .poll(() => serializedChatRule(chatName))
-    .toBe('{zone.name}{task.name}{agent}{chat.no}')
-  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(
-    'alpha发布检查ompa7f3c2',
-  )
-  await chatName.fill(literal.chatName)
-  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(
-    'alpha · 发布检查 · omp · a7f3c2',
-  )
 
   await page.getByTestId('task-agent').selectOption('pi')
   await page.getByTestId('task-model').selectOption('deepseek-flash')
@@ -288,8 +275,6 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   const row = page.getByTestId('task-item')
   await expect(row).toHaveCount(1)
   await expect(row).toContainText('发布检查')
-  await expect(row).toContainText('alpha · 发布检查 · pi · a7f3c2')
-  await expect(row).not.toContainText('{zone.name}')
   await expect(row).toContainText('pi')
   await expect(row).toContainText('deepseek-flash')
   await expect(row).toContainText('max')
@@ -313,12 +298,8 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await row.getByTestId('task-edit').click()
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await expect(page.getByTestId('task-name')).toHaveValue('发布检查')
-  await expect
-    .poll(() => serializedChatRule(page.getByTestId('task-chat-name')))
-    .toBe(literal.chatName)
   await expect(page.getByTestId('task-prompt')).toHaveValue(literal.prompt)
   await page.getByTestId('task-name').fill('发布检查（改）')
-  await page.getByTestId('task-chat-name').fill('{task.name} · {agent} · {chat.no}')
   await page.getByTestId('task-agent').selectOption('omp')
   await page.getByTestId('task-model').selectOption('gpt-6.1-sol')
   await page.getByTestId('task-thinking').selectOption('xhigh')
@@ -327,14 +308,10 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   await saveTask(page)
 
   await expect(page.getByTestId('task-item')).toContainText('发布检查（改）')
-  await expect(page.getByTestId('task-item')).toContainText(
-    '发布检查（改） · omp · a7f3c2',
-  )
   const afterEdit = await server.getTasks()
   expect(afterEdit.tasks).toHaveLength(1)
   expect(afterEdit.tasks[0].id).toBe(saved.id)
   expect(fieldsOf(afterEdit.tasks[0])).toEqual({ name: '发布检查（改）',
-  chatName: '{task.name} · {agent} · {chat.no}',
   agent: 'omp',
     taskType: 'normal',
   model: 'gpt-6.1-sol',
@@ -510,7 +487,6 @@ test('保存失败不表示已保存；预先写定的 Task 经真实进程重�
   server = await startServer()
 
   const old = { name: '重启保留',
-  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
     taskType: 'normal',
   model: 'gpt-6.1-sol',

@@ -30,7 +30,6 @@ const localConfigName = 'config.toml'
 export type TaskView = {
   id: string
   name: string
-  chatName: string
   agent: string
   taskType: string
   model: string

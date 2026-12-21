@@ -21,7 +21,7 @@ async function resumeOnPage(page: Page, name: string) {
   await row.getByRole('button', { name: 'Resume', exact: true }).click()
   return { row, response: await response }
 }
-const preset = (agent: string) => ({ name: 'Same name', chatName: 'Same name', agent, model: 'default', thinking: 'default', prompt: '' })
+const preset = (agent: string) => ({ name: 'Same name', agent, model: 'default', thinking: 'default', prompt: '' })
 
 // Approved public HTTP, delivered page, real disk/process and CLI adapter seams.
 // P7/P15: a fixed-only fallback or a guessed source would expose explicit flags.

@@ -174,7 +174,7 @@ check_params = ['--version']
     assert_eq!(dependencies[0]["checkParams"], serde_json::json!(["--version"]));
     assert!(dependencies[0].get("probe").is_none());
     let task = |name: &str| serde_json::json!({"tasks":[{
-        "id":"shared", "name":name, "chatName":"{task.name}", "agent":"omp", "taskType":"normal",
+        "id":"shared", "name":name, "agent":"omp", "taskType":"normal",
         "model":"default", "thinking":"default", "skill":null, "prompt":"hide-prompt"
     }]});
     for id in ["a", "b"] {

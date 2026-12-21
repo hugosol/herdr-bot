@@ -39,7 +39,7 @@ async fn setup(herdr: &HerdrFixture, root: &TempDir) -> (TestServer, String, Str
     let zones = post(&server, "/api/zones", json!({"id": zone, "path":zone})).await;
     let zone = zones["zones"][0]["id"].as_str().unwrap().to_owned();
     let tasks = post(&server, "/api/tasks", json!({
-        "name":"Pi native history", "chatName":"Pi Zone Name", "agent":"pi",
+        "name":"Pi native history", "agent":"pi",
         "model":"default","thinking":"default","skill":null,"prompt":""
     })).await;
     let id = tasks["tasks"].as_array().unwrap().iter().find(|t| t["name"] == "Pi native history").unwrap()["id"].as_str().unwrap().to_owned();
@@ -47,7 +47,7 @@ async fn setup(herdr: &HerdrFixture, root: &TempDir) -> (TestServer, String, Str
 }
 async fn begin(server: &TestServer, zone: &str, task: &str) -> String {
     let preview = post(server, "/api/chats/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"expectedName":preview["name"],"input":"/settings"})).await;
+    let accepted = post(server, "/api/chats", json!({"zone":zone,"taskId":task,"chatNo":preview["chatNo"],"quickTitle":"  Pi Zone Name  ","input":"/settings"})).await;
     accepted["id"].as_str().unwrap().to_owned()
 }
 async fn wait_creation(server: &TestServer, id: &str, stages: &[&str]) -> Value {
@@ -96,7 +96,7 @@ async fn managed_pi_collects_exact_header_and_leaves_native_files_untouched() {
     assert_eq!(created["stage"], "succeeded");
     let row = wait_history(&server, "pi-native-full-001").await;
     assert_eq!(row["records"][0]["cwd"], zone);
-    assert_eq!(row["records"][0]["launchTitle"], "Pi Zone Name");
+    assert_eq!(row["records"][0]["launchTitle"], "[Pi native history] project · Pi Zone Name");
     assert_eq!(row["records"][0]["agentType"], "pi");
     assert_eq!(get(&server, "/api/chats/history").await["total"], 1);
     let mut observation = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
@@ -392,10 +392,10 @@ async fn pi_launch_title_survives_reconnect_and_restart_without_overwriting_nati
     let record = &row["records"][0];
     assert_eq!(record["sessionId"], native);
     assert_eq!(record["sessionName"], "Connect after restart");
-    assert_eq!(record["launchTitle"], "Pi Zone Name");
-    assert_eq!(row["title"], "Pi Zone Name");
+    assert_eq!(record["launchTitle"], "[Pi native history] project · Pi Zone Name");
+    assert_eq!(row["title"], "[Pi native history] project · Pi Zone Name");
     assert_eq!(record["displayName"], "Connect after restart");
     assert_eq!(record["sourceTaskId"], task);
-    assert_eq!(record["launchOptions"]["chatNameRule"], "Pi Zone Name");
+    assert_eq!(record["launchOptions"]["quickTitle"], "Pi Zone Name");
 }
 

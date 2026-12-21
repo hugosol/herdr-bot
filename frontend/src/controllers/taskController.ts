@@ -17,7 +17,6 @@ export type TaskSkill = string
 export type Task = {
   id: string
   name: string
-  chatName: string
   agent: TaskAgent
   taskType: TaskType
   model: TaskModel
@@ -95,7 +94,6 @@ function isTask(value: unknown): value is Task {
   return (
     typeof task.id === 'string' &&
     typeof task.name === 'string' &&
-    typeof task.chatName === 'string' &&
     typeof task.agent === 'string' &&
     ['normal', 'manager', 'chief'].includes(task.taskType as string) &&
     typeof task.model === 'string' &&

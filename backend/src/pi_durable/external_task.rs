@@ -104,12 +104,12 @@ impl PreparedTask {
         crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
         self.preset.env.check_entrypoints().map_err(before)?;
         let text = self.text(purpose, background, request, output_rule);
-        let name = crate::chats::render_chat_name(&self.task.chat_name, cwd, &self.task, &crate::chats::new_chat_no());
+        let name = crate::chats::render_chat_name(&self.task.name, zone_id, &crate::chats::new_chat_no(), None);
         let started = startup::start_task(state.herdr.agent_host(), &state.launches,
             Destination { cwd: Some(cwd), title: &name, kind: self.task.agent.label() }, &self.preset, &self.task,
             LaunchSelection { role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
                 zone_id: Some(zone_id),
-                chat_name_rule: Some(&self.task.chat_name), input: Some(request.input.clone()), retro: None,
+                quick_title: None, input: Some(request.input.clone()), retro: None,
                 send_initial_message: true, skill_args: self.skill_args.clone(), origin: None },
             |_| std::future::ready(())).await.map_err(|error| {
                 let herdr = match error.kind {

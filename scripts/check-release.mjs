@@ -35,7 +35,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     execFileSync(tar, ['-xf', archive('')], { cwd: dir });
     assert.deepEqual(readdirSync(dir).sort(), [
         'GETTING-STARTED.md', 'agent-host', 'herdr-bot.exe', 'herdr-bot.toml', 'lib',
-        'meta-data', 'migrate-config.exe', 'setup.md', 'setup.toml', 'static',
+        'meta-data', 'migrate-chat-names.exe', 'migrate-config.exe', 'setup.md', 'setup.toml', 'static',
     ]);
     const system = read('herdr-bot.toml');
     assert.match(system, /^local_file = "config\.toml"$/m);

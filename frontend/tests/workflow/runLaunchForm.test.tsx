@@ -8,9 +8,9 @@ const options = { agents: ['omp', 'pi', 'pi-durable'], models: ['default'], thin
 const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(agent =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
     id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,
-    chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '',
+    model: 'default', thinking: 'default', skill: null, prompt: '',
   }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', agent: 'pi-durable', taskType: 'manager',
-    chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }])
+    model: 'default', thinking: 'default', skill: null, prompt: '' }])
 
 function response(body: unknown): Response {
   return { ok: true, status: 200, json: async () => body } as Response

@@ -21,7 +21,7 @@ pub async fn start(config: &herdr_bot::Config, root: &TempDir) -> TestServer {
 }
 
 pub async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
-    let reply = post(server, "/api/tasks", json!({"name":name, "chatName":"{task.name}",
+    let reply = post(server, "/api/tasks", json!({"name":name, 
         "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
         "prompt":"unchanged", "suite":suite})).await;
     assert_eq!(reply.status, 200, "{}", reply.body);

@@ -18,7 +18,6 @@ export type ChatPreview = {
   zone: string
   taskId: string
   agent: string
-  chatNameRule: string
   taskName: string
   zoneName: string
 }
@@ -76,7 +75,6 @@ function isPreview(value: unknown): value is ChatPreview {
     isString(preview.zone) &&
     isString(preview.taskId) &&
     isString(preview.agent) &&
-    isString(preview.chatNameRule) &&
     isString(preview.taskName) &&
     isString(preview.zoneName)
   )
@@ -166,7 +164,7 @@ export function createChat(input: {
   taskId: string
   chatNo: string
   expectedName: string
-  chatNameRule?: string
+  quickTitle?: string
   input: string
   skillArgs?: string
   sendInitialMessage?: boolean
@@ -194,7 +192,7 @@ export async function launchOrchestrateChat(input: {
   purpose?: 'chief'
   chatNo: string
   expectedName: string
-  chatNameRule: string
+  quickTitle?: string
   model: string
   thinking: string
   prompt?: string
@@ -643,7 +641,7 @@ export type HistoryLaunchOptions = {
     prompt?: string | null
   } | null
   zoneId?: string | null
-  chatNameRule?: string | null
+  quickTitle?: string | null
   input?: string | null
   skillArgs?: string
   sendInitialMessage?: boolean

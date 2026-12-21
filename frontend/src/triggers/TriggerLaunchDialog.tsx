@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
-import { ChatInitialMessageField, ChatInputField, ChatNameRuleField, ChatPrompt, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
+import { ChatInitialMessageField, ChatInputField, ChatPrompt, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
 import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
 import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
@@ -20,7 +20,7 @@ type Draft = CommonDraft & (
 
 function taskDefaults(task: Task): TaskLaunchSnapshot {
   const { agent, suite, skill, model, thinking } = chatTaskSelection(task)
-  const fields = { model, thinking, prompt: task.prompt, chatNameRule: task.chatName }
+  const fields = { model, thinking, prompt: task.prompt }
   return agent === 'pi-durable' ? { ...fields, agent }
     : { ...fields, agent, suite, skill }
 }
@@ -125,9 +125,9 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   function changeTask(patch: Partial<ChatLaunchOptions>) {
     setDraft(value => {
       if (value.kind !== 'task' || !value.launch) return value
-      const { agent, model, thinking, prompt, chatNameRule, sendInitialMessage, ...herdr } = patch
+      const { agent, model, thinking, prompt, sendInitialMessage, ...herdr } = patch
       const common = { model: model ?? value.launch.model, thinking: thinking ?? value.launch.thinking,
-        prompt: prompt ?? value.launch.prompt, chatNameRule: chatNameRule ?? value.launch.chatNameRule,
+        prompt: prompt ?? value.launch.prompt,
         ...(sendInitialMessage !== undefined && { sendInitialMessage: sendInitialMessage ? undefined : false }) }
       const launch = value.launch.agent === 'pi-durable' ? { ...value.launch, ...common }
         : { ...value.launch, ...herdr, ...common, agent: agent === 'pi' || agent === 'omp' ? agent : value.launch.agent }
@@ -213,8 +213,6 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
           <ChatPrompt id="trigger-task-prompt" value={launch.prompt} disabled={busy} onChange={prompt => changeTask({ prompt })} />
           <ChatInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
         </>}
-        <ChatNameRuleField id="trigger-chat-name" value={launch.chatNameRule} disabled={busy} onChange={chatNameRule => changeTask({ chatNameRule })}
-          hint="可修改固定文字；占位符会在每次发起时转换。" />
       </>}
       {kind === 'map' && mapFile && <div className="trigger-run-fields">
         <RunLaunchFields input={{ zone: draft.zone, managerTaskId: draft.manager, userInput: draft.input, parameters: draft.parameters }}

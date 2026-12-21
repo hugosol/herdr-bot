@@ -171,7 +171,15 @@ fn journal_records(value: Value) -> io::Result<Vec<Value>> {
 
 fn decode_journal_values(bytes: &[u8]) -> io::Result<Vec<Value>> {
     let value: Value = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-    journal_records(value)
+    let mut records = journal_records(value)?;
+    // Old delegation snapshots include a retired Task field. Keep their recorded
+    // launch names and the strict schema for current Task definitions.
+    for record in &mut records {
+        if let Some(task) = record.pointer_mut("/facts/task").and_then(Value::as_object_mut) {
+            task.remove("chatName");
+        }
+    }
+    Ok(records)
 }
 
 fn decode_journal(bytes: &[u8]) -> io::Result<Vec<Record>> {
@@ -519,9 +527,9 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
     }
     let (task, preset) = task_preset(state, &task_id).await?;
     business_inputs.materials.clone_from(&request.materials);
-    let name = chats::render_chat_name(&task.chat_name, &cwd, &task, chat_no);
-    if name.trim().is_empty() || name.contains(['\n', '\r']) {
-        return Err(rejected("chat-name-required", "命名规则必须生成有效单行名称。"));
+    let name = chats::render_chat_name(&task.name, &request.zone_id, chat_no, None);
+    if name.contains(['\n', '\r']) {
+        return Err(rejected("chat-name-required", "Chat 发起名称必须是单行文本。"));
     }
     let fixed = &task.trigger.prompt;
     let prompt = state.prompts.chief_delegated_task(fixed, &crate::prompts::ChiefDelegationContext {
@@ -676,6 +684,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: ChatCreationV
             chats::CreationSelection {
                 send_initial_message: true,
                 zone_id: prepared.facts.request.zone_id,
+                quick_title: None,
                 input: None,
                 skill_args: None,
                 file_inputs: Vec::new(),
@@ -864,4 +873,39 @@ pub(crate) fn list(state: &AppState, query: SenderQuery) -> Result<Value, Error>
 pub(crate) fn get(state: &AppState, id: &str) -> Result<Record, Error> {
     state.delegations.access(false, |records| Ok(records.iter().find(|r| r.id == id).cloned()))
         .map_err(Error::Storage)?.ok_or(Error::NotFound)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_delegation_keeps_recorded_names_without_reinterpreting_the_task() {
+        let mut journal = json!([{
+            "id": "delegation-1",
+            "chatId": "worker-chat",
+            "facts": {
+                "request": {"chatId": "chief-chat", "botId": "worker", "zoneId": "work", "input": "review"},
+                "bot": {"id": "worker"},
+                "task": {
+                    "id": "review", "name": "审查", "taskType": "normal", "agent": "omp",
+                    "model": "default", "thinking": "default", "skill": null, "prompt": "",
+                    "chatName": "old {chat.no}"
+                },
+                "cwd": "C:/work", "name": "old 00abcd", "materials": [], "prompt": "review"
+            },
+            "creation": ChatCreationView::starting("delegation-1".into(), "old 00abcd".into(), "C:/work".into(), "review".into())
+        }]);
+        let records = decode_journal(&serde_json::to_vec(&journal).unwrap()).unwrap();
+        assert_eq!(records[0].source_task_id(), "review");
+        assert_eq!(records[0].creation.name, "old 00abcd");
+        let saved: Value = serde_json::from_slice(&encode_journal(&records).unwrap()).unwrap();
+        let facts = &saved["records"][0]["facts"];
+        assert_eq!(facts["name"], "old 00abcd");
+        assert!(facts["task"].get("chatName").is_none());
+
+        // No other unknown fields should bypass strict Task validation.
+        journal[0]["facts"]["task"]["unexpected"] = json!(true);
+        assert!(decode_journal(&serde_json::to_vec(&journal).unwrap()).is_err());
+    }
 }

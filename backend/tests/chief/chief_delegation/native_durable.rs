@@ -83,7 +83,7 @@ impl Chief {
     }
 
     async fn task(f: &Fixture, name: &str, role: &str, prompt: &str) -> Value {
-        let tasks = post(&f.server, "/api/tasks", json!({"name":name,"taskType":role,"chatName":name,
+        let tasks = post(&f.server, "/api/tasks", json!({"name":name,"taskType":role,
             "agent":"pi-durable","model":"gpt-6.2-sol","thinking":"high","prompt":prompt})).await;
         tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == name).unwrap().clone()
     }
@@ -213,6 +213,8 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let history = body(get_over_tcp(chief.addr(), "/api/chats/history").await, 200);
     let record = &history["sessions"][0]["records"][0];
     assert_eq!(record["launchOptions"]["zoneId"], "work-zone");
+    assert!(record["launchTitle"].as_str().unwrap().starts_with("[worker] work-zone · "));
+    assert!(record["launchOptions"]["quickTitle"].is_null());
     assert_eq!(record["launchOptions"]["origin"]["kind"], "delegation");
     assert!(record["launchOptions"].get("workspaceTarget").is_none());
     assert_eq!(finished["stage"], "succeeded", "{finished}");

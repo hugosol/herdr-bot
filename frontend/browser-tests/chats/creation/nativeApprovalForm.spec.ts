@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { expectDraftAfterDoubleEscape } from '../../support/ui'
+import { expectDraftAfterDoubleEscape, selectChatOption } from '../../support/ui'
 
 const chatsPath = '/api/chats/orchestrate'
 
@@ -65,20 +65,21 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'form-zone', path: zone } })
     expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native form manager', taskType: 'manager', agent: 'pi-durable', chatName: '{task.name}',
+      name: 'Native form manager', taskType: 'manager', agent: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native form manager').id
     const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native form chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'form-zone',
+      name: 'Native form chief', taskType: 'chief', agent: 'pi-durable', defaultZone: 'form-zone',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
-    await page.getByTestId('task').selectOption({ label: 'Native form chief（pi-durable）' })
-    await page.getByTestId('chat-zone').selectOption('form-zone')
+    const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native form chief')
+    await selectChatOption(page.getByTestId('task'), chiefTask.id)
+    await selectChatOption(page.getByTestId('chat-zone'), 'form-zone')
     await page.getByTestId('chat-input').fill('NATIVE-FORM-CHIEF')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + chatsPath && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()

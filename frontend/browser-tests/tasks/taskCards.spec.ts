@@ -78,7 +78,7 @@ for (const touch of [false, true]) {
       try {
         const preset = {
           agent: 'omp', taskType: 'normal', model: 'gpt-6.1-sol', thinking: 'high', group: '开发',
-          chatName: '{task.name}', skill: null, prompt: '',
+          skill: null, prompt: '',
         }
         const manager = { ...preset, id: 'manager', name: '流程管理', taskType: 'manager', agent: 'pi-durable', model: 'default', thinking: 'default' }
         fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [
@@ -136,7 +136,7 @@ for (const touch of [false, true]) {
         await page.locator('.task-card-styles').screenshot({ path: info.outputPath('back-preview.png') })
         await activate(page.getByTestId('task-cancel'), touch)
         await activate(review.getByTestId('task-create-chat'), touch)
-        await expect(chat.getByTestId('task')).toHaveValue('review')
+        await expect(chat.getByTestId('task')).toHaveJSProperty('value', 'review')
         await activate(chat.getByTestId('chat-create-close'), touch)
         if (touch) await flip.tap()
         else await review.hover()
@@ -156,7 +156,7 @@ for (const touch of [false, true]) {
         await activate(page.getByRole('button', { name: '取消', exact: true }), touch)
         if (!touch) await review.hover()
         await activate(review.getByTestId('task-create-chat'), touch)
-        await expect(chat.getByTestId('task')).toHaveValue('review')
+        await expect(chat.getByTestId('task')).toHaveJSProperty('value', 'review')
         await activate(chat.getByTestId('chat-create-close'), touch)
         await switchToTaskList(page, touch)
         await expect(review.getByText('查看配置与提示词')).toBeVisible()

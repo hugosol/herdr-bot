@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { selectChatOption } from '../../support/ui'
 
 const chatsPath = '/api/chats/orchestrate'
 
@@ -80,26 +81,27 @@ test('native candidate approval survives page and execution reopen without a sec
     const zoneReply = await page.request.post(relay.baseURL + '/api/zones', { data: { id: 'native-zone', path: zone } })
     expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
     const managerReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
-      name: 'Native approval manager', taskType: 'manager', agent: 'pi-durable', chatName: '{task.name}',
+      name: 'Native approval manager', taskType: 'manager', agent: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native approval manager').id
     const taskReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
-      name: 'Native chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: 'native-zone',
+      name: 'Native chief', taskType: 'chief', agent: 'pi-durable', defaultZone: 'native-zone',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
     await page.goto(relay.baseURL)
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
-    await page.getByTestId('task').selectOption({ label: 'Native chief（pi-durable）' })
-    await page.getByTestId('chat-zone').selectOption('native-zone')
+    const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native chief')
+    await selectChatOption(page.getByTestId('task'), chiefTask.id)
+    await selectChatOption(page.getByTestId('chat-zone'), 'native-zone')
     await page.getByTestId('chat-input').fill('NATIVE-DELEGATE-1')
     const launchResponse = page.waitForResponse(response => response.url() === relay.baseURL + chatsPath && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()
     const launch = await launchResponse
     expect(launch.status(), await launch.text()).toBe(201)
-    let identity = await launch.json() as { chatId: string; runId: string; conversationId: number }
+    let identity = await launch.json() as { name: string; chatId: string; runId: string; conversationId: number }
     const chatUrl = relay.baseURL + chatsPath + '/' + identity.chatId
     const operations: { operation: string; runId: string; approved?: boolean }[] = []
     page.on('request', request => {
@@ -164,7 +166,7 @@ test('native candidate approval survives page and execution reopen without a sec
     const history = page.getByRole('region', { name: 'Orchestrate 历史' })
     await history.locator('summary').click()
     const resumeResponse = page.waitForResponse(response => response.url() === chatUrl + '/resume')
-    await history.getByRole('button', { name: 'Resume Native chief', exact: true }).click()
+    await history.getByRole('button', { name: `Resume ${identity.name}`, exact: true }).click()
     const resumed = await resumeResponse
     expect(resumed.ok(), await resumed.text()).toBe(true)
     const oldRun = identity.runId

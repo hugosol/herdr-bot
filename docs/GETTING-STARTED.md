@@ -160,7 +160,13 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Chat 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。
-2. 从新升级包单独解压 `migrate-config.exe`。在安装目录中用 PowerShell 预览迁移。只列实际存在的旧文件，逐个追加同类参数。`--config` 指定本机或自管配置，`--suite-setup` 指定 Suite 声明，`--json` 指定含旧配置引用的定义。另有自管的根声明时才用 `--root-setup <文件>`。
+2. 从新升级包单独解压 `migrate-chat-names.exe` 和 `migrate-config.exe`。在安装目录中预览移除旧的 Chat 命名规则，列出主 Task 文件、每个有 Task 的 Suite 和 Trigger 文件。只传实际存在的文件，可重复指定。核对后在命令末尾加 `--apply`；历史名称不变，不要传入运行数据。
+
+   ```powershell
+   .\migrate-chat-names.exe --tasks meta-data/tasks.json --tasks meta-data/suites/scrapling-pi/tasks.json --triggers meta-data/triggers.json
+   ```
+
+   如还需升级旧配置与声明，使用 `migrate-config.exe`。在安装目录中用 PowerShell 预览迁移。只列实际存在的旧文件，逐个追加同类参数。`--config` 指定本机或自管配置，`--suite-setup` 指定 Suite 声明，`--json` 指定含旧配置引用的定义。另有自管的根声明时才用 `--root-setup <文件>`。
 
    ```powershell
    .\migrate-config.exe --config config.toml --suite-setup meta-data/suites/scrapling-pi/setup.toml --json meta-data/suites/scrapling-pi/tasks.json

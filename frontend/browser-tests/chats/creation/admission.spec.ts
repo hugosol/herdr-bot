@@ -39,7 +39,7 @@ for (const controls of [true, false]) {
         return reply.json()
       }
       await post('/api/zones', { id: 'owned', path: cwd })
-      const { tasks } = await post('/api/tasks', { name: 'Review', agent: 'pi', chatName: '{task.name} {chat.no}',
+      const { tasks } = await post('/api/tasks', { name: 'Review', agent: 'pi',
         model: 'default', thinking: 'default', skill: null, prompt: '' })
       const selection = { zone: 'owned', taskId: tasks[0].id }
       const { chatNo } = await post('/api/chats/preview', selection)

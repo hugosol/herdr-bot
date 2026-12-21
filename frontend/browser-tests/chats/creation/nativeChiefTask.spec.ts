@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { fixtureChatConnection, fixtureChatId, postChatAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { selectChatOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
@@ -71,7 +72,7 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     await server.restart()
     const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: args.zoneId, path: zone } })
     expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
-    const taskInput = { name: 'Delegated original Task', taskType: 'normal', agent, chatName: '{task.name}', model: 'default', thinking: 'default',
+    const taskInput = { name: 'Delegated original Task', taskType: 'normal', agent, model: 'default', thinking: 'default',
       skill: 'code-review', prompt: 'TASK-BEFORE-APPROVAL', suite }
     const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: taskInput })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
@@ -79,14 +80,15 @@ for (const agent of ['pi', 'omp'] as const) test(`native chief delegates ${agent
     fs.writeFileSync(path.join(bots, 'chief-task.json'), JSON.stringify({ id: args.botId, name: 'Direct Task Bot', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', task_id: leaf.id }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Direct Task chief', taskType: 'chief', agent: 'pi-durable', chatName: '{task.name}', defaultZone: args.zoneId,
+      name: 'Direct Task chief', taskType: 'chief', agent: 'pi-durable', defaultZone: args.zoneId,
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
     await page.goto(server.baseURL)
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
-    await page.getByTestId('task').selectOption({ label: 'Direct Task chief（pi-durable）' })
-    await page.getByTestId('chat-zone').selectOption(args.zoneId)
+    const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Direct Task chief')
+    await selectChatOption(page.getByTestId('task'), chiefTask.id)
+    await selectChatOption(page.getByTestId('chat-zone'), args.zoneId)
     await page.getByTestId('chat-input').fill('TASK-DELEGATE-REFUSE')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/chats/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('chat-create-submit').click()

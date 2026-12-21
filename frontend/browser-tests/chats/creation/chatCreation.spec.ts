@@ -8,11 +8,10 @@ import type { Page } from '@playwright/test'
 
 import { confirmChatAdmission, fixtureChatConnection, registerChat, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
-import { switchToTaskList, zoneRowFor } from '../../support/ui'
+import { openChatOptions, selectChatOption, switchToTaskList, zoneRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
-  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
   model: 'default',
   thinking: 'default',
@@ -107,26 +106,32 @@ test('发起 Chat 只标记入口带入的选项，改回原值不恢复，切�
   const zone = dialog.getByTestId('chat-zone')
   const task = dialog.getByTestId('task')
   const suite = dialog.getByTestId('chat-suite')
+  await openChatOptions(dialog)
   await expect(suite).toHaveValue('review')
   await dialog.getByTestId('chat-input').focus()
   const accent = await zone.evaluate(element => getComputedStyle(element).borderColor)
-  const plain = await dialog.getByTestId('chat-agent').evaluate(element => getComputedStyle(element).borderColor)
+  const plain = await task.evaluate(element => getComputedStyle(element).borderColor)
+  const secondary = await dialog.getByTestId('chat-agent').evaluate(element => getComputedStyle(element).borderColor)
   expect(accent).not.toBe(plain)
+  expect(accent).not.toBe(secondary)
   async function expectBorders(zoneColor: string, taskColor: string, suiteColor: string) {
     await dialog.getByTestId('chat-input').focus()
     await expect(zone).toHaveCSS('border-color', zoneColor)
     await expect(task).toHaveCSS('border-color', taskColor)
     await expect(suite).toHaveCSS('border-color', suiteColor)
   }
-  await expectBorders(accent, plain, plain)
+  await expectBorders(accent, plain, secondary)
   await dialog.screenshot({ path: info.outputPath('zone-prefill.png') })
-  await zone.selectOption(zones.normal)
-  await zone.selectOption(zones.git)
-  await expectBorders(plain, plain, plain)
+  await selectChatOption(zone, zones.normal)
+  await selectChatOption(zone, zones.git)
+  await expectBorders(plain, plain, secondary)
   await dialog.getByTestId('chat-create-close').click()
   await page.getByTestId('tab-tasks').click()
-  const launch = (name: string) => page.getByTestId('task-item')
-    .filter({ has: page.getByRole('heading', { name, exact: true }) }).getByTestId('task-create-chat').click()
+  const launch = async (name: string) => {
+    await page.getByTestId('task-item')
+      .filter({ has: page.getByRole('heading', { name, exact: true }) }).getByTestId('task-create-chat').click()
+    await openChatOptions(dialog)
+  }
   await launch(TASK.name)
   await expectBorders(accent, accent, accent)
   await dialog.screenshot({ path: info.outputPath('task-prefill.png') })
@@ -139,20 +144,20 @@ test('发起 Chat 只标记入口带入的选项，改回原值不恢复，切�
   await dialog.getByTestId('chat-agent').selectOption('omp')
   await expectBorders(accent, accent, accent)
   await suite.selectOption('other')
-  await expectBorders(accent, accent, plain)
+  await expectBorders(accent, accent, secondary)
   await suite.selectOption('review')
-  await expectBorders(accent, accent, plain)
+  await expectBorders(accent, accent, secondary)
   await dialog.getByTestId('chat-create-close').click()
   await launch(TASK.name)
   await expectBorders(accent, accent, accent)
-  await task.selectOption(second.id)
+  await selectChatOption(task, second.id)
   await expect(suite).toHaveValue('review')
-  await expectBorders(accent, plain, plain)
-  await task.selectOption(first.id)
-  await expectBorders(accent, plain, plain)
+  await expectBorders(accent, plain, secondary)
+  await selectChatOption(task, first.id)
+  await expectBorders(accent, plain, secondary)
   await dialog.getByTestId('chat-create-close').click()
   await launch('无预设')
-  await expectBorders(plain, accent, plain)
+  await expectBorders(plain, accent, secondary)
 })
 
 test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', async ({ page }, testInfo) => {
@@ -169,8 +174,10 @@ test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', 
   ]
   const directory = path.join(server.cwd, 'meta-data', 'bots')
   fs.mkdirSync(directory, { recursive: true })
+  const ids = new Map<string, string>()
   for (const [index, entry] of cases.entries()) {
     const task = await prepareTask(server.baseURL, { ...TASK, name: entry.name })
+    ids.set(entry.name, task.id)
     for (const [n, visible] of entry.flags.entries()) {
       const id = 'bot-' + index + '-' + n
       fs.writeFileSync(path.join(directory, id + '.json'), JSON.stringify({
@@ -183,11 +190,16 @@ test('发起 Chat 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', 
   const dialog = await openChatDialog(page, zones.normal)
   const select = dialog.getByRole('combobox', { name: 'Task', exact: true })
   await expect(select).toBeEnabled()
-  await expect(select.locator('option')).toHaveText([
-    '请选择 Task', ...cases.filter(entry => entry.shown).map(entry => entry.name + '（omp）'),
-  ])
-  await select.selectOption({ label: '先可见后隐藏（omp）' })
-  await expect(select.locator('option:checked')).toHaveText('先可见后隐藏（omp）')
+  await select.click()
+  const options = dialog.getByRole('listbox', { name: 'Task' }).getByRole('option')
+  for (const { name, shown } of cases) {
+    const option = options.and(page.locator(`[data-value="${ids.get(name)}"]`))
+    await expect(option).toHaveCount(shown ? 1 : 0)
+    if (shown) await expect(option).toHaveText(`${name}omp`)
+  }
+  await options.filter({ hasText: '先可见后隐藏' }).click()
+  await expect(select).toHaveJSProperty('value', ids.get('先可见后隐藏'))
+  await expect(select).toContainText('先可见后隐藏')
   await page.screenshot({ path: testInfo.outputPath('task-visibility.png'), fullPage: true })
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByTestId('tab-tasks').click()
@@ -236,13 +248,14 @@ for (const [choice, expected] of [
     const other = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, name: '另一 Task', skill: 'code-review' })
     await page.goto(server.baseURL)
     let dialog = await openChatDialog(page, zones.normal)
-    await dialog.getByTestId('task').selectOption(task.id)
+    await selectChatOption(dialog.getByTestId('task'), task.id)
+    await openChatOptions(dialog)
     let skill = dialog.getByRole('combobox', { name: '初始 Skill' })
     await expect(skill).toHaveValue('teach')
     await skill.selectOption('')
-    await dialog.getByTestId('task').selectOption(other.id)
+    await selectChatOption(dialog.getByTestId('task'), other.id)
     await expect(skill).toHaveValue('code-review')
-    await dialog.getByTestId('task').selectOption(task.id)
+    await selectChatOption(dialog.getByTestId('task'), task.id)
     await expect(skill).toHaveValue('teach')
     await skill.selectOption(choice)
     await dialog.getByTestId('chat-input').fill('本次输入')
@@ -258,7 +271,8 @@ for (const [choice, expected] of [
     expect((await server.getTasks()).tasks.find(saved => saved.id === task.id)?.skill).toBe('teach')
     await dialog.getByTestId('chat-create-close').click()
     dialog = await openChatDialog(page, zones.normal)
-    await dialog.getByTestId('task').selectOption(task.id)
+    await selectChatOption(dialog.getByTestId('task'), task.id)
+    await openChatOptions(dialog)
     skill = dialog.getByRole('combobox', { name: '初始 Skill' })
     await expect(skill).toHaveValue('teach')
   })
@@ -278,17 +292,21 @@ test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不�
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: zones.normalPath })}\n`)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   const task = await prepareTask(server.baseURL, {
-    ...TASK, chatName: '{task.name} · {agent}', suite: 'omp-source', model: 'deepseek-flash', thinking: 'high', skill: 'teach', prompt: '固定 prompt',
+    ...TASK, suite: 'omp-source', model: 'deepseek-flash', thinking: 'high', skill: 'teach', prompt: '固定 prompt',
   })
   const tasksBefore = await server.getTasks()
   const taskFileBefore = fs.readFileSync(server.storageFile)
 
   await page.goto(server.baseURL)
   const dialog = await openChatDialog(page, zones.normal)
+  await openChatOptions(dialog)
   const agent = dialog.getByTestId('chat-agent')
   const suite = dialog.getByTestId('chat-suite')
   const preview = dialog.getByTestId('chat-name-preview')
-  await expect(preview).toHaveText('审查 · omp')
+  const quickTitle = '检查 {agent}'
+  await dialog.getByTestId('chat-quick-title').fill(quickTitle)
+  const name = '[审查] normal · 检查 {agent}'
+  await expect(preview).toHaveText(name)
   await expect(agent).toHaveValue('omp')
   await expect(suite).toHaveValue('omp-source')
   await agent.selectOption('pi')
@@ -301,7 +319,7 @@ test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不�
   await expect(dialog.getByTestId('chat-skill')).toHaveValue('teach')
 
   await suite.selectOption('pi-launch')
-  await expect(preview).toHaveText('审查 · pi')
+  await expect(preview).toHaveText(name)
   await dialog.getByTestId('chat-model').selectOption('gpt-6.3-astra')
   await dialog.getByTestId('chat-thinking').selectOption('minimal')
   await dialog.getByTestId('chat-skill').selectOption('code-review')
@@ -309,16 +327,16 @@ test('AH19 Chat 单次切换 agent 和 Suite 后保存实际启动选项，不�
   await dialog.getByTestId('chat-input').fill(input)
   await dialog.getByTestId('chat-create-submit').click()
   await expect(dialog.getByTestId('chat-create-success')).toHaveText('创建成功，初始指示已提交')
-  await expect(dialog.getByTestId('chat-result-name')).toHaveText('审查 · pi')
+  await expect(dialog.getByTestId('chat-result-name')).toHaveText(name)
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
     agent_kind: 'pi', args: expect.arrayContaining(['openai-codex/gpt-6.3-astra', 'minimal', entrypoint]),
   })])
 
   const { sessions } = historySnapshot(server)
-  expect(sessions).toMatchObject([{ launch_title: '审查 · pi', agent_type: 'pi', source_task_id: task.id }])
+  expect(sessions).toMatchObject([{ launch_title: name, agent_type: 'pi', source_task_id: task.id }])
   expect(JSON.parse(sessions[0].launch_options as string)).toEqual(expect.objectContaining({
     agent: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
-    input, zoneId: zones.normal, chatNameRule: '{task.name} · {agent}',
+    input, zoneId: zones.normal, quickTitle,
     providerModel: 'openai-codex/gpt-6.3-astra',
     trigger: { model: 'gpt-6.3-astra', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
   }))
@@ -390,6 +408,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   })
   const zones = await prepareZones(server.baseURL)
   await prepareTask(server.baseURL)
+  const tasksBefore = await server.getTasks()
   await page.goto(server.baseURL)
 
   // 两个 zone 行都有独立的“+”；分别打开时绑定正确的 zone。
@@ -403,17 +422,20 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
   await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
 
   const preview = dialog.getByTestId('chat-name-preview')
-  await expect(preview).toHaveText(/^alpha · 审查 · [0-9a-f]{6}$/)
-  const chatNo = ((await preview.textContent()) ?? '').split(' · ')[2]
+  await expect(preview).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)
+  const automaticName = await preview.textContent()
   const previewRequests: string[] = []
   page.on('request', request => {
     if (request.url().endsWith('/api/chats/preview')) previewRequests.push(request.url())
   })
-  await dialog.locator('#chat-name-rule').fill('{zone.name} · 发布检查 · {chat.no}')
-  const previewName = `alpha · 发布检查 · ${chatNo}`
+  const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
+  await title.fill('   ')
+  await expect(preview).toHaveText(automaticName!)
+  await title.fill('  发布检查 {chat.no}  ')
+  const previewName = '[审查] normal · 发布检查 {chat.no}'
   await expect(preview).toHaveText(previewName)
   expect(previewRequests).toEqual([])
-  expect((await server.getTasks()).tasks[0].chatName).toBe(TASK.chatName)
+  expect(await server.getTasks()).toEqual(tasksBefore)
 
   await dialog.getByTestId('chat-input').fill('普通任务：检查登录逻辑')
   await dialog.getByTestId('chat-create-submit').click()
@@ -459,7 +481,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Chat：预览名�
 
   const prompts = callsOfKind('connect_input')
   expect(prompts).toHaveLength(1)
-  expect(prompts[0].input).toMatch(/^普通任务：检查登录逻辑(?:\n\n|$)/)
+  expect(prompts[0].input).toBe('普通任务：检查登录逻辑')
 
   // 结果留在弹窗；没有自动切换到会话列表。
   await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
@@ -483,6 +505,7 @@ for (const rejected of [true, false]) {
     await page.goto(backend.baseURL)
     expect((await events).headers()['content-type']).toContain('text/event-stream')
     const dialog = await openChatDialog(page, zones.normal)
+    await openChatOptions(dialog)
     await dialog.locator('summary').filter({ hasText: 'Skill 参数' }).click()
     await dialog.getByRole('textbox', { name: 'Skill 参数' }).fill('--file "two words"')
     await dialog.getByTestId('chat-input').fill('附加说明')
@@ -543,7 +566,7 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
   await page.goto(server.baseURL)
 
   const dialog = await openChatDialog(page, zones.normal)
-  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^alpha · 审查 · [0-9a-f]{6}$/)
+  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)
   const input = dialog.getByTestId('chat-input')
   const submit = dialog.getByTestId('chat-create-submit')
   await input.fill('仅在主动重试后提交')
@@ -594,7 +617,7 @@ test('AH07 Skill、固定 prompt 与本次 input 经真实页面合成一次原�
   await page.goto(server.baseURL)
 
   const dialog = await openChatDialog(page, zones.normal)
-  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^alpha · 审查 · [0-9a-f]{6}$/)
+  await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)
   await dialog.getByTestId('chat-input').fill(input)
   await dialog.getByTestId('chat-create-submit').click()
 

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { jsonPost } from '../../support/ui'
+import { jsonPost, selectChatOption } from '../../support/ui'
 
 const CHATS = '/api/chats/orchestrate'
 const FIXTURE_KEY = 'owned-browser-tools-key'
@@ -88,14 +88,14 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       await server.restart()
       await jsonPost(server.baseURL, '/api/zones', { id: 'tools-zone', path: zone })
       await jsonPost(server.baseURL, '/api/tasks', {
-        name: 'Owned tools', chatName: 'Owned tools', agent: 'pi-durable', defaultZone: 'tools-zone',
+        name: 'Owned tools', agent: 'pi-durable', defaultZone: 'tools-zone',
         model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
       await page.getByRole('button', { name: '发起 Chat' }).click()
       const dialog = page.getByTestId('chat-creation-dialog')
-      await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(tasks.find(task => task.name === 'Owned tools')!.id)
+      await selectChatOption(dialog.getByTestId('task'), tasks.find(task => task.name === 'Owned tools')!.id)
       const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + CHATS && reply.request().method() === 'POST')
       await dialog.getByTestId('chat-create-submit').click()
       const launch = await receipt

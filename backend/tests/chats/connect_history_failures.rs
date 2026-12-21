@@ -73,7 +73,7 @@ impl ManagedLaunch {
         let cwd = root.path().join("work");
         std::fs::create_dir(&cwd).unwrap();
         post("/api/zones", json!({"path":cwd,"id":"work"}), 200).await;
-        let task = post("/api/tasks", json!({"name":"launch receipt fixture","agent":"omp","model":"default","chatName":"fault {chat.no}","prompt":"no input before confirmation"}), 200).await;
+        let task = post("/api/tasks", json!({"name":"launch receipt fixture","agent":"omp","model":"default","prompt":"no input before confirmation"}), 200).await;
         let task_id = &task["tasks"][0]["id"];
         let preview = post("/api/chats/preview", json!({"zone":"work","taskId":task_id}), 200).await;
         let accepted = post("/api/chats", json!({"zone":"work","taskId":task_id,"chatNo":preview["chatNo"]}), 202).await;

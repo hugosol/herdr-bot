@@ -28,7 +28,7 @@ async function preparePendingQuery() {
   const gate = path.join(root, 'never-release')
   server = await startServer({ herdr: { behavior: { native_session_gate: { wait_for_file: gate, timeout_ms: 60_000 } } } })
   const zones = await post('/api/zones', { id: 'test/zone', path: root })
-  await post('/api/tasks', { name: 'Pi history browser', chatName: 'Pi Browser Chat', agent: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  await post('/api/tasks', { name: 'Pi history browser', agent: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
   return zones.zones[0].id as string
 }
 async function createInPage(page: Page, zone: string) {

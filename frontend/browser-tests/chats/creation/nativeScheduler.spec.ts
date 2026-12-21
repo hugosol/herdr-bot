@@ -113,7 +113,7 @@ for (const agent of ['pi', 'omp'] as const) test(`scheduler starts and reopens a
     const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'scheduler-zone', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function createTask(data: { name: string } & Record<string, unknown>) {
-      const response = await page.request.post(endpoint + '/api/tasks', { data: { chatName: '{task.name}', ...data } })
+      const response = await page.request.post(endpoint + '/api/tasks', { data })
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).tasks.find((task: { name: string }) => task.name === data.name).id as string
     }

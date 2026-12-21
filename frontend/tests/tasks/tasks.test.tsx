@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
 import { TasksPanel } from '../../src/tasks/TasksPanel'
+import { pickLaunchOption } from '../support/chatLaunch'
 
 /** 一个只提供客户端真正用到的成员的 JSON 答复。 */
 function jsonResponse(status: number, body: unknown): Response {
@@ -56,7 +57,7 @@ const OPTIONS = {
 }
 
 const TASK = {
-  id: 'tpl-review', name: '审查', chatName: '{zone.name} · {task.name} · {chat.no}',
+  id: 'tpl-review', name: '审查',
   agent: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '',
 }
 const SECOND_TASK = { ...TASK, id: 'tpl-release', name: '发布', defaultZone: 'test/beta' }
@@ -262,10 +263,10 @@ async function openTaskLaunch(
     if (url === '/api/chats/preview' && method === 'POST') {
       const { zone, taskId } = JSON.parse(body!) as { zone: string; taskId: string }
       const task = tasks.find(entry => entry.id === taskId)!
-      const zoneName = zone.split('/')[1]
+      const zoneName = zone.split('/').at(-1)
       return jsonResponse(200, {
-        chatNo: 'a7f3c2', chatNameRule: task.chatName, taskName: task.name, zoneName,
-        name: `${zoneName} · ${task.name} · a7f3c2`, zone, taskId, agent: task.agent,
+        chatNo: 'a7f3c2', taskName: task.name, zoneName,
+        name: `[${task.name}] ${zoneName} · a7f3c2`, zone, taskId, agent: task.agent,
       })
     }
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -282,31 +283,6 @@ async function saveTask(user: UserEvent, dialog: HTMLElement) {
   await user.click(within(dialog).getByTestId('task-next'))
   await user.click(within(dialog).getByTestId('task-next'))
   await user.click(within(dialog).getByTestId('save-task'))
-}
-
-/** 规整化编辑器 DOM：变量块按占位符读取，固定文字按文本节点读取。 */
-function serializedRule(editor: HTMLElement): string {
-  return Array.from(editor.childNodes)
-    .map((node) =>
-      node instanceof HTMLElement && node.dataset.chatNameToken !== undefined
-        ? node.dataset.chatNameToken
-        : (node.textContent ?? ''),
-    )
-    .join('')
-}
-
-function setRule(editor: HTMLElement, rule: string): void {
-  editor.replaceChildren()
-  if (rule !== '') editor.append(document.createTextNode(rule))
-  fireEvent.input(editor)
-}
-
-function selectCollapsedRange(editor: HTMLElement, range: Range): void {
-  editor.focus()
-  const selection = window.getSelection()
-  if (selection === null) throw new Error('测试环境没有 Selection')
-  selection.removeAllRanges()
-  selection.addRange(range)
 }
 
 afterEach(() => {
@@ -332,7 +308,7 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
       expect(zone).toBeDisabled()
     }
     expect(zone).toHaveValue('')
-    if (manual) await user.selectOptions(zone, 'test/gamma')
+    if (manual) await pickLaunchOption(user, zone, 'test/gamma')
     expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
 
     await act(async () => release())
@@ -366,7 +342,7 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     const task = dialog.getByTestId('task')
     const zone = dialog.getByTestId('chat-zone')
     expect(zone).toBeDisabled()
-    await user.selectOptions(task, SECOND_TASK.id)
+    await pickLaunchOption(user, task, SECOND_TASK.id)
 
     await act(async () => release())
 
@@ -384,13 +360,13 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     await act(async () => release())
     expect(zone).toHaveValue('test/alpha')
 
-    await user.selectOptions(zone, 'test/gamma')
-    await user.selectOptions(task, SECOND_TASK.id)
+    await pickLaunchOption(user, zone, 'test/gamma')
+    await pickLaunchOption(user, task, SECOND_TASK.id)
     expect(task).toHaveValue(SECOND_TASK.id)
     expect(zone).toHaveValue('test/gamma')
 
-    await user.selectOptions(zone, '')
-    await user.selectOptions(task, TASK.id)
+    await pickLaunchOption(user, zone, '')
+    await pickLaunchOption(user, task, TASK.id)
     expect(task).toHaveValue(TASK.id)
     expect(zone).toHaveValue('')
     expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
@@ -456,11 +432,10 @@ describe('Task tab：读取与展示', () => {
       name: '审查（修订）', defaultZone: 'test/retired',
     })
   })
-  it('默认显示 Task 卡片，切换列表可查看共享字段与 chat-name 示例，离开再返回仍显示列表', async () => {
+  it('默认显示 Task 卡片，切换列表可查看共享字段，离开再返回仍显示列表', async () => {
     const user = userEvent.setup()
     const literal = { id: 'tpl-literal-1',
     name: '发布检查',
-    chatName: '{zone.name} · {task.name} · {chat.no}',
     agent: 'pi',
     taskType: 'normal',
     model: 'deepseek-flash',
@@ -491,8 +466,6 @@ describe('Task tab：读取与展示', () => {
     const list = await screen.findByTestId('task-list')
     const row = within(list).getByTestId('task-item')
     expect(row).toHaveTextContent('发布检查')
-    expect(row).toHaveTextContent('alpha · 发布检查 · a7f3c2')
-    expect(row).not.toHaveTextContent('{zone.name}')
     expect(row).toHaveTextContent('pi')
     expect(row).toHaveTextContent('deepseek-flash')
     expect(row).toHaveTextContent('max')
@@ -620,7 +593,7 @@ describe('Task tab：读取与展示', () => {
     const suite = agent === 'omp'
       ? { id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
       : { id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
-    const original = { id: 'role-task', name: '角色编辑', chatName: '{chat.no}', agent,
+    const original = { id: 'role-task', name: '角色编辑', agent,
       taskType: 'normal', model: 'deepseek-flash', thinking: 'high', skill: null, prompt: '', suite: suite.id }
     const options = { ...OPTIONS, suites: [suite] }
     const { calls } = mockTaskFetch((url, method) => {
@@ -669,12 +642,11 @@ describe('Task tab：读取与展示', () => {
     expect(calls.some(call => call.method === 'PUT')).toBe(false)
   })
 
-  it('新增 Task 时插入四个命名占位符、查看示例并保存完整字面值', async () => {
+  it('新增 Task 时保存选项与多行 prompt 原文', async () => {
     const user = userEvent.setup()
     const prompt = '第一行\n第二行：保留 "引号" 与反斜杠 \\'
     const saved = { id: 'tpl-created',
     name: '审查',
-    chatName: '{zone.name} · {task.name} · {agent} · {chat.no}',
     agent: 'pi',
     taskType: 'normal',
     model: 'deepseek-flash',
@@ -696,35 +668,7 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByTestId('task-create-open'))
 
     const dialog = screen.getByTestId('task-dialog')
-    const chatName = within(dialog).getByTestId('task-chat-name') as HTMLElement
-    expect(within(dialog).getAllByTestId('chat-name-token')).toHaveLength(3)
-    expect(serializedRule(chatName)).toBe('{zone.name} · {task.name} · {chat.no}')
-
-    // 编辑命名规则：只提供四个已承诺字段，每次插入都能在规则中观察到对应占位符。
-    setRule(chatName, '')
-    await user.click(within(dialog).getByTestId('insert-zone-name'))
-    expect(serializedRule(chatName)).toBe('{zone.name}')
-    expect(within(dialog).getAllByTestId('chat-name-token')).toHaveLength(1)
-    await user.click(within(dialog).getByTestId('insert-task-name'))
-    expect(serializedRule(chatName)).toBe('{zone.name}{task.name}')
-    await user.click(within(dialog).getByTestId('insert-agent'))
-    await user.click(within(dialog).getByTestId('insert-chat-no'))
-    expect(serializedRule(chatName)).toBe('{zone.name}{task.name}{agent}{chat.no}')
-    expect(within(dialog).getAllByTestId('chat-name-token')).toHaveLength(4)
-    expect(within(dialog).getByTestId('chat-name-preview')).toHaveTextContent(
-      'alpha审查ompa7f3c2',
-    )
-
-    setRule(chatName, '{zone.name} · {task.name} · {agent} · {chat.no}')
-    expect(serializedRule(chatName)).toBe(
-      '{zone.name} · {task.name} · {agent} · {chat.no}',
-    )
-
     await user.type(within(dialog).getByTestId('task-name'), '审查')
-    expect(within(dialog).getByTestId('chat-name-preview')).toHaveTextContent(
-      'alpha · 审查 · omp · a7f3c2',
-    )
-
     await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi')
     await user.selectOptions(within(dialog).getByTestId('task-model'), 'deepseek-flash')
     await user.selectOptions(within(dialog).getByTestId('task-thinking'), 'max')
@@ -738,7 +682,6 @@ describe('Task tab：读取与展示', () => {
     expect(post?.url).toBe('/api/tasks')
     expect(post?.body).not.toBeNull()
     expect(JSON.parse(post?.body ?? 'null')).toEqual({ name: '审查',
-    chatName: '{zone.name} · {task.name} · {agent} · {chat.no}',
     agent: 'pi',
     taskType: 'normal',
     model: 'deepseek-flash',
@@ -747,65 +690,15 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const row = screen.getByTestId('task-item')
     expect(row).toHaveTextContent('审查')
-    expect(row).toHaveTextContent('alpha · 审查 · pi · a7f3c2')
-    expect(row).not.toHaveTextContent('{task.name}')
     expect(row).toHaveTextContent('deepseek-flash')
     expect(row).toHaveTextContent('/code-review')
     expect(screen.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
-  })
-
-  it('变量块可按退格或 × 整块删除，插入位置跟随光标而不是固定追加', async () => {
-    const user = userEvent.setup()
-    mockTaskFetch((url, method) => {
-      if (url === '/api/tasks' && method === 'GET') {
-        return jsonResponse(200, { tasks: [], options: OPTIONS })
-      }
-      return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    })
-
-    render(<App />)
-    await openTasks(user)
-    await screen.findByTestId('task-empty')
-    await user.click(screen.getByTestId('task-create-open'))
-    const dialog = screen.getByTestId('task-dialog')
-    const chatName = within(dialog).getByTestId('task-chat-name') as HTMLElement
-
-    // 退格紧跟在变量块之后：整个 {task.name} 消失，固定分隔符仍留给用户编辑。
-    const tokens = within(dialog).getAllByTestId('chat-name-token')
-    expect(tokens).toHaveLength(3)
-    const afterTaskToken = document.createRange()
-    afterTaskToken.setStartAfter(tokens[1])
-    afterTaskToken.collapse(true)
-    selectCollapsedRange(chatName, afterTaskToken)
-    fireEvent.keyDown(chatName, { key: 'Backspace' })
-
-    expect(within(dialog).getAllByTestId('chat-name-token')).toHaveLength(2)
-    expect(serializedRule(chatName)).toBe('{zone.name} ·  · {chat.no}')
-
-    // 普通文字中的光标位置决定插入点，而不是总追加到末尾。
-    setRule(chatName, '前缀后缀')
-    const text = chatName.firstChild
-    expect(text?.nodeType).toBe(Node.TEXT_NODE)
-    const middle = document.createRange()
-    middle.setStart(text as Text, 2)
-    middle.collapse(true)
-    selectCollapsedRange(chatName, middle)
-    fireEvent.click(within(dialog).getByTestId('insert-zone-name'))
-    expect(serializedRule(chatName)).toBe('前缀{zone.name}后缀')
-    expect(within(dialog).getAllByTestId('chat-name-token')).toHaveLength(1)
-
-    // × 只删除变量块，不影响前后固定文字。
-    const token = within(dialog).getByTestId('chat-name-token')
-    fireEvent.click(within(token).getByRole('button', { name: '删除变量 zone.name' }))
-    expect(serializedRule(chatName)).toBe('前缀后缀')
-    expect(within(dialog).queryByTestId('chat-name-token')).toBeNull()
   })
 
   it('编辑 Task，只有后端确认后才更新列表', async () => {
     const user = userEvent.setup()
     const first = { id: 'tpl-a',
     name: '旧名字',
-    chatName: '{zone.name}',
     agent: 'omp',
     taskType: 'normal',
     model: 'default',
@@ -813,7 +706,6 @@ describe('Task tab：读取与展示', () => {
     skill: null, prompt: '旧 prompt' }
     const second = { id: 'tpl-b',
     name: '待删除',
-    chatName: '{task.name}',
     agent: 'pi',
     taskType: 'normal',
     model: 'gpt-6.1-sol',
@@ -821,7 +713,6 @@ describe('Task tab：读取与展示', () => {
     skill: 'teach', prompt: '' }
     const edited = { ...first,
     name: '新名字',
-    chatName: '{task.name} · {agent} · {chat.no}',
     agent: 'pi',
     taskType: 'normal',
     model: 'gpt-6.1-sol',
@@ -848,15 +739,11 @@ describe('Task tab：读取与展示', () => {
     await user.click(within(rows[0]).getByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
     expect((within(dialog).getByTestId('task-name') as HTMLInputElement).value).toBe('旧名字')
-    const chatName = within(dialog).getByTestId('task-chat-name') as HTMLElement
-    expect(serializedRule(chatName)).toBe('{zone.name}')
-    expect(within(dialog).getAllByTestId('chat-name-token')).toHaveLength(1)
     expect((within(dialog).getByTestId('task-prompt') as HTMLTextAreaElement).value).toBe(
       '旧 prompt',
     )
     await user.clear(within(dialog).getByTestId('task-name'))
     await user.type(within(dialog).getByTestId('task-name'), '新名字')
-    setRule(chatName, '{task.name} · {agent} · {chat.no}')
     await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi')
     await user.selectOptions(within(dialog).getByTestId('task-model'), 'gpt-6.1-sol')
     await user.selectOptions(within(dialog).getByTestId('task-thinking'), 'medium')
@@ -869,24 +756,18 @@ describe('Task tab：读取与展示', () => {
     const put = calls.find((call) => call.method === 'PUT')
     expect(put?.url).toBe('/api/tasks/tpl-a')
     expect(JSON.parse(put?.body ?? 'null')).toEqual({ name: '新名字',
-    chatName: '{task.name} · {agent} · {chat.no}',
     agent: 'pi',
     taskType: 'normal',
     model: 'gpt-6.1-sol',
     thinking: 'medium',
     skill: 'code-review', prompt: '第一行\n第二行', suite: null, defaultZone: null })
     expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent('新名字')
-    expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent(
-      '新名字 · pi · a7f3c2',
-    )
-
   })
 
   it('保存失败不表示已保存，列表保持此前读取到的值', async () => {
     const user = userEvent.setup()
     const existing = { id: 'tpl-existing',
     name: '已保存',
-    chatName: '{zone.name}',
     agent: 'omp',
     taskType: 'normal',
     model: 'default',

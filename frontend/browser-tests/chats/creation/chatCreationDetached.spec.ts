@@ -7,11 +7,10 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
 import { startServer, writeSuite, type E2EServer } from '../../support/support'
-import { zoneRowFor } from '../../support/ui'
+import { openChatOptions, zoneRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
-  chatName: '{zone.name} · {task.name} · {chat.no}',
   agent: 'omp',
   model: 'default',
   thinking: 'default',
@@ -135,24 +134,26 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   })
   await page.goto(server.baseURL)
   const dialog = await openChatDialog(page, zone)
-  const send = dialog.getByRole('checkbox', { name: '发送初始指示' })
+  const send = dialog.getByRole('radio', { name: '启动并发送', exact: true })
+  const startOnly = dialog.getByRole('radio', { name: '仅启动', exact: true })
   await expect(send).toBeChecked()
   const input = dialog.getByTestId('chat-input')
   const args = '--file "同一 文件"'
+  await openChatOptions(dialog)
   const parameters = dialog.getByRole('textbox', { name: 'Skill 参数' })
   await expect(parameters).toBeHidden()
   await dialog.locator('summary').filter({ hasText: 'Skill 参数' }).click()
   await parameters.fill(args)
   await input.fill('未发送的草稿')
-  await send.uncheck()
+  await startOnly.click()
   await expect(input).toBeHidden()
-  await send.check()
+  await send.click()
   await expect(input).toHaveValue('未发送的草稿')
-  await send.uncheck()
+  await startOnly.click()
   await expect(dialog.getByTestId('chat-suite')).toHaveValue('review')
   await expect(dialog.getByTestId('chat-skill')).toBeHidden()
   await page.screenshot({ path: testInfo.outputPath('start-only.png') })
-  await dialog.getByRole('button', { name: '仅启动', exact: true }).click()
+  await dialog.getByTestId('chat-create-submit').click()
   await expect(dialog.getByTestId('chat-create-success')).toContainText('无需发送初始指示')
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
     args: expect.arrayContaining([extension, 'deepseek/deepseek-flash', 'high']),
@@ -160,6 +161,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await dialog.getByTestId('chat-create-close').click()
   const again = await openChatDialog(page, zone)
+  await openChatOptions(again)
   await again.locator('summary').filter({ hasText: 'Skill 参数' }).click()
   await again.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
   const accepted = await submitAndCapture(page, again, '第二次原文')

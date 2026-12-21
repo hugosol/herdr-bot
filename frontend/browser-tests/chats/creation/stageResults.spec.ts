@@ -32,7 +32,7 @@ for (const entry of ['manual', 'trigger']) {
         const zone = await page.request.post(base + '/api/zones', { data: { id: 'work', path: cwd } })
         expect(zone.ok(), await zone.text()).toBe(true)
         const task = await page.request.post(base + '/api/tasks', { data: { name: 'Review', agent: 'omp',
-          chatName: '{task.name} {chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+          model: 'default', thinking: 'default', skill: null, prompt: '' } })
         expect(task.ok(), await task.text()).toBe(true)
         const taskId = (await task.json()).tasks[0].id
         const text = scenario === 'no-input' ? '' : 'Review this change'

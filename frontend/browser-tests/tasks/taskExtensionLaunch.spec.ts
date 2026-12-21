@@ -3,11 +3,11 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { zoneRowFor } from '../support/ui'
+import { openChatOptions, zoneRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const task = { name: '扩展启动', chatName: '{zone.name}-{chat.no}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '固定指示' }
+const task = { name: '扩展启动', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '固定指示' }
 async function post(endpoint: string, body: unknown) {
   return fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 }
@@ -66,9 +66,9 @@ test('两宿主固定集合准确显式启动，固定项不可取消，创建�
     const saved = await save({ ...task, ...scenario, entries: undefined })
     if (index === 0) {
       const form = await dialog(page, zone)
-      const toggles = form.locator('input[type=checkbox]')
-      await expect(toggles).toHaveCount(1)
-      await expect(toggles).toHaveAccessibleName('发送初始指示')
+      await openChatOptions(form)
+      await expect(form.getByRole('radio', { name: '启动并发送' })).toBeChecked()
+      await expect(form.getByRole('checkbox')).toHaveCount(0)
       for (const override of [{ extensions: [] }, { entrypoint: 'arbitrary.ts' }, { fixedExtensions: [] }]) {
         const rejected = await create(zone, saved.id, override)
         expect(rejected.status).toBe(400)

@@ -30,7 +30,7 @@ for (const agent of ['pi', 'omp']) {
     server.setHerdrBehavior(identity)
     const post = (endpoint: string, body: unknown) => fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     expect((await post('/api/zones', { id: 'test/zone', path: cwd })).status).toBe(200)
-    const saved = await post('/api/tasks', { name: `Filter ${agent}`, chatName: `Filter ${agent} {chat.no}`, agent, model: 'default', thinking: 'default', skill: null, prompt: 'ONLY INITIAL' })
+    const saved = await post('/api/tasks', { name: `Filter ${agent}`, agent, model: 'default', thinking: 'default', skill: null, prompt: 'ONLY INITIAL' })
     expect(saved.status).toBe(200)
     const taskId = (await saved.json()).tasks[0].id
     const preview = await (await post('/api/chats/preview', { zone: 'test/zone', taskId: taskId })).json()

@@ -130,9 +130,9 @@ impl SchedulerFixture {
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
             .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
         fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
-            {"id":"manager","name":"Manager","chatName":"Manager","agent":"pi-durable","taskType":"manager",
+            {"id":"manager","name":"Manager","agent":"pi-durable","taskType":"manager",
              "model":"gpt-6.2-sol","thinking":"high","skill":null,"prompt":INSTRUCTIONS},
-            {"id":"worker","name":"Worker","chatName":"Worker","agent":"omp","taskType":"normal",
+            {"id":"worker","name":"Worker","agent":"omp","taskType":"normal",
              "model":"default","thinking":"default","skill":null,"prompt":""},
         ]}).to_string()).unwrap();
         fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
@@ -780,7 +780,7 @@ for await (const line of lines) {
     let server = TestServer::start_with_state(app, &state).await;
     let addr = server.addr();
     body(post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone", "path":fixture.path("zone")}).to_string()).await, 200);
-    let tasks = body(post_json_over_tcp(addr, "/api/tasks", &json!({"name":"Fixture Chief", "chatName":"Default Chief", "taskType":"chief",
+    let tasks = body(post_json_over_tcp(addr, "/api/tasks", &json!({"name":"Fixture Chief", "taskType":"chief",
         "agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"not the snapshotted prompt"}).to_string()).await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fixture Chief").unwrap();
     fs::write(config.scheduler.bot_directory.join("chief.json"), json!({"id":"chief", "name":"Chief", "when":"",
@@ -790,7 +790,7 @@ for await (const line of lines) {
     fs::write(&brief, "real named material").unwrap();
     let call = |text| json!({"type":"call_bot", "bot_id":"chief", "zone_id":"runtime-zone", "input":text,
         "file_inputs":[{"id":"brief", "zone_id":"runtime-zone", "path":"brief.txt"}],
-        "task_launch":{"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions", "chatNameRule":"Scheduled Chief"}});
+        "task_launch":{"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions"}});
     let current = |text| json!({"type":"send_message", "target":{"type":"current_chief"}, "input":text});
     let fallback = |error, action| json!({"on":{"domain":"chat", "error":error}, "action":action});
     let origin: DateTime<Utc> = "2099-02-01T00:00:00Z".parse().unwrap();
@@ -843,7 +843,9 @@ for await (const line of lines) {
     let process = OwnedNode::open(&active);
     assert_eq!(active["purpose"], "chief");
     assert_eq!(active["sourceTaskId"], task["id"]);
-    assert_eq!(active["name"], "Scheduled Chief");
+    let number = active["name"].as_str().unwrap().strip_prefix("[Fixture Chief] runtime-zone · ").unwrap();
+    assert_eq!(number.len(), 6);
+    assert!(number.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
     assert_eq!(claim().await["target"]["chatId"], id);
 
     let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);

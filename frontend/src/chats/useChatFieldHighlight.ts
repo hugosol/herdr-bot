@@ -28,16 +28,16 @@ export function useChatFieldHighlight(body: RefObject<HTMLDivElement | null>) {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     function highlight(target: EventTarget | null) {
       let field = target instanceof Element && panel.contains(target)
-        ? target.closest<HTMLElement>('.chat-name-editor') ?? target.closest<HTMLElement>('label, select, textarea, input')
+        ? target.closest<HTMLElement>('.launch-picker, label, select, textarea, input')
         : null
       if (field instanceof HTMLLabelElement) field = field.control
-      if (field?.matches(':disabled, :has([aria-disabled="true"])')) field = null
+      if (field?.matches(':disabled')) field = null
       if (field === active) return
       observer?.disconnect()
       active?.removeAttribute('data-active-field')
       label?.removeAttribute('data-active-field')
       active = field
-      label = field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement
+      label = field instanceof HTMLButtonElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement
         ? field.labels?.[0] ?? null : null
       if (field instanceof HTMLInputElement && label) active = label
       if (active) {

@@ -12,6 +12,7 @@ import {
   jsonPost,
   saveTask,
   scrollToDialogAction,
+  selectChatOption,
   switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
@@ -31,14 +32,12 @@ import {
 const HOST = lanIPv4()
 
 const TASK = { name: '局域网 Bot',
-chatName: '{zone.name} · {task.name} · {chat.no}',
 agent: 'pi',
 model: 'deepseek-flash',
 thinking: 'high',
 skill: 'code-review', prompt: '局域网第一行\n局域网第二行' }
 
 const EDITED = { name: '局域网 Bot（改）',
-chatName: '{zone.name} · {task.name} · {chat.no}',
 agent: 'omp',
 model: 'gpt-6.1-sol',
 thinking: 'max',
@@ -112,7 +111,6 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await expect(dialog).toBeVisible()
   await expectDialogInsideViewport(dialog)
   await page.getByTestId('task-name').fill(TASK.name)
-  await page.getByTestId('task-chat-name').fill(TASK.chatName)
   await page.getByTestId('task-agent').selectOption(TASK.agent)
   await page.getByTestId('task-model').selectOption(TASK.model)
   await page.getByTestId('task-thinking').selectOption(TASK.thinking)
@@ -131,7 +129,6 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await activate(row.getByTestId('task-edit'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await page.getByTestId('task-name').fill(EDITED.name)
-  await page.getByTestId('task-chat-name').fill(EDITED.chatName)
   await page.getByTestId('task-agent').selectOption(EDITED.agent)
   await page.getByTestId('task-model').selectOption(EDITED.model)
   await page.getByTestId('task-thinking').selectOption(EDITED.thinking)
@@ -165,9 +162,10 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   const creation = page.getByTestId('chat-creation-dialog')
   await expect(creation).toBeVisible()
   await expect(creation.getByTestId('chat-zone')).toContainText(zone)
-  await creation.getByTestId('task').selectOption({ label: '局域网创建（omp）' })
+  const launchTask = (await (await fetch(`${lanURL}/api/tasks`)).json()).tasks.find((task: TaskView) => task.name === '局域网创建')!
+  await selectChatOption(creation.getByTestId('task'), launchTask.id, true)
   const preview = creation.getByTestId('chat-name-preview')
-  await expect(preview).toHaveText(/^alpha · 局域网创建 · [0-9a-f]{6}$/)
+  await expect(preview).toHaveText(/^\[局域网创建\] zone · [0-9a-f]{6}$/)
   const previewName = (await preview.textContent()) ?? ''
 
   await creation.getByTestId('chat-input').fill(INPUT)

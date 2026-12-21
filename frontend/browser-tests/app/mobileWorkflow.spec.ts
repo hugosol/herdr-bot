@@ -14,7 +14,7 @@ import {
   jsonPost,
   saveTask,
   scrollToDialogAction,
-  serializedChatRule,
+  selectChatOption,
   switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
@@ -53,7 +53,6 @@ const PROFILES: Profile[] = [
 ]
 
 const TASK = { name: '发布检查',
-chatName: '{zone.name} · {task.name} · {agent} · {chat.no}',
 agent: 'pi',
 taskType: 'normal',
 model: 'gpt-6.1-sol',
@@ -61,7 +60,6 @@ thinking: 'high',
 skill: 'code-review', prompt: '第一行：检查登录\n第二行：保留 "引号" 与反斜杠 \\' }
 
 const EDITED = { name: '发布检查（改）',
-chatName: '{task.name} · {agent} · {chat.no}',
 agent: 'omp',
 taskType: 'normal',
 model: 'deepseek-flash',
@@ -69,7 +67,6 @@ thinking: 'high',
 skill: 'teach', prompt: '编辑后的第一行\n编辑后的第二行' }
 
 const CREATION_TASK = { name: '创建用',
-chatName: '{zone.name} · {task.name} · {chat.no}',
 agent: 'omp',
 taskType: 'normal',
 model: 'default',
@@ -112,10 +109,11 @@ function taskFields(view: TaskView) {
 async function expectTouchTargets(dialog: Locator) {
   const controls = await dialog.locator('button, select, input, textarea').evaluateAll((nodes) =>
     nodes.map((node) => {
-      const rect = node.getBoundingClientRect()
+      const target = node instanceof HTMLInputElement && node.type === 'radio' ? node.labels?.[0] ?? node : node
+      const rect = target.getBoundingClientRect()
       const style = getComputedStyle(node)
       return {
-        tag: node.tagName,
+        tag: target.tagName,
         label: (node.textContent ?? node.getAttribute('aria-label') ?? '').trim().slice(0, 24),
         width: rect.width,
         height: rect.height,
@@ -181,14 +179,6 @@ async function addTaskThroughUi(
   await name.click()
   await name.pressSequentially(literal.name)
 
-  const chatName = page.getByTestId('task-chat-name')
-  await chatName.fill('')
-  await activate(page.getByTestId('insert-zone-name'), touch)
-  await activate(page.getByTestId('insert-task-name'), touch)
-  await expect
-    .poll(() => serializedChatRule(chatName))
-    .toBe('{zone.name}{task.name}')
-  await chatName.fill(literal.chatName)
 
   await page.getByTestId('task-agent').selectOption(literal.agent)
   await page.getByTestId('task-model').selectOption(literal.model)
@@ -205,12 +195,6 @@ async function addTaskThroughUi(
   }
   await expect(prompt).toHaveValue(literal.prompt)
 
-  const example = literal.chatName
-    .replace('{zone.name}', 'alpha')
-    .replace('{task.name}', literal.name)
-    .replace('{agent}', literal.agent)
-    .replace('{chat.no}', 'a7f3c2')
-  await expect(page.getByTestId('chat-name-preview')).toHaveText(example)
 
   await saveTask(page, touch)
   await expect(page.getByTestId('task-dialog')).toHaveCount(0)
@@ -232,36 +216,31 @@ for (const profile of PROFILES) {
       await registerChat(server, 'modal-history', { agentType: 'omp', cwd, sessionName: '历史来源' })
       await page.goto(server.baseURL)
 
-      async function checkEntry(opener: Locator) {
+      async function checkEntry(opener: Locator, empty = false) {
         await opener.press('Enter')
         const dialog = page.getByRole('dialog', { name: /发起 Chat/ })
-        const fields = dialog.getByRole('region', { name: '发起设置与结果' })
-        await expect(fields).toBeFocused()
+        await expect(dialog.getByRole('heading')).toBeFocused()
         const zoneField = dialog.getByRole('combobox', { name: 'zone', exact: true })
         await expect(zoneField).toBeEnabled()
-        // The Task choices load independently of zones and populate the title's tab stops.
-        await expect(dialog.getByTestId('task')).toBeEnabled()
+        const task = dialog.getByTestId('task')
+        if (empty) {
+          await expect(task).toHaveText('没有可用的 Task')
+          await expect(task).toBeDisabled()
+        } else await expect(task).toBeEnabled()
         await page.keyboard.press('Tab')
-        const title = dialog.getByRole('textbox', { name: '标题' })
+        const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
         await expect(title).toBeFocused()
-        const actions = [...await title.getByRole('button').all(), dialog.getByRole('button', { name: '插入命名字段' })]
-        for (const action of [...actions, zoneField]) {
-          await page.keyboard.press('Tab')
-          await expect(action).toBeFocused()
-        }
-        for (const action of [...actions.reverse(), title]) {
-          await page.keyboard.press('Shift+Tab')
-          await expect(action).toBeFocused()
-        }
+        await page.keyboard.press('Tab')
+        await expect(zoneField).toBeFocused()
         await page.keyboard.press('Shift+Tab')
-        await expect(fields).toBeFocused()
+        await expect(title).toBeFocused()
         // Even a direct focus request cannot move focus behind a native modal.
         await page.getByTestId('server-button').focus()
-        await expect(fields).toBeFocused()
+        await expect(title).toBeFocused()
         await expectDialogInsideViewport(dialog)
-        const appearance = await dialog.locator('form, .zone-dialog__actions button, .chat-name-add').evaluateAll(nodes => nodes.map(node => {
+        const appearance = await dialog.locator('form, [data-testid="chat-create-submit"], [data-testid="chat-create-close"], [data-testid="chat-quick-title"]').evaluateAll(nodes => nodes.map(node => {
           const style = getComputedStyle(node)
-          return [style.width, style.borderWidth, style.borderRadius, style.fontSize, style.padding]
+          return [node instanceof HTMLInputElement ? null : style.width, style.borderWidth, style.borderRadius, style.fontSize, style.padding]
         }))
         const input = dialog.getByTestId('chat-input')
         await input.fill(MULTILINE_INPUT)
@@ -272,13 +251,13 @@ for (const profile of PROFILES) {
         return appearance
       }
 
-      const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }))
+      const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }), true)
       await selectTab(page, 'tab-sessions', profile.hasTouch)
       await page.getByRole('button', { name: '查看历史会话' }).click()
       const source = page.getByRole('row').filter({ hasText: '历史来源' })
       expect(await checkEntry(source.getByRole('button', { name: 'Rerun' }))).toEqual(standard)
       await selectTab(page, 'tab-orchestrate', profile.hasTouch)
-      expect(await checkEntry(page.getByRole('button', { name: '发起 Chat', exact: true }))).toEqual(standard)
+      expect(await checkEntry(page.getByRole('button', { name: '发起 Chat', exact: true }), true)).toEqual(standard)
       await selectTab(page, 'tab-tasks', profile.hasTouch)
       const taskLaunch = page.getByTestId('task-create-chat')
       expect(await checkEntry(taskLaunch)).toEqual(standard)
@@ -300,7 +279,7 @@ for (const profile of PROFILES) {
       await page.goto(server.baseURL)
       await expectNoHorizontalOverflow(page)
 
-      // Task 新增：字段插入、配置联动、多行 prompt 与示例预览都在该尺寸可用。
+      // Task 新增：配置联动与多行 prompt 在该尺寸可用。
       await openTasks(page, profile.hasTouch)
       await expectNoHorizontalOverflow(page)
       await addTaskThroughUi(page, {
@@ -326,7 +305,6 @@ for (const profile of PROFILES) {
       await expect(page.getByTestId('task-prompt')).toHaveValue(TASK.prompt)
 
       await page.getByTestId('task-name').fill(EDITED.name)
-      await page.getByTestId('task-chat-name').fill(EDITED.chatName)
       await page.getByTestId('task-agent').selectOption(EDITED.agent)
       await page.getByTestId('task-model').selectOption(EDITED.model)
       await page.getByTestId('task-thinking').selectOption(EDITED.thinking)
@@ -372,14 +350,38 @@ for (const profile of PROFILES) {
       await expect(preview).toHaveAttribute('data-state', 'ready')
       const automaticName = await preview.textContent()
       // 唯一 Task 已自动选中；再次选择同一项不能作废预览或生成另一身份。
-      await dialog.getByTestId('task').selectOption({ label: '创建用（omp）' })
+      const task = dialog.getByTestId('task')
+      await expect(task).toContainText(CREATION_TASK.name)
+      await selectChatOption(task, (await server.getTasks()).tasks[0].id, profile.hasTouch)
       await expect(preview).toHaveText(automaticName ?? '')
-      await expect(preview).toHaveText(/^alpha · 创建用 · [0-9a-f]{6}$/)
+      await expect(preview).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
       const previewName = (await preview.textContent()) ?? ''
       expect(previewName.length).toBeGreaterThan(0)
 
       // 多行 input 用键盘输入。
       const input = dialog.getByTestId('chat-input')
+      const initialHeight = await input.evaluate(node => node.clientHeight)
+      await input.fill('第一行\n'.repeat(60))
+      const maxHeight = profile.viewport.height * (profile.isMobile ? 0.4 : 0.5)
+      await expect.poll(() => input.evaluate(node => node.clientHeight)).toBeGreaterThan(initialHeight)
+      const capped = await input.evaluate(node => ({ height: node.clientHeight, scroll: node.scrollHeight }))
+      expect(capped.height).toBeLessThanOrEqual(maxHeight + 1)
+      expect(capped.scroll).toBeGreaterThan(capped.height)
+      await input.press('Control+End')
+      await input.press('Shift+ArrowLeft')
+      const position = () => input.evaluate(node => {
+        const field = node as HTMLTextAreaElement
+        return [field.scrollTop, field.selectionStart, field.selectionEnd]
+      })
+      const beforeFocus = await position()
+      expect(beforeFocus[0]).toBeGreaterThan(0)
+      await activate(dialog.getByRole('button', { name: '专注编辑', exact: true }), profile.hasTouch)
+      await expect.poll(() => input.evaluate(node => node.clientHeight)).toBeGreaterThan(capped.height)
+      await expect(input).toHaveValue('第一行\n'.repeat(60))
+      await activate(dialog.getByRole('button', { name: '退出专注编辑', exact: true }), profile.hasTouch)
+      await expect(input).toBeFocused()
+      await expect.poll(position).toEqual(beforeFocus)
+      await input.fill('')
       await input.click()
       for (const [index, line] of MULTILINE_INPUT.split('\n').entries()) {
         if (index > 0) await input.press('Enter')
@@ -470,7 +472,7 @@ test.describe('移动尺寸失败结果', () => {
     await zoneRow.getByTestId('zone-create-chat').tap()
     const dialog = page.getByTestId('chat-creation-dialog')
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^alpha · 创建用 · [0-9a-f]{6}$/)
+    await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
 
     await dialog.getByTestId('chat-input').fill('会被拒绝的指示')
     await page.setViewportSize({ width: 320, height: 360 })

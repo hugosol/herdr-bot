@@ -83,7 +83,7 @@ Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Use `migrate-config` offline for local overrides and Suite declarations you keep. The update does not convert them or move Tasks. Keep custom hosts in separate files.
+To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. The update does not convert them or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 

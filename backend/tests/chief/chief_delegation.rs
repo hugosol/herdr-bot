@@ -57,7 +57,7 @@ impl Fixture {
         for (id, dir) in [("work-zone", "work"), ("material-zone", "materials")] {
             post(&server, "/api/zones", json!({"id":id,"path":root.path().join(dir)})).await;
         }
-        let worker = post(&server, "/api/tasks", json!({"name":"worker","taskType":"normal","chatName":"work {chat.no}",
+        let worker = post(&server, "/api/tasks", json!({"name":"worker","taskType":"normal",
             "agent":"pi","model":"default","prompt":"Worker preset"})).await;
         let worker = worker["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "worker").unwrap().clone();
         fs::write(root.path().join("bots/worker.json"), json!({"id":"brief-bot","name":"Brief analyst","when":"Summarize a brief",

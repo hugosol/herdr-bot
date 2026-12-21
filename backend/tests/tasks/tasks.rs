@@ -39,7 +39,7 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
     let dir = TempDir::new("task groups HTTP");
     let storage = dir.path().join("tasks.json");
     let server = TestServer::start(&config_with_tasks(&storage)).await;
-    let mut input = json!({"name":"Grouped", "chatName":"{task.name}", "agent":"pi"});
+    let mut input = json!({"name":"Grouped", "agent":"pi"});
     let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
     assert!(created[0].get("group").is_none());
     let id = created[0]["id"].as_str().unwrap();
@@ -84,7 +84,7 @@ async fn task_card_style_round_trips_independent_faces_and_opaque_ids() {
     let config = config_with_tasks(&storage);
     let server = TestServer::start(&config).await;
     let mut input = json!({
-        "name":"Review", "chatName":"{task.name}", "agent":"pi",
+        "name":"Review", "agent":"pi",
         "cardStyle":{"back":"future-pack/Aurora"}
     });
     let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
@@ -109,7 +109,7 @@ async fn task_default_zone_survives_reload_and_can_be_updated_and_cleared() {
     let dir = TempDir::new("task default zone HTTP");
     let config = config_with_tasks(&dir.path().join("tasks.json"));
     let mut input = json!({
-        "name": "Review", "chatName": "{task.name}", "agent": "pi",
+        "name": "Review", "agent": "pi",
         "defaultZone": "unregistered/review"
     });
     let first = TestServer::start(&config).await;
@@ -225,7 +225,7 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
 async fn task_types_are_enforced_through_direct_http() {
     let dir = TempDir::new("task types HTTP");
     let server = TestServer::start(&config_with_tasks(&dir.path().join("tasks.json"))).await;
-    let mut input = json!({"name":"manager in name is not a role", "chatName":"{task.name}",
+    let mut input = json!({"name":"manager in name is not a role", 
         "agent":"pi", "model":"default", "thinking":"", "skill":null, "prompt":"node"});
     let created = post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await;
     let initial = tasks_of(&created);
@@ -294,7 +294,7 @@ async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
     // 独立预写的完整字面样例：每个字段都覆盖，prompt 含多行与引号。
     let literal = json!({
         "name": "发布检查",
-        "chatName": "{zone.name} · {task.name} · {chat.no}",
+
         "agent": "pi",
         "model": "deepseek-flash",
         "thinking": "max",
@@ -317,9 +317,8 @@ async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
         saved["id"].as_str().is_some_and(|id| !id.is_empty()),
         "Task必须有非空标识：{saved}"
     );
-    for field in [
-        "name", "chatName", "agent", "model", "thinking", "skill", "prompt",
-    ] {
+    assert!(saved.get("chatName").is_none());
+    for field in ["name", "agent", "model", "thinking", "skill", "prompt"] {
         assert_eq!(
             saved[field], literal[field],
             "新增Task必须完整保存字段 {field}：{saved}"
@@ -343,7 +342,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
 
     let old = json!({
         "name": "旧Task",
-        "chatName": "{zone.name} · {task.name}",
+
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -361,7 +360,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     // 编辑为一份独立预写的新字面样例；标识保持不变。
     let new = json!({
         "name": "新Task",
-        "chatName": "{task.name} · {agent} · {chat.no}",
+
         "agent": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "xhigh",
@@ -384,7 +383,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     );
     assert_eq!(updated_tasks[0]["id"], json!(id));
     for field in [
-        "name", "chatName", "agent", "model", "thinking", "skill", "prompt",
+        "name", "agent", "model", "thinking", "skill", "prompt",
     ] {
         assert_eq!(
             updated_tasks[0][field], new[field],
@@ -401,7 +400,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     // 再建一个 Task，删除目标后另一个必须原样保留。
     let keep = json!({
         "name": "保留Task",
-        "chatName": "{zone.name}",
+
         "agent": "pi",
         "model": "deepseek-flash",
         "thinking": "low",
@@ -467,7 +466,6 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
 /// 一份可覆盖任意字段的请求样例；默认字段均合法。
 fn sample(
     name: &str,
-    chat_name: &str,
     agent: &str,
     model: &str,
     thinking: &str,
@@ -476,7 +474,6 @@ fn sample(
 ) -> Value {
     json!({
         "name": name,
-        "chatName": chat_name,
         "agent": agent,
         "model": model,
         "thinking": thinking,
@@ -521,7 +518,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "",
-                "{zone.name}",
                 "omp",
                 "default",
                 "default",
@@ -534,7 +530,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "   ",
-                "{zone.name}",
                 "omp",
                 "default",
                 "default",
@@ -545,27 +540,8 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
             "task-name-required",
         ),
         (
-            sample("Task", "", "omp", "default", "default", Value::Null, ""),
-            400,
-            "task-chat-name-required",
-        ),
-        (
             sample(
                 "Task",
-                "{zone.name}\n{chat.no}",
-                "omp",
-                "default",
-                "default",
-                Value::Null,
-                "",
-            ),
-            400,
-            "task-chat-name-not-single-line",
-        ),
-        (
-            sample(
-                "Task",
-                "{zone.name}",
                 "claude",
                 "default",
                 "default",
@@ -578,7 +554,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "gpt-5",
                 "default",
@@ -591,7 +566,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "gpt-6.1-sol",
                 "auto",
@@ -604,7 +578,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "gpt-6.1-sol",
                 "minimal",
@@ -617,7 +590,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "pi",
                 "gpt-6.1-sol",
                 "off",
@@ -630,7 +602,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "deepseek-flash",
                 "medium",
@@ -643,7 +614,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "pi",
                 "deepseek-flash",
                 "medium",
@@ -656,7 +626,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "default",
                 "high",
@@ -669,7 +638,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "gpt-6.1-sol",
                 "low",
@@ -682,7 +650,6 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         (
             sample(
                 "Task",
-                "{zone.name}",
                 "omp",
                 "gpt-6.1-sol",
                 "low",
@@ -703,7 +670,7 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
     // agent 缺失是必需的固定选择，不是默认值。
     let missing_agent = json!({
         "name": "缺少 agent",
-        "chatName": "{zone.name}",
+
         "model": "default",
         "thinking": "default",
         "skill": null,
@@ -756,7 +723,6 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
             let name = format!("组合 {index}");
             let payload = sample(
                 &name,
-                "{zone.name} · {task.name} · {chat.no}",
                 agent,
                 model,
                 thinking,
@@ -794,7 +760,6 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
         let name = format!("prompt 样例 {submitted}");
         let payload = sample(
             &name,
-            "{zone.name}",
             "pi",
             "gpt-6.1-sol",
             "default",
@@ -938,7 +903,6 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
         let chief = chiefs[0];
         assert_eq!(chief["id"], "durable-chief-bot");
         assert_eq!(chief["name"], "durable-chief-bot");
-        assert_eq!(chief["chatName"], "chat with durable chief bot");
         assert_eq!(chief["model"], "gpt-6.1-sol");
         assert!(chief["suite"].is_null());
         let mut input = chief.clone();
@@ -979,7 +943,7 @@ async fn predetermined_tasks_survive_a_real_process_restart() {
 
     let old = json!({
         "name": "重启前Task",
-        "chatName": "{zone.name} · {task.name} · {chat.no}",
+
         "agent": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "high",
@@ -1030,7 +994,7 @@ async fn write_failure_is_reported_and_keeps_previously_saved_tasks() {
 
     let first = json!({
         "name": "已保存Task",
-        "chatName": "{zone.name}",
+
         "agent": "pi",
         "model": "deepseek-flash",
         "thinking": "high",
@@ -1044,7 +1008,7 @@ async fn write_failure_is_reported_and_keeps_previously_saved_tasks() {
     set_readonly(&storage, true);
     let second = json!({
         "name": "写入失败Task",
-        "chatName": "{zone.name}",
+
         "agent": "omp",
         "model": "default",
         "thinking": "default",
@@ -1085,7 +1049,7 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
 
         let payload = json!({
             "name": "候选Task",
-            "chatName": "{zone.name}",
+
             "agent": "omp",
             "model": "default",
             "thinking": "default",

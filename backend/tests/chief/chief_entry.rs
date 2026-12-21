@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 
 fn tasks(host: &str) -> Value {
     let task = |id: &str, task_type: &str| json!({
-        "id": id, "name": id, "chatName": "{chat.no}", "agent": host,
+        "id": id, "name": id, "agent": host,
         "taskType": task_type, "model": "default", "thinking": "default",
         "skill": null, "prompt": ""
     });
@@ -38,7 +38,7 @@ async fn retired_pi_omp_chief_and_manager_entries_create_no_chat() {
         // The shared Task catalog refuses to create a retired role.
         for role in ["manager", "chief"] {
             let created = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
-                "name": format!("new-{host}-{role}"), "chatName": "{chat.no}", "agent": host,
+                "name": format!("new-{host}-{role}"), "agent": host,
                 "taskType": role, "model": "default", "thinking": "default",
                 "skill": null, "prompt": ""
             }).to_string()).await;

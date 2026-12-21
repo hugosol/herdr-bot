@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { registerChat, retireChat, startServer, type ChatConnection, type E2EServer } from '../../support/support'
+import { selectChatOption } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -20,7 +21,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     server = await startServer({ herdr: {} })
     const root = path.dirname(server.configPath)
     fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [{
-      id: 'task-retro', name: 'Retro review', chatName: 'Retro {chat.no}', taskType: 'normal',
+      id: 'task-retro', name: 'Retro review', taskType: 'normal',
       agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null,
     }] }))
     await server.restart()
@@ -56,8 +57,8 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
     await retro.click()
     const dialog = page.getByTestId('chat-creation-dialog')
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByTestId('task')).toHaveValue('task-retro')
-    await expect(dialog.getByTestId('chat-zone')).toHaveValue('test/history')
+    await expect(dialog.getByTestId('task')).toHaveJSProperty('value', 'task-retro')
+    await expect(dialog.getByTestId('chat-zone')).toHaveJSProperty('value', 'test/history')
     const source = dialog.getByLabel('复盘记录')
     await expect(source.getByText(id, { exact: true })).toBeVisible()
     await expect(source.getByText(cwd, { exact: true })).toBeVisible()
@@ -156,7 +157,7 @@ for (const [agent, width] of [['pi', 1280], ['omp', 390]] as const) {
 test('Retro leaves missing Task and missing or ambiguous zone unselected', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
-  const saved = await post('/api/tasks', { name: 'Other task', agent: 'omp', chatName: 'Other {chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  const saved = await post('/api/tasks', { name: 'Other task', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' })
   await registerChat(server, 'missing-defaults', { agentType: 'pi', cwd: root, sessionName: 'Missing defaults' })
   await page.goto(server.baseURL)
   await page.getByRole('tab', { name: 'chat', exact: true }).click()
@@ -164,8 +165,8 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   const retro = page.getByRole('row').filter({ hasText: 'Missing defaults' }).getByRole('button', { name: 'Retro', exact: true })
   await retro.click()
   const dialog = page.getByTestId('chat-creation-dialog')
-  await expect(dialog.getByTestId('task')).toHaveValue('')
-  await expect(dialog.getByTestId('chat-zone')).toHaveValue('')
+  await expect(dialog.getByTestId('task')).toHaveJSProperty('value', '')
+  await expect(dialog.getByTestId('chat-zone')).toHaveJSProperty('value', '')
   await expect(dialog.getByText('missing-defaults', { exact: true })).toBeVisible()
   await expect(dialog.getByTestId('chat-input')).toHaveValue('')
   await expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
@@ -174,9 +175,9 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   await post('/api/zones', { id: 'test/two', path: root })
   await retro.click()
   await expect(dialog.getByText('历史目录未唯一匹配已登记 zone，请选择。')).toBeVisible()
-  await expect(dialog.getByTestId('chat-zone')).toHaveValue('')
-  await dialog.getByTestId('task').selectOption(saved.tasks[0].id)
-  await dialog.getByTestId('chat-zone').selectOption('test/two')
+  await expect(dialog.getByTestId('chat-zone')).toHaveJSProperty('value', '')
+  await selectChatOption(dialog.getByTestId('task'), saved.tasks[0].id)
+  await selectChatOption(dialog.getByTestId('chat-zone'), 'test/two')
   await expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
   expect(server.herdrTabs()).toEqual([])
 })

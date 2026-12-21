@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
-import { jsonPost, zoneRowFor } from '../../support/ui'
+import { jsonPost, selectChatOption, zoneRowFor } from '../../support/ui'
 
 test('orchestrate:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
   const server = await startServer()
@@ -22,7 +22,7 @@ test('orchestrate:auth_errors shows a real structured authentication refusal in 
     const zone = 'owned-auth-errors'
     await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
     await jsonPost(server.baseURL, '/api/tasks', {
-      name: 'Auth feedback', chatName: 'Auth feedback', agent: 'pi-durable', model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
+      name: 'Auth feedback', agent: 'pi-durable', model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
     })
     const { tasks } = await server.getTasks()
     const task = tasks.find(entry => entry.name === 'Auth feedback')!
@@ -31,7 +31,7 @@ test('orchestrate:auth_errors shows a real structured authentication refusal in 
     await page.getByTestId('tab-files').click()
     await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
     const dialog = page.getByTestId('chat-creation-dialog')
-    await dialog.getByRole('combobox', { name: 'Task', exact: true }).selectOption(task.id)
+    await selectChatOption(dialog.getByTestId('task'), task.id)
     const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/chats/orchestrate` && response.request().method() === 'POST')
     await dialog.getByTestId('chat-create-submit').click()
     const response = await submission

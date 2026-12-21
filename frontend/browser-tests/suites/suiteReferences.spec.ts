@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectDialogInsideViewport, jsonPost, switchToTaskList, zoneRowFor } from '../support/ui'
+import { expectDialogInsideViewport, jsonPost, openChatOptions, switchToTaskList, zoneRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -212,7 +212,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   const sibling = path.join(path.dirname(directory), 'shared-pi', 'tasks.json')
   const corrupt = path.join(writeSuite(server, { id: 'broken', name: '损坏的来源', harness: 'omp' }), 'tasks.json')
   const task = {
-    chatName: '{task.name}', agent: 'omp', taskType: 'normal', model: 'default', thinking: 'default',
+    agent: 'omp', taskType: 'normal', model: 'default', thinking: 'default',
     skill: null, prompt: '', suite: 'shared-omp',
   }
   const root = Array.from({ length: 19 }, (_, i) => ({ ...task, id: `root-${i + 1}`, name: `外部任务 ${i + 1}` }))
@@ -319,6 +319,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
   await page.getByTestId('tab-tasks').click()
   await page.getByTestId('task-item').filter({ has: page.getByRole('heading', { name: root[0].name, exact: true }) }).getByTestId('task-create-chat').click()
   const launch = page.getByTestId('chat-creation-dialog')
+  await openChatOptions(launch)
   await expect(launch.getByTestId('chat-suite')).toHaveValue('shared-omp')
   await expect(launch.getByTestId('chat-suite-issue')).toContainText('Suite「shared-omp」不存在')
   await expect(launch.getByTestId('chat-create-submit')).toBeDisabled()
@@ -328,7 +329,7 @@ test('P33 previews 20 external references once, cancels without writes and remov
 test('P18 malformed suite.json isolates one package and raw repair restores the existing Task reference', async ({ page }) => {
   server = await startServer()
   const directory = definitions(server)
-  const input = { name: '保留引用', chatName: '{task.name}', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
+  const input = { name: '保留引用', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: 'Keep trigger', suite: 'shared-omp' }
   const created = await page.request.post(`${server.baseURL}/api/tasks`, { data: input })
   expect(created.status()).toBe(200)
   const saved = (await created.json()).tasks[0]

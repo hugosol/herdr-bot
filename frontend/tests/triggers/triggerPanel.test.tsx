@@ -7,7 +7,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 const item = (index: number, definition: unknown, error: string | null = null) => ({ index, definition, error })
 const bot = (id: string, name: string, binding: object) => ({ id, name, visible: true, when: '', description: '', input_rule: '', output_rule: '', ...binding })
 const task = (id: string, name: string, taskType: 'normal' | 'manager' | 'chief') => ({
-  id, name, taskType, chatName: '{task.name}', agent: taskType === 'normal' ? 'omp' : 'pi-durable', model: 'default', thinking: '', skill: null, prompt: 'TASK FIXED PROMPT',
+  id, name, taskType, agent: taskType === 'normal' ? 'omp' : 'pi-durable', model: 'default', thinking: '', skill: null, prompt: 'TASK FIXED PROMPT',
 })
 const call = (bot_id: string, extra: object = {}) => ({ type: 'call_bot', bot_id, zone_id: 'work', input: '', file_inputs: [], ...extra })
 const startup = { type: 'startup' }
@@ -196,7 +196,7 @@ describe('Trigger panel', () => {
     }), {
       condition: { type: 'cron', expression: '5 8 1 * *', time_zone: 'Asia/Shanghai' },
       fallbacks: [
-        { on: { domain: 'map', error: 'AgentStartRejected' }, action: call('daily', { input: '  fallback one\n', task_launch: { agent: 'omp', suite: 'saved-tools', skill: null, model: 'default', thinking: 'default', prompt: 'backup prompt', chatNameRule: 'Backup' }, zone_id: 'backup-zone', file_inputs: [{ id: 'note', zone_id: 'backup-zone', path: 'backup.txt' }] }) },
+        { on: { domain: 'map', error: 'AgentStartRejected' }, action: call('daily', { input: '  fallback one\n', task_launch: { agent: 'omp', suite: 'saved-tools', skill: null, model: 'default', thinking: 'default', prompt: 'backup prompt' }, zone_id: 'backup-zone', file_inputs: [{ id: 'note', zone_id: 'backup-zone', path: 'backup.txt' }] }) },
         { on: { domain: 'chat', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: '\tsecond choice ' } },
       ],
     }))] }))
@@ -251,6 +251,7 @@ describe('Trigger panel', () => {
     let dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
     const bot = await dialog.findByRole('combobox', { name: 'Bot' })
     expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
+    expect(dialog.queryByLabelText(/快捷标题|Chat 名称/)).not.toBeInTheDocument()
     expect(dialog.getByText('legacy.txt')).toBeVisible()
     for (const name of ['Unbound Bot', 'Ambiguous Bot', 'Former Task Bot', 'Plan Bot']) {
       expect(dialog.queryByRole('option', { name })).not.toBeInTheDocument()
@@ -299,7 +300,7 @@ describe('Trigger panel', () => {
     expect(await screen.findByText('规则已保存并生效。')).toBeVisible()
     expect(saves[1]).toEqual({ revision: 'original', index: 0, definition: {
       ...rule, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: call('daily', {
-        input: 'snapshot input', task_launch: { agent: 'omp', model: 'default', thinking: '', suite: null, skill: null, prompt: '', chatNameRule: '{task.name}' },
+        input: 'snapshot input', task_launch: { agent: 'omp', model: 'default', thinking: '', suite: null, skill: null, prompt: '' },
       }),
     } })
     expect(screen.getByLabelText('初始输入')).toHaveTextContent('snapshot input')
@@ -501,7 +502,7 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '保存规则' }))
     await screen.findByText('规则已保存并生效。')
     expect(writes).toEqual([{ ...rule, action: call('chief', { input: 'Chief Bot input', task_launch: {
-      agent: 'pi-durable', model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT', chatNameRule: '{task.name}',
+      agent: 'pi-durable', model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT',
     } }) }])
     expect(within(screen.getByRole('region', { name: '主动作' })).getByLabelText('初始输入')).toHaveTextContent('Chief Bot input')
   })
@@ -511,7 +512,7 @@ describe('Trigger panel', () => {
     { botId: 'chief', launch: { agent: 'pi-durable', model: 'configured-model' } },
   ])('AH19 roundtrips launch-only mode for $launch.agent without losing configured message fields', async ({ botId, launch }) => {
     const file = { id: 'brief', zone_id: 'materials', path: 'brief.txt' }
-    const snapshot = { ...launch, thinking: 'default', prompt: '固定指示', chatNameRule: '{task.name}' }
+    const snapshot = { ...launch, thinking: 'default', prompt: '固定指示' }
     const rule = definition('launch-only', call(botId, { input: '已配置输入', file_inputs: [file], task_launch: snapshot }))
     const validate = vi.fn((_body: unknown) => json({ valid: true }))
     const save = vi.fn((body: unknown) => {
