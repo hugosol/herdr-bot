@@ -1,0 +1,34 @@
+{
+  "servers": {
+    "rust-analyzer": {
+      "args": [],
+      "command": "${environment.features.rust-analyzer}",
+      "fileTypes": [
+        ".rs"
+      ],
+      "rootMarkers": [
+        "Cargo.toml",
+        "rust-analyzer.toml"
+      ]
+    },
+    "typescript-language-server": {
+      "args": [
+        "--stdio"
+      ],
+      "command": "${environment.features.typescript-language-server}",
+      "fileTypes": [
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs"
+      ],
+      "rootMarkers": [
+        "package.json",
+        "tsconfig.json",
+        "jsconfig.json"
+      ]
+    }
+  }
+}

@@ -2,7 +2,7 @@
   "name": "Impeccable",
   "harness": "omp",
   "skills": [
-    "${features.suite.skills.ui_skills}/impeccable/.omp/skills/impeccable"
+    "${features.suite.repositories.impeccable}/.omp/skills/impeccable"
   ],
   "extensions": [
     "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"

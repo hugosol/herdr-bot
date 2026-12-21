@@ -217,23 +217,44 @@ async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelect
     if let Some(cwd) = header.filter(|cwd| usable(cwd)) {
         return Ok((cwd.into(), Some("原生会话文件头目录")));
     }
+    use crate::config::ResumeDefault;
     let id = selected.launch_options.as_ref().and_then(|options| options.zone_id.as_deref());
     let checkout = selected.cwd.as_deref().or(header).filter(|cwd| Path::new(cwd).is_absolute());
-    if (checkout.is_some() || id.is_some()) && let Ok(zones) = state.zones.list().await {
-        let binding = id.and_then(|id| zones.iter().find(|zone| zone.id == id)).map(|zone| zone.path.clone());
-        if let Some(checkout) = checkout {
-            let checkout = checkout.to_owned();
-            let timeout = state.git_timeout;
-            let sync_state = state.sync_state.clone();
-            if let Ok(Some(root)) = tokio::task::spawn_blocking(move || main_worktree(&zones, &checkout, sync_state.command(timeout))).await {
-                return Ok((root.into(), Some("主工作树")));
+    let default_zone = match &state.resume_default {
+        Some(ResumeDefault::Zone(name)) => Some(name.as_ref()),
+        _ => None,
+    };
+    if (checkout.is_some() || id.is_some() || default_zone.is_some()) && let Ok(zones) = state.zones.list().await {
+        let find = |id: &str| zones.iter().position(|zone| zone.id == id);
+        let original = id.and_then(find);
+        let fallback = default_zone.and_then(|name| find(name).or_else(|| {
+            if name.contains('/') { return None; }
+            zones.iter().position(|zone| zone.id.strip_prefix("default/") == Some(name))
+        }));
+        let checkout = checkout.map(str::to_owned);
+        let timeout = state.git_timeout;
+        let sync_state = state.sync_state.clone();
+        if let Ok(Some((path, source))) = tokio::task::spawn_blocking(move || {
+            if let Some(checkout) = checkout
+                && let Some(root) = main_worktree(&zones, &checkout, sync_state.command(timeout)) {
+                return Some((root, "主工作树"));
             }
-        }
-        if let Some(path) = binding.filter(|path| usable(path) && crate::zones::browse::checked_root(path).is_ok()) {
-            return Ok((path.into(), Some("原 zone 当前绑定目录")));
+            let mut zones = zones;
+            for (index, source) in [(original, "原 zone 当前绑定目录"), (fallback, "默认 zone 绑定目录")] {
+                if let Some(index) = index && crate::zones::browse::checked_root(&zones[index].path).is_ok() {
+                    return Some((zones.swap_remove(index).path, source));
+                }
+            }
+            None
+        }).await {
+            return Ok((path.into(), Some(source)));
         }
     }
-    let Some(default) = state.default_resume_directory.as_deref() else { return Err("未配置全局缺省恢复目录"); };
+    let default = match &state.resume_default {
+        Some(ResumeDefault::Directory(path)) => path,
+        Some(ResumeDefault::Zone(_)) => return Err("未配置全局缺省恢复目录，且没有可用的默认 zone 绑定"),
+        None => return Err("未配置全局缺省恢复目录"),
+    };
     let cwd = default.to_str().filter(|cwd| usable(cwd)).ok_or("全局缺省恢复目录不可用")?;
     Ok((cwd.into(), Some("全局缺省恢复目录")))
 }

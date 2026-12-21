@@ -157,7 +157,7 @@ pub struct AppState {
     pub(crate) launches: Arc<herdr::launch::Launches>,
     /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
-    pub(crate) default_resume_directory: Option<Arc<std::path::Path>>,
+    pub(crate) resume_default: Option<config::ResumeDefault>,
     /// 父目录未配置或引用无效时只禁用新建，不影响登记与浏览。
     pub create_parent_directory: Result<Arc<std::path::Path>, Arc<str>>,
     /// 单个文件文本预览的大小上限（启动期配置，缺省 1 MiB）。
@@ -373,7 +373,7 @@ pub fn try_prepared_app(
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
-        default_resume_directory: config.sessions.default_resume_directory.as_deref().map(Arc::from),
+        resume_default: config.resume_default(),
         create_parent_directory: config.zones.create_parent_directory.as_deref().map(Arc::from).ok_or_else(|| {
             Arc::from(config.feature_error("zones.create_parent_directory")
                 .unwrap_or("未配置 zones.create_parent_directory；本次没有创建任何目录。"))

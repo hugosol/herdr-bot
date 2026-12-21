@@ -401,7 +401,7 @@ async fn native_path_matches_saved_id_and_focuses_only_the_admitted_pane() {
 #[tokio::test]
 async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_default_directory() {
     for kind in ["omp", "pi"] {
-        for scenario in ["missing", "deleted", "file", "unproven-worktree", "wrong-identity", "invalid-actual-cwd"] {
+        for scenario in ["missing", "deleted", "file", "unproven-worktree", "wrong-identity", "invalid-actual-cwd", "zone"] {
             let root = TempDir::new("resume cwd fallback");
             let herdr = HerdrFixture::new("resume cwd fallback herdr");
             let mut config = config(&root, &herdr);
@@ -412,8 +412,16 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             std::fs::remove_dir(&old).unwrap();
             if scenario == "file" { std::fs::write(&old, "not a directory").unwrap(); }
             let actual = root.path().join("global resume directory");
-            config.sessions.default_resume_directory = Some(actual.clone());
             std::fs::create_dir(&actual).unwrap();
+            if scenario == "zone" {
+                config.zones.registry_file = root.path().join("zones.json");
+                std::fs::write(&config.zones.registry_file, json!({"zones":[
+                    {"id":"default/Configured default","path":actual},
+                    {"id":"default/bot-playground","path":root.path()}
+                ]}).to_string()).unwrap();
+            } else {
+                config.sessions.default_resume_directory = Some(actual.clone());
+            }
             let native = root.path().join("original native.jsonl");
             let native_bytes = format!("{}\n", json!({"type":"session","version":3,"id":"native-fallback-exact","cwd":old}));
             std::fs::write(&native, &native_bytes).unwrap();
@@ -462,7 +470,8 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
                 assert_eq!(herdr.chat_registration("native-fallback-exact").chat_id, "history-chat");
                 let actual_cwd = body["actualCwd"].as_str().unwrap();
                 assert!(common::same_path(Path::new(actual_cwd), &actual));
-                assert_eq!(body["message"], format!("原工作目录不可用，已在全局缺省恢复目录 `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
+                let source = if scenario == "zone" { "默认 zone 绑定目录" } else { "全局缺省恢复目录" };
+                assert_eq!(body["message"], format!("原工作目录不可用，已在{source} `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
                 let started = common::read_json_lines(&herdr.path().join("started.jsonl"));
                 assert!(common::same_path(Path::new(started[0]["actual_cwd"].as_str().unwrap()), &actual));
             }
@@ -612,6 +621,8 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         ("same-value", "Second configured name", Some("tui:w12"), "configured-space", true),
         ("no-original", "Second configured name", None, "configured-space", true),
         ("no-cwd", "Second configured name", Some("native-app-space"), "configured-space", false),
+        ("default-zone", "bot-playground", None, "configured-space", false),
+        ("named-zone", "custom-name", None, "configured-space", false),
         ("focus-refused", "bot-playground", Some("native-app-space"), "configured-space", true),
         ("wrong-focal-pane", "bot-playground", Some("native-app-space"), "configured-space", true),
     ] {
@@ -624,8 +635,18 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let cwd = if has_cwd { root.path().to_path_buf() } else { root.path().join("deleted checkout") };
         let actual = if has_cwd { cwd.clone() } else { root.path().join("App selected cwd") };
         if !has_cwd {
-            config.sessions.default_resume_directory = Some(actual.clone());
             std::fs::create_dir(&actual).unwrap();
+            let zones = match scenario {
+                "default-zone" => json!([{"id":"default/bot-playground","path":actual}]),
+                "named-zone" => json!([{"id":"default/custom-name","path":root.path()},
+                    {"id":"bot-playground","path":root.path()}, {"id":"custom-name","path":actual}]),
+                _ => {
+                    config.sessions.default_resume_directory = Some(actual.clone());
+                    json!([{"id":name,"path":root.path()}])
+                }
+            };
+            config.zones.registry_file = root.path().join("zones.json");
+            std::fs::write(&config.zones.registry_file, json!({"zones":zones}).to_string()).unwrap();
             let git = std::process::Command::new("git").args(["init", "--quiet"]).arg(root.path()).output().unwrap();
             assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
         }
@@ -687,6 +708,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             assert_eq!(body["actualCwd"], json!(actual));
             let expected_message = match scenario {
                 "no-cwd" => format!("原工作目录不可用，已在全局缺省恢复目录 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
+                "default-zone" | "named-zone" => format!("原工作目录不可用，已在默认 zone 绑定目录 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
                 _ => "未记录会话环境配置，已使用默认环境恢复。".into(),
             };
             assert_eq!(body["message"], expected_message, "{scenario}: {body}");
@@ -1078,7 +1100,8 @@ async fn ah20_verified_header_preserves_the_selected_directory_across_resumes() 
 async fn ah20_missing_default_refuses_before_contacting_the_host() {
     let root = TempDir::new("missing resume default");
     let herdr = HerdrFixture::new("unexpected resume host");
-    let config = config(&root, &herdr);
+    let mut config = config(&root, &herdr);
+    config.zones.registry_file = root.path().join("zones.json");
     let missing = root.path().join("deleted checkout");
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"no-directory","cwd":missing}))).unwrap();
@@ -1088,7 +1111,7 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
             "sessionFile":native,"firstRecordedAt":123}]
     }));
     herdr.set_behavior(json!({"default_cwd":root.path(),
-        "native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":"no-directory"}}));
+        "native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":native}}));
     let server = start_tui(&config).await;
     let reply = resume(&server, "no-directory", "pi").await;
     let body: Value = serde_json::from_str(&reply.body).unwrap();
@@ -1099,6 +1122,26 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     assert!(herdr.calls().is_empty());
     assert!(herdr.tabs().is_empty());
     assert!(!herdr.path().join("started.jsonl").exists());
+
+    let binding = root.path().join("bound directory");
+    std::fs::write(&config.zones.registry_file, json!({"zones":[
+        {"id":"other/bot-playground","path":root.path()},
+        {"id":"default/bot-playground","path":binding}
+    ]}).to_string()).unwrap();
+    let failed = resume(&server, "no-directory", "pi").await;
+    assert_eq!(failed.status, 502, "{}", failed.body);
+    assert_eq!(serde_json::from_str::<Value>(&failed.body).unwrap()["code"], "resume-directory-unavailable");
+    assert!(herdr.calls().is_empty());
+
+    let rebound = root.path().join("new local path");
+    std::fs::create_dir(&rebound).unwrap();
+    let update = json!({"id":"default/bot-playground","path":rebound}).to_string();
+    let changed = common::request_json_over_tcp(server.addr(), "PUT", "/api/zones", Some(&update)).await;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    let restored = resume(&server, "no-directory", "pi").await;
+    assert_eq!(restored.status, 200, "{}", restored.body);
+    let body: Value = serde_json::from_str(&restored.body).unwrap();
+    assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), &rebound));
 }
 
 fn launched_history(config: &herdr_bot::Config, cwd: &Path, kind: &str, id: &str, origin: Option<Value>) {

@@ -105,6 +105,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
         "codebase-exploration-omp",
         "codebase-exploration-pi",
         "impeccable-omp",
+        "mengto-omp",
         "modern-web-guidance-omp",
         "ok-use-omp",
         "ok-use-pi",

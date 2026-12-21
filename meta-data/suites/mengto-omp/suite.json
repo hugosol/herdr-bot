@@ -1,0 +1,15 @@
+{
+  "name": "MengTo",
+  "harness": "omp",
+  "skills": [
+    "${features.suite.repositories.mengto}/agent-skills/web-design",
+    "${features.suite.repositories.mengto}/agent-skills/ui",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/grill-with-docs",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/grilling",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/domain-modeling",
+    "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/codebase-design"
+  ],
+  "extensions": [
+    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+  ]
+}

@@ -2,7 +2,7 @@
   "name": "taste-skill",
   "harness": "omp",
   "skills": [
-    "${features.suite.skills.ui_skills}/taste-skill/skills/taste-skill",
+    "${features.suite.repositories.taste_skill}/skills/taste-skill",
     "${features.suite.skills.wayfinder_skills}",
     "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration"
   ],

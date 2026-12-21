@@ -1,5 +1,5 @@
-[features.suite.skills.ui_skills.config]
-features.suite.skills.ui_skills = "/*unset*/"
+[features.suite.repositories.impeccable.config]
+features.suite.repositories.impeccable = "/*unset*/"
 
 [features.codebase-memory-mcp.executable]
 type = "file"

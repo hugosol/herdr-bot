@@ -694,6 +694,26 @@ pub struct SessionsConfig {
     pub offline_retention_seconds: SessionWindowSeconds,
 }
 
+#[derive(Clone)]
+pub(crate) enum ResumeDefault {
+    Directory(Arc<Path>),
+    Zone(Arc<str>),
+}
+
+impl Config {
+    pub(crate) fn resume_default(&self) -> Option<ResumeDefault> {
+        if let Some(path) = self.sessions.default_resume_directory.as_deref() {
+            return Some(ResumeDefault::Directory(path.into()));
+        }
+        let host = self.agent_host.implementations.get(&self.agent_host.active)?;
+        if !host.entry.ends_with(APP_ENTRY) && !host.entry.ends_with(TUI_ENTRY) {
+            return None;
+        }
+        let name = host.config.get("workspace_name")?.as_str()?;
+        Some(ResumeDefault::Zone(name.into()))
+    }
+}
+
 impl Default for SessionsConfig {
     fn default() -> Self {
         Self {

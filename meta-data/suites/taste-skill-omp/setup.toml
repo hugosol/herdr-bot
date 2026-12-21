@@ -4,8 +4,8 @@ features.suite.skills.wayfinder = "/*unset*/"
 [features.suite.skills.wayfinder_skills.config]
 features.suite.skills.wayfinder_skills = "${features.suite.skills.wayfinder}/skills"
 
-[features.suite.skills.ui_skills.config]
-features.suite.skills.ui_skills = "/*unset*/"
+[features.suite.repositories.taste_skill.config]
+features.suite.repositories.taste_skill = "/*unset*/"
 
 [features.codebase-memory-mcp.executable]
 type = "file"
