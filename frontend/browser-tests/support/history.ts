@@ -44,6 +44,21 @@ export function seedHistory(server: E2EServer, records: HistoryFixture[]) {
   usingDatabase(server.dataDirectory, db => insertHistory(db, records))
 }
 
+export function seedOrchestrateHistory(server: E2EServer, records: {
+  chatId: string; name: string; zoneId: string; firstRecordedAt: number
+}[]) {
+  usingDatabase(server.dataDirectory, db => {
+    const insert = db.prepare(`INSERT INTO inner_chats
+      (chat_id, conversation_id, runtime_kind, purpose, name, zone_id, cwd, model, thinking, first_recorded_at)
+      VALUES (?, 1, 'native', 'chief', ?, ?, ?, 'fixture/mechanical', 'off', ?)`)
+    db.exec('BEGIN IMMEDIATE')
+    for (const record of records) {
+      insert.run(record.chatId, record.name, record.zoneId, server.dataDirectory, record.firstRecordedAt)
+    }
+    db.exec('COMMIT')
+  })
+}
+
 function insertHistory(db: DatabaseSync, records: HistoryFixture[]) {
   const chat = db.prepare(`INSERT INTO chats
     (chat_id, title, memo, root_agent_type, root_session_id, first_recorded_at) VALUES (?, ?, ?, ?, ?, ?)`)

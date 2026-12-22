@@ -57,6 +57,59 @@ async fn committed(server: &TestServer, id: &str, request_id: &str) -> Value {
 }
 
 #[tokio::test]
+async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_chat_id() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let id = |n: u32| format!("{n:032x}");
+    {
+        // Insert the tied rows backwards. The two newest names each lack one literal wildcard.
+        let mut db = fixture.history_db(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE);
+        let tx = db.transaction().unwrap();
+        let zone = fixture.path("zone");
+        for n in (0..=53).rev() {
+            let (name, time) = match n {
+                0 => ("Review 100%x done", 3),
+                53 => ("Review 100x_ done", 3),
+                52 => ("Review 100%_ done", 2),
+                _ => ("Review 100%_ done", 1),
+            };
+            tx.execute(
+                "INSERT INTO inner_chats (chat_id, conversation_id, runtime_kind, name, zone_id,
+                    cwd, model, thinking, first_recorded_at)
+                 VALUES (?1, 1, 'legacy', ?2, 'needle-zone', ?3, 'fixture/mechanical', 'off', ?4)",
+                rusqlite::params![id(n), name, zone.to_str().unwrap(), 946684800000_i64 + time],
+            ).unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let ids = |page: &Value| page["chats"].as_array().unwrap().iter()
+        .map(|chat| chat["chatId"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let all = body(get_over_tcp(server.addr(), HISTORY).await, 200);
+    assert_eq!(all["total"], 54);
+    assert_eq!(ids(&all), [0, 53, 52].into_iter().chain(1..=47).map(id).collect::<Vec<_>>());
+
+    let search = format!("{HISTORY}?q=%20vIeW%20100%25_%09");
+    let first = body(get_over_tcp(server.addr(), &format!("{search}&page=1")).await, 200);
+    assert_eq!(first["page"], 1);
+    assert_eq!(first["pageSize"], 50);
+    assert_eq!(first["total"], 52);
+    assert_eq!(first["totalPages"], 2);
+    assert_eq!(ids(&first), std::iter::once(52).chain(1..=49).map(id).collect::<Vec<_>>());
+    let last = body(get_over_tcp(server.addr(), &format!("{search}&page=2")).await, 200);
+    assert_eq!(last["page"], 2);
+    assert_eq!(last["total"], 52);
+    assert_eq!(ids(&last), [id(50), id(51)]);
+    assert_eq!(body(get_over_tcp(server.addr(), &format!("{search}&page=999")).await, 200), last);
+    for query in ["needle-zone".to_owned(), id(52)] {
+        let empty = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q={query}&page=999")).await, 200);
+        assert_eq!(empty, json!({"chats":[], "page":1, "pageSize":50, "total":0, "totalPages":1}));
+    }
+    drop(server);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     let fixture = Fixture::new();
     let project = fixture.path("deployment");
@@ -135,15 +188,15 @@ async fn session_identity_fork_groups_ordinary_history_keeps_the_real_durable_co
         files
     };
     let before = snapshot();
-    for name in ["chat.json", "conversation.sqlite"] {
-        assert!(before.iter().any(|(file, bytes)| file == name && !bytes.is_empty()));
-    }
+    assert!(before.iter().any(|(file, bytes)| file == "conversation.sqlite" && !bytes.is_empty()));
+    let recorded = fixture.history_record(id).unwrap();
     super::super::common::seed_history(&config.data_directory, json!({
         "version": 1,
         "chats": [{"chatId":"ordinary-group","firstRecordedAt":1}],
         "sessions": [{"chatId":"ordinary-group","agentType":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]
     }));
     assert_eq!(snapshot(), before, "ordinary history changed the durable directory");
+    assert_eq!(fixture.history_record(id).unwrap(), recorded, "ordinary history changed the durable record");
 
     let server = TestServer::start(&config).await;
     let ordinary = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
@@ -155,6 +208,7 @@ async fn session_identity_fork_groups_ordinary_history_keeps_the_real_durable_co
     let reopened = body(resume(&server, id).await, 201);
     let reopened_process = OwnedNode::open(&reopened);
     assert_eq!(reopened["conversationId"], chat["conversationId"]);
+    assert_eq!(fixture.history_record(id).unwrap(), recorded, "Resume changed the first recording");
     assert_eq!(transcript(&reopened), [("user", QUESTION), ("assistant", ANSWER)]);
     assert_ne!(reopened["runId"], chat["runId"]);
     assert!(requests.try_recv().is_err(), "Resume replayed the original input");
@@ -733,8 +787,7 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
         process.assert_exited().await;
         let storage = fixture.durable_root().join(id);
         let database = storage.join("conversation.sqlite");
-        let metadata = storage.join("chat.json");
-        let before_metadata = fs::read(&metadata).unwrap();
+        let before_metadata = fixture.history_record(id).unwrap();
         let before_database = match defect {
             "missing" => { fs::remove_file(&database).unwrap(); None }
             "corrupt" => {
@@ -766,10 +819,16 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
         let response = body(resume(&server, id).await, 502);
         assert_eq!(response["failure"]["code"], format!("storage-{defect}"));
         assert!(response.get("pid").is_none());
-        assert_eq!(fs::read(&metadata).unwrap(), before_metadata);
+        assert_eq!(fixture.history_record(id).unwrap(), before_metadata);
         assert_eq!(fs::read(&database).ok(), before_database);
         let history_error = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 502);
         assert_eq!(history_error["code"], format!("storage-{defect}"));
+        let list = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q={defect}")).await, 200);
+        assert_eq!(list["total"], 1);
+        assert_eq!(list["chats"][0]["chatId"], id);
+        assert_eq!(list["chats"][0]["conversationId"], chat["conversationId"]);
+        assert_eq!(fixture.history_record(id).unwrap(), before_metadata);
+        assert_eq!(fs::read(&database).ok(), before_database);
     }
     let history = body(get_over_tcp(server.addr(), HISTORY).await, 200);
     let items = history["chats"].as_array().unwrap();

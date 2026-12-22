@@ -4,9 +4,8 @@ import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { OrchestrateTranscriptRows, ToolToggle } from './OrchestrateChatWorkspace'
 import { ScriptPreviews } from './ScriptOutput'
 import { fetchOrchestrateHistory, fetchOrchestrateTranscript, resumeOrchestrateChat, type OrchestrateChat,
-  type OrchestrateHistoryItem, type OrchestrateHistoryTranscript } from '../controllers/chatController'
+  type ChatResult, type OrchestrateHistoryItem, type OrchestrateHistoryPage, type OrchestrateHistoryTranscript } from '../controllers/chatController'
 
-const PAGE_SIZE = 50
 const STATUS: Record<OrchestrateHistoryItem['status'], string> = {
   released: '已释放', ready: '已打开', starting: '启动中', aborting: '中止中',
   releasing: '释放中', 'release-unconfirmed': '释放未确认', failed: '运行失败', occupied: '运行存储已占用',
@@ -14,34 +13,48 @@ const STATUS: Record<OrchestrateHistoryItem['status'], string> = {
 
 export function OrchestrateChatHistory({ active, onResume }: { active: boolean; onResume: (chat: OrchestrateChat) => void }) {
   const panel = useRef<HTMLElement>(null)
-  const [list, setList] = useState<OrchestrateHistoryItem[] | null>(null)
-  const [listError, setListError] = useState<string>()
+  const [query, setQuery] = useState('')
+  const [composing, setComposing] = useState(false)
+  const [selection, setSelection] = useState({ page: 1, q: '' })
+  const [result, setResult] = useState<ChatResult<OrchestrateHistoryPage>>()
+  const keyword = query.trim()
+  const waiting = composing || keyword !== selection.q
+  const list = result?.kind === 'ok' ? result.value : undefined
+  const pagination = list && list.totalPages > 1 && !waiting ? {
+    panel, page: list.page, totalPages: list.totalPages, total: list.total,
+    navigate: (page: number) => navigate(page, selection.q),
+  } : undefined
   const [selectedId, setSelectedId] = useState<string>()
   const [showTools, setShowTools] = useState(false)
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState(1)
-  const search = query.trim().toLocaleLowerCase()
-  const visible = (search ? list?.filter(item => item.name.toLocaleLowerCase().includes(search) ||
-    item.zoneId.toLocaleLowerCase().includes(search) || item.chatId.toLocaleLowerCase().includes(search)) : list) ?? []
-  const totalPages = Math.ceil(visible.length / PAGE_SIZE)
-  const currentPage = Math.min(page, totalPages)
-  const pagination = totalPages > 1 ? { panel, page: currentPage, totalPages, total: visible.length, navigate: setPage } : undefined
-  const rows = totalPages > 1 ? visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE) : visible
   const [detailResult, setDetailResult] = useState<{ chatId: string; value?: OrchestrateHistoryTranscript; error?: string }>()
   const detail = detailResult?.chatId === selectedId ? detailResult?.value : undefined
   const detailError = detailResult?.chatId === selectedId ? detailResult?.error : undefined
   const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
 
+  function navigate(page: number, q: string) {
+    setResult(undefined)
+    setSelection({ page, q })
+  }
+
   useEffect(() => {
-    if (!active) return
-    let current = true
-    void fetchOrchestrateHistory().then(result => {
-      if (!current) return
-      if (result.kind === 'ok') setList(result.value.chats)
-      setListError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取 Orchestrate 历史目录。' : undefined)
+    if (!active || composing || keyword === selection.q) return
+    const timer = window.setTimeout(() => navigate(1, keyword), 300)
+    return () => window.clearTimeout(timer)
+  }, [active, composing, keyword, selection.q])
+
+  useEffect(() => {
+    if (!active) {
+      setComposing(false)
+      setResult(undefined)
+      return
+    }
+    if (waiting || result) return
+    const controller = new AbortController()
+    void fetchOrchestrateHistory(selection, controller.signal).then(response => {
+      if (!controller.signal.aborted) setResult(response)
     })
-    return () => { current = false }
-  }, [active])
+    return () => controller.abort()
+  }, [active, waiting, selection, result])
 
   useEffect(() => {
     setShowTools(false)
@@ -65,22 +78,22 @@ export function OrchestrateChatHistory({ active, onResume }: { active: boolean; 
 
   return <section ref={panel} tabIndex={-1} id="orchestrate-history" className="history-panel" aria-label="Orchestrate 历史">
     {active && <>
-      {listError && <p role="alert">{listError}</p>}
-      {!list && !listError && <p role="status">正在读取历史目录…</p>}
-      {list?.length === 0 && <p>暂无 Orchestrate 历史。</p>}
-      {list && list.length > 0 && <>
-        <HistoryToolbar
-          search={{ label: '查找历史', placeholder: '名称、zone 或 ID', value: query, onChange: value => {
-            setQuery(value)
-            setPage(1)
-          } }}
-          count={search ? `${visible.length} / ${list.length} 条 Chat` : totalPages <= 1 ? `${list.length} 条 Chat` : undefined}
-          pagination={pagination}
-        />
-        {visible.length === 0 ? <p>没有匹配的历史。试试其他名称、zone 或 Chat ID。</p> :
+      <HistoryToolbar
+        search={{
+          label: '查找历史', placeholder: 'Chat 名称', value: query, onChange: setQuery,
+          onCompositionStart: () => setComposing(true),
+          onCompositionEnd: value => { setQuery(value); setComposing(false) },
+        }}
+        count={list && list.totalPages === 1 && list.total > 0 ? `${selection.q ? '匹配 ' : ''}${list.total} 条 Chat` : undefined}
+        pagination={pagination}
+      />
+      {!result && <p role="status">正在读取历史目录…</p>}
+      {result && result.kind !== 'ok' && <p role="alert">{result.kind === 'rejected' ? result.message : '无法读取 Orchestrate 历史目录。'}</p>}
+      {list && <>
+        {list.chats.length === 0 ? <p role="status">{selection.q ? '没有匹配的历史。试试其他名称。' : '暂无 Orchestrate 历史。'}</p> :
           <table className="history-table history-table--orchestrate" aria-label="历史 Chat">
             <thead><tr><th scope="col">名称</th><th scope="col">zone</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-            <tbody>{rows.map(item => {
+            <tbody>{list.chats.map(item => {
               const selected = selectedId === item.chatId
               const detailId = `orchestrate-history-detail-${item.chatId}`
               return <Fragment key={item.chatId}>

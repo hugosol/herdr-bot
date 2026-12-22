@@ -70,6 +70,8 @@ pub mod windows_owned_runtime;
 mod node;
 #[cfg(windows)]
 mod pi_durable;
+#[cfg(windows)]
+pub use pi_durable::history::InnerChatImport;
 pub mod zones;
 
 use std::io;
@@ -332,6 +334,7 @@ pub fn try_prepared_app(
     let bound_service = Arc::new(ServiceListener::default());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
+    let database: tokio_rusqlite::Connection = database::open(&config.data_directory)?.into();
     let state = AppState {
         bound_service,
         proxy: match config.feature_error("core.server.proxy") {
@@ -342,7 +345,7 @@ pub fn try_prepared_app(
         start_operation,
         stop_operation,
         execution: Arc::new(Mutex::new(())),
-        history: Arc::new(history::History::new(database::open(&config.data_directory)?.into(), sessions.clock())),
+        history: Arc::new(history::History::new(database.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
         topology,
@@ -371,7 +374,7 @@ pub fn try_prepared_app(
         herdr,
         chat_creations: Arc::new(chats::ChatCreations::new()),
         #[cfg(windows)]
-        pi_durable: Arc::new(pi_durable::Runtime::new(config)),
+        pi_durable: Arc::new(pi_durable::Runtime::new(config, database)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
         resume_default: config.resume_default(),
         create_parent_directory: config.zones.create_parent_directory.as_deref().map(Arc::from).ok_or_else(|| {

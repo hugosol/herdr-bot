@@ -109,6 +109,11 @@ fn body(response: HttpResponse, status: u16) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
+async fn assert_empty_history(addr: std::net::SocketAddr) {
+    let history = body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200);
+    assert_eq!(history, json!({"chats":[], "page":1, "pageSize":50, "total":0, "totalPages":1}));
+}
+
 struct SchedulerFixture {
     fixture: Fixture,
     source: PathBuf,
@@ -308,7 +313,7 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_pre
     assert_eq!(issues[0]["target"], "manager");
     assert_eq!(issues[1]["target"], "node");
     assert_eq!(issues[1]["nodeId"], "work");
-    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    assert_empty_history(addr).await;
     drop(server);
     setup.fixture.close().await;
 }
@@ -351,7 +356,7 @@ async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zo
     fs::write(&setup.map, map.to_string()).unwrap();
     let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
     assert_eq!(rejection["issues"][0]["code"], "zone-not-registered");
-    assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200), json!({"chats":[]}));
+    assert_empty_history(addr).await;
     drop(server);
     setup.fixture.close().await;
 }
@@ -371,16 +376,39 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     assert_eq!(approve(&server, &commit).await, first);
     let id = manager["chatId"].as_str().unwrap();
     let url = format!("{CREATE}/{id}");
+    let recorded = setup.fixture.history_record(id).unwrap();
+    assert_eq!(recorded["launchRunId"], manager["runId"]);
+    assert_eq!(recorded["anchorConversationId"], 11);
+    assert_eq!(recorded["conversationId"], 17);
+    drop(server);
+
+    // Leave the pending launch and native receipt as if the backend stopped before recording the manager.
+    assert_eq!(setup.fixture.history_db(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .execute("DELETE FROM inner_chats WHERE chat_id = ?1", [id]).unwrap(), 1);
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    assert_empty_history(server.addr()).await;
+    assert!(setup.fixture.history_record(id).is_none());
     let bundle = setup.fixture.path(CLI);
     let moved = setup.fixture.path("driver.mjs");
     fs::rename(&bundle, &moved).unwrap();
     let missing = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await, 502);
     assert_eq!(missing["code"], "cli-not-found");
+    assert!(setup.fixture.history_record(id).is_none(), "pending launch alone published a manager");
     fs::rename(&moved, &bundle).unwrap();
+    let detail = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await, 200);
+    assert_eq!(detail["messages"][1]["text"], "Committed before the exit");
+    let recovered = setup.fixture.history_record(id).unwrap();
+    for field in ["chatId", "launchRunId", "anchorConversationId", "conversationId", "purpose", "instructions", "launchOptions"] {
+        assert_eq!(recovered[field], recorded[field], "recovered {field}");
+    }
+    let list = body(get_over_tcp(server.addr(), &format!("{CREATE}/history")).await, 200);
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["chats"][0]["chatId"], id);
     let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
     let process = OwnedNode::open(&resumed);
     assert_eq!(resumed["conversationId"], manager["conversationId"]);
     assert_eq!(resumed["messages"][1]["text"], "Committed before the exit");
+    assert_eq!(setup.fixture.history_record(id).unwrap(), recovered);
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);

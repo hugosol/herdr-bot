@@ -474,7 +474,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"chats":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
         drop(db);
         common::ChatCredentials::register(panel.addr, "new-native", json!({"agentType":"pi", "cwd":root.path()})).await;
         panel.finish();
@@ -512,7 +512,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     common::seed_history(&data, json!({
         "chats":[{"chatId":"preserve","firstRecordedAt":123}], "sessions":[]
     }));
-    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 3).unwrap();
     rejected();
 }
 

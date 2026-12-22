@@ -1,6 +1,7 @@
 //! Stored Chats are discoverable without starting a writable Harness.
 use super::*;
-use std::{ffi::OsStr, fs};
+use rusqlite::{Connection, Row, params};
+use std::ffi::OsStr;
 
 pub(super) type StoredChat = Metadata<String, Launch, TaskLaunchOptions>;
 
@@ -33,21 +34,74 @@ pub(super) fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-pub(super) fn load(storage: &Path, id: &str) -> Result<StoredChat, Failure> {
-    let bytes = fs::read(storage.join(METADATA)).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound { FailureCode::StorageIncomplete.io(error) }
-        else { FailureCode::StorageCorrupt.io(error) }
-    })?;
-    let metadata: StoredChat = serde_json::from_slice(&bytes).map_err(|_| FailureCode::StorageCorrupt.failure())?;
-    if metadata.chat_id != id || metadata.conversation_id == 0 || !Path::new(&metadata.cwd).is_absolute() {
-        return Err(FailureCode::StorageIncomplete.failure());
+const COLUMNS: &str = "chat_id, conversation_id, anchor_conversation_id, launch_run_id, runtime_kind,
+    purpose, name, zone_id, cwd, model, thinking, source_task_id, launch_options, instructions";
+
+impl<S: AsRef<str>, L: std::borrow::Borrow<Launch>, O: Serialize> Metadata<S, L, O> {
+    pub(super) fn insert(&self, db: &Connection, recorded: u64) -> anyhow::Result<usize> {
+        let launch = self.launch.borrow();
+        let kind = match self.runtime_kind { RuntimeKind::Legacy => "legacy", RuntimeKind::Native => "native" };
+        let purpose = self.purpose.map(|p| match p { Purpose::Chief => "chief", Purpose::Manager => "manager" });
+        let thinking = match launch.thinking {
+            Thinking::Off => "off", Thinking::Minimal => "minimal", Thinking::Low => "low",
+            Thinking::Medium => "medium", Thinking::High => "high", Thinking::Xhigh => "xhigh", Thinking::Max => "max",
+        };
+        let options = self.launch_options.as_ref().map(serde_json::to_string).transpose()?;
+        let mut statement = db.prepare_cached(&format!("INSERT INTO inner_chats ({COLUMNS}, first_recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO NOTHING"))?;
+        Ok(statement.execute(params![
+            self.chat_id.as_ref(), self.conversation_id, self.anchor_conversation_id,
+            self.launch_run_id.as_ref().map(AsRef::as_ref), kind, purpose, launch.name, launch.zone_id,
+            self.cwd.as_ref(), launch.model, thinking, self.source_task_id.as_ref().map(AsRef::as_ref),
+            options, self.instructions.as_ref().map(AsRef::as_ref), recorded,
+        ])?)
     }
-    validate_workflow(&metadata)?;
-    if metadata.purpose == Some(Purpose::Manager)
-        && (metadata.anchor_conversation_id.is_none_or(|anchor| anchor == 0 || anchor == metadata.conversation_id) || metadata.launch_run_id.is_none()) {
-        return Err(FailureCode::StorageIncomplete.failure());
-    }
+}
+
+fn from_row(row: &Row<'_>) -> anyhow::Result<StoredChat> {
+    let metadata = StoredChat {
+        chat_id: row.get(0)?, conversation_id: row.get(1)?, anchor_conversation_id: row.get(2)?,
+        launch_run_id: row.get(3)?,
+        runtime_kind: match row.get_ref(4)?.as_str()? {
+            "legacy" => RuntimeKind::Legacy, "native" => RuntimeKind::Native,
+            _ => anyhow::bail!("无效的运行时类型"),
+        },
+        purpose: match row.get_ref(5)?.as_str_or_null()? {
+            Some("chief") => Some(Purpose::Chief), Some("manager") => Some(Purpose::Manager), None => None,
+            _ => anyhow::bail!("无效的 Chat 用途"),
+        },
+        launch: Launch {
+            name: row.get(6)?, zone_id: row.get(7)?, model: row.get(9)?,
+            thinking: Thinking::parse(row.get_ref(10)?.as_str()?).ok_or_else(|| anyhow::anyhow!("无效的思考级别"))?,
+        },
+        cwd: row.get(8)?, source_task_id: row.get(11)?,
+        launch_options: row.get_ref(12)?.as_str_or_null()?.map(serde_json::from_str).transpose()?,
+        instructions: row.get(13)?,
+    };
+    anyhow::ensure!(valid_id(&metadata.chat_id) && complete(&metadata), "Orchestrate 记录不完整");
     Ok(metadata)
+}
+
+fn complete(chat: &StoredChat) -> bool {
+    chat.conversation_id > 0 && Path::new(&chat.cwd).is_absolute()
+        && (chat.purpose != Some(Purpose::Manager) || (chat.launch_run_id.is_some()
+            && chat.anchor_conversation_id.is_some_and(|anchor| anchor != 0 && anchor != chat.conversation_id)))
+}
+
+/// Offline adapter for the last chat.json format. Never invoked by service startup.
+pub struct InnerChatImport(StoredChat);
+
+impl InnerChatImport {
+    pub fn parse(id: &str, bytes: &[u8]) -> Option<Self> {
+        let chat: StoredChat = serde_json::from_slice(bytes).ok()?;
+        (valid_id(id) && chat.chat_id == id && complete(&chat) && validate_workflow(&chat).is_ok()
+            && chat.conversation_id <= i64::MAX as u64
+            && chat.anchor_conversation_id.is_none_or(|v| v <= i64::MAX as u64)).then_some(Self(chat))
+    }
+
+    pub fn insert(&self, db: &Connection, recorded: u64) -> anyhow::Result<bool> {
+        Ok(self.0.insert(db, recorded)? == 1)
+    }
 }
 
 pub(super) fn validate_workflow(metadata: &StoredChat) -> Result<(), Failure> {
@@ -61,11 +115,25 @@ pub(super) fn validate_workflow(metadata: &StoredChat) -> Result<(), Failure> {
     }
 }
 
-pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<StoredChat, Failure> {
-    match load(storage, id) {
-        Err(failure) if matches!(failure.code, FailureCode::StorageIncomplete) && storage.join(map::PENDING_METADATA).is_file() => map::recover_metadata(runtime, storage, id),
-        result => result,
+// All callers run on blocking workers. Never hold the SQLite connection while consulting Node.
+pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredChat>, Failure> {
+    let handle = tokio::runtime::Handle::current();
+    let key = id.to_owned();
+    let stored = handle.block_on(runtime.db.call(move |db| -> anyhow::Result<_> {
+        let mut stmt = db.prepare_cached(&format!("SELECT {COLUMNS} FROM inner_chats WHERE chat_id=?"))?;
+        let mut rows = stmt.query([key])?;
+        rows.next()?.map(from_row).transpose()
+    })).map_err(|_| FailureCode::StorageCorrupt.failure())?;
+    if let Some(chat) = stored {
+        validate_workflow(&chat)?;
+        if !storage.exists() { return Err(FailureCode::StorageMissing.failure()); }
+        return Ok(Some(chat));
     }
+    if !storage.join(map::PENDING_METADATA).is_file() { return Ok(None); }
+    let (chat, recorded) = map::recover_metadata(runtime, storage, id)?;
+    handle.block_on(runtime.db.call(move |db| {
+        chat.insert(db, recorded).map(|_| Some(chat))
+    })).map_err(|_| FailureCode::StorageInitialization.failure())
 }
 
 fn status(runtime: &Runtime, storage: &Path, id: &str) -> Status {
@@ -73,33 +141,64 @@ fn status(runtime: &Runtime, storage: &Path, id: &str) -> Status {
     if StorageLease::occupied(storage).unwrap_or(true) { Status::Occupied } else { Status::Released }
 }
 
-pub(super) async fn list(State(state): State<AppState>) -> Response {
+const PAGE_SIZE: usize = 50;
+
+#[derive(Deserialize)]
+pub(super) struct HistoryQuery {
+    page: Option<usize>,
+    q: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Page<T> {
+    chats: Vec<T>,
+    page: usize,
+    page_size: usize,
+    total: usize,
+    total_pages: usize,
+}
+
+fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<StoredChat>> {
+    let search = query.q.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
+    let tx = db.transaction()?;
+    let total: usize = if search.is_empty() {
+        tx.query_row("SELECT count(*) FROM inner_chats", [], |r| r.get(0))?
+    } else {
+        tx.query_row("SELECT count(*) FROM inner_chats WHERE instr(lower(name), ?)", [&search], |r| r.get(0))?
+    };
+    let pages = total.div_ceil(PAGE_SIZE).max(1);
+    let page = query.page.unwrap_or(1).clamp(1, pages);
+    let mut chats = Vec::with_capacity(total.min(PAGE_SIZE));
+    if total > 0 {
+        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS} FROM inner_chats
+            WHERE ?1='' OR instr(lower(name), ?1)
+            ORDER BY first_recorded_at DESC, chat_id LIMIT ?2 OFFSET ?3"))?;
+        let mut rows = stmt.query(params![search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
+        while let Some(row) = rows.next()? { chats.push(from_row(row)?); }
+    }
+    tx.commit()?;
+    Ok(Page { chats, page, page_size: PAGE_SIZE, total, total_pages: pages })
+}
+
+pub(super) async fn list(State(state): State<AppState>, Query(query): Query<HistoryQuery>) -> Response {
     let runtime = state.pi_durable;
-    let Some(config) = runtime.config.as_ref() else { return Json(serde_json::json!({"chats": []})).into_response(); };
+    let Some(config) = runtime.config.as_ref() else {
+        return Json(Page::<HistoryItem> { chats: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
+    };
     let root = config.data_directory.clone();
-    match tokio::task::spawn_blocking(move || -> io::Result<_> {
-        let entries = match fs::read_dir(root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error),
-        };
-        let mut chats: Vec<_> = entries.filter_map(|entry| {
-            let entry = entry.ok()?;
-            if !entry.file_type().ok()?.is_dir() { return None; }
-            let id = entry.file_name();
-            let id = id.to_str().filter(|id| valid_id(id))?;
-            let path = entry.path();
-            let metadata = load_available(&runtime, &path, id).ok()?;
-            let created = fs::metadata(path.join(METADATA)).or_else(|_| fs::metadata(path.join(map::PENDING_METADATA))).and_then(|file| file.modified()).ok();
-            Some((created, HistoryItem { status: status(&runtime, &path, id), metadata }))
+    let Ok(page) = runtime.db.call(move |db| read_page(db, query)).await else {
+        return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response();
+    };
+    match tokio::task::spawn_blocking(move || {
+        let chats = page.chats.into_iter().map(|metadata| {
+            let status = status(&runtime, &root.join(&metadata.chat_id), &metadata.chat_id);
+            HistoryItem { metadata, status }
         }).collect();
-        chats.sort_unstable_by(|(left_time, left), (right_time, right)| {
-            right_time.cmp(left_time).then_with(|| left.metadata.chat_id.cmp(&right.metadata.chat_id))
-        });
-        Ok(chats.into_iter().map(|(_, item)| item).collect())
+        Page::<HistoryItem> { chats, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
     }).await {
-        Ok(Ok(chats)) => Json(serde_json::json!({"chats": chats})).into_response(),
-        _ => (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response(),
+        Ok(page) => Json(page).into_response(),
+        Err(_) => (StatusCode::BAD_GATEWAY, Json(FailureCode::ObservationFailed.failure())).into_response(),
     }
 }
 
@@ -117,8 +216,7 @@ pub(super) async fn read(State(state): State<AppState>, ChatPath(id): ChatPath<S
     }
     match tokio::task::spawn_blocking(move || -> Result<Response, Failure> {
         let storage = config.data_directory.join(&id);
-        if !storage.exists() { return Ok(not_found()); }
-        let metadata = load_available(&runtime, &storage, &id)?;
+        let Some(metadata) = load_available(&runtime, &storage, &id)? else { return Ok(not_found()); };
         let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
         let cli = &runtime.cli;
         check_cli(cli)?;

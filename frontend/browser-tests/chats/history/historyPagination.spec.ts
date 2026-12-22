@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
+import { appendFileSync } from 'node:fs'
 import { postChatAgent, registerChat, startServer, type E2EServer } from '../../support/support'
-import { blockHistoryReads, historyChat } from '../../support/history'
+import { blockHistoryReads, historyChat, seedOrchestrateHistory } from '../../support/history'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -131,16 +132,21 @@ test('Chat search waits for composition and pages whole groups across the catalo
   await expect(pager(page)).toContainText('第 1 / 3 页 · 共 123 条')
 })
 
-// S1 view fixture, as in orchestrateKeyboardResponsive: exercise the delivered
-// list without starting 101 durable hosts. This is not a persistence check.
 for (const width of [1280, 390]) {
   test(`orchestrate pages the full set of matches and returns to the top at ${width}px`, async ({ page }) => {
     server = await startServer()
-    const chats = Array.from({ length: 101 }, (_, index) => ({
-      chatId: `report-${index}`, name: `Report ${index}`, zoneId: index % 2 ? 'other' : 'review',
-      conversationId: 1, status: 'released',
+    appendFileSync(server.localConfigPath, "\n[core.chat.pi-durable]\nauth_file = 'auth.json'\n")
+    await server.restart()
+    const records = Array.from({ length: 101 }, (_, index) => ({
+      chatId: index.toString(16).padStart(32, '0'), name: `Report ${index} Review ${index % 2 ? 'AX' : '%_'}`,
+      zoneId: 'zone-only', firstRecordedAt: 946684800000 - index * 1000,
     }))
-    await page.route(server.baseURL + '/api/chats/orchestrate/history', route => route.fulfill({ json: { chats } }))
+    seedOrchestrateHistory(server, records)
+    const reads: URL[] = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname === '/api/chats/orchestrate/history') reads.push(url)
+    })
     await page.setViewportSize({ width, height: 844 })
     await page.goto(server.baseURL)
     await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toHaveAttribute('aria-selected', 'true')
@@ -154,26 +160,35 @@ for (const width of [1280, 390]) {
     await bottom.getByRole('button', { name: '末页' }).click()
     await expect(history).toBeFocused()
     await expect(pager(page)).toContainText('第 3 / 3 页 · 共 101 条')
-    await expect(rows).toHaveAccessibleName('Report 100')
+    await expect(rows).toHaveAccessibleName('Report 100 Review %_')
     await expect(search).toBeInViewport()
-    await search.fill('review')
+    await search.fill('  rEvIeW %_  ')
     await expect(rows).toHaveCount(50)
-    await expect(rows.last()).toHaveAccessibleName('Report 98')
+    await expect(rows.last()).toHaveAccessibleName('Report 98 Review %_')
     await expect(bottom).toContainText('第 1 / 2 页 · 共 51 条')
     await bottom.getByRole('button', { name: '下一页' }).click()
-    await expect(rows).toHaveAccessibleName('Report 100')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toHaveAccessibleName('Report 100 Review %_')
     await expect(rows).toBeInViewport()
-    await expect(search).toHaveValue('review')
+    await expect(search).toHaveValue('  rEvIeW %_  ')
+    await expect(pager(page)).toContainText('第 2 / 2 页 · 共 51 条')
+    expect(reads.map(url => [url.searchParams.get('page'), url.searchParams.get('q')])).toEqual([
+      ['1', null], ['3', null], ['1', 'rEvIeW %_'], ['2', 'rEvIeW %_'],
+    ])
+    await page.screenshot({ path: test.info().outputPath(`orchestrate-pagination-${width}.png`) })
     await pager(page).getByRole('button', { name: '上一页' }).click()
-    await expect(rows.first()).toHaveAccessibleName('Report 0')
+    await expect(rows.first()).toHaveAccessibleName('Report 0 Review %_')
     await expect(rows.first()).toBeInViewport()
-    await search.fill('no matching project')
-    await expect(history.getByRole('navigation')).toHaveCount(0)
-    await expect(history.getByText('没有匹配的历史。试试其他名称、zone 或 Chat ID。')).toBeVisible()
-    await history.getByRole('button', { name: '清空搜索' }).click()
-    await expect(search).toBeFocused()
-    await expect(bottom).toContainText('第 1 / 3 页 · 共 101 条')
-    await expect(rows.last()).toHaveAccessibleName('Report 49')
+    for (const excluded of [records[100].zoneId, records[100].chatId]) {
+      await search.fill(excluded)
+      await expect(history.getByText('没有匹配的历史。试试其他名称。')).toBeVisible()
+      await expect(history.getByRole('navigation')).toHaveCount(0)
+      await expect(rows).toHaveCount(0)
+      await history.getByRole('button', { name: '清空搜索' }).click()
+      await expect(search).toBeFocused()
+      await expect(bottom).toContainText('第 1 / 3 页 · 共 101 条')
+      await expect(rows.last()).toHaveAccessibleName('Report 49 Review AX')
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }

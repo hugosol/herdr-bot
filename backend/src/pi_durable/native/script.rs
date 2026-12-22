@@ -270,8 +270,10 @@ pub(in crate::pi_durable) async fn read_previews(State(state): State<AppState>, 
                 if error.kind() == io::ErrorKind::NotFound { return not_found(); }
                 return rejected(StatusCode::BAD_GATEWAY, "script-preview-unavailable", "无法读取脚本输出预览。");
             }
-            if let Err(failure) = history::load_available(&runtime, &storage, &id) {
-                return (StatusCode::BAD_GATEWAY, Json(failure)).into_response();
+            match history::load_available(&runtime, &storage, &id) {
+                Ok(Some(_)) => {}
+                Ok(None) => return not_found(),
+                Err(failure) => return (StatusCode::BAD_GATEWAY, Json(failure)).into_response(),
             }
         }
         let stored;

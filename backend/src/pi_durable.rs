@@ -23,7 +23,7 @@ use tokio::sync::{oneshot, watch};
 use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject}};
 
 use crate::node::resolve_node;
-use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, rejected_owned, responses::HttpError}, files::{FileStore, PublishMode}, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
+use crate::{AppState, Config, chats, tasks::{Agent, TaskType, TriggerConfig}, config::PiDurableConfig, controllers::{rejected, rejected_owned, responses::HttpError}, files::FileStore, runs::launch::Binding, windows_owned_runtime::{StorageLease, WindowsOwnedRuntime}};
 
 // Readiness includes cold Node module loading, model setup, and opening SQLite.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -33,9 +33,8 @@ const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_WINDOW: usize = 100;
 const MAX_INPUT: usize = 64 * 1024;
 const DATABASE: &str = "conversation.sqlite";
-const METADATA: &str = "chat.json";
 
-mod history;
+pub(crate) mod history;
 mod map;
 pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, native_map_runtime, start_map, supported_thinking};
 pub(crate) mod native;
@@ -49,6 +48,7 @@ type FocusReplies = Mutex<HashMap<u64, (u64, oneshot::Sender<bool>)>>;
 use crate::config::keys::NATIVE_MODULE as NATIVE_WORKFLOW_MODULE;
 
 pub(crate) struct Runtime {
+    db: tokio_rusqlite::Connection,
     config: Option<PiDurableConfig>,
     cli: PathBuf,
     auth_error: Option<String>,
@@ -60,7 +60,7 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub(crate) fn new(config: &Config) -> Self {
+    pub(crate) fn new(config: &Config, db: tokio_rusqlite::Connection) -> Self {
         let project = config.roots.resolve(Path::new("${core.roots.project}"), &config.base_directory);
         let root = project.as_deref().unwrap_or(&config.base_directory);
         let cli = root.join("lib/pi-durable.mjs");
@@ -69,7 +69,7 @@ impl Runtime {
             Some(_) => Err(FailureCode::ProxyConfiguration),
             None => Ok(config.proxy.clone()),
         };
-        Self { config: config.pi_durable.clone(), cli, proxy, chats: Mutex::default(),
+        Self { db, config: config.pi_durable.clone(), cli, proxy, chats: Mutex::default(),
             auth_error: config.feature_error(crate::config::keys::AUTH_FILE).map(str::to_owned),
             workflow_error: config.feature_error(NATIVE_WORKFLOW_MODULE).map(str::to_owned),
             host: std::sync::OnceLock::new(),
@@ -734,8 +734,7 @@ async fn resume(State(state): State<AppState>, ChatPath(id): ChatPath<String>) -
     let storage = config.data_directory.join(&id);
     let metadata_runtime = Arc::clone(&runtime);
     let load = tokio::task::spawn_blocking(move || {
-        if !storage.exists() { return None; }
-        Some(history::load_available(&metadata_runtime, &storage, &id))
+        history::load_available(&metadata_runtime, &storage, &id).transpose()
     }).await;
     let metadata = match load {
         Ok(Some(Ok(metadata))) => metadata,
@@ -1348,15 +1347,14 @@ impl Chat {
     fn ready(&self) -> bool { self.status.borrow().status == Status::Ready }
     fn anchor(&self) -> Option<u64> { self.status.borrow().anchor_conversation_id }
 
-    fn metadata(&self, conversation_id: u64, anchor_conversation_id: Option<u64>) -> Vec<u8> {
-        let view = self.status.borrow();
-        serde_json::to_vec(&Metadata { chat_id: self.id.as_str(), conversation_id, anchor_conversation_id,
+    fn metadata<'a>(&'a self, view: &'a View, conversation_id: u64, anchor_conversation_id: Option<u64>) -> Metadata<&'a str, &'a Launch, &'a TaskLaunchOptions> {
+        Metadata { chat_id: self.id.as_str(), conversation_id, anchor_conversation_id,
             launch_run_id: (self.purpose == Some(Purpose::Manager)).then(|| self.launch_run_id.as_deref().unwrap_or(&self.run_id)),
             runtime_kind: self.runtime_kind,
             cwd: self.cwd.as_str(), launch: &self.launch,
             source_task_id: view.source_task_id.as_deref(), launch_options: view.launch_options.as_ref(),
             purpose: self.purpose, instructions: self.instructions.as_deref(),
-        }).expect("serializable Chat metadata")
+        }
     }
 
     async fn send_frame(&self, frame: serde_json::Value) -> io::Result<()> {
@@ -1398,7 +1396,8 @@ impl Chat {
                 files.create_dir_all(&config.data_directory)?;
                 files.create_dir(&storage)?;
                 if self.purpose == Some(Purpose::Manager) {
-                    files.create(&storage.join(map::PENDING_METADATA), &self.metadata(0, None))?;
+                    let bytes = serde_json::to_vec(&self.metadata(&self.status.borrow(), 0, None))?;
+                    files.create(&storage.join(map::PENDING_METADATA), &bytes)?;
                 }
                 Ok(())
             }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
@@ -1491,12 +1490,14 @@ impl Chat {
                     let claim = claim.as_deref().expect("chief reservation precedes startup");
                     self.chief.register_durable(&self.id, claim).map_err(|_| FailureCode::ChiefRegistrationFailed.failure())?;
                 }
-                let path = storage.join(METADATA);
-                if self.resume_conversation.is_none() || self.purpose == Some(Purpose::Manager) && !path.is_file() {
-                    let bytes = self.metadata(visible, manager_conversation_id.map(|_| conversation_id));
-                    FileStore.with(std::slice::from_ref(&path), |files| {
-                        files.publish_checked(&path, &bytes, PublishMode::Create, |_| Ok(()), |error| error)
-                    }).and_then(|result| result).map_err(|error| FailureCode::StorageInitialization.io(error))?;
+                if self.resume_conversation.is_none() {
+                    let state = host.upgrade().ok_or_else(|| FailureCode::StorageInitialization.failure())?;
+                    let chat = Arc::clone(self);
+                    let recorded = state.sessions.clock().unix_millis();
+                    tokio::runtime::Handle::current().block_on(state.pi_durable.db.call(move |db| {
+                        let view = chat.status.borrow();
+                        chat.metadata(&view, visible, manager_conversation_id.map(|_| conversation_id)).insert(db, recorded)
+                    })).map_err(|_| FailureCode::StorageInitialization.failure())?;
                 }
                 if self.resume_conversation.is_some() && self.runtime_kind == RuntimeKind::Native {
                     let command = encode_command(&Command::Resume).expect("serializable Resume command");

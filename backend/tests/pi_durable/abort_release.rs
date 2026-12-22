@@ -115,7 +115,7 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     assert_eq!(unsafe { WaitForSingleObject(tool.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
 
     let storage = fixture.durable_root().join(a_id);
-    let metadata = fs::read(storage.join("chat.json")).unwrap();
+    let metadata = fixture.history_record(a_id).unwrap();
     let release = operate(&server, a_id, &a["runId"], "release").await;
     assert_eq!(release.status, 200, "{}", release.body);
     assert_eq!(serde_json::from_str::<Value>(&release.body).unwrap(), json!({"chatId":a_id, "runId":a["runId"], "outcome":"released"}));
@@ -125,7 +125,7 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     drop(suspended);
     snapshot(&mut events, &a, |view| view["status"] == "released").await;
     assert_eq!(get_over_tcp(server.addr(), &format!("{CREATE}/{a_id}")).await.status, 404);
-    assert_eq!(fs::read(storage.join("chat.json")).unwrap(), metadata);
+    assert_eq!(fixture.history_record(a_id).unwrap(), metadata);
     let read = Command::new(node()).args(["--input-type=module", "-e", r#"
         import { DatabaseSync } from 'node:sqlite';
         const db = new DatabaseSync(process.argv[1], { readOnly: true });

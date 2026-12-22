@@ -471,9 +471,23 @@ export function fetchActiveOrchestrateChats() {
   })
 }
 
-export function fetchOrchestrateHistory() {
-  return request(orchestrateHistoryUrl, undefined, (value): value is { chats: OrchestrateHistoryItem[] } => {
-    return Boolean(value && typeof value === 'object' && 'chats' in value && Array.isArray(value.chats) && value.chats.every(chat => isHistoryItem(chat) && 'zoneId' in chat && isString(chat.zoneId)))
+export type OrchestrateHistoryPage = {
+  chats: OrchestrateHistoryItem[]
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+}
+
+export function fetchOrchestrateHistory({ page, q }: { page: number; q: string }, signal: AbortSignal) {
+  const query = new URLSearchParams({ page: String(page) })
+  if (q) query.set('q', q)
+  return request(`${orchestrateHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is OrchestrateHistoryPage => {
+    if (!value || typeof value !== 'object') return false
+    const body = value as Record<string, unknown>
+    return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
+      isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.chats) &&
+      body.chats.every(chat => isHistoryItem(chat) && 'zoneId' in chat && isString(chat.zoneId))
   })
 }
 

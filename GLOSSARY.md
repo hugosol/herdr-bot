@@ -580,6 +580,10 @@ _Avoid_: scheduler, 启动进度页
 主界面查看和操作独立 Chat、历史及会话树的 tab，包含普通对话与编排会话；它不表示一种 harness，也不改变 scheduler、workflow、Map 或 Run 的范围。
 _Avoid_: pi-durable 入口, harness 类型, scheduler, workflow
 
+**Orchestrate 历史目录**:
+orchestrate 入口中供用户查找、查看和恢复普通对话与编排会话的持久记录集合。每条记录标识一个 Chat，关联其发起信息和对应的 conversation，不包含对话正文或编排执行状态。
+_Avoid_: 历史会话列表, 会话树, 编排运行历史
+
 **会话树**:
 orchestrate 页面按 conversation 之间的委派与 dispatch 关系展开的树形视图，用于查看运行结构和切换下方 conversation；它不是 Map 调用的持久记录，也不是 Chat 分组树。
 _Avoid_: Map 调用树, 拓扑图, 会话森林

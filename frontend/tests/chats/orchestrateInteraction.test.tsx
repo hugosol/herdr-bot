@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
@@ -10,6 +10,11 @@ const base = '/api/chats/orchestrate'
 const alpha = { chatId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
 const beta = { chatId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Beta', model: 'fixture/beta-model', thinking: 'off', status: 'ready', messages: [] }
 const launches = [alpha, beta]
+const firstPage = base + '/history?page=1'
+
+function historyPage(chats: unknown[], page = 1, total = chats.length) {
+  return Response.json({ chats, page, pageSize: 50, total, totalPages: Math.max(1, Math.ceil(total / 50)) })
+}
 
 function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
   window.history.replaceState(null, '', '/')
@@ -127,7 +132,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   const release = Promise.withResolvers<Response>()
   let resumes = 0
   const user = openApp((url) => {
-    if (url === base + '/history') return Response.json({ chats: [released] })
+    if (url === firstPage) return historyPage([released])
     if (url === base + '/history/alpha') return Response.json(history)
     if (url === base + '/alpha/release') return release.promise
     if (url === base + '/alpha/resume') {
@@ -188,7 +193,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
 
 it.each([0, 1, 50])('shows all %i orchestrate records without phantom pagination', async count => {
   const chats = Array.from({ length: count }, (_, index) => ({ ...alpha, name: 'Report ' + index, zoneId: 'zone', chatId: 'chat-' + index }))
-  const user = openApp(url => url === base + '/history' ? Response.json({ chats }) : undefined)
+  const user = openApp(url => url === firstPage ? historyPage(chats) : undefined)
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const history = within(screen.getByRole('region', { name: 'Orchestrate 历史' }))
   if (count === 0) {
@@ -207,38 +212,80 @@ it('searches the whole orchestrate catalog from the last page and resets paging 
     ...alpha, name: `Report ${index}`, zoneId: `project-${index}`, chatId: `chat-${index}`,
   }))
   const user = openApp(url => {
-    if (url === base + '/history') return Response.json({ chats })
+    if (url === firstPage) return historyPage(chats.slice(0, 50), 1, 51)
+    if (url === base + '/history?page=2') return historyPage([chats[50]], 2, 51)
+    if (url === firstPage + '&q=Report+0') return historyPage([chats[0]])
     if (url === base + '/history/chat-50') return Response.json({ ...chats[50], messages: [{ entryId: 1, role: 'assistant', text: 'Final report' }] })
     if (url === base + '/chat-50/resume') return Response.json(chats[50])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const top = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
-  const bottom = within(screen.getByRole('navigation', { name: '历史分页（底部）' }))
+  const bottom = within(await screen.findByRole('navigation', { name: '历史分页（底部）' }))
   await user.click(bottom.getByRole('button', { name: '末页' }))
   expect(screen.getByRole('region', { name: 'Orchestrate 历史' })).toHaveFocus()
+  const top = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(top.getByText('第 2 / 2 页 · 共 51 条')).toBeVisible()
-  expect(bottom.getByRole('button', { name: '下一页' })).toBeDisabled()
+  expect(top.getByRole('button', { name: '下一页' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Report 50' }))
   expect(await screen.findByText('Final report')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Report 0' })).toBeNull()
   const search = screen.getByRole('searchbox', { name: '查找历史' })
   await user.click(search)
-  await user.paste('project-0')
+  await user.paste('Report 0')
+  expect(await screen.findByRole('button', { name: 'Report 0' })).toBeVisible()
   expect(search).toHaveFocus()
   expect(screen.queryByText('Final report')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Report 0' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Report 50' })).toBeNull()
   await user.click(screen.getByRole('button', { name: '清空搜索' }))
   expect(search).toHaveFocus()
-  const first = within(screen.getByRole('navigation', { name: '历史分页（顶部）' }))
+  const first = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(first.getByRole('button', { name: '首页' })).toBeDisabled()
   await user.click(first.getByRole('button', { name: '下一页' }))
-  expect(screen.getByText('Final report')).toBeVisible()
+  expect(await screen.findByText('Final report')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Resume Report 50' }))
   expect(await screen.findByRole('tab', { name: 'Report 50', selected: true })).toBeVisible()
 })
 
-it('orchestrate history searches names, zones and IDs without resuming, and keeps only the selected transcript open', async () => {
+it('orchestrate history waits for composition and 300 ms of idle input and ignores stale responses', async () => {
+  const stale = Promise.withResolvers<Response>()
+  const reads: string[] = []
+  const user = openApp(url => {
+    if (!url.startsWith(base + '/history?')) return
+    reads.push(url)
+    if (url === firstPage) return historyPage([{ ...alpha, zoneId: 'zone' }])
+    if (url === firstPage + '&q=%E6%8A%A5%E5%91%8A') return stale.promise
+    if (url === firstPage + '&q=%25_%2B%26') return historyPage([{ ...beta, name: 'Beta %_+&', zoneId: 'zone' }])
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  await screen.findByRole('button', { name: 'Alpha' })
+  const search = screen.getByRole('searchbox', { name: '查找历史' })
+  search.focus()
+  vi.useFakeTimers()
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  fireEvent.change(search, { target: { value: 'b' } })
+  await advance(200)
+  fireEvent.compositionStart(search)
+  fireEvent.change(search, { target: { value: 'baogao' } })
+  await advance(600)
+  fireEvent.change(search, { target: { value: '报告' } })
+  fireEvent.compositionEnd(search)
+  await advance(299)
+  expect(reads).toEqual([firstPage])
+  await advance(1)
+  expect(reads).toEqual([firstPage, firstPage + '&q=%E6%8A%A5%E5%91%8A'])
+  fireEvent.change(search, { target: { value: '%' } })
+  await advance(200)
+  fireEvent.change(search, { target: { value: '  %_+&  ' } })
+  await advance(299)
+  expect(reads).toHaveLength(2)
+  await advance(1)
+  expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
+  await act(async () => { stale.resolve(historyPage([{ ...alpha, name: '报告', zoneId: 'zone' }])) })
+  expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: '报告' })).toBeNull()
+  expect(search).toHaveFocus()
+})
+
+it('orchestrate history searches names without resuming and keeps only the selected transcript open', async () => {
   const records = [
     { ...alpha, chatId: 'chat-alpha-123', zoneId: 'Project-One', status: 'released' },
     { ...beta, chatId: 'chat-beta-456', zoneId: 'Project-Two', status: 'released' },
@@ -246,24 +293,23 @@ it('orchestrate history searches names, zones and IDs without resuming, and keep
   const calls: string[] = []
   const user = openApp((url) => {
     calls.push(url)
-    if (url === base + '/history') return Response.json({ chats: records })
+    if (url === firstPage) return historyPage(records)
+    if (url === firstPage + '&q=ALPHA') return historyPage([records[0]])
+    if (url === firstPage + '&q=not-present') return historyPage([])
     const item = records.find(record => url === base + '/history/' + record.chatId)
     if (item) return Response.json({ ...item, messages: [{ entryId: 1, role: 'assistant', text: `${item.name} saved reply` }] })
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const search = await screen.findByRole('searchbox', { name: '查找历史' })
-  for (const query of [' ALPHA ', 'project-one', 'alpha-123']) {
-    await user.clear(search)
-    await user.type(search, query)
-    expect(screen.getByRole('button', { name: 'Alpha' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument()
-    expect(screen.getByText('1 / 2 条 Chat')).toBeVisible()
-  }
+  await user.type(search, ' ALPHA ')
+  expect(await screen.findByText('匹配 1 条 Chat')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Alpha' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument()
   await user.clear(search)
   await user.type(search, 'not-present')
-  expect(screen.getByText('没有匹配的历史。试试其他名称、zone 或 Chat ID。')).toBeVisible()
+  expect(await screen.findByText('没有匹配的历史。试试其他名称。')).toBeVisible()
   await user.click(screen.getByRole('button', { name: '清空搜索' }))
-  const alphaButton = screen.getByRole('button', { name: 'Alpha' })
+  const alphaButton = await screen.findByRole('button', { name: 'Alpha' })
   await user.click(alphaButton)
   expect(await screen.findByText('Alpha saved reply')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Beta' }))
@@ -1595,7 +1641,7 @@ it('keeps node details free of Task metadata and never reads child Chat history'
     { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external', chatId: 'pi-leaf' },
       taskName: 'Secret Task', model: 'secret-model', thinking: 'high', zone: 'secret-zone' },
   ] }
-  const historyReads = requests.filter(url => /\/history(\/|$)/.test(url))
+  const historyReads = requests.filter(url => /\/history([/?]|$)/.test(url))
   emitSnapshot(alpha, { working: false, tools: [{ conversationId: 1, entryId: 2, callId: 'delegation',
     name: 'chief_delegate', summary: 'Bot workflow · Map · 已接纳', status: 'done' }], workflow: { calls: [rootCall] } })
   await user.click(screen.getByRole('button', { name: '显示工具详情' }))
@@ -1608,7 +1654,7 @@ it('keeps node details free of Task metadata and never reads child Chat history'
   }
   expect(details).toHaveTextContent('chatId')
   expect(details).toHaveTextContent('pi-leaf')
-  expect(requests.filter(url => /\/history(\/|$)/.test(url))).toEqual([])
+  expect(requests.filter(url => /\/history([/?]|$)/.test(url))).toEqual([])
 })
 
 it('omits the orchestration controls and empty tree for a plain Chat', async () => {

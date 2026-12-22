@@ -45,7 +45,26 @@ impl Fixture {
 
     fn path(&self, path: &str) -> PathBuf { self.root.path().join(path) }
 
-    fn durable_root(&self) -> PathBuf { self.path("local/sqlite-root/pi-durable-native") }
+    fn data_root(&self) -> PathBuf { self.path("local/sqlite-root") }
+
+    fn durable_root(&self) -> PathBuf { self.data_root().join("pi-durable-native") }
+
+    fn history_db(&self, flags: rusqlite::OpenFlags) -> rusqlite::Connection {
+        rusqlite::Connection::open_with_flags(self.data_root().join("herdr-bot.db"), flags).unwrap()
+    }
+
+    fn history_record(&self, id: &str) -> Option<Value> {
+        use rusqlite::OptionalExtension;
+        self.history_db(rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).query_row(
+            "SELECT json_object('chatId', chat_id, 'conversationId', conversation_id,
+                'anchorConversationId', anchor_conversation_id, 'launchRunId', launch_run_id,
+                'runtimeKind', runtime_kind, 'purpose', purpose, 'name', name, 'zoneId', zone_id,
+                'cwd', cwd, 'model', model, 'thinking', thinking, 'sourceTaskId', source_task_id,
+                'launchOptions', json(launch_options), 'instructions', instructions,
+                'firstRecordedAt', first_recorded_at) FROM inner_chats WHERE chat_id = ?1",
+            [id], |row| Ok(serde_json::from_str(row.get_ref(0)?.as_str().unwrap()).unwrap()),
+        ).optional().unwrap()
+    }
 
     fn config_source(&self, executable: &Path) -> PathBuf {
         self.config_source_in(executable, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
@@ -204,11 +223,19 @@ entry = '${core.roots.runtime}/wrong/node.exe'
     assert_eq!(view(&server, chat_id).await, chat);
     assert!(!fixture.path("wrong-storage").exists());
     let storage = fixture.durable_root().join(chat_id);
-    let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
+    assert!(!storage.join("chat.json").exists());
+    let metadata = fixture.history_record(chat_id).unwrap();
     assert_eq!(metadata["chatId"], chat_id);
     assert_eq!(metadata["conversationId"], conversation);
     assert_eq!(metadata["name"], "Owned durable Chat");
-    assert!(metadata.get("runId").is_none());
+    assert!(metadata["launchRunId"].is_null());
+    assert!(!metadata.to_string().contains(instance));
+    let history = get_over_tcp(server.addr(), &format!("{CREATE}/history")).await;
+    assert_eq!(history.status, 200, "{}", history.body);
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    assert_eq!(history["chats"][0]["chatId"], chat_id);
+    assert_eq!(history["chats"][0]["status"], "ready");
+    assert!(history["chats"][0].get("runId").is_none());
     let result = Command::new(node()).args(["--input-type=module", "-e", r#"
         import { DatabaseSync } from 'node:sqlite';
         const db = new DatabaseSync(process.argv[1], { readOnly: true });
@@ -455,7 +482,9 @@ async fn expect_launch_failure(fixture: &Fixture, server: &TestServer, code: &st
     assert!(failed.get("conversationId").is_none());
     assert!(failed.get("pid").is_none());
     assert_ne!(failed["chatId"].as_str().unwrap(), failed["runId"].as_str().unwrap());
-    assert_eq!(view(server, failed["chatId"].as_str().unwrap()).await, failed);
+    let id = failed["chatId"].as_str().unwrap();
+    assert_eq!(view(server, id).await, failed);
+    assert!(fixture.history_record(id).is_none());
     failed
 }
 
@@ -676,8 +705,7 @@ mod launch {
             let user_messages: Vec<_> = request["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").collect();
             assert_eq!(user_messages.len(), 1);
             assert_eq!(user_messages[0]["content"], text);
-            let storage = fixture.durable_root().join(&id);
-            let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
+            let metadata = fixture.history_record(&id).unwrap();
             assert_eq!(metadata["name"], name);
             assert_eq!(metadata["launchOptions"], actual["launchOptions"]);
             assert_eq!(metadata["sourceTaskId"], "pi-durable-test");
@@ -712,7 +740,7 @@ mod launch {
         assert_eq!(failed["failure"]["code"], "model-configuration");
         assert!(failed.get("conversationId").is_none());
         assert!(failed.get("pid").is_none());
-        assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).join("chat.json").exists());
+        assert!(fixture.history_record(failed["chatId"].as_str().unwrap()).is_none());
         assert!(requests.try_recv().is_err());
         drop((server, provider));
         for (_, process) in owned { process.assert_exited().await; }

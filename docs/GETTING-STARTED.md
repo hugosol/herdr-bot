@@ -160,7 +160,16 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Chat 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。
-2. 从新升级包单独解压 `migrate-chat-names.exe` 和 `migrate-config.exe`。在安装目录中预览移除旧的 Chat 命名规则，列出主 Task 文件、每个有 Task 的 Suite 和 Trigger 文件。只传实际存在的文件，可重复指定。核对后在命令末尾加 `--apply`；历史名称不变，不要传入运行数据。
+2. 从新升级包单独解压 `migrate-orchestrate-history.exe`、`migrate-chat-names.exe` 和 `migrate-config.exe`。在安装目录用 PowerShell 预览历史迁移。若修改过 `core.roots.data`，使用实际目录代替 `.data`。没有数据库和 Orchestrate 历史的新安装不需要迁移。
+
+   ```powershell
+   .\migrate-orchestrate-history.exe --data .data
+   .\migrate-orchestrate-history.exe --data .data --apply
+   ```
+
+   先核对第一条命令的预览，再执行第二条。**版本 1 的数据库必须升级才能启动新版服务。** 工具在同目录备份旧库，再升级到版本 2 并导入 Orchestrate 历史目录。无效格式和已有记录会跳过。不要删除 `pi-durable-native`，查看正文和恢复仍需其中的原生数据库。若迁移失败，请先解决报错再重试。
+
+   在安装目录中预览移除旧的 Chat 命名规则，列出主 Task 文件、每个有 Task 的 Suite 和 Trigger 文件。只传实际存在的文件，可重复指定。核对后在命令末尾加 `--apply`；历史名称不变，不要传入运行数据。
 
    ```powershell
    .\migrate-chat-names.exe --tasks meta-data/tasks.json --tasks meta-data/suites/scrapling-pi/tasks.json --triggers meta-data/triggers.json

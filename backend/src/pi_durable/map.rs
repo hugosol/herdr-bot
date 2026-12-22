@@ -62,7 +62,7 @@ pub(crate) async fn map_receipt(state: &AppState, id: &str) -> Option<Value> {
     tokio::task::spawn_blocking(move || {
         let config = runtime.config.as_ref()?;
         let storage = config.data_directory.join(&id);
-        let metadata = history::load_available(&runtime, &storage, &id).ok()?;
+        let metadata = history::load_available(&runtime, &storage, &id).ok()??;
         if metadata.purpose != Some(Purpose::Manager) { return None; }
         Some(json!({"chatId":id,"runId":metadata.launch_run_id?,"conversationId":metadata.conversation_id,
             "name":metadata.launch.name,"zoneId":metadata.launch.zone_id,
@@ -70,9 +70,12 @@ pub(crate) async fn map_receipt(state: &AppState, id: &str) -> Option<Value> {
     }).await.ok().flatten()
 }
 
-pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> Result<history::StoredChat, Failure> {
+pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> Result<(history::StoredChat, u64), Failure> {
     if !storage.join(DATABASE).is_file() { return Err(FailureCode::StorageIncomplete.failure()); }
-    let bytes = std::fs::read(storage.join(PENDING_METADATA)).map_err(|error| FailureCode::StorageIncomplete.io(error))?;
+    let path = storage.join(PENDING_METADATA);
+    let (bytes, modified) = FileStore.with(std::slice::from_ref(&path), |files| -> io::Result<_> {
+        Ok((files.read(&path)?, files.metadata(&path)?.modified()?))
+    }).and_then(|result| result).map_err(|error| FailureCode::StorageIncomplete.io(error))?;
     let mut metadata: history::StoredChat = serde_json::from_slice(&bytes).map_err(|_| FailureCode::StorageCorrupt.failure())?;
     if metadata.chat_id != id || metadata.purpose != Some(Purpose::Manager) || !Path::new(&metadata.cwd).is_absolute() {
         return Err(FailureCode::StorageIncomplete.failure());
@@ -82,7 +85,7 @@ pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> R
     let receipt = read_receipt(runtime, storage, id, run_id, id)?;
     metadata.conversation_id = receipt.conversation_id;
     metadata.anchor_conversation_id = Some(receipt.anchor_conversation_id);
-    Ok(metadata)
+    Ok((metadata, modified.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64))
 }
 
 fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launch: &str) -> Result<MapReceipt, Failure> {

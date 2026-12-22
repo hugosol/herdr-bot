@@ -8,7 +8,16 @@
 
 ## 升级前检查
 
-先停服，备份安装目录、配置、定义和运行数据。普通 Chat 历史只从 `herdr-bot.db` 读取。缺库时服务会新建空库，不导入旧 JSON。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
+先停服，备份安装目录、配置、定义和运行数据。普通 Chat 和 Orchestrate 历史目录共用运行数据目录下的 `herdr-bot.db`。启动时缺库会新建空库，不导入旧 JSON，也不自动升级旧库。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
+
+**使用版本 1 数据库时，即使没有 Orchestrate 历史也要升级。** 在新版源码根目录运行以下命令。把 `.data` 换成实际的 `core.roots.data` 目录。发布版见[升级并保留数据](GETTING-STARTED.md#升级并保留数据)。
+
+```powershell
+cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-orchestrate-history -- --data .data
+cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-orchestrate-history -- --data .data --apply
+```
+
+先核对第一条命令的预览，再执行第二条。工具将版本 1 的库备份为同目录的 `herdr-bot.v1.<编号>.db`，升级到版本 2，并从 `pi-durable-native/<Chat ID>/chat.json` 导入历史目录。已有记录和无效格式会跳过。保留旧文件，不搬移原生对话。导入失败时数据库事务回滚，解决报错后可重跑。只有原生目录而没有数据库时，工具可新建库并导入。
 
 Task 不再保存 Chat 命名规则。升级旧定义前，逐个列出主 Task 文件、各 Suite 的 Task 文件以及 Trigger 文件，先预览，再核对并追加 `--apply`。只传实际存在的文件；两类参数均可重复。迁移仅移除 Task 的 `chatName` 和 Trigger 主动作、降级动作发起快照的 `chatNameRule`，不要传入历史文件或数据库。
 
@@ -32,7 +41,7 @@ cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-config -- --
 
 在 **Orchestrate** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 chatId、名称、状态、zoneId 和 conversationId；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **chat** 入口。
 
-**Orchestrate** 历史先搜索完整目录，再按每页 50 条展示。**chat** 历史在所有分组和未分组会话中搜索 Chat 名称、原生会话名称、发起名称及已保存的备忘，不搜索 ID。按字面包含匹配，忽略首尾空白与 ASCII 字母大小写。任一成员匹配就显示完整分组，按首次收录时间倒序，每页 50 条。改变搜索条件返回第一页，翻页保留关键词；操作前请先保存备忘，切换搜索或翻页会丢弃草稿。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
+**Orchestrate** 历史只搜索名称，不匹配 zone ID 或 Chat ID。先搜索完整目录，再按首次收录时间倒序展示，每页 50 条。**chat** 历史在所有分组和未分组会话中搜索 Chat 名称、原生会话名称、发起名称及已保存的备忘，不搜索 ID。按字面包含匹配，忽略首尾空白与 ASCII 字母大小写。任一成员匹配就显示完整分组，按首次收录时间倒序，每页 50 条。改变搜索条件返回第一页，翻页保留关键词；操作前请先保存备忘，切换搜索或翻页会丢弃草稿。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
 
 普通对话没有编排区域。有委派时，打开 **会话树** 可以在根会话和各层 Map 管理会话之间切换。树保留 chief 直接委派的独立 Task，但它们不能切换正文。子 Map 管理会话优先显示父流程中的节点标题，根会话保留原名。选中管理会话后，旁边只显示本次 Map 调用的节点、状态和输出。节点使用本次调用时的标题，没有标题时显示节点 ID，同名节点额外显示 ID。展开节点可直接查看完整名称、执行类型、批准、收集、报告、输出和技术信息。只含根管理会话时，直接打开 **执行详情**。收起区域不会切换会话或停止执行。
 
