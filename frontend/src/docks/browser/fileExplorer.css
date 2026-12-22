@@ -1,0 +1,161 @@
+/* Constrain the shell only while browsing. The registration list and change review still scroll as pages. */
+.app-layout:has(#panel-files:not([hidden]) .browser[data-view='browse']) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+
+  .layout-header { flex: none; }
+  .layout-shell { flex: 1; min-height: 0; }
+  &[data-layout='expanded'] .layout-nav { min-height: 0; overflow-y: auto; }
+  .panel.layout-content { align-self: stretch; height: 100%; min-height: 0; width: 100%; padding: 0; }
+  #panel-files, .docks, .browser { height: 100%; min-height: 0; }
+}
+.browser[data-view='browse'] {
+  --tool-height: 36px;
+  gap: 0;
+  overflow: auto;
+  .browser-views { background: var(--nier-surface); padding-inline: 8px; }
+  .browser-view { min-height: var(--tool-height); font-size: 13px; }
+  > :is(.browser-error, .watch-warning, .sync-bar__state, .commit-bar__feedback) {
+    max-height: 18dvh;
+    overflow: auto;
+    margin: 0;
+    padding: 6px 14px;
+    flex: none;
+    font-size: 13px;
+  }
+}
+.explorer-heading, .explorer-heading__actions, .explorer-heading .browser-branch, .explorer-bar, .file-tab,
+.file-view__header, .file-tabs { display: flex; align-items: center; min-width: 0; }
+.explorer-heading {
+  padding: 6px 12px 6px 6px;
+  gap: 10px;
+  border-bottom: var(--nier-panel-edge);
+}
+.explorer-heading__title { min-width: 0; max-width: 52%; }
+.layout-content .explorer-heading h1 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: .015em;
+  text-shadow: none;
+}
+.explorer-heading__title code { display: block; color: var(--nier-muted); font: 12px/1.55 var(--nier-code-font); }
+.explorer-heading__title > *, .explorer-heading .browser-branch > span, .file-view__path, .file-tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.explorer-heading .browser-branch { margin-left: 10px; font-size: 13px; gap: 6px; }
+.explorer-heading__actions { margin-left: auto; gap: 4px; flex: none; }
+:is(.explorer-heading, .explorer-bar, .file-view__header) button:not([hidden]) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  gap: 6px;
+  min-height: var(--tool-height);
+  min-width: var(--tool-height);
+  padding: 0 9px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+:is(.explorer-heading, .explorer-bar, .file-view__header) button:disabled { opacity: .6; cursor: wait; }
+:is(.explorer-heading, .explorer-bar, .file-view__header) svg { flex: none; }
+@media (hover: hover) {
+  :is(.explorer-heading, .explorer-bar, .file-view__header) button:not([hidden]):enabled:hover {
+    background-color: color-mix(in srgb, var(--nier-ink) 10%, transparent);
+  }
+}
+.browser .file-workspace:not([hidden]), .explorer-editor, .file-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.browser .file-workspace:not([hidden]) { min-height: 160px; position: relative; }
+.file-workspace > .browser-loading { position: absolute; z-index: 3; inset: 0 0 auto; background: var(--nier-surface); }
+.file-explorer {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--nier-raised);
+}
+.explorer-sidebar {
+  position: relative;
+  flex: none;
+  min-width: 220px;
+  max-width: 65%;
+  min-height: 0;
+  box-sizing: border-box;
+  background: var(--nier-surface);
+  border-right: var(--nier-panel-edge);
+}
+.explorer-splitter {
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 3;
+  touch-action: none;
+}
+.explorer-splitter:is(:hover, :active, :focus-visible)::before {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  background: var(--nier-info);
+}
+.explorer-bar {
+  flex: none;
+  min-height: var(--tool-height);
+  background: var(--nier-surface);
+  border-bottom: var(--nier-panel-edge);
+}
+.file-tabs { overflow-x: auto; scrollbar-width: thin; }
+.file-tab { flex: none; position: relative; border-right: var(--nier-panel-edge); color: var(--nier-muted); }
+.file-tab[data-current='true'] { color: var(--nier-ink); background: var(--nier-raised); }
+.file-tab[data-current='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  pointer-events: none;
+  background: var(--nier-info);
+}
+.file-tab[data-temporary='true'] span { font-style: italic; }
+.file-tab button[role='tab']:not([hidden]) { padding: 0 6px 0 12px; }
+.file-tab span { max-width: min(22vw, 230px); }
+.file-tab button:not([role]):not([hidden]) { min-width: 28px; padding: 0 5px; }
+.file-tab button:not([role]) svg { width: 15px; height: 15px; }
+.file-view__header { gap: 10px; min-height: var(--tool-height); padding-inline: 12px 4px; border-bottom: var(--nier-panel-edge); flex: none; }
+.file-view__path { font: 13px/1.5 var(--nier-code-font); color: var(--nier-muted); margin-right: auto; }
+.file-view__size { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--nier-muted); padding-right: 6px; }
+.file-view__header button:not([hidden]) { color: var(--nier-info); }
+.browser-content { min-height: 0; overflow: auto; flex: 1; }
+.explorer-empty { margin: auto; padding: 20px; color: var(--nier-muted); text-align: center; font-size: 14px; }
+.explorer-empty svg { width: 40px; height: 40px; stroke-width: 1; color: var(--nier-border); }
+.explorer-empty p { margin: 8px 0 0; }
+@media (max-width: 720px), (any-pointer: coarse) {
+  .browser[data-view='browse'] { --tool-height: 44px; }
+  .file-tab button:not([role]):not([hidden]) { min-width: 44px; }
+}
+@media (max-width: 720px) {
+  .explorer-heading { gap: 4px; padding: 4px; }
+  .explorer-heading__title { max-width: none; flex: 1; }
+  .explorer-heading .browser-branch { max-width: 28%; margin: 0; gap: 3px; }
+  .explorer-heading__actions { gap: 0; }
+  .explorer-heading__actions button span, .file-view__size { display: none; }
+  .explorer-shade { position: absolute; inset: 0; z-index: 4; background: rgb(63 61 54 / 40%); }
+  .explorer-sidebar { position: absolute; inset: 0 auto 0 0; width: min(360px, 88vw); max-width: 100%; min-width: 0; z-index: 5; }
+  .file-tab span { max-width: 35vw; }
+  .file-view__header { padding-left: 8px; gap: 2px; }
+}

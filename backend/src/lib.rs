@@ -164,6 +164,8 @@ pub struct AppState {
     ///
     /// 浏览读取只读；上限只影响内容预览，不影响目录列表与文件元数据。
     pub preview_limit_bytes: u64,
+    /// 仅文件浏览的 HTML 上限，Git 差异仍用普通预览上限。
+    pub html_preview_limit_bytes: u64,
     /// 每条 Git 命令的执行时限（启动期配置，缺省 300 秒）。
     pub git_timeout: Duration,
     /// Git 读取额度和工作树写资格；与固定操作的执行资格完全独立。
@@ -380,6 +382,7 @@ pub fn try_prepared_app(
                 .unwrap_or("未配置 docks.create_parent_directory；本次没有创建任何目录。"))
         }),
         preview_limit_bytes: config.docks.preview_limit_bytes.get(),
+        html_preview_limit_bytes: config.docks.html_preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
         git_scheduler: Arc::new(GitScheduler::default()),
         sync_state: Arc::clone(&sync_state),
@@ -499,6 +502,8 @@ pub fn try_prepared_app(
         .route("/api/docks/tree", get(controllers::dock_browser_controller::read_dock_tree))
         .route("/api/docks/entries", get(controllers::dock_browser_controller::list_dock_entries))
         .route("/api/docks/file", get(controllers::dock_browser_controller::read_dock_file))
+        .route("/api/docks/open-root", post(controllers::dock_browser_controller::open_dock_root)
+            .layer(axum::extract::DefaultBodyLimit::max(controllers::MAX_DOCK_REQUEST_BYTES)))
         // HTML 阅读模式的原始资源入口：Dock 身份编码在路径段中，HTML 的相对 URL 因此
         // 能自然解析到同一 Dock 内的 CSS、图片等资源；每次读取仍重新核对登记根与链接边界。
         .route(

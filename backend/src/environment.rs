@@ -6,7 +6,6 @@ mod tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
@@ -14,14 +13,15 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, State as Service},
-    http::{HeaderMap, StatusCode, header},
+    extract::State as Service,
+    http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 
+use crate::controllers::extractors::system::LocalBrowser;
 use crate::paths::Roots;
 pub(crate) use catalog::{Catalog, core_reference, valid_key};
 
@@ -279,33 +279,6 @@ pub(crate) fn routes(roots: Roots, directory: Option<PathBuf>) -> Router {
         .with_state(Arc::new(checks))
 }
 
-fn local(peer: SocketAddr, headers: &HeaderMap) -> bool {
-    if !crate::sessions::is_local_source(peer.ip()) {
-        return false;
-    }
-    if let Some(site) = headers.get("sec-fetch-site")
-        && site != "same-origin"
-        && site != "none"
-    {
-        return false;
-    }
-    if let Some(host) = headers.get(header::HOST) {
-        let Ok(host) = host.to_str() else { return false };
-        let Ok(authority) = host.parse::<axum::http::uri::Authority>() else { return false };
-        let name = authority.host().trim_matches(['[', ']']);
-        if !matches!(name, "localhost" | "pi-argonauts.local")
-            && !name.parse().is_ok_and(crate::sessions::is_local_source)
-        {
-            return false;
-        }
-        if let Some(origin) = headers.get(header::ORIGIN)
-            && origin != format!("http://{host}").as_str()
-        {
-            return false;
-        }
-    }
-    true
-}
 
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({"message":message}))).into_response()
@@ -316,11 +289,10 @@ fn response(snapshot: Snapshot) -> Response {
 }
 
 async fn read(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
+    LocalBrowser(local): LocalBrowser,
     Service(checks): Service<Arc<Checks>>,
 ) -> Response {
-    if !local(peer, &headers) {
+    if !local {
         return error(StatusCode::FORBIDDEN, "仅本机可查看环境检测");
     }
     let snapshot = checks.latest.lock().unwrap().clone();
@@ -334,12 +306,11 @@ struct Request {
 }
 
 async fn start(
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
+    LocalBrowser(local): LocalBrowser,
     Service(checks): Service<Arc<Checks>>,
     Json(request): Json<Request>,
 ) -> Response {
-    if !local(peer, &headers) {
+    if !local {
         return error(StatusCode::FORBIDDEN, "仅本机可发起环境检测");
     }
     let snapshot = {

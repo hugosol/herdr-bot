@@ -301,6 +301,80 @@ pub(crate) async fn registered_dock(state: &crate::AppState, requested: &str) ->
     browse::registered_root(&docks, requested).map(str::to_owned).map_err(LookupError::Browse)
 }
 
+/// Server-installed folder opener. Receives only the checked, absolute Windows folder path.
+#[derive(Clone)]
+pub struct ExplorerLauncher(pub std::sync::Arc<dyn Fn(String) -> io::Result<()> + Send + Sync>);
+
+#[cfg(windows)]
+fn explore_folder(folder: &str) -> io::Result<()> {
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
+        UI::{
+            Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
+    };
+
+    // Give the Shell a folder, not an explorer.exe command line. This worker has no message loop.
+    let path: Vec<u16> = folder.encode_utf16().chain([0]).collect();
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows_sys::w!("explore"),
+        lpFile: path.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: Both terminated strings live through the call. Balance each successful COM
+    // initialization on this same thread, including S_FALSE, after capturing the OS error.
+    unsafe {
+        let hr = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        if hr < 0 {
+            return Err(io::Error::other(format!("初始化 Windows Shell 失败：{hr:#x}")));
+        }
+        let result = if ShellExecuteExW(&mut request) == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        };
+        CoUninitialize();
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn explore_folder(_: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) enum OpenRootError {
+    Registry(DockError),
+    Root(browse::BrowseError),
+    Launch(io::Error),
+}
+
+pub(crate) async fn open_root(
+    docks: &Docks,
+    id: &str,
+    launcher: Option<ExplorerLauncher>,
+) -> Result<(), OpenRootError> {
+    if id.trim().is_empty() {
+        return Err(OpenRootError::Registry(DockError::IdRequired));
+    }
+    let root = docks.resolve(id).await.map_err(OpenRootError::Registry)?;
+    tokio::task::spawn_blocking(move || {
+        // A saved binding can use forward slashes. The Shell needs native separators without \\?\.
+        let canonical = browse::checked_root(&root).map_err(OpenRootError::Root)?;
+        let folder = display_path(&canonical);
+        match launcher {
+            Some(ExplorerLauncher(launch)) => launch(folder),
+            None => explore_folder(&folder),
+        }.map_err(OpenRootError::Launch)
+    })
+    .await
+    .map_err(|error| OpenRootError::Launch(io::Error::other(error)))?
+}
+
 pub(crate) enum CreationError {
     Registry(DockError), NotConfigured(std::sync::Arc<str>), Create(create::CreateDockError), TaskFailed,
     Registration { path: String, error: DockError },

@@ -451,9 +451,12 @@ pub struct DocksConfig {
     /// 新 Dock 的创建父目录；缺省未配置，只禁用“新增”而不猜测写入位置。
     #[serde(default)]
     pub create_parent_directory: Option<PathBuf>,
-    /// 单个文件文本预览的大小上限；缺省 1 MiB。超限只返回限制说明，不加载完整内容。
+    /// 普通文件和 Git 差异单侧的预览上限；缺省 1 MiB。
     #[serde(default = "preview_limit_bytes_by_default")]
     pub preview_limit_bytes: PreviewLimitBytes,
+    /// 仅文件浏览中的 .html、.htm 使用独立的预览上限；缺省 20 MiB。
+    #[serde(default = "html_preview_limit_bytes_by_default")]
+    pub html_preview_limit_bytes: PreviewLimitBytes,
     /// 每个 Dock 自动刷新合并事件的最小间隔；缺省 10 秒。
     #[serde(default = "refresh_interval_seconds_by_default")]
     pub refresh_interval_seconds: RefreshIntervalSeconds,
@@ -465,6 +468,7 @@ impl Default for DocksConfig {
             registry_file: PathBuf::from(DEFAULT_REGISTRY_FILE),
             create_parent_directory: None,
             preview_limit_bytes: preview_limit_bytes_by_default(),
+            html_preview_limit_bytes: html_preview_limit_bytes_by_default(),
             refresh_interval_seconds: refresh_interval_seconds_by_default(),
         }
     }
@@ -528,6 +532,10 @@ fn preview_limit_bytes_by_default() -> PreviewLimitBytes {
     PreviewLimitBytes(DEFAULT_PREVIEW_LIMIT_BYTES)
 }
 
+fn html_preview_limit_bytes_by_default() -> PreviewLimitBytes {
+    PreviewLimitBytes(20 * 1024 * 1024)
+}
+
 /// 单个文件的文本预览上限（字节）：合法范围 1..=u64::MAX。
 ///
 /// 解析本身承担范围检查：零会让任何文件都不可预览，负数、小数、字符串、布尔值都无法解析成
@@ -539,7 +547,7 @@ impl PreviewLimitBytes {
     /// 构造一个合法的预览上限；零不是合法上限。
     pub fn new(bytes: u64) -> Result<Self, &'static str> {
         if bytes == 0 {
-            Err("preview_limit_bytes 必须是正整数（默认 1048576）")
+            Err("预览上限必须是正整数（字节）")
         } else {
             Ok(Self(bytes))
         }
@@ -1309,6 +1317,22 @@ working_directory = 'C:\work'
             DEFAULT_PREVIEW_LIMIT_BYTES,
             "缺少 preview_limit_bytes 字段时取 1 MiB"
         );
+    }
+
+    #[test]
+    fn html_preview_limit_is_independent_and_positive() {
+        for suffix in ["", "\n[docks]\npreview_limit_bytes = 17\n"] {
+            let config = Config::from_toml(&format!("{LEGACY_CONFIG}{suffix}")).unwrap();
+            assert_eq!(config.docks.html_preview_limit_bytes.get(), 20 * 1024 * 1024);
+        }
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nhtml_preview_limit_bytes = ");
+        let config = Config::from_toml(&format!("{raw}24")).unwrap();
+        assert_eq!(config.docks.html_preview_limit_bytes.get(), 24);
+        assert_eq!(config.docks.preview_limit_bytes.get(), 1024 * 1024);
+        for invalid in ["0", "-1", "1.5", "'24'", "false"] {
+            let error = Config::from_toml(&format!("{raw}{invalid}")).unwrap_err();
+            assert!(error.to_string().contains("html_preview_limit_bytes"), "{error}");
+        }
     }
 
     #[test]

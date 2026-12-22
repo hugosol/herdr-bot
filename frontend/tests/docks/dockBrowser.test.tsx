@@ -181,6 +181,7 @@ async function openDock(user: UserEvent) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   window.history.replaceState(null, '', '/')
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
 })
@@ -208,6 +209,63 @@ describe('Dock 只读文件浏览', () => {
     expect(
       calls.filter((url) => url.pathname === '/api/docks/tree'),
     ).toHaveLength(1)
+  })
+
+  it('双击不重复读取，常驻文件不被替换，重开时不恢复临时文件及已删除的路径', async () => {
+    const user = userEvent.setup()
+    let removed = false
+    const calls = mockFetch(url => {
+      if (removed && url.pathname === '/api/docks/tree') {
+        return jsonResponse(200, treeResponse(DOCK, { ...DIRECTORIES, src: [] }))
+      }
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openDock(user)
+    await user.dblClick(screen.getByTestId('entry:README'))
+    await screen.findByTestId('file-text')
+    expect(calls.filter(url => url.pathname === '/api/docks/file')).toHaveLength(1)
+    await user.click(screen.getByTestId('entry:src'))
+    await user.dblClick(screen.getByTestId('entry:src/main.ts'))
+    await user.click(screen.getByTestId('entry:binary.txt'))
+    await user.click(screen.getByRole('tab', { name: 'README' }))
+    await user.click(screen.getByTestId('entry:.hidden.txt'))
+    expect(screen.queryByRole('tab', { name: 'binary.txt' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'README' })).toBeVisible()
+    await user.click(screen.getByTestId('back-to-docks'))
+    removed = true
+    await user.click(await screen.findByTestId('open-dock'))
+    expect(await screen.findByTestId('file-text')).toHaveTextContent('extensionless text')
+    expect(screen.getByTestId('entry:src')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.queryByRole('tab', { name: 'src/main.ts' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: '.hidden.txt' })).toBeNull()
+    expect(calls.filter(url => url.searchParams.get('path') === 'src/main.ts')).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: '关闭 README' }))
+    expect(screen.getByTestId('file-placeholder')).toBeVisible()
+  })
+
+  it('只有服务器允许时显示本机入口，只发送登记 ID 并展示失效错误', async () => {
+    const user = userEvent.setup()
+    let allowed = false
+    mockFetch(url => {
+      if (url.pathname === '/api/docks/tree') {
+        return jsonResponse(200, { ...treeResponse(DOCK, DIRECTORIES), canOpenRoot: allowed })
+      }
+      if (url.pathname === '/api/docks/open-root') {
+        return jsonResponse(404, { code: 'dock-unavailable', message: '目录已不存在。' })
+      }
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openDock(user)
+    expect(screen.queryByRole('button', { name: '打开本地目录' })).toBeNull()
+    allowed = true
+    await user.click(screen.getByTestId('browser-refresh'))
+    await user.click(await screen.findByRole('button', { name: '打开本地目录' }))
+    expect(await screen.findByText('目录已不存在。')).toBeVisible()
+    const request = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/docks/open-root')?.[1]
+    expect(request?.method).toBe('POST')
+    expect(JSON.parse(String(request?.body))).toEqual({ dockId: 'test/dock' })
   })
 
   it('整树读取期间的刷新合并为补跑，不取消当前读取', async () => {
@@ -506,35 +564,21 @@ describe('Dock 只读文件浏览', () => {
     expect(screen.getByTestId('browser-tree').scrollTop).toBe(123)
   })
 
-  it('窄屏逐层进入、从文件内容返回并恢复列表滚动位置', async () => {
+  it('手机抽屉保留展开状态，选择后自动收起，固定按钮可保留文件', async () => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
     const user = userEvent.setup()
-    mockFetch((url) => {
-      const standard = standardHandler(url)
-      if (standard) return standard
-      if (url.pathname === '/api/docks/entries') {
-        return jsonResponse(200, listing(url.searchParams.get('path') ?? ''))
-      }
-      return undefined
-    })
-
+    mockFetch(standardHandler)
     render(<App />)
-    await user.click(screen.getByTestId('tab-files'))
-    await screen.findByTestId('dock-list')
-    await user.click(screen.getByTestId('open-dock'))
-    expect(await screen.findByTestId('browser-mobile')).toBeVisible()
-    expect(screen.queryByTestId('browser-layout')).toBeNull()
-
-    await user.click(await screen.findByTestId('entry:src'))
-    expect(await screen.findByTestId('entry:src/main.ts')).toBeVisible()
-
-    await user.click(screen.getByTestId('mobile-parent'))
-    await user.click(await screen.findByTestId('entry:README'))
+    await openDock(user)
+    await user.click(screen.getByTestId('entry:src'))
+    await user.click(screen.getByTestId('entry:README'))
     expect(await screen.findByTestId('file-text')).toHaveTextContent('extensionless text')
-
-    await user.click(screen.getByTestId('back-to-file-list'))
-    expect(await screen.findByTestId('browser-mobile-list')).toBeVisible()
-    expect(screen.getByTestId('entry:README')).toBeVisible()
+    expect(screen.getByTestId('browser-tree')).not.toBeVisible()
+    await user.click(screen.getByRole('button', { name: '固定 README' }))
+    await user.click(screen.getByRole('button', { name: '展开目录树' }))
+    await user.click(screen.getByTestId('entry:src/main.ts'))
+    expect(await screen.findByTestId('file-text')).toHaveTextContent('console.log(1)')
+    expect(screen.getByRole('tab', { name: 'README' })).toBeVisible()
   })
 
   it('窄屏从文件内容返回后恢复进入前的列表滚动位置', async () => {
@@ -583,22 +627,17 @@ describe('Dock 只读文件浏览', () => {
     await user.click(screen.getByTestId('open-dock'))
     await screen.findByTestId('entry:many')
 
-    const list = screen.getByTestId('browser-mobile-list')
-    list.scrollTop = 250
-    fireEvent.scroll(list)
-
     await user.click(screen.getByTestId('entry:many'))
     expect(await screen.findByTestId('entry:many/050.txt')).toBeVisible()
-    const manyList = screen.getByTestId('browser-mobile-list')
+    const manyList = screen.getByTestId('browser-tree')
     manyList.scrollTop = 320
     fireEvent.scroll(manyList)
 
     await user.click(screen.getByTestId('entry:many/050.txt'))
     expect(await screen.findByTestId('file-text')).toHaveTextContent('050')
-    await user.click(screen.getByTestId('back-to-file-list'))
-
-    expect(await screen.findByTestId('browser-mobile-list')).toBeVisible()
-    expect(screen.getByTestId('browser-mobile-list').scrollTop).toBe(320)
+    await user.click(screen.getByRole('button', { name: '展开目录树' }))
+    expect(screen.getByTestId('browser-tree')).toBeVisible()
+    expect(screen.getByTestId('browser-tree').scrollTop).toBe(320)
   })
 
   it('恢复链接在服务不可达时保留目标，重试后直接打开原文件', async () => {
@@ -635,8 +674,11 @@ describe('Dock 只读文件浏览', () => {
     expect(screen.queryByTestId('read-html')).toBeNull()
 
     await user.click(screen.getByTestId('entry:page.html'))
-    const text = await screen.findByTestId('file-text')
-    expect(text.textContent).toBe('<script>window.__pwned=1</script>')
+    const preview = await screen.findByTestId('html-preview-frame')
+    expect(screen.queryByTestId('file-text')).toBeNull()
+    expect(preview).toHaveAttribute('sandbox', 'allow-same-origin')
+    expect(preview.getAttribute('srcdoc')).not.toContain('__pwned')
+    expect(new URL(window.location.href).searchParams.has('readerFile')).toBe(false)
 
     await user.click(screen.getByTestId('read-html'))
     const reader = screen.getByTestId('html-reader')
@@ -660,9 +702,7 @@ describe('Dock 只读文件浏览', () => {
 
     await user.click(screen.getByTestId('exit-html-reader'))
     expect(screen.queryByTestId('html-reader')).toBeNull()
-    expect(await screen.findByTestId('file-text')).toHaveTextContent(
-      '<script>window.__pwned=1</script>',
-    )
+    expect(await screen.findByTestId('html-preview-frame')).toBeVisible()
     expect(screen.getByTestId('file-path')).toHaveTextContent('page.html')
   })
 
@@ -701,7 +741,7 @@ describe('Dock 只读文件浏览', () => {
     render(<App />)
     await openDock(user)
     await user.click(screen.getByTestId('entry:page.html'))
-    await screen.findByTestId('file-text')
+    await screen.findByTestId('html-preview-frame')
     await user.click(screen.getByTestId('read-html'))
 
     const frame = screen.getByTestId('html-reader-frame') as HTMLIFrameElement
@@ -724,11 +764,13 @@ describe('Dock 只读文件浏览', () => {
       .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     await waitFor(() => {
       expect(screen.getByTestId('html-reader-path')).toHaveTextContent('next.html')
-      expect(frame.getAttribute('srcdoc')).toContain('next-page')
+      expect(screen.getByTestId('html-reader-frame').getAttribute('srcdoc')).toContain('next-page')
       expect(new URL(window.location.href).searchParams.get('readerFile')).toBe('next.html')
     })
 
-    fireEvent.load(frame)
+    const nextFrame = screen.getByTestId('html-reader-frame')
+    Object.defineProperty(nextFrame, 'contentDocument', { configurable: true, value: frameDocument })
+    fireEvent.load(nextFrame)
     frameDocument
       .querySelector('#outside')!
       .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
@@ -749,18 +791,18 @@ describe('Dock 只读文件浏览', () => {
     open.mockRestore()
   })
 
-  it('包含 HTML/script 的文件只作为文本展示', async () => {
+  it('非 HTML 文件即使包含脚本也只作为文本展示', async () => {
     const user = userEvent.setup()
-    mockFetch(standardHandler)
-
+    const source = '<script>window.__pwned=1</script>'
+    mockFetch(url => url.pathname === '/api/docks/file'
+      ? jsonResponse(200, { ...FILES.README, preview: { kind: 'text', content: source } })
+      : standardHandler(url))
     render(<App />)
     await openDock(user)
-
-    await user.click(screen.getByTestId('entry:page.html'))
-    const text = await screen.findByTestId('file-text')
-    expect(text.textContent).toBe('<script>window.__pwned=1</script>')
-    expect('__pwned' in window).toBe(false)
+    await user.click(screen.getByTestId('entry:README'))
+    expect((await screen.findByTestId('file-text')).textContent).toBe(source)
     expect(document.querySelector('pre script')).toBeNull()
+    expect(screen.queryByTestId('html-preview-frame')).toBeNull()
   })
 
   it('根外链接显示目标和不可进入原因，且没有进入按钮', async () => {

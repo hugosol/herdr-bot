@@ -280,6 +280,85 @@ async fn broken_git_metadata_fails_the_whole_tree_instead_of_showing_ignored_con
     assert_rejected(&response, 500, "git-ignore-failed");
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn open_root_authorizes_the_peer_and_only_launches_the_registered_directory() {
+    use axum::{Extension, body::Body, extract::ConnectInfo, http::Request};
+    use pi_argonauts::docks::ExplorerLauncher;
+    use std::{net::SocketAddr, sync::{Arc, mpsc}};
+    use tower::ServiceExt;
+
+    const ENDPOINT: &str = "/api/docks/open-root";
+    let dir = TempDir::new("dock open root");
+    let root = dir.path().join("docs & notes, 示例");
+    fs::create_dir(&root).unwrap();
+    let config = config_with_registry(&dir.path().join("docks.json"));
+    let (calls, launches) = mpsc::channel();
+    let app = pi_argonauts::app(&config).layer(Extension(ExplorerLauncher(Arc::new(move |folder| {
+        calls.send(folder).map_err(|_| std::io::Error::other("launcher unavailable"))
+    }))));
+    let server = TestServer::start_app(app.clone()).await;
+    let addr = server.addr();
+    let id = "team/manual";
+    let binding = json!({"id":id, "path":root});
+    let registration = post_json_over_tcp(addr, "/api/docks", &binding.to_string()).await;
+    assert_eq!(registration.status, 200, "{}", registration.body);
+    let payload = json!({"dockId":id}).to_string();
+    let tree = tree_url(&root);
+    assert_eq!(body(&get_over_tcp(addr, &tree).await)["canOpenRoot"], true);
+
+    // A LAN browser may read the tree, but forged local headers cannot authorize a launch.
+    for (peer, method, uri, content_type, status, field, expected) in [
+        ("203.0.113.7:40000", "GET", tree.as_str(), "application/json", 200, "canOpenRoot", json!(false)),
+        ("203.0.113.7:40000", "POST", ENDPOINT, "application/json", 403, "code", json!("forbidden")),
+        ("127.0.0.1:40000", "POST", ENDPOINT, "text/plain", 415, "code", json!("invalid-content-type")),
+    ] {
+        let request = Request::builder().method(method).uri(uri)
+            .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+            .header("host", "localhost").header("origin", "http://localhost")
+            .header("x-forwarded-for", "127.0.0.1").header("content-type", content_type)
+            .body(if method == "GET" { Body::empty() } else { Body::from(payload.clone()) }).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        let bytes = axum::body::to_bytes(response.into_body(), 65536).await.unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value[field], expected, "{value}");
+    }
+    let foreign = common::request_json_with_origin(addr, "POST", ENDPOINT, Some(&payload), Some("https://example.org")).await;
+    assert_rejected(&foreign, 403, "forbidden");
+    for invalid in [
+        json!({"dockId":id, "path":root}), json!({"path":root}), json!({"dockId":1}), json!([id]),
+    ] {
+        let response = post_json_over_tcp(addr, ENDPOINT, &invalid.to_string()).await;
+        assert_rejected(&response, 400, "invalid-request");
+    }
+    let query = post_json_over_tcp(addr, "/api/docks/open-root?path=other", &payload).await;
+    assert_rejected(&query, 400, "unexpected-parameters");
+    let by_path = post_json_over_tcp(addr, ENDPOINT, &json!({"dockId":root}).to_string()).await;
+    assert_rejected(&by_path, 404, "not-registered");
+    assert!(launches.try_recv().is_err());
+
+    let success = post_json_over_tcp(addr, ENDPOINT, &payload).await;
+    assert_eq!(success.status, 204, "{}", success.body);
+    assert!(success.body.is_empty());
+    let registered = body(&registration)["docks"][0]["path"].as_str().unwrap().to_owned();
+    assert_eq!(launches.try_recv().unwrap(), registered);
+
+    // Existing registries may use slash-separated paths even though the registration API normalizes them.
+    let slash_path = registered.replace('\\', "/");
+    let registry = json!({"docks": [{"id": id, "path": slash_path}]});
+    fs::write(&config.docks.registry_file, registry.to_string()).unwrap();
+    let reopened = post_json_over_tcp(addr, ENDPOINT, &payload).await;
+    assert_eq!(reopened.status, 204, "{}", reopened.body);
+    assert_eq!(launches.try_recv().unwrap(), registered);
+    assert!(launches.try_recv().is_err());
+
+    drop(launches);
+    assert_rejected(&post_json_over_tcp(addr, ENDPOINT, &payload).await, 500, "open-root-failed");
+    fs::remove_dir(&root).unwrap();
+    assert_rejected(&post_json_over_tcp(addr, ENDPOINT, &payload).await, 404, "dock-unavailable");
+}
+
 #[tokio::test]
 async fn plain_directory_tree_keeps_gitignore_like_files_unfiltered() {
     let dir = TempDir::new("dock tree plain");
@@ -825,6 +904,35 @@ async fn reading_does_not_change_files_or_git_index_semantics() {
         before_status,
         "待提交状态不能改变"
     );
+}
+
+#[tokio::test]
+async fn html_preview_limit_only_applies_to_html_and_htm_files() {
+    let dir = TempDir::new("dock html limits");
+    let root = dir.path().join("root");
+    fs::create_dir(&root).unwrap();
+    let mut config = config_with_registry_and_limit(&dir.path().join("docks.json"), 4);
+    config.docks.html_preview_limit_bytes = pi_argonauts::config::PreviewLimitBytes::new(8).unwrap();
+    for path in ["exact.HtMl", "exact.HTM", "page.html.txt"] {
+        fs::write(root.join(path), "<p>x</p>").unwrap();
+    }
+    fs::write(root.join("over.html"), "<p>xx</p>").unwrap();
+    fs::write(root.join("binary.htm"), b"\0binary").unwrap();
+    let server = TestServer::start(&config).await;
+    register(&server, &root).await;
+    for path in ["exact.HtMl", "exact.HTM"] {
+        let response = get_over_tcp(server.addr(), &file_url(&root, path)).await;
+        assert_eq!(body(&response)["preview"], json!({"kind":"text", "content":"<p>x</p>"}));
+    }
+    for (path, limit) in [("over.html", 8), ("page.html.txt", 4)] {
+        let response = get_over_tcp(server.addr(), &file_url(&root, path)).await;
+        let preview = &body(&response)["preview"];
+        assert_eq!(preview["kind"], "too-large", "{path}");
+        assert_eq!(preview["limit"], limit);
+        assert!(preview.get("content").is_none());
+    }
+    let binary = get_over_tcp(server.addr(), &file_url(&root, "binary.htm")).await;
+    assert_eq!(body(&binary)["preview"]["kind"], "binary");
 }
 
 #[tokio::test]

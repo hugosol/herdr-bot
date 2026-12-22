@@ -1,0 +1,33 @@
+/* .browser-content owns both scroll axes. Keep the gutter fixed on horizontal scroll. */
+.dock-code {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  width: max-content;
+  min-width: 100%;
+  color: var(--nier-ink);
+  font: 14px/21px var(--nier-code-font);
+  tab-size: 4;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.dock-code__gutter {
+  position: sticky;
+  left: 0;
+  min-width: 3ch;
+  padding: 10px 12px;
+  text-align: right;
+  color: var(--nier-muted);
+  background: var(--nier-surface);
+  border-right: var(--nier-panel-edge);
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.dock-code pre, .dock-code code { margin: 0; font: inherit; }
+.dock-code pre { padding: 10px 16px; }
+.dock-code .token:is(.comment, .prolog, .doctype) { color: var(--nier-muted); font-style: italic; }
+.dock-code .token:is(.keyword, .tag, .important, .bold) { color: var(--nier-negative); font-weight: 600; }
+.dock-code .token:is(.function, .property, .selector, .title) { color: var(--nier-resource); }
+.dock-code .token:is(.class-name, .builtin, .attr-name, .variable) { color: var(--nier-detail-label); }
+.dock-code .token:is(.number, .boolean, .constant, .symbol) { color: var(--nier-warning); }
+.dock-code .token:is(.string, .char, .attr-value, .regex, .inserted) { color: var(--nier-positive); }

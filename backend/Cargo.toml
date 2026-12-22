@@ -40,10 +40,14 @@ tower-http = { version = "0.6", features = ["fs"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Win32 关机与 Git 进程树绑定只在 Windows 目标引入。
+# Win32 关机、Git 进程树绑定与资源管理器只在 Windows 目标引入。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",

@@ -23,16 +23,7 @@ const CONTENT_SECURITY_POLICY = [
   "base-uri 'self'",
 ].join('; ')
 
-const REMOVED_TAGS: Record<string, true> = {
-  script: true,
-  iframe: true,
-  frame: true,
-  frameset: true,
-  object: true,
-  embed: true,
-  applet: true,
-  form: true,
-}
+const REMOVED_TAGS = 'script, iframe, frame, frameset, object, embed, applet, form, base'
 
 const REMOVED_ATTRIBUTES: Record<string, true> = {
   srcdoc: true,
@@ -98,24 +89,19 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
   const parser = new DOMParser()
   const document = parser.parseFromString(html, 'text/html')
 
-  for (const tag of Object.keys(REMOVED_TAGS)) {
-    for (const element of Array.from(document.querySelectorAll(tag))) {
-      element.remove()
-    }
-  }
-
-  for (const element of Array.from(document.querySelectorAll('base'))) {
-    element.remove()
-  }
-  for (const meta of Array.from(document.querySelectorAll('meta[http-equiv]'))) {
+  for (const element of document.querySelectorAll(REMOVED_TAGS)) element.remove()
+  for (const meta of document.querySelectorAll('meta[http-equiv]')) {
     const equivalent = meta.getAttribute('http-equiv')?.toLowerCase()
     if (equivalent === 'refresh' || equivalent === 'content-security-policy') {
       meta.remove()
     }
   }
 
-  for (const element of Array.from(document.querySelectorAll('*'))) {
-    for (const attribute of Array.from(element.attributes)) {
+  for (const element of document.querySelectorAll('*')) {
+    const isLink = element.localName === 'a' || element.localName === 'area'
+    // attributes 是活集合；倒序删除，避免为每个元素复制数组。
+    for (let index = element.attributes.length - 1; index >= 0; index--) {
+      const attribute = element.attributes[index]
       const name = attribute.name.toLowerCase()
       const value = attribute.value
       if (name.startsWith('on') || REMOVED_ATTRIBUTES[name] === true) {
@@ -123,10 +109,12 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
         continue
       }
 
-      const tagName = element.tagName.toLowerCase()
-      const isLink = tagName === 'a' || tagName === 'area'
+      if (isLink && name === 'target') {
+        element.removeAttribute(name)
+        continue
+      }
       if (name === 'href' && isLink) {
-        if (/^(?:javascript|vbscript|file):/i.test(value.trim())) {
+        if (/^(?:javascript|vbscript|file):/i.test(value.replace(/[\t\r\n]/g, '').trim())) {
           element.removeAttribute(attribute.name)
         }
         continue
@@ -159,6 +147,8 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
   csp.setAttribute('content', CONTENT_SECURITY_POLICY)
   const base = document.createElement('base')
   base.setAttribute('href', documentUrl)
+  // 资源尚未加载完、父页面未接管点击时，由 sandbox 禁止弹窗，避免替换净化文档。
+  base.setAttribute('target', '_blank')
   head.prepend(charset, csp, base)
 
   return `<!doctype html>${document.documentElement.outerHTML}`
@@ -166,7 +156,7 @@ export function buildHtmlReaderDocument(html: string, documentUrl: string): stri
 
 export type HtmlReaderLink =
   | { kind: 'anchor' }
-  | { kind: 'dock'; path: string }
+  | { kind: 'dock'; path: string; fragment: string }
   | { kind: 'external'; url: string }
   | { kind: 'blocked'; reason: string }
 
@@ -201,7 +191,10 @@ export function classifyHtmlReaderLink(
           reason: '只有 Dock 内的 HTML 文件可以在阅读模式中打开。',
         }
       }
-      return { kind: 'dock', path: relative }
+      return { kind: 'dock', path: relative, fragment: url.hash }
+    }
+    if (!/^(?:https?:)?\/\//i.test(href)) {
+      return { kind: 'blocked', reason: '链接超出当前 Dock，未打开。' }
     }
     return { kind: 'external', url: url.href }
   }

@@ -73,8 +73,9 @@ async fn main() -> anyhow::Result<()> {
         config.tasks.metadata_file.display()
     );
     println!(
-        "[pi-argonauts] 单文件预览上限：{} 字节",
-        config.docks.preview_limit_bytes.get()
+        "[pi-argonauts] 单文件预览上限：{} 字节，HTML 文件浏览上限：{} 字节",
+        config.docks.preview_limit_bytes.get(),
+        config.docks.html_preview_limit_bytes.get()
     );
     println!(
         "[pi-argonauts] Git 命令执行上限：{} 秒/条",

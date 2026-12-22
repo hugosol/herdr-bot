@@ -88,6 +88,20 @@ impl IntoResponse for HttpError<browse::BrowseError> {
     }
 }
 
+impl IntoResponse for HttpError<docks::OpenRootError> {
+    fn into_response(self) -> Response {
+        match self.0 {
+            docks::OpenRootError::Registry(error) => HttpError(error).into_response(),
+            docks::OpenRootError::Root(error) => HttpError(error).into_response(),
+            docks::OpenRootError::Launch(error) => rejected_owned(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "open-root-failed",
+                format!("无法启动 Windows 资源管理器：{error}"),
+            ),
+        }
+    }
+}
+
 impl IntoResponse for HttpError<docks::CreationError> {
     fn into_response(self) -> Response {
         match self.0 {

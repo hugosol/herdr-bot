@@ -9,20 +9,18 @@ import {
 } from 'react'
 
 import {
-  fetchFile,
   fetchTree,
-  type BrowseEntry,
+  openDockRoot,
   type BrowseResult,
-  type FileView,
+  type DockTree,
 } from '../../controllers/dockBrowserController'
-import { HtmlReaderView } from '../reader/HtmlReaderView'
-import { replaceReaderLocation, type ReaderLocation } from '../reader/readerLocation'
+import type { ReaderLocation } from '../reader/readerLocation'
+import { FileExplorer, Icon } from './FileExplorer'
 import { NierButton } from '../../app/NierButton'
 import { InspectorHeading } from '../../app/InspectorHeading'
 import { dockDisplayName } from '../dockDisplay'
 import './dockBrowser.css'
 import { GitAheadIndicator } from '../git/GitAheadIndicator'
-import { isHtmlPath } from '../reader/htmlReader'
 import { DiffContent } from '../git/DiffContent'
 import { ComparisonBar, revisionLabel } from '../git/ComparisonBar'
 import { CommitRecords } from '../git/CommitRecords'
@@ -49,10 +47,7 @@ import {
 /** 窄屏断点：与 dockBrowser.css 的浏览器布局断点保持一致。 */
 const NARROW_LAYOUT_MAX_WIDTH = 720
 
-/**
- * Git 变更类别到视觉类别的映射。两个视图共用同一份映射，因此同一变更在浏览树与变更列表中
- * 颜色一致；新增绿、修改与已识别重命名蓝、删除红、冲突用独立警告色。
- */
+/** 变更视图的 Git 颜色；文件浏览视图独立展示工作树标记。 */
 const CHANGE_CLASS: Record<ChangeKind, string> = {
   added: 'change-added',
   modified: 'change-modified',
@@ -147,28 +142,6 @@ function failureMessage(result: BrowseResult<unknown>, target: string): string {
     : `无法确认 ${target} 的读取结果：请求没有得到可用响应。`
 }
 
-function previewPane(file: FileView) {
-  if (file.preview.kind === 'text') {
-    return (
-      <pre className="file-view__text" data-testid="file-text">
-        {file.preview.content}
-      </pre>
-    )
-  }
-  if (file.preview.kind === 'binary') {
-    return (
-      <p className="file-view__limited" data-testid="file-unavailable" role="note">
-        不可文本预览：{file.preview.reason}
-      </p>
-    )
-  }
-  return (
-    <p className="file-view__limited" data-testid="file-unavailable" role="note">
-      文件大小 {file.preview.size} 字节，超过预览上限 {file.preview.limit} 字节；未加载完整内容。
-    </p>
-  )
-}
-
 type GitAction = 'commit' | 'sync'
 
 function GitConfirmation({ action, disabled, onCancel, onConfirm }: {
@@ -202,13 +175,7 @@ function GitConfirmation({ action, disabled, onCancel, onConfirm }: {
   )
 }
 
-/**
- * Dock 内的只读浏览：电脑左树右内容，窄屏逐层进入并在文件内容处明确返回。
- *
- * 所有读取都经过后端公开入口；页面只显示后端返回的事实，不自行判断路径边界或文本类型。
- * 组件在顶层 tab 切换时保持挂载：Dock、展开状态、所选文件与浏览滚动因此保留；回到页面时
- * 重新读取当前目录与所选文件，不把旧结果当成当前事实。
- */
+/** 文件浏览与变更审查共用 Dock 和 Git 状态，文件快照只在打开和手动刷新时重读。 */
 export function DockBrowser({
   dock,
   dockId,
@@ -228,25 +195,12 @@ export function DockBrowser({
   }
   onBack: () => void
 }) {
-  const [entries, setEntries] = useState<Map<string, BrowseEntry[]>>(() => new Map())
-  const [directoryErrors, setDirectoryErrors] = useState<Map<string, string>>(() => new Map())
-  const [ignoredHidden, setIgnoredHidden] = useState(false)
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  const [selectedPath, setSelectedPath] = useState<string | null>(null)
-  const [file, setFile] = useState<FileView | null>(null)
-  const [fileError, setFileError] = useState<string | null>(null)
-  const [fileLoading, setFileLoading] = useState(false)
-  // HTML 阅读模式是当前文件之上的整页展示；退出只清除它，所选文件与浏览位置保持不变。
-  const [htmlReader, setHtmlReader] = useState<{
-    path: string
-    source?: string
-    scrollY?: number
-  } | null>(() => initialReader === undefined ? null : { path: initialReader.path, scrollY: initialReader.scrollY })
+  const [tree, setTree] = useState<BrowseResult<DockTree> | null>(null)
+  const [opening, setOpening] = useState(false)
+  const [openError, setOpenError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   // 进入 Dock 时预读整棵目录树；展开目录只切换显示，不再等待网络。
   const [treeLoading, setTreeLoading] = useState(false)
-  const [mobilePath, setMobilePath] = useState('')
-  const [mobileShowingContent, setMobileShowingContent] = useState(false)
   // Git 状态与内部视图：普通目录只有浏览，不会出现变更视图或分支信息。
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
@@ -286,14 +240,9 @@ export function DockBrowser({
   // 同一时刻只跑一轮整树扫描；扫描期间的刷新合并为结束后的一次补跑，避免反复从头开始。
   const treeInFlight = useRef<Promise<void> | null>(null)
   const treeReloadRequested = useRef(false)
-  const fileSequence = useRef(0)
-  const desktopTreeRef = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-  const mobileListRef = useRef<HTMLDivElement>(null)
   const changesListRef = useRef<HTMLDivElement>(null)
   const detailRef = useRef<HTMLDivElement>(null)
   const overallPageScroll = useRef<number | null>(null)
-  const scrollPositions = useRef(new Map<string, number>())
   const activePreviously = useRef(active)
   const seenWatchGeneration = useRef(watchGeneration)
   // 异步写操作返回时只更新仍属于同一个 Dock 的页面；切换 Dock 不能把旧结果贴到新目录。
@@ -316,31 +265,7 @@ export function DockBrowser({
       const result = await fetchTree(dock)
       if (treeRun.current !== run || dockRef.current !== dock) return
 
-      if (result.kind === 'ok') {
-        const nextEntries = new Map<string, BrowseEntry[]>()
-        const nextErrors = new Map<string, string>()
-        for (const directory of result.value.directories) {
-          nextEntries.set(directory.path, directory.entries)
-          if (directory.error !== undefined) {
-            nextErrors.set(directory.path, directory.error.message)
-          }
-        }
-        setEntries(nextEntries)
-        setDirectoryErrors(nextErrors)
-        setIgnoredHidden(result.value.ignoredHidden)
-      } else {
-        // 根目录或 Git 忽略查询失败：不能把旧树继续显示成当前事实。
-        setEntries(new Map())
-        setDirectoryErrors(
-          new Map([['', failureMessage(result, '完整目录树')]]),
-        )
-        setIgnoredHidden(false)
-        setSelectedPath(null)
-        setFile(null)
-        setFileError(null)
-        setFileLoading(false)
-        setMobileShowingContent(false)
-      }
+      setTree(result)
     }
 
     const promise = (async () => {
@@ -365,26 +290,15 @@ export function DockBrowser({
     return promise
   }, [dock])
 
-  const loadFile = useCallback(
-    async (path: string) => {
-      const sequence = fileSequence.current + 1
-      fileSequence.current = sequence
-      setFileLoading(true)
-      setFile(null)
-      setFileError(null)
-
-      const result = await fetchFile(dock, path)
-      if (fileSequence.current !== sequence) return
-
-      setFileLoading(false)
-      if (result.kind === 'ok') {
-        setFile(result.value)
-      } else {
-        setFileError(failureMessage(result, `文件 ${path}`))
-      }
-    },
-    [dock],
-  )
+  async function showRoot() {
+    setOpening(true)
+    setOpenError(null)
+    const result = await openDockRoot(dockId)
+    setOpening(false)
+    if (result.kind !== 'ok') {
+      setOpenError(result.kind === 'rejected' ? result.message : '无法确认是否已打开本地目录。')
+    }
+  }
 
   const loadGitStatus = useCallback(async (forceRefresh = false) => {
     const sequence = gitSequence.current + 1
@@ -415,7 +329,6 @@ export function DockBrowser({
     setRefreshing(true)
     await Promise.all([loadEntireTree(), loadGitStatus(forceRefresh)])
     review.refreshComparison()
-    if (selectedPath !== null) await loadFile(selectedPath)
     setRefreshing(false)
   }
 
@@ -425,15 +338,8 @@ export function DockBrowser({
     treeRun.current += 1
     treeInFlight.current = null
     treeReloadRequested.current = false
-    setEntries(new Map())
-    setDirectoryErrors(new Map())
-    setIgnoredHidden(false)
-    setExpanded(new Set())
-    setSelectedPath(null)
-    setFile(null)
-    setFileError(null)
-    setMobilePath('')
-    setMobileShowingContent(false)
+    setTree(null)
+    setOpenError(null)
     setGitStatus(null)
     setGitError(null)
     setView('browse')
@@ -447,7 +353,6 @@ export function DockBrowser({
     setRemoteChecking(false)
     setSyncRunning(false)
     setSyncFeedback(null)
-    scrollPositions.current = new Map()
     void loadEntireTree()
     void loadGitStatus()
   }, [dock, loadEntireTree, loadGitStatus])
@@ -466,34 +371,6 @@ export function DockBrowser({
     seenWatchGeneration.current = watchGeneration
     void loadGitStatus()
   }, [watchGeneration, loadGitStatus])
-
-  // 手动刷新或忽略规则变化后，当前文件可能已不在过滤后的树中：清除选择，避免树中无此项、
-  // 右侧仍显示旧内容。entries 含根节点才说明当前树的快照已经落地。
-  useEffect(() => {
-    if (selectedPath === null || !entries.has('')) return
-    const parent = selectedPath.includes('/')
-      ? selectedPath.slice(0, selectedPath.lastIndexOf('/'))
-      : ''
-    const siblings = entries.get(parent)
-    if (siblings?.some((entry) => entry.path === selectedPath)) return
-    setSelectedPath(null)
-    setFile(null)
-    setFileError(null)
-    setFileLoading(false)
-    setMobileShowingContent(false)
-  }, [entries, selectedPath])
-
-  // 换一个文件时从内容顶部开始显示；否则上一份长内容的滚动位置会让新文件看起来是空白的。
-  useEffect(() => {
-    if (contentRef.current) contentRef.current.scrollTop = 0
-  }, [selectedPath])
-
-  // 窄屏列表回到前台时恢复该目录的滚动位置（进入目录/文件前已记录）。
-  useLayoutEffect(() => {
-    if (!narrow || mobileShowingContent) return
-    const list = mobileListRef.current
-    if (list) list.scrollTop = scrollPositions.current.get(mobilePath) ?? 0
-  }, [narrow, mobileShowingContent, mobilePath, entries])
 
   // 变更列表在内部视图或窄屏 diff 往返后恢复滚动位置；列表本身不是当前事实的缓存。
   useLayoutEffect(() => {
@@ -527,42 +404,6 @@ export function DockBrowser({
   function selectChange(change: GitChange) {
     rememberChangesScroll()
     review.selectChange(change)
-  }
-
-  function rememberMobileScroll() {
-    const list = mobileListRef.current
-    if (list) scrollPositions.current.set(mobilePath, list.scrollTop)
-  }
-
-  function selectFile(path: string) {
-    rememberMobileScroll()
-    setSelectedPath(path)
-    setMobileShowingContent(true)
-    void loadFile(path)
-  }
-
-  function toggleDirectory(path: string) {
-    setExpanded((previous) => {
-      const next = new Set(previous)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
-      return next
-    })
-  }
-
-  function openMobileDirectory(path: string) {
-    rememberMobileScroll()
-    setMobilePath(path)
-    setMobileShowingContent(false)
-  }
-
-  function goMobileUp() {
-    rememberMobileScroll()
-    const parent = mobilePath.includes('/')
-      ? mobilePath.slice(0, mobilePath.lastIndexOf('/'))
-      : ''
-    setMobilePath(parent)
-    setMobileShowingContent(false)
   }
 
   const blockedReason =
@@ -873,31 +714,6 @@ export function DockBrowser({
     )
   }
 
-  // 文件浏览只标记待提交变更，不跟随变更视图的比较条件。
-  const changeByPath = new Map<string, GitChange>()
-  const changedPaths: string[] = []
-  for (const change of gitStatus?.changes ?? []) {
-    // 极端情况下同一路径可以同时出现「已暂存删除 + 未跟踪新增」；浏览树只显示磁盘上真正存在的
-    // 文件，因此后到的删除不能覆盖仍存在文件的着色。
-    const existing = changeByPath.get(change.path)
-    if (existing === undefined || existing.kind === 'deleted') {
-      changeByPath.set(change.path, change)
-    }
-    changedPaths.push(change.path)
-    // 删除与重命名旧路径已不在磁盘上，但它们的现存祖先仍应提示变化。
-    if (change.kind === 'renamed' && change.oldPath !== undefined) {
-      changedPaths.push(change.oldPath)
-    }
-  }
-
-  /** 目录只要包含任意待提交变更（含已删除路径）就提示蓝色；不继承子文件的绿/红。 */
-  function directoryHasChanges(path: string) {
-    const prefix = `${path}/`
-    return changedPaths.some(
-      (changed) => changed === path || changed.startsWith(prefix),
-    )
-  }
-
   function changeRow(change: GitChange): ReactNode {
     const selected = selectedChange !== null &&
       changeIdentity(selectedChange) === changeIdentity(change)
@@ -1112,269 +928,35 @@ export function DockBrowser({
     )
   }
 
-  function filePane(): ReactNode {
-    if (selectedPath === null) {
-      return (
-        <p className="browser-placeholder" data-testid="file-placeholder">
-          选择文件以只读查看内容。
-        </p>
-      )
-    }
-    if (fileLoading) {
-      return (
-        <p className="browser-loading" data-testid="file-loading" role="status">
-          正在读取文件……
-        </p>
-      )
-    }
-    if (fileError !== null) {
-      return (
-        <p className="browser-error" data-testid="file-error" role="alert">
-          {fileError}
-        </p>
-      )
-    }
-    if (file === null) return null
-    const htmlSource =
-      file.preview.kind === 'text' && isHtmlPath(file.path)
-        ? file.preview.content
-        : null
-    return (
-      <article className="file-view" data-testid="file-view">
-        <header className="inspector-bar file-view__header">
-          <code className="file-view__path" data-testid="file-path">
-            {file.path}
-          </code>
-          <span className="file-view__size" data-testid="file-size">
-            {file.size} 字节
-          </span>
-          {htmlSource !== null && (
-            <NierButton variant="primary"
-              className="file-view__read-html"
-              data-testid="read-html"
-              onClick={() => setHtmlReader({ path: file.path, source: htmlSource })}
-            >
-              阅读 HTML
-            </NierButton>
-          )}
-        </header>
-        {previewPane(file)}
-      </article>
-    )
-  }
-
-  function directoryState(path: string, content: ReactNode): ReactNode {
-    const error = directoryErrors.get(path)
-    if (error !== undefined) {
-      return (
-        <p
-          className="browser-error"
-          data-testid={path === '' ? 'directory-error' : `directory-error:${path}`}
-          role="alert"
-        >
-          {error}
-        </p>
-      )
-    }
-    if (entries.get(path) === undefined) return null
-    return content
-  }
-
-  function desktopTree(path: string): ReactNode {
-    const error = directoryErrors.get(path)
-    if (error !== undefined) {
-      return (
-        <p
-          className="browser-error browser-error--inline"
-          data-testid={path === '' ? 'directory-error' : `directory-error:${path}`}
-          role="alert"
-        >
-          {error}
-        </p>
-      )
-    }
-    const directoryEntries = entries.get(path)
-    if (directoryEntries === undefined) return null
-    if (directoryEntries.length === 0) {
-      return (
-        <p
-          className="browser-empty"
-          data-testid={path === '' ? 'directory-empty' : `directory-empty:${path}`}
-        >
-          {ignoredHidden ? '此目录没有未忽略的内容。' : '此目录为空。'}
-        </p>
-      )
-    }
-
-    return (
-      <ul className={path === '' ? 'tree-list' : 'tree-list inspector-branch'}>
-        {directoryEntries.map((entry) => {
-          if (entry.kind === 'directory') {
-            const isExpanded = expanded.has(entry.path)
-            const hasChanges = directoryHasChanges(entry.path)
-            return (
-              <li key={entry.path} className="tree-item">
-                <button
-                  type="button"
-                  className={
-                    hasChanges
-                      ? 'tree-row tree-row--directory change-directory'
-                      : 'tree-row tree-row--directory'
-                  }
-                  data-testid={`entry:${entry.path}`}
-                  data-change={hasChanges ? 'directory' : undefined}
-                  aria-expanded={isExpanded}
-                  onClick={() => toggleDirectory(entry.path)}
-                >
-                  <span className="tree-row__caret" aria-hidden="true">
-                    {isExpanded ? '▾' : '▸'}
-                  </span>
-                  <span className="tree-row__name">{entry.name}</span>
-                </button>
-                {isExpanded && desktopTree(entry.path)}
-              </li>
-            )
-          }
-
-          if (entry.kind === 'file') {
-            const selected = selectedPath === entry.path
-            const change = changeByPath.get(entry.path)
-            return (
-              <li key={entry.path} className="tree-item">
-                <button
-                  type="button"
-                  className={[
-                    'tree-row',
-                    'tree-row--file',
-                    selected ? 'is-selected' : '',
-                    change ? CHANGE_CLASS[change.kind] : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  data-testid={`entry:${entry.path}`}
-                  data-change={change?.kind}
-                  aria-current={selected ? 'true' : undefined}
-                  aria-label={
-                    change === undefined
-                      ? undefined
-                      : `${entry.name}：${CHANGE_LABEL[change.kind]}`
-                  }
-                  onClick={() => selectFile(entry.path)}
-                >
-                  <span className="tree-row__name">{entry.name}</span>
-                </button>
-              </li>
-            )
-          }
-
-          return (
-            <li key={entry.path} className="tree-item tree-item--link">
-              <div className="tree-row tree-row--link" data-testid={`entry:${entry.path}`}>
-                <span className="tree-row__name">{entry.name}</span>
-                <span className="tree-row__link-target" data-testid={`link-target:${entry.path}`}>
-                  → {entry.linkTarget ?? '目标不可读取'}
-                </span>
-                <span className="tree-row__link-reason">
-                  {entry.linkReason ?? '链接不会被跟随。'}
-                </span>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-    )
-  }
-
-  function mobileEntryList(path: string): ReactNode {
-    const directoryEntries = entries.get(path)
-    if (directoryEntries === undefined) return null
-    if (directoryEntries.length === 0) {
-      return (
-        <p
-          className="browser-empty"
-          data-testid={path === '' ? 'directory-empty' : `directory-empty:${path}`}
-        >
-          {ignoredHidden ? '此目录没有未忽略的内容。' : '此目录为空。'}
-        </p>
-      )
-    }
-    return (
-      <ul className="mobile-list">
-        {directoryEntries.map((entry) => {
-          if (entry.kind === 'directory') {
-            const hasChanges = directoryHasChanges(entry.path)
-            return (
-              <li key={entry.path} className="mobile-item">
-                <button
-                  type="button"
-                  className={
-                    hasChanges
-                      ? 'mobile-row mobile-row--directory change-directory'
-                      : 'mobile-row mobile-row--directory'
-                  }
-                  data-testid={`entry:${entry.path}`}
-                  data-change={hasChanges ? 'directory' : undefined}
-                  onClick={() => openMobileDirectory(entry.path)}
-                >
-                  <span className="tree-row__name">{entry.name}</span>
-                  <span className="mobile-row__hint" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              </li>
-            )
-          }
-          if (entry.kind === 'file') {
-            const change = changeByPath.get(entry.path)
-            return (
-              <li key={entry.path} className="mobile-item">
-                <button
-                  type="button"
-                  className={[
-                    'mobile-row',
-                    'mobile-row--file',
-                    change ? CHANGE_CLASS[change.kind] : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  data-testid={`entry:${entry.path}`}
-                  data-change={change?.kind}
-                  aria-label={
-                    change === undefined
-                      ? undefined
-                      : `${entry.name}：${CHANGE_LABEL[change.kind]}`
-                  }
-                  onClick={() => selectFile(entry.path)}
-                >
-                  <span className="tree-row__name">{entry.name}</span>
-                  <span className="mobile-row__hint" aria-hidden="true">
-                    ›
-                  </span>
-                </button>
-              </li>
-            )
-          }
-          return (
-            <li key={entry.path} className="mobile-item mobile-item--link">
-              <div className="mobile-row mobile-row--link" data-testid={`entry:${entry.path}`}>
-                <span className="tree-row__name">{entry.name}</span>
-                <span className="tree-row__link-target">
-                  → {entry.linkTarget ?? '目标不可读取'}
-                </span>
-                <span className="tree-row__link-reason">
-                  {entry.linkReason ?? '链接不会被跟随。'}
-                </span>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-    )
-  }
-
   return (
-    <section className="inspector browser" data-testid="dock-browser">
-      <InspectorHeading title={dockDisplayName(dockId)} meta={<>
+    <section className="inspector browser" data-testid="dock-browser" data-view={view}>
+      {view === 'browse' ? (
+        <header className="explorer-heading">
+          <button type="button" data-testid="back-to-docks" title="返回 Dock 列表" aria-label="返回 Dock 列表" onClick={onBack}>
+            <Icon name="back" />
+          </button>
+          <div className="explorer-heading__title">
+            <h1 title={dockId}>{dockDisplayName(dockId)}</h1>
+            <code title={dock} data-testid="browser-dock">{dock}</code>
+          </div>
+          {gitStatus?.repository && (
+            <span className="browser-branch" data-testid="browser-branch">
+              <Icon name="branch" /><span>分支：{gitStatus.branch ?? (gitStatus.detached ? 'HEAD（已分离）' : '未知')}</span>
+              <GitAheadIndicator sync={gitStatus.sync} />
+            </span>
+          )}
+          <div className="explorer-heading__actions">
+            {tree?.kind === 'ok' && tree.value.canOpenRoot === true && (
+              <button type="button" aria-label="打开本地目录" title="打开本地目录" onClick={showRoot} disabled={opening}>
+                <Icon name="folder" /><span>打开本地目录</span>
+              </button>
+            )}
+            <button type="button" data-testid="browser-refresh" title="刷新" aria-label="刷新" onClick={() => void refresh()} disabled={refreshing}>
+              <Icon name="refresh" /><span>{refreshing ? '刷新中……' : '刷新'}</span>
+            </button>
+          </div>
+        </header>
+      ) : <InspectorHeading title={dockDisplayName(dockId)} meta={<>
         <code data-testid="browser-dock">{dock}</code>
         {gitStatus?.repository && (
           <span className="browser-branch" data-testid="browser-branch">
@@ -1389,7 +971,8 @@ export function DockBrowser({
         <NierButton data-testid="browser-refresh" onClick={() => void refresh()} disabled={refreshing}>
           {refreshing ? '刷新中……' : '刷新'}
         </NierButton>
-      </InspectorHeading>
+      </InspectorHeading>}
+      {view === 'browse' && openError && <p role="alert" className="browser-error">{openError}</p>}
 
       {(view === 'browse' || isDefault) && remoteChecking && (
         <p className="sync-bar__state" data-testid="remote-checking" role="status">
@@ -1464,61 +1047,12 @@ export function DockBrowser({
 
       {/* 浏览与变更两个内部视图都保持挂载，只切换可见性：切走再切回时选择、展开与滚动位置
           仍由同一个组件实例持有，不因重新挂载而丢失。 */}
-      <div className="browser-pane" hidden={view !== 'browse'}>
-        {treeLoading && (
-          <p className="browser-loading" data-testid="tree-loading" role="status">
-            正在加载完整目录树……
-          </p>
-        )}
-        {ignoredHidden && !treeLoading && (
-          <p className="browser-note" data-testid="ignored-hidden-notice">
-            已按 Git 忽略规则隐藏被忽略的文件和目录。
-          </p>
-        )}
-        {narrow ? (
-          <div className="browser-mobile" data-testid="browser-mobile">
-            {mobileShowingContent ? (
-              <>
-                <NierButton
-                  className="browser-mobile__back"
-                  data-testid="back-to-file-list"
-                  onClick={() => setMobileShowingContent(false)}
-                >
-                  ← 返回文件列表
-                </NierButton>
-                {filePane()}
-              </>
-            ) : (
-              <>
-                {mobilePath !== '' && (
-                  <div className="browser-current-path">
-                    <NierButton data-testid="mobile-parent" onClick={goMobileUp}>上一级</NierButton>
-                    <code data-testid="browser-current-path">{mobilePath}</code>
-                  </div>
-                )}
-                <div
-                  className="inspector-sheet browser-mobile__list"
-                  data-testid="browser-mobile-list"
-                  ref={mobileListRef}
-                  onScroll={rememberMobileScroll}
-                >
-                  {directoryState(mobilePath, mobileEntryList(mobilePath))}
-                </div>
-              </>
-            )}
-          </div>
-        ) : (
-          <div className="inspector-sheet browser-layout" data-testid="browser-layout">
-            <div className="browser-tree" data-testid="browser-tree" ref={desktopTreeRef}>
-              <h2 className="inspector-bar">目录</h2>
-              {desktopTree('')}
-            </div>
-            <div className="browser-content" data-testid="browser-content" ref={contentRef}>
-              <h2 className="inspector-bar">文件预览</h2>
-              {filePane()}
-            </div>
-          </div>
-        )}
+      <div className="browser-pane file-workspace" hidden={view !== 'browse'}>
+        {treeLoading && <p className="browser-loading" data-testid="tree-loading" role="status">正在加载完整目录树……</p>}
+        <FileExplorer key={dock} dock={dock} dockId={dockId} narrow={narrow} initialReader={initialReader}
+          tree={tree?.kind === 'ok' ? tree.value : null}
+          treeError={tree && tree.kind !== 'ok' ? failureMessage(tree, '完整目录树') : null}
+          changes={gitStatus?.changes ?? []} />
       </div>
 
       {gitStatus?.repository && (
@@ -1553,23 +1087,6 @@ export function DockBrowser({
         />
       )}
 
-      {htmlReader !== null && (
-        <HtmlReaderView
-          dock={dock}
-          dockId={dockId}
-          initialScrollY={htmlReader.scrollY}
-          initialPath={htmlReader.path}
-          initialSource={htmlReader.source}
-          onClose={() => {
-            replaceReaderLocation(null)
-            if (htmlReader.source === undefined) {
-              setMobilePath(htmlReader.path.includes('/') ? htmlReader.path.slice(0, htmlReader.path.lastIndexOf('/')) : '')
-              selectFile(htmlReader.path)
-            }
-            setHtmlReader(null)
-          }}
-        />
-      )}
     </section>
   )
 }
