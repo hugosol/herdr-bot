@@ -32,7 +32,7 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
     if (url === '/api/workflow/launches/github-preview/commit') return response({ kind: 'native', runId: 'github-run' })
     throw new Error(`Unexpected request ${url}`)
   }))
-  const { container } = render(<RunLaunchForm onOrchestrateLaunched={vi.fn()} file={file} declarations={[{
+  const { container } = render(<RunLaunchForm onConsoleLaunched={vi.fn()} file={file} declarations={[{
     id: 'clone_request', required: true, parameters: 'json',
     schema: { type: 'object', properties: { github_url: { type: 'string', minLength: 1 }, parent_directory: { type: 'string', minLength: 1 } }, required: ['github_url', 'parent_directory'], additionalProperties: false },
   }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
@@ -71,7 +71,7 @@ it('fills loaded Map defaults without replacing selections or refilling cleared 
     if (String(request) === '/api/docks') return response({ docks: [{ id: 'test/default', path: 'C:/docks/default' }, { id: 'test/override', path: 'C:/docks/override' }] })
     throw new Error(`Unexpected request ${request}`)
   }))
-  const props = { file: 'defaults.json', active: true, onClose: vi.fn(), onNode: vi.fn(), onBot: vi.fn(), onTask: vi.fn(), onDocks: vi.fn(), onOrchestrateLaunched: vi.fn() }
+  const props = { file: 'defaults.json', active: true, onClose: vi.fn(), onNode: vi.fn(), onBot: vi.fn(), onTask: vi.fn(), onDocks: vi.fn(), onConsoleLaunched: vi.fn() }
   const { rerender } = render(<RunLaunchForm {...props} />)
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   const dock = screen.getByRole('combobox', { name: '管理者 Dock' })
@@ -101,7 +101,7 @@ it('AH19 lists every harness’s manager Tasks only and sends the selected Pi ma
     if (url === '/api/workflow/launches/pi-preview/commit') return response({ kind: 'native', runId: 'pi-run' })
     throw new Error(`Unexpected request ${url}`)
   }))
-  render(<RunLaunchForm onOrchestrateLaunched={vi.fn()} file="mixed.json" declarations={[{ id: 'brief', required: true, description: '业务委托及约束。' }]} requirements={'# 输入材料\n\n请提供 **背景**。\n\n<script>window.unsafe = true</script>'} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
+  render(<RunLaunchForm onConsoleLaunched={vi.fn()} file="mixed.json" declarations={[{ id: 'brief', required: true, description: '业务委托及约束。' }]} requirements={'# 输入材料\n\n请提供 **背景**。\n\n<script>window.unsafe = true</script>'} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
   expect(screen.getByRole('heading', { name: '输入材料' })).toBeInTheDocument()
   expect(screen.getByText('背景').tagName).toBe('STRONG')
   expect(document.querySelector('script')).toBeNull()

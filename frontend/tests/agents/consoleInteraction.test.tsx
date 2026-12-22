@@ -6,7 +6,7 @@ import type { ScriptOutputObservation } from '../../src/controllers/agentControl
 import { pickLaunchOption, showLaunchOptions } from '../support/agentLaunch'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
-const base = '/api/agents/orchestrate'
+const base = '/api/agents/console'
 const alpha = { agentId: 'alpha', runId: 'run-alpha', conversationId: 1, name: 'Alpha', model: 'fixture/alpha-model', thinking: 'high', status: 'ready', messages: [] }
 const beta = { agentId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Beta', model: 'fixture/beta-model', thinking: 'off', status: 'ready', messages: [] }
 const launches = [alpha, beta]
@@ -62,7 +62,7 @@ function agentSource(agent: typeof alpha) {
   return source!
 }
 
-it('orchestrate:abort_release keeps pending and failed operations on their run, then selects an adjacent tab after confirmed exit', async () => {
+it('console:abort_release keeps pending and failed operations on their run, then selects an adjacent tab after confirmed exit', async () => {
   // S1/P16/P18/P20/P21/P50: a receipt cannot remove its selected sibling,
   // and neither an in-flight abort nor an unconfirmed release says success.
   let finishAbort!: (response: Response) => void
@@ -98,7 +98,7 @@ it('orchestrate:abort_release keeps pending and failed operations on their run, 
   expect(screen.getByRole('textbox', { name: '消息' })).toBeDisabled()
   await user.click(button('释放会话'))
   await user.click(betaTab)
-  await act(() => finishRelease(Response.json({ code: 'orchestrate-release-unconfirmed', message: '未确认 Alpha 进程树退出' }, { status: 502 })))
+  await act(() => finishRelease(Response.json({ code: 'console-release-unconfirmed', message: '未确认 Alpha 进程树退出' }, { status: 502 })))
   expect(betaTab).toHaveAttribute('aria-selected', 'true')
   expect(betaTab).not.toHaveTextContent('失败')
   await user.click(alphaTab)
@@ -109,9 +109,9 @@ it('orchestrate:abort_release keeps pending and failed operations on their run, 
   await act(() => finishAbort(Response.json({ agentId: 'alpha', runId: 'run-alpha', outcome: 'aborted' })))
   expect(betaTab).not.toHaveTextContent('已中止')
   await user.click(button('释放会话'))
-  expect(screen.getByText('尚无打开的 Orchestrate Agent。')).toBeVisible()
+  expect(screen.getByText('尚无打开的 Console Agent。')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).toEqual([
     [base + '/alpha/abort', 'run-alpha'], [base + '/alpha/release', 'run-alpha'],
     [base + '/alpha/release', 'run-alpha'], [base + '/beta/release', 'run-beta'],
@@ -122,7 +122,7 @@ function emitSnapshot(agent: typeof alpha, update: object) {
   act(() => agentSource(agent).emit('snapshot', { ...agent, ...update }))
 }
 
-it('orchestrate:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
+it('console:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
   // S1/P18/P22/P25: history must be reachable after release, never
   // show persisted native tool status as active, or reopen a departed run.
   const released = { agentId: 'alpha', dockId: 'history-dock', conversationId: 1, name: 'Alpha', status: 'released' }
@@ -136,7 +136,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
     if (url === base + '/history/alpha') return Response.json(history)
     if (url === base + '/alpha/release') return release.promise
     if (url === base + '/alpha/resume') {
-      if (++resumes === 1) return Response.json({ code: 'orchestrate-agent-occupied', message: '原存储仍被占用' }, { status: 409 })
+      if (++resumes === 1) return Response.json({ code: 'console-agent-occupied', message: '原存储仍被占用' }, { status: 409 })
       return Response.json(reopened, { status: resumes === 2 ? 201 : 200 })
     }
   })
@@ -155,7 +155,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   emitSnapshot(alpha, { status: 'released', working: false })
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const section = within(await screen.findByRole('region', { name: 'Orchestrate 历史' }))
+  const section = within(await screen.findByRole('region', { name: 'Console 历史' }))
   expect(await section.findByRole('cell', { name: /history-dock/ })).toBeVisible()
   expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
   await user.click(await section.findByRole('button', { name: 'Alpha' }))
@@ -191,13 +191,13 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
 })
 
-it.each([0, 1, 50])('shows all %i orchestrate records without phantom pagination', async count => {
+it.each([0, 1, 50])('shows all %i console records without phantom pagination', async count => {
   const agents = Array.from({ length: count }, (_, index) => ({ ...alpha, name: 'Report ' + index, dockId: 'dock', agentId: 'agent-' + index }))
   const user = openApp(url => url === firstPage ? historyPage(agents) : undefined)
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const history = within(screen.getByRole('region', { name: 'Orchestrate 历史' }))
+  const history = within(screen.getByRole('region', { name: 'Console 历史' }))
   if (count === 0) {
-    expect(await history.findByText('暂无 Orchestrate 历史。')).toBeVisible()
+    expect(await history.findByText('暂无 Console 历史。')).toBeVisible()
     expect(history.queryByRole('table')).toBeNull()
   } else {
     expect(await history.findByText(count + ' 条 Agent')).toBeVisible()
@@ -207,7 +207,7 @@ it.each([0, 1, 50])('shows all %i orchestrate records without phantom pagination
   expect(history.queryByRole('navigation')).toBeNull()
 })
 
-it('searches the whole orchestrate catalog from the last page and resets paging when cleared', async () => {
+it('searches the whole console catalog from the last page and resets paging when cleared', async () => {
   const agents = Array.from({ length: 51 }, (_, index) => ({
     ...alpha, name: `Report ${index}`, dockId: `project-${index}`, agentId: `agent-${index}`,
   }))
@@ -221,7 +221,7 @@ it('searches the whole orchestrate catalog from the last page and resets paging 
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const bottom = within(await screen.findByRole('navigation', { name: '历史分页（底部）' }))
   await user.click(bottom.getByRole('button', { name: '末页' }))
-  expect(screen.getByRole('region', { name: 'Orchestrate 历史' })).toHaveFocus()
+  expect(screen.getByRole('region', { name: 'Console 历史' })).toHaveFocus()
   const top = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(top.getByText('第 2 / 2 页 · 共 51 条')).toBeVisible()
   expect(top.getByRole('button', { name: '下一页' })).toBeDisabled()
@@ -245,7 +245,7 @@ it('searches the whole orchestrate catalog from the last page and resets paging 
   expect(await screen.findByRole('tab', { name: 'Report 50', selected: true })).toBeVisible()
 })
 
-it('orchestrate history waits for composition and 300 ms of idle input and ignores stale responses', async () => {
+it('console history waits for composition and 300 ms of idle input and ignores stale responses', async () => {
   const stale = Promise.withResolvers<Response>()
   const reads: string[] = []
   const user = openApp(url => {
@@ -285,7 +285,7 @@ it('orchestrate history waits for composition and 300 ms of idle input and ignor
   expect(search).toHaveFocus()
 })
 
-it('orchestrate history searches names without resuming and keeps only the selected transcript open', async () => {
+it('console history searches names without resuming and keeps only the selected transcript open', async () => {
   const records = [
     { ...alpha, agentId: 'agent-alpha-123', dockId: 'Project-One', status: 'released' },
     { ...beta, agentId: 'agent-beta-456', dockId: 'Project-Two', status: 'released' },
@@ -321,7 +321,7 @@ it('orchestrate history searches names without resuming and keeps only the selec
   expect(calls.some(url => url.endsWith('/resume'))).toBe(false)
 })
 
-it('orchestrate:tools updates the original row through all native states and restores history without duplicates', async () => {
+it('console:tools updates the original row through all native states and restores history without duplicates', async () => {
   // S1 view fixture only (P28/P30), not evidence of tool execution. A view
   // appending snapshots, keying by state/callId alone, or translating native
   // statuses cannot preserve the original row through progress and replay.
@@ -358,7 +358,7 @@ it('orchestrate:tools updates the original row through all native states and res
   expect(rowFor('left/same.txt')).toHaveTextContent('错误')
 })
 
-it('orchestrate:tools accepts registered names and renders only bounded detail after expansion', async () => {
+it('console:tools accepts registered names and renders only bounded detail after expansion', async () => {
   const user = openApp()
   await launch(user, 'Alpha')
   const transcript = within(screen.getByRole('list', { name: '对话正文' }))
@@ -392,7 +392,7 @@ it('orchestrate:tools accepts registered names and renders only bounded detail a
   expect(within(search).getByRole('region', { name: '参数' })).toHaveTextContent('{"query":"owned"}')
 })
 
-it('orchestrate:reconnect attaches an active run read-only and fills the SSE gap without stale tool state', async () => {
+it('console:reconnect attaches an active run read-only and fills the SSE gap without stale tool state', async () => {
   // S1/P15: a fresh page gets an active run, not a launch receipt. Current
   // snapshots deliberately omit the older history and lag the tool commit.
   const old = { entryId: 1, role: 'user', text: 'Already stored before this page opened' }
@@ -434,7 +434,7 @@ it('orchestrate:reconnect attaches an active run read-only and fills the SSE gap
   expect(writes).toEqual([])
 })
 
-it('orchestrate:reconnect catches up after app switching and page cache restoration without replaying input', async () => {
+it('console:reconnect catches up after app switching and page cache restoration without replaying input', async () => {
   const visibility = vi.spyOn(document, 'visibilityState', 'get')
   const writes: string[] = []
   let reads = 0
@@ -474,7 +474,7 @@ it('orchestrate:reconnect catches up after app switching and page cache restorat
   }
 })
 
-it('orchestrate:reconnect retries an unknown submission only by explicit action and keeps independent inputs distinct', async () => {
+it('console:reconnect retries an unknown submission only by explicit action and keeps independent inputs distinct', async () => {
   // S1/P42: simulate a server that processed the first POST but whose receipt
   // was lost. A second click must not send the original text under a new ID.
   const calls: { runId: string; requestId: string; text: string }[] = []
@@ -483,7 +483,7 @@ it('orchestrate:reconnect retries an unknown submission only by explicit action 
     const input = JSON.parse(String(init?.body)) as typeof calls[number]
     calls.push(input)
     if (calls.length === 1) return Promise.reject(new TypeError('connection lost'))
-    if (calls.length === 2) return Response.json({ code: 'orchestrate-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
+    if (calls.length === 2) return Response.json({ code: 'console-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
     return Response.json({ ...input, agentId: 'alpha', submissionId: calls.length === 3 ? 8 : 9 }, { status: 202 })
   })
   await launch(user, 'Alpha')
@@ -507,7 +507,7 @@ it('orchestrate:reconnect retries an unknown submission only by explicit action 
   expect(calls[3].requestId).not.toBe(calls[0].requestId)
 })
 
-it('orchestrate:viewport follows keyboard resize and pan, preserves zoom, and releases listeners outside the conversation', async () => {
+it('console:viewport follows keyboard resize and pan, preserves zoom, and releases listeners outside the conversation', async () => {
   const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 })
   vi.stubGlobal('visualViewport', viewport)
   const user = openApp()
@@ -562,7 +562,7 @@ it('orchestrate:viewport follows keyboard resize and pan, preserves zoom, and re
   expect(height()).toBe('')
 })
 
-it('orchestrate:viewport remains usable without the visual viewport API', async () => {
+it('console:viewport remains usable without the visual viewport API', async () => {
   vi.stubGlobal('visualViewport', undefined)
   const user = openApp()
   await launch(user, 'Alpha')
@@ -579,7 +579,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-it('orchestrate:interaction renders native user text and replaces the live partial with a single final answer', async () => {
+it('console:interaction renders native user text and replaces the live partial with a single final answer', async () => {
   // S1/P14: a final-only UI or one appending snapshots would hide the literal
   // partial while generation is open or duplicate text at the final commit.
   const user = openApp()
@@ -609,7 +609,7 @@ it('displays local user and assistant times without inventing a time for older m
   expect(screen.getByText('Legacy').closest('li')!.querySelector('time')).toBeNull()
 })
 
-it('orchestrate:interaction keeps draft and delayed send feedback on their original Agent', async () => {
+it('console:interaction keeps draft and delayed send feedback on their original Agent', async () => {
   // S1/P12/P18: distinguish fixed drafts by text, Agent and run, then finish
   // Alpha's request after selecting Beta. A shared draft or selected-tab
   // callback would clear Beta's draft or show Alpha's rejection on Beta.
@@ -633,7 +633,7 @@ it('orchestrate:interaction keeps draft and delayed send feedback on their origi
   expect(draft()).toHaveValue('Alpha fixed draft')
   await user.click(screen.getByRole('button', { name: '发送' }))
   await user.click(betaTab)
-  await act(() => finishAlpha(Response.json({ code: 'orchestrate-run-not-ready', message: 'Alpha rejected this send' }, { status: 409 })))
+  await act(() => finishAlpha(Response.json({ code: 'console-run-not-ready', message: 'Alpha rejected this send' }, { status: 409 })))
   expect(screen.getByText('Alpha rejected this send')).not.toBeVisible()
   expect(draft()).toHaveValue('Beta fixed draft')
   await user.click(screen.getByRole('button', { name: '发送' }))
@@ -642,12 +642,12 @@ it('orchestrate:interaction keeps draft and delayed send feedback on their origi
   expect(screen.getByRole('alert')).toHaveTextContent('Alpha rejected this send')
   expect(draft()).toHaveValue('Alpha fixed draft')
   expect(calls.map(({ url, runId, text }) => [url, runId, text])).toEqual([
-    ['/api/agents/orchestrate/alpha/input', 'run-alpha', 'Alpha fixed draft'],
-    ['/api/agents/orchestrate/beta/input', 'run-beta', 'Beta fixed draft'],
+    ['/api/agents/console/alpha/input', 'run-alpha', 'Alpha fixed draft'],
+    ['/api/agents/console/beta/input', 'run-beta', 'Beta fixed draft'],
   ])
 })
 
-it('orchestrate:interaction surfaces progress, background success and background failure on the receiving tab', async () => {
+it('console:interaction surfaces progress, background success and background failure on the receiving tab', async () => {
   // S1/P11/P13/P18: the selected Agent differs at both settlements; a
   // snapshot carrying the wrong run must not change the tab or its transcript.
   const user = openApp()
@@ -674,7 +674,7 @@ it('orchestrate:interaction surfaces progress, background success and background
   expect(screen.queryByText('Wrong run text')).not.toBeInTheDocument()
 })
 
-it('orchestrate:composer sends the selected conversation target while the root keeps its own input and body', async () => {
+it('console:composer sends the selected conversation target while the root keeps its own input and body', async () => {
   // S1/P4/P21: the request carries the focused conversation; a send from the
   // root stays on the root, and child input never replaces the root body.
   const focusCalls: Record<string, unknown>[] = []
@@ -720,13 +720,13 @@ it('orchestrate:composer sends the selected conversation target while the root k
   expect(focusCalls.map(call => call.conversationId)).toEqual([2, 1])
 })
 
-it('orchestrate:composer keeps drafts, pending inputs and receipts on their own conversation', async () => {
+it('console:composer keeps drafts, pending inputs and receipts on their own conversation', async () => {
   // S1/P21: a delayed child send settles after the user returns to the root;
   // its receipt, retry action and local key stay with the child, while the
   // root draft and body are untouched.
   const inputs: Record<string, unknown>[] = []
   const childResponse = Promise.withResolvers<Response>()
-  const key = (conversationId: number) => `orchestrate:pending:alpha:run-alpha:${conversationId}`
+  const key = (conversationId: number) => `console:pending:alpha:run-alpha:${conversationId}`
   const user = openApp((url, init) => {
     if (url === base + '/alpha/focus') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -736,7 +736,7 @@ it('orchestrate:composer keeps drafts, pending inputs and receipts on their own 
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       inputs.push(body)
       if (inputs.length === 1) return childResponse.promise
-      if (inputs.length === 2) return Response.json({ code: 'orchestrate-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
+      if (inputs.length === 2) return Response.json({ code: 'console-input-unconfirmed', message: '未确认输入是否提交；不自动重发。' }, { status: 502 })
       return Response.json({ ...body, agentId: 'alpha', submissionId: 9 }, { status: 202 })
     }
     if (url.startsWith(base + '/history/alpha')) {
@@ -798,7 +798,7 @@ it('orchestrate:composer keeps drafts, pending inputs and receipts on their own 
   expect(await screen.findByText(receipt)).toBeVisible()
 })
 
-it('orchestrate:composer is disabled for a non-ready run and rejects an unknown conversation target', async () => {
+it('console:composer is disabled for a non-ready run and rejects an unknown conversation target', async () => {
   // S1/P16/P28: the existing unavailable hint governs the composer, and a
   // target outside the current run is reported on the conversation that sent it.
   const inputs: Record<string, unknown>[] = []
@@ -810,9 +810,9 @@ it('orchestrate:composer is disabled for a non-ready run and rejects an unknown 
     if (url === base + '/alpha/input') {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       inputs.push(body)
-      if (inputs.length === 1) return Response.json({ code: 'orchestrate-input-unknown',
+      if (inputs.length === 1) return Response.json({ code: 'console-input-unknown',
         message: '该 conversation 不属于当前 Agent 的运行。' }, { status: 400 })
-      return Response.json({ code: 'orchestrate-run-not-ready', message: '该 Agent 运行实例不接受输入。' }, { status: 409 })
+      return Response.json({ code: 'console-run-not-ready', message: '该 Agent 运行实例不接受输入。' }, { status: 409 })
     }
     if (url.startsWith(base + '/history/alpha')) {
       const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
@@ -947,7 +947,7 @@ it('retains a native decision across page reload and binds its retry to the curr
     const body = { agentId: url.split('/').at(-2), ...JSON.parse(String(init?.body)) }
     submissions.push(body)
     if (submissions.length === 1) return Promise.reject(new Error('response lost'))
-    if (submissions.length === 2) return Response.json({ code: 'orchestrate-run-mismatch', message: '运行实例已更换。' }, { status: 409 })
+    if (submissions.length === 2) return Response.json({ code: 'console-run-mismatch', message: '运行实例已更换。' }, { status: 409 })
     return Response.json(body)
   }
   const user = openApp(confirm)
@@ -1199,7 +1199,7 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
   expect(within(tree).getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
   expect(screen.queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: '对话阅读区' })).getByText('根正文')).toBeVisible()
-  expect(screen.getByRole('tablist', { name: 'Orchestrate Agents' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
+  expect(screen.getByRole('tablist', { name: 'Console Agents' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
   expect(screen.getByRole('textbox', { name: '消息' })).not.toBeDisabled()
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'root input')
   await user.click(screen.getByRole('button', { name: '发送' }))
@@ -1607,7 +1607,7 @@ it('renders each loaded conversation phase only on conversation rows', async () 
   expect(rootEdge).toHaveAttribute('data-phase', 'generating')
   expect(rootEdge).toHaveTextContent('生成中')
   expect(rootEdge).not.toHaveTextContent('执行中')
-  expect(rootEdge.querySelector('.orchestrate-tree-flow')).not.toBeNull()
+  expect(rootEdge.querySelector('.console-tree-flow')).not.toBeNull()
   expect(screen.queryByRole('button', { name: /^\d+ 失败$/ })).not.toBeInTheDocument()
   const expected = [['子流程 2', 'tools', '工具中'], ['子流程 3', 'waiting', '等待中'],
     ['子流程 4', 'after-run', '运行后'], ['子流程 5', 'idle', '空闲'], ['子流程 6', 'failed', '失败']] as const
@@ -1616,12 +1616,12 @@ it('renders each loaded conversation phase only on conversation rows', async () 
     expect(control).toHaveAttribute('data-phase', phase)
     expect(control).toHaveTextContent(label)
     expect(control).not.toHaveTextContent('执行中')
-    if (phase === 'tools') expect(control.querySelector('.orchestrate-tree-flow')).not.toBeNull()
+    if (phase === 'tools') expect(control.querySelector('.console-tree-flow')).not.toBeNull()
   }
   expect(within(tree).queryByText('virtual')).not.toBeInTheDocument()
   const task = screen.getByLabelText('节点 virtual 已启动')
   expect(task).not.toHaveAttribute('data-phase')
-  expect(task.querySelector('.orchestrate-tree-flow')).toBeNull()
+  expect(task.querySelector('.console-tree-flow')).toBeNull()
   expect(task).not.toHaveTextContent(/生成中|工具中|等待中|运行后|空闲|失败/)
 
   emitSnapshot(alpha, { working: false, focusedConversationId: 1,
@@ -1700,7 +1700,7 @@ function drawer() {
   return within(screen.getByRole('dialog', { name: '编排详情' }))
 }
 
-it('orchestrate:mobile keeps the chief selected and reports a rejected Manager switch inside the drawer', async () => {
+it('console:mobile keeps the chief selected and reports a rejected Manager switch inside the drawer', async () => {
   const focus = Promise.withResolvers<Response>()
   const { user, focusCalls } = await openMobileAlpha(focus.promise)
   const manager = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active', nodes: [] }
@@ -1713,7 +1713,7 @@ it('orchestrate:mobile keeps the chief selected and reports a rejected Manager s
   expect(drawer().getByRole('button', { name: '根 conversation', current: true })).toBeVisible()
   expect(drawer().queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   const message = '当前运行无法切换会话。'
-  await act(() => focus.resolve(Response.json({ code: 'orchestrate-focus-unavailable', message }, { status: 409 })))
+  await act(() => focus.resolve(Response.json({ code: 'console-focus-unavailable', message }, { status: 409 })))
   expect(await drawer().findByRole('alert')).toHaveTextContent(message)
   expect(drawer().getByRole('button', { name: '根 conversation', current: true })).toBeEnabled()
   expect(drawer().getByRole('button', { name: 'Map manager 委派流程' })).toBeEnabled()
@@ -1722,7 +1722,7 @@ it('orchestrate:mobile keeps the chief selected and reports a rejected Manager s
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('chief draft')
 })
 
-it('orchestrate:mobile leaves a direct Task read-only without closing the tree or requesting focus', async () => {
+it('console:mobile leaves a direct Task read-only without closing the tree or requesting focus', async () => {
   const { user, focusCalls } = await openMobileAlpha()
   emitSnapshot(alpha, { working: false, tools: [
     { conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
@@ -1737,7 +1737,7 @@ it('orchestrate:mobile leaves a direct Task read-only without closing the tree o
   expect(focusCalls).toEqual([])
 })
 
-it('orchestrate:mobile locates a failed Manager, revisits it without refocusing and closes on the ordinary root', async () => {
+it('console:mobile locates a failed Manager, revisits it without refocusing and closes on the ordinary root', async () => {
   const { user, focusCalls } = await openMobileAlpha()
   const manager = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active',
     nodes: [{ nodeId: 'review', attemptId: 'dispatch:1', status: 'failed' }] }
@@ -1760,7 +1760,7 @@ it('orchestrate:mobile locates a failed Manager, revisits it without refocusing 
   expect(focusCalls).toEqual([2, 1])
 })
 
-it('orchestrate:mobile reveals an unavailable failure in a collapsed branch without leaving the selected Manager', async () => {
+it('console:mobile reveals an unavailable failure in a collapsed branch without leaving the selected Manager', async () => {
   const { user, focusCalls } = await openMobileAlpha()
   const root = { callId: 'root', mapTitle: '根流程', conversationId: 1, status: 'active',
     nodes: [{ nodeId: 'nested', status: 'waiting-child', attemptId: 'dispatch:1' }] }
@@ -1781,7 +1781,7 @@ it('orchestrate:mobile reveals an unavailable failure in a collapsed branch with
   expect(focusCalls).toEqual([])
 })
 
-it('orchestrate:mobile opens a lone root Manager directly without offering a tree', async () => {
+it('console:mobile opens a lone root Manager directly without offering a tree', async () => {
   const { user, focusCalls } = await openMobileAlpha()
   const root = { callId: 'root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [root] } })
@@ -1794,7 +1794,7 @@ it('orchestrate:mobile opens a lone root Manager directly without offering a tre
   expect(focusCalls).toEqual([])
 })
 
-it('orchestrate:mobile remembers only the drawer height independently of the desktop panel choice', async () => {
+it('console:mobile remembers only the drawer height independently of the desktop panel choice', async () => {
   const { user, focusCalls, setMobile } = await openMobileAlpha()
   const manager = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [manager] } })
@@ -2087,7 +2087,7 @@ it('keeps input on the child when a nested Manager is unavailable and returning 
   await user.click(enter())
   expect(focusCalls).toEqual([{ runId: alpha.runId, conversationId: 1 }])
   const message = '该 Agent 运行实例当前不可切换 conversation。'
-  await act(async () => focus.resolve(Response.json({ code: 'orchestrate-focus-unavailable', message }, { status: 409 })))
+  await act(async () => focus.resolve(Response.json({ code: 'console-focus-unavailable', message }, { status: 409 })))
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
   expect(screen.getByRole('button', { name: 'Map manager 子流程' })).toHaveAttribute('aria-current', 'true')
   expect(screen.getByRole('heading', { name: '子流程 · 执行中' })).toBeVisible()
@@ -2098,7 +2098,7 @@ it('keeps input on the child when a nested Manager is unavailable and returning 
   expect(inputs).toMatchObject([{ runId: alpha.runId, conversationId: 2, text: 'Child draft' }])
 })
 
-it('orchestrate:focus switches a Map conversation edge, keeps the root path and reads only the selected body', async () => {
+it('console:focus switches a Map conversation edge, keeps the root path and reads only the selected body', async () => {
   // S1/P3/P5: only the clicked conversation is read; the previous body is
   // replaced rather than appended, and the full root path remains visible.
   const focusCalls: { url: string; body: Record<string, unknown> }[] = []
@@ -2162,7 +2162,7 @@ it('orchestrate:focus switches a Map conversation edge, keeps the root path and 
   expect(historyCalls.filter(url => !url.includes('conversationId=')).length).toBeGreaterThan(rootReads)
 })
 
-it('orchestrate:focus keeps unfocused conversation phases updating without aborting the run', async () => {
+it('console:focus keeps unfocused conversation phases updating without aborting the run', async () => {
   // P24: switching the focused watch changes only the body; the previous
   // conversation keeps running and keeps publishing its phase.
   const calls: { url: string; body: Record<string, unknown> }[] = []
@@ -2209,7 +2209,7 @@ it('orchestrate:focus keeps unfocused conversation phases updating without abort
   expect(calls.filter(call => call.url.endsWith('/abort') || call.url.endsWith('/release'))).toEqual([])
 })
 
-it('orchestrate:focus is disabled while the Agent is unavailable and abort and release still target the run', async () => {
+it('console:focus is disabled while the Agent is unavailable and abort and release still target the run', async () => {
   // S1/P16/P20: focus requires a ready run, and selecting a child does not
   // redirect Agent-level abort or release away from the run instance.
   const calls: { url: string; body: Record<string, unknown> }[] = []
@@ -2247,7 +2247,7 @@ it('orchestrate:focus is disabled while the Agent is unavailable and abort and r
   await vi.waitFor(() => expect(calls.filter(call => call.url.endsWith('/focus'))).toHaveLength(1))
   await user.click(screen.getByRole('button', { name: '中止' }))
   await user.click(screen.getByRole('button', { name: '释放会话' }))
-  await vi.waitFor(() => expect(screen.getByText('尚无打开的 Orchestrate Agent。')).toBeVisible())
+  await vi.waitFor(() => expect(screen.getByText('尚无打开的 Console Agent。')).toBeVisible())
   expect(calls.map(call => [call.url, call.body])).toEqual([
     [base + '/alpha/focus', { runId: alpha.runId, conversationId: 2 }],
     [base + '/alpha/abort', { runId: alpha.runId }],
@@ -2255,7 +2255,7 @@ it('orchestrate:focus is disabled while the Agent is unavailable and abort and r
   ])
 })
 
-it('orchestrate:focus pending disables the composer and repeated focus stays idempotent', async () => {
+it('console:focus pending disables the composer and repeated focus stays idempotent', async () => {
   // S1/P22/P23: an unconfirmed switch keeps the old body and selection, blocks
   // input, and cannot be dispatched twice; only the receipt enables input.
   const focusResponse = Promise.withResolvers<Response>()
@@ -2302,12 +2302,12 @@ it('orchestrate:focus pending disables the composer and repeated focus stays ide
   expect(screen.getByText('Child body')).toBeVisible()
 })
 
-it('orchestrate:failed focus keeps the previous conversation body and selection and shows the error', async () => {
+it('console:failed focus keeps the previous conversation body and selection and shows the error', async () => {
   // S1/P23: a rejected switch is not optimistic. The old transcript, edge
   // selection and draft stay in place, the error is visible, and input resumes.
   const failure = '该 Agent 运行实例当前不可切换 conversation。'
   const user = openApp(url => {
-    if (url === base + '/alpha/focus') return Response.json({ code: 'orchestrate-focus-unavailable', message: failure }, { status: 409 })
+    if (url === base + '/alpha/focus') return Response.json({ code: 'console-focus-unavailable', message: failure }, { status: 409 })
   })
   await launch(user, 'Alpha')
   const rootCall = { callId: 'root-call', mapTitle: '根流程', conversationId: 1, status: 'active',
@@ -2331,7 +2331,7 @@ it('orchestrate:failed focus keeps the previous conversation body and selection 
   expect(composer).toHaveValue('Root draft kept after failure')
 })
 
-it('orchestrate:tree updates keep the selected edge and late frames from the old focus stay out of the body', async () => {
+it('console:tree updates keep the selected edge and late frames from the old focus stay out of the body', async () => {
   // S1/P22: live tree updates and a delayed snapshot of the previously focused
   // conversation neither reset the selection nor replace the new body.
   const focusCalls: Record<string, unknown>[] = []
@@ -2387,7 +2387,7 @@ it('orchestrate:tree updates keep the selected edge and late frames from the old
   expect(historyCalls.filter(url => url.includes('conversationId=2'))).toHaveLength(childHistoryReads)
 })
 
-it('orchestrate:page refresh and SSE reconnect restore the focused conversation of a live run', async () => {
+it('console:page refresh and SSE reconnect restore the focused conversation of a live run', async () => {
   // S1/P6: the runtime keeps focus. A new page restores it from the snapshot
   // instead of the root, and a reconnect reads the focused conversation again.
   const focusCalls: Record<string, unknown>[] = []
@@ -2428,7 +2428,7 @@ it('orchestrate:page refresh and SSE reconnect restore the focused conversation 
   resetFakeEventSources()
   active = true
   openApp(handler)
-  expect(screen.getByRole('tab', { name: 'Orchestrate', selected: true })).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'console', selected: true })).toBeVisible()
   await screen.findByRole('tabpanel', { name: 'Alpha' })
   const source = agentSource(alpha)
   act(() => source.open())
@@ -2571,7 +2571,7 @@ it('opens the current native chief from the shared button without creating anoth
   expect(screen.queryByRole('tab', { name: 'Alpha' })).not.toBeInTheDocument()
 })
 
-it('opens the current chief in orchestrate instead of locating or creating an external harness', async () => {
+it('opens the current chief in console instead of locating or creating an external harness', async () => {
   const calls: string[] = []
   const user = openApp((url) => {
     calls.push(url)
@@ -2583,7 +2583,7 @@ it('opens the current chief in orchestrate instead of locating or creating an ex
   await user.click(screen.getByRole('tab', { name: 'agent' }))
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
-  expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
   expect(calls).not.toContain('/api/chief/locate')
   expect(screen.queryByTestId('agent-launch-submit')).not.toBeInTheDocument()
 })

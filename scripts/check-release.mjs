@@ -35,7 +35,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     execFileSync(tar, ['-xf', archive('')], { cwd: dir });
     assert.deepEqual(readdirSync(dir).sort(), [
         'GETTING-STARTED.md', 'agent-host', 'backend', 'herdr-bot.exe', 'herdr-bot.toml', 'lib',
-        'meta-data', 'migrate-chat-names.exe', 'migrate-config.exe', 'migrate-orchestrate-history.exe', 'scripts', 'setup.md', 'setup.toml', 'static',
+        'meta-data', 'migrate-chat-names.exe', 'migrate-config.exe', 'scripts', 'setup.md', 'setup.toml', 'static',
     ]);
     assert.deepEqual(files(join(dir, 'scripts')), ['migrate-agents.py', 'migrate-docks.py']);
     assert.deepEqual(files(join(dir, 'backend')), [join('database', '002_to_003_agents.sql'), join('database', '003_to_004_docks.sql')]);

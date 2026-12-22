@@ -2,7 +2,7 @@
 
 Windows 上的 Agent 对话主界面。Task 是可复用的发起预设，Harness 是运行会话的宿主，Session 是原生会话。Dock 是由各 server 绑定本地目录的稳定工作位置。
 
-Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-bot 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。Orchestrate 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
+Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-bot 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。[Console](docs/adr/0034-rename-orchestrate-to-console.md) 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
 
 ## Task 与 Agent
 
@@ -179,7 +179,7 @@ herdr-bot 当前跟踪某个 Session 的记录；登记消失不表示对话或�
 _Avoid_: Agent, 会话历史, 连接
 
 **Agent 历史（agent-history）**:
-通过 connect-bot 收录的原生会话及其 Agent 分组目录，尚未分组的会话单独列出。它独立于当前会话登记和 Orchestrate 历史目录，不包含原生对话正文。
+通过 connect-bot 收录的原生会话及其 Agent 分组目录，尚未分组的会话单独列出。它独立于当前会话登记和 Console 历史目录，不包含原生对话正文。
 _Avoid_: 离线会话列表, 已结束对话列表, 原生对话文件
 
 **Agent 会话记录**:
@@ -285,7 +285,7 @@ _Avoid_: Agent 列表, Task 管理后台
 _Avoid_: 浏览器目录列表, 控制面板
 
 **trigger 入口**:
-主界面工作组中查看自动触发规则及编辑其触发条件与主动作的 tab，与 orchestrate、agent、dock 并列；保存规则不代表立即执行。
+主界面工作组中查看自动触发规则及编辑其触发条件与主动作的 tab，与 Console、agent、dock 并列；保存规则不代表立即执行。
 _Avoid_: Task 发起配置, 执行监控, 降级规则编辑器
 
 **源码版**:
@@ -590,29 +590,29 @@ _Avoid_: 任务完成提醒, 成果批准, 普通输入等待
 主界面查看 Run、维护待启动发起配置并显式正式启动的 tab；开始执行后展示冻结定义与运行事实，查看或刷新不等于再次发起工作。
 _Avoid_: scheduler, 启动进度页
 
-## orchestrate
+## Console
 
-**orchestrate 入口**:
-主界面查看和操作独立 Agent、历史及会话树的 tab，包含普通对话与编排会话；它不表示一种 Harness，也不改变 scheduler、workflow、Map 或 Run 的范围。
-_Avoid_: pi-durable 入口, Harness 类型, scheduler, workflow
+**Console**:
+主界面中查看和操作独立 Agent、历史及会话树的入口，标签为 `Console`，包含普通对话与编排会话。它不表示一种 Harness，也不改变 scheduler、workflow、Map 或 Run 的范围。
+_Avoid_: Orchestrate, 控制台, pi-durable 入口, Harness 类型, scheduler, workflow
 
-**Orchestrate 历史目录**:
-orchestrate 入口中供用户查找、查看和恢复普通对话与编排会话的持久记录集合。每条记录标识一个 Agent，关联其发起信息和对应的 conversation，不包含对话正文或编排执行状态。
+**Console 历史目录**:
+Console 中供用户查找、查看和恢复普通对话与编排会话的持久记录集合。每条记录标识一个 Agent，关联其发起信息和对应的 conversation，不包含对话正文或编排执行状态。
 _Avoid_: Agent 历史, 会话树, 编排运行历史
 
 **会话树**:
-orchestrate 页面按 conversation 之间的委派与 dispatch 关系展开的树形视图，用于查看运行结构和切换下方 conversation；它不是 Map 调用的持久记录，也不是 Agent 分组树。
+Console 页面按 conversation 之间的委派与 dispatch 关系展开的树形视图，用于查看运行结构和切换下方 conversation；它不是 Map 调用的持久记录，也不是 Agent 分组树。
 _Avoid_: Map 调用树, 拓扑图, 会话森林
 
 **脚本输出预览**:
-orchestrate 中归属于一次脚本型 Bot 执行的最近五行标准输出与标准错误，包含尚未换行的内容；它是运行观察信息，不是成果报告、实际文件输出或完整日志。
+Console 中归属于一次脚本型 Bot 执行的最近五行标准输出与标准错误，包含尚未换行的内容；它是运行观察信息，不是成果报告、实际文件输出或完整日志。
 _Avoid_: collect 输出, 成果预览, 完整日志
 
 ## pi-durable
 
 **pi-durable**:
-与 Pi、OMP 并列的 Harness 类型，提供持久 conversation；它不是 orchestrate 页面，也不等于编排功能本身。
-_Avoid_: orchestrate, 前端入口, 编排页面
+与 Pi、OMP 并列的 Harness 类型，提供持久 conversation；它不是 Console 页面，也不等于编排功能本身。
+_Avoid_: Console, 前端入口, 编排页面
 
 **conversation**:
 pi-durable 的持久对话单元，具有独立身份，可被委派或派生为其他 conversation；它不是 herdr-bot 的 Agent 分组，也不是一次进程运行。

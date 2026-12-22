@@ -571,7 +571,7 @@ describe('按现有 upstream 安全 Sync', () => {
 
     first.unmount()
     render(<App />)
-    expect(screen.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(requests.syncs).toHaveLength(1)
     pendingSync!(jsonResponse(200, accepted()))
     expect(requests.syncs).toHaveLength(1)

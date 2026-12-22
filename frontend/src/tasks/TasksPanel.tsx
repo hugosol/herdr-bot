@@ -5,7 +5,7 @@ import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
-import type { OrchestrateAgent } from '../controllers/agentController'
+import type { ConsoleAgent } from '../controllers/agentController'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { VisibilityFilter } from '../app/Workbench'
@@ -104,8 +104,8 @@ function draftFrom(task: Task): TaskInput {
  * Task 由后端持久保存，电脑与手机读取同一份。页面不缓存列表：每次进入 task 入口都重新读取，
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
-export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onOrchestrateLaunched }: {
-  onOrchestrateLaunched?: (agent: OrchestrateAgent) => void
+export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onConsoleLaunched }: {
+  onConsoleLaunched?: (agent: ConsoleAgent) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
@@ -591,7 +591,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <AgentLaunchDialog useTaskDefaultDock initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <AgentLaunchDialog useTaskDefaultDock initialTaskId={launchTaskId} onConsoleLaunched={onConsoleLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog

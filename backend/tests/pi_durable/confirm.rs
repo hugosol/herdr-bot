@@ -117,20 +117,20 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     assert_eq!(fs::canonicalize(child_target["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(fixture.path("dock")).unwrap());
     assert_eq!(files[2]["ok"], false);
     assert!(files[2]["error"]["message"].as_str().unwrap().contains("missing-child.json"));
-    assert_eq!(files[3]["error"]["code"], "orchestrate-operation-invalid");
+    assert_eq!(files[3]["error"]["code"], "console-operation-invalid");
     let url = format!("{CREATE}/{id}/confirm");
     let answer = |run: &Value, approved| json!({"runId":run,"confirmationId":"approval:17","approved":approved}).to_string();
     let answer_with = |run: &Value, approved, parameters: Value| json!({"runId":run,"confirmationId":"approval:17","approved":approved,"parameters":parameters}).to_string();
-    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&json!("wrong-run"), false)).await, 409)["code"], "orchestrate-run-mismatch");
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&json!("wrong-run"), false)).await, 409)["code"], "console-run-mismatch");
     let answers = fixture.path("dock/approval-answers");
     assert!(!answers.exists());
-    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "orchestrate-parameter-invalid");
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "console-parameter-invalid");
     let parameters = json!({"clone":{"github_url":"https://github.com/example/repo"}});
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, parameters)).await, 200),
         json!({"agentId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], true)).await, 200),
         json!({"agentId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
-    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], false)).await, 409)["code"], "orchestrate-approval-unavailable");
+    assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], false)).await, 409)["code"], "console-approval-unavailable");
     let lines = fs::read_to_string(answers).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
     assert_eq!(lines, vec![
         json!({"approved":true,"parameters":{"invalid":true}}),

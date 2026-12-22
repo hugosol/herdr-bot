@@ -121,7 +121,7 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let dock = preparation.launch_options.dock.clone();
         let task = checked.task;
         let agent_id = crate::herdr::secure_id()
-            .map_err(|cause| super::error(FailureKind::Failed, "orchestrate-trigger-id", &cause.to_string()))?;
+            .map_err(|cause| super::error(FailureKind::Failed, "console-trigger-id", &cause.to_string()))?;
         let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings), input };
         drop(operation);
         let receipt = crate::pi_durable::start_map(&state, &agent_id, &title, &task, &dock, start).await;

@@ -8,9 +8,9 @@
 
 ## 升级前检查
 
-先停服，备份安装目录、配置、定义和运行数据。普通 Agent 和 Orchestrate 历史目录共用运行数据目录下的 `herdr-bot.db`。启动时缺库会新建版本 4 的空库，不导入旧 JSON，也不自动升级旧库。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
+先停服，备份安装目录、配置、定义和运行数据。普通 Agent 和 Console 历史目录共用运行数据目录下的 `herdr-bot.db`。启动时缺库会新建版本 4 的空库，不导入旧 JSON，也不自动升级旧库。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
 
-**使用版本 1 数据库时，即使没有 Orchestrate 历史也要升级。** 在新版源码根目录运行以下命令。把 `.data` 换成实际的 `core.roots.data` 目录。发布版见[升级并保留数据](GETTING-STARTED.md#升级并保留数据)。
+**版本 1 数据库必须先升级到版本 2，即使没有 Console 历史。** 只有旧原生目录或版本 2 需要补导时也可执行。此工具已退役。请在源码提交 `75dc3d07` 的根目录运行以下命令，将 `.data` 替换为运行数据目录独立副本的绝对路径。版本 3 和 4 不要执行。发布版见[升级并保留数据](GETTING-STARTED.md#升级并保留数据)。
 
 ```powershell
 cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-orchestrate-history -- --data .data
@@ -61,11 +61,11 @@ python scripts/migrate-docks.py --root D:/Bot --apply
 
 同步更新 pi-pidgin 和验收工具。旧 `/api/zones` 接口及旧字段不再可用，阅读器书签要将 `readerZone` 改为 `readerDock`。
 
-## Orchestrate 平台支持与工具权限
+## Console 平台支持与工具权限
 
-在 **Orchestrate** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 `agentId`、名称、状态、`dockId` 和 `conversationId`；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **agent** 入口。
+在 **Console** 入口通过 **对话** 和 **历史** 子 tab 切换。该入口目前由 pi-durable harness 承载；页面功能与 harness 类型是不同概念。历史列表展示 `agentId`、名称、状态、`dockId` 和 `conversationId`；点击名称查看正文，点击 **Resume** 返回对话。普通 pi 和 OMP 的历史仍在 **agent** 入口。
 
-**Orchestrate** 历史只搜索名称，不匹配 Dock ID 或 Agent ID。先搜索完整目录，再按首次收录时间倒序展示，每页 50 条。**agent** 历史在所有分组和未分组会话中搜索 Agent 名称、原生会话名称、发起名称及已保存的备忘，不搜索 ID。按字面包含匹配，忽略首尾空白与 ASCII 字母大小写。任一成员匹配就显示完整分组，按首次收录时间倒序，每页 50 条。改变搜索条件返回第一页，翻页保留关键词；操作前请先保存备忘，切换搜索或翻页会丢弃草稿。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
+**Console** 历史只搜索名称，不匹配 Dock ID 或 Agent ID。先搜索完整目录，再按首次收录时间倒序展示，每页 50 条。**agent** 历史在所有分组和未分组会话中搜索 Agent 名称、原生会话名称、发起名称及已保存的备忘，不搜索 ID。按字面包含匹配，忽略首尾空白与 ASCII 字母大小写。任一成员匹配就显示完整分组，按首次收录时间倒序，每页 50 条。改变搜索条件返回第一页，翻页保留关键词；操作前请先保存备忘，切换搜索或翻页会丢弃草稿。多页列表在顶部和末尾都可翻页，翻页后回到列表开头。
 
 普通对话没有编排区域。有委派时，打开 **会话树** 可以在根会话和各层 Map 管理会话之间切换。树保留 chief 直接委派的独立 Task，但它们不能切换正文。子 Map 管理会话优先显示父流程中的节点标题，根会话保留原名。选中管理会话后，旁边只显示本次 Map 调用的节点、状态和输出。节点使用本次调用时的标题，没有标题时显示节点 ID，同名节点额外显示 ID。展开节点可直接查看完整名称、执行类型、批准、收集、报告、输出和技术信息。只含根管理会话时，直接打开 **执行详情**。收起区域不会切换会话或停止执行。
 
@@ -97,7 +97,7 @@ pi-durable 裸连 Agent 目前仅支持 Windows；Linux 尚未适配或验收。
 
 裸连不使用 Pi Suite、扩展或 connect-bot，也不获得 chief 或 workflow 的 agent 权限。Direct、App 和 TUI 发起的 Pi 或 OMP 会话都须通过 connect-bot 确认接入。启动了 agent 或找到了原生会话，不代表发起或 Resume 已成功。接入未确认时应先检查所选宿主的终端，系统不会自动重复启动。
 
-### Orchestrate 中的 chief 与 Map 编排
+### Console 中的 chief 与 Map 编排
 
 普通裸连 Agent 不加载业务角色。要使用原生 chief 或 Map，先在配对的 pi-pidgin 仓库构建模块：
 
@@ -115,7 +115,7 @@ auth_file = 'C:/owned/native/auth.json'
 module = 'C:/owned/native/durable-workflow.mjs'
 ```
 
-- **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Orchestrate 历史明确 Resume 原 chief。
+- **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
 - **scheduler**：选择 `harness=pi-durable`、类型为 manager 的 Task。确认发起预览后创建独立根 Map，不经过 chief。manager Task 不从普通 Agent 发起窗口直接启动。
 
 每次 Map 调用只加载并冻结自己的定义。根 Map 审批预览与实际委派使用同一份定义；嵌套 Map 到派发时才读取。已经创建的调用恢复时使用冻结定义，不受目录中后续修改影响。尚未创建或以后再次创建的子调用可以使用更新后的定义。不会启动前读取所有子 Map，也不维护另一份配置版本目录。
@@ -230,12 +230,12 @@ Task 来源问题以最近一次读取为准。两个模式都可以在 Config �
 
 主界面根据浏览器可用宽度自动选择布局，不区分设备型号。旧链接中的 `layout` 参数不再影响布局。
 
-- **桌面布局（大于 900px）**：左侧常驻导航，同时显示日常工作组 `Orchestrate / agent / dock / trigger` 和配置组 `task / suite / bot / scheduler / config`。
+- **桌面布局（大于 900px）**：左侧常驻导航，同时显示日常工作组 `Console / Agent / Dock / Trigger` 和配置组 `Task / Suite / Bot / Scheduler / Config`。
 - **手机布局（不超过 900px）**：顶部横向导航显示当前组。在导航条内左滑打开配置组，右滑回到日常工作组；内容区滑动不切组。点击左上角菜单按钮可展开全部入口，选择入口、点击遮罩或按 Esc 收起。
 
 调整窗口宽度或旋转屏幕不重新加载页面，保留当前入口、编辑内容和筛选状态。同一页面期间切换分组会记住每组上次访问的入口。系统启用“减少动态效果”时，标题栏和导航不播放装饰动画。
 
-首次打开和普通刷新默认进入 **Orchestrate → 对话**。要查看普通会话，请选择第二个入口 **agent**。打开 `#agent/history/<编码后的 Agent ID>` 深链时直接进入对应的 Agent 历史（`agent-history`）；带 HTML 阅读位置的链接仍恢复文件和阅读位置。scheduler 发起与角色 Task 前提、三份记录及启动失败处置见[Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
+首次打开和普通刷新默认进入 **Console → 对话**。要查看普通会话，请选择第二个入口 **agent**。打开 `#agent/history/<编码后的 Agent ID>` 深链时直接进入对应的 Agent 历史（`agent-history`）；带 HTML 阅读位置的链接仍恢复文件和阅读位置。scheduler 发起与角色 Task 前提、三份记录及启动失败处置见[Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
 
 发起 Agent、新增或编辑 Task、编辑 Trigger 发起配置时，按 Escape 不会关闭弹窗或丢弃输入。要退出，请点击“关闭”或“取消”。
 

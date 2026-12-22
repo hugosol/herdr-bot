@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { expectDraftAfterDoubleEscape, selectAgentOption } from '../../support/ui'
 
-const agentsPath = '/api/agents/orchestrate'
+const agentsPath = '/api/agents/console'
 
 // Real browser, backend, native runtime and SQLite. Only model decisions are controlled.
 test('native chief Map approval edits parameters and sends reject feedback through the form', async ({ page }) => {

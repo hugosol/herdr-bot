@@ -1,12 +1,12 @@
 @import './header.css';
 
-.orchestrate-agent-tabs {
+.console-agent-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-block: 12px;
 }
-.orchestrate-agent-tabs [role='tab'][aria-selected='true'] {
+.console-agent-tabs [role='tab'][aria-selected='true'] {
   color: var(--nier-ground);
   background: var(--nier-ink);
 }
@@ -167,7 +167,7 @@
   }
 }
 
-html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--orchestrate) { overflow: hidden; }
+html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--console) { overflow: hidden; }
 .app-layout[data-drawer] {
   .layout-header { z-index: 32; background-color: var(--nier-ground); }
   .layout-shell { position: relative; }

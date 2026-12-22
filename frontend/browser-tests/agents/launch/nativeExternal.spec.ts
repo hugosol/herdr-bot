@@ -118,7 +118,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
     await selectAgentOption(page.getByTestId('agent-dock'), 'external-dock')
     await page.getByTestId('agent-input').fill('Run external.json and return its result.')
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/orchestrate' && response.request().method() === 'POST')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/console' && response.request().method() === 'POST')
     await page.getByTestId('agent-launch-submit').click()
     const launched = await launchResponse
     expect(launched.ok(), await launched.text()).toBe(true)
@@ -145,7 +145,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
       canComplete: true, outputs: [{ id: 'result', path: artifact }] })
     expect(report.ok, await report.text()).toBe(true)
     await expect(page.getByText('外部节点已交付：' + artifact, { exact: true })).toBeVisible()
-    const state = await (await page.request.get(server.baseURL + '/api/agents/orchestrate/' + identity.agentId)).json()
+    const state = await (await page.request.get(server.baseURL + '/api/agents/console/' + identity.agentId)).json()
     expect(state.workflow.calls).toEqual([
       expect.objectContaining({ mapTitle: 'external.json', status: 'finished', outputs: [{ id: 'result', path: artifact }],
         nodes: [expect.objectContaining({ nodeId: 'nested', approved: 'auto', collected: true, status: 'completed' })] }),
@@ -161,7 +161,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     await page.screenshot({ path: info.outputPath('native-' + harness + '-result.png'), fullPage: true })
     await info.attach('external-launch-and-workflow', { body: JSON.stringify({ calls: server.herdrCalls(), workflow: state.workflow }, null, 2), contentType: 'application/json' })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

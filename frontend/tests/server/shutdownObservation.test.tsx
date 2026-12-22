@@ -39,7 +39,7 @@ describe('会话观察流中的自动关机', () => {
     const cancelled = { phase: 'cancelled', monitoredAgentIds: [], arrangementId: 'automatic-a', serverTime }
     const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+      if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
         return Response.json({ agents: [] })
       }
       if (url === '/api/shutdown/monitor') {
@@ -87,7 +87,7 @@ describe('会话观察流中的自动关机', () => {
     expect(screen.queryByRole('dialog', { name: '关机' })).not.toBeInTheDocument()
     expect(screen.getByTestId('panel-agent')).toBeVisible()
     expect(fetchDouble.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
-      ['/api/agents/orchestrate', 'GET'],
+      ['/api/agents/console', 'GET'],
       ['/api/shutdown/monitor', 'POST'],
       ['/api/shutdown/cancel', 'POST'],
     ])

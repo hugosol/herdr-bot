@@ -7,7 +7,7 @@ import { expect, type Locator, type Request, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost, selectAgentOption } from '../../support/ui'
 
-const AGENTS = '/api/agents/orchestrate'
+const AGENTS = '/api/agents/console'
 const A = 'Alpha fixed draft'
 const B = 'Beta fixed draft'
 const FOLLOW_UP = 'Alpha second question'
@@ -36,7 +36,7 @@ async function holdNode(pid: number) {
   }
 }
 
-test('orchestrate:history_resume opens persisted history, restores the same conversation and focuses an already open Agent', async ({ page }, testInfo) => {
+test('console:history_resume opens persisted history, restores the same conversation and focuses an already open Agent', async ({ page }, testInfo) => {
   const captured: string[][] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
@@ -73,7 +73,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       held.push(await holdNode(original.pid))
       const name = 'Browser history Agent'
       const pathFor = AGENTS + '/' + original.agentId
-      const history = page.getByRole('region', { name: 'Orchestrate 历史' })
+      const history = page.getByRole('region', { name: 'Console 历史' })
       const agentTab = page.getByRole('tab', { name, exact: true })
       const active = page.getByRole('tabpanel', { name, exact: true })
       const resume = async (expected: number) => {
@@ -117,7 +117,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
         await expect(history.getByText('Committed browser answer.')).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-        const rowBox = await history.locator('.orchestrate-history-row').boundingBox()
+        const rowBox = await history.locator('.console-history-row').boundingBox()
         const actionBox = await history.getByRole('button', { name: `Resume ${name}` }).boundingBox()
         expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width)
         await history.getByRole('button', { name: '收起正文' }).click()
@@ -184,11 +184,11 @@ async function expectPlainAgent(agent: Locator) {
   const navigation = { name: /会话树|执行详情/, includeHidden: true }
   await expect(agent.getByRole('button', navigation)).toHaveCount(0)
   await expect(agent.getByRole('region', navigation)).toHaveCount(0)
-  await expect(agent.locator('.orchestrate-context')).toHaveCount(0)
+  await expect(agent.locator('.console-context')).toHaveCount(0)
   await expect(agent.getByRole('dialog', { name: '编排详情', includeHidden: true })).toHaveCount(0)
 }
 
-test('orchestrate:interaction follows two real Agents across tab switches, streamed text and background outcomes', async ({ browser, page }, testInfo) => {
+test('console:interaction follows two real Agents across tab switches, streamed text and background outcomes', async ({ browser, page }, testInfo) => {
   const focusRequests: string[] = []
   const recordFocus = (request: Request) => {
     const { pathname } = new URL(request.url())
@@ -273,7 +273,7 @@ test('orchestrate:interaction follows two real Agents across tab switches, strea
         await expect(panel(name).getByText('思考强度：medium', { exact: true })).toBeVisible()
         if (name === 'Alpha') for (const width of [1440, 768, 390]) {
           await page.setViewportSize({ width, height: 900 })
-          const metadata = panel(name).locator('.orchestrate-model-settings')
+          const metadata = panel(name).locator('.console-model-settings')
           await expect(metadata).toBeVisible()
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
           await page.screenshot({ path: testInfo.outputPath(`model-settings-${width}.png`) })
@@ -374,7 +374,7 @@ test('orchestrate:interaction follows two real Agents across tab switches, strea
   }
 })
 
-test('orchestrate:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input', async ({ page, context }, testInfo) => {
+test('console:reconnect refreshes, reconnects and reopens a real page without restarting or replaying input', async ({ page, context }, testInfo) => {
   const name = 'Owned reconnect Agent'
   const initial = 'Owned reconnect initial instruction'
   const question = 'Identical bytes, independent input after recovery'
@@ -552,6 +552,13 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
         expect(inputs).toHaveLength(1)
         await screenshot('after-event-reconnect')
 
+        // Reopen with the unresolved input saved by the previous release.
+        await current.evaluate(key => {
+          const pending = localStorage.getItem('console:pending:' + key)
+          if (!pending) throw new Error('Missing unconfirmed input')
+          localStorage.setItem('orchestrate:pending:' + key, pending)
+          localStorage.removeItem('console:pending:' + key)
+        }, `${agentId}:${runId}:${conversationId}`)
         await current.close()
         current = await context.newPage()
         await current.goto(relay.baseURL)

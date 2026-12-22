@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost, selectAgentOption } from '../../support/ui'
 
-const AGENTS = '/api/agents/orchestrate'
+const AGENTS = '/api/agents/console'
 const FIXTURE_KEY = 'owned-browser-tools-key'
 const WRITE = 'page-write-prefix\n' + 'w'.repeat(8500) + '\npage-write-tail\n'
 const OLD = 'page-replacement-old-hidden'
@@ -41,7 +41,7 @@ async function holdProcess(pid: number) {
   }
 }
 
-test('orchestrate:tools displays compact real tool calls with expandable parameters in the packaged page', async ({ page }, testInfo) => {
+test('console:tools displays compact real tool calls with expandable parameters in the packaged page', async ({ page }, testInfo) => {
   // S1/S2/S3: no injected page frames. A gated Bash gives time to see the
   // very same row advance on the real EventSource; bytes are checked on disk.
   const calls = [

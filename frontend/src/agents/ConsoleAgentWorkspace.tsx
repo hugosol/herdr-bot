@@ -2,15 +2,15 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import Markdown from 'react-markdown'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
-import './orchestrate-agent.css'
+import './console-agent.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { OperationConfirmation } from './OperationConfirmation'
 import { callStatusLabel, directTasks, type FailureLocation, managerBranches, SessionTree } from './SessionTree'
 import { MapDetails } from './MapDetails'
 import { ScriptOutput, ScriptPreviews } from './ScriptOutput'
-import { confirmOrchestrateOperation, type OrchestrateConfirmation, fetchOrchestrateTranscript, focusOrchestrateConversation, observeOrchestrateAgents, operateOrchestrateAgent, sendOrchestrateInput, type OrchestrateAgent, type OrchestrateSnapshot, type OrchestrateTranscript } from '../controllers/agentController'
+import { confirmConsoleOperation, type ConsoleConfirmation, fetchConsoleTranscript, focusConsoleConversation, observeConsoleAgents, operateConsoleAgent, sendConsoleInput, type ConsoleAgent, type ConsoleSnapshot, type ConsoleTranscript } from '../controllers/agentController'
 
-type ToolSummary = NonNullable<OrchestrateSnapshot['tools']>[number]
+type ToolSummary = NonNullable<ConsoleSnapshot['tools']>[number]
 const markdownComponents = { h1: 'h3', h2: 'h3' } as const
 
 function ToolDetail({ label, text, truncated }: { label: string; text: string; truncated?: boolean }) {
@@ -26,15 +26,15 @@ function toolRow(tool: ToolSummary, historical: boolean) {
     : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
   const hasDetails = tool.argumentsText !== undefined || tool.resultText !== undefined || tool.errorText !== undefined
     || tool.offset !== undefined || tool.limit !== undefined || tool.timeout !== undefined || tool.command !== undefined
-  return <li className="orchestrate-tool" data-error={tool.isError === true} key={`tool:${tool.conversationId}:${tool.entryId}:${tool.callId}`}>
+  return <li className="console-tool" data-error={tool.isError === true} key={`tool:${tool.conversationId}:${tool.entryId}:${tool.callId}`}>
     <details>
       <summary>
-        <span className="orchestrate-tool-name">{tool.name}</span>
+        <span className="console-tool-name">{tool.name}</span>
         {description && description !== tool.name && <code>{description}</code>}
-        <span className="orchestrate-tool-status">{historical ? '历史状态：' + tool.status : tool.status}</span>
-        {result && <span className="orchestrate-tool-result">{result}</span>}
+        <span className="console-tool-status">{historical ? '历史状态：' + tool.status : tool.status}</span>
+        {result && <span className="console-tool-result">{result}</span>}
       </summary>
-      {hasDetails && <div className="orchestrate-tool-detail" role="region" aria-label="工具详情" tabIndex={0}>
+      {hasDetails && <div className="console-tool-detail" role="region" aria-label="工具详情" tabIndex={0}>
         {tool.argumentsText !== undefined ? <ToolDetail label="参数" text={tool.argumentsText} truncated={tool.argumentsTruncated} />
           : <>
             {tool.command !== undefined && <ToolDetail label="参数" text={tool.command} />}
@@ -53,12 +53,12 @@ function toolRow(tool: ToolSummary, historical: boolean) {
 
 export function ToolToggle({ visible, onChange }: { visible: boolean; onChange: (visible: boolean) => void }) {
   const label = visible ? '隐藏工具详情' : '显示工具详情'
-  return <button type="button" className="orchestrate-tool-toggle" aria-label={label} aria-expanded={visible}
+  return <button type="button" className="console-tool-toggle" aria-label={label} aria-expanded={visible}
     title={label} onClick={() => onChange(!visible)}>
     <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
       <path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18" />
     </svg>
-    <span>{label}</span><span aria-hidden="true" className="orchestrate-tool-short">工具</span>
+    <span>{label}</span><span aria-hidden="true" className="console-tool-short">工具</span>
   </button>
 }
 
@@ -73,8 +73,8 @@ function messageTime(timestamp: number, today: Date) {
   return <time dateTime={date.toISOString()} title={`${year}-${day} ${time}:${twoDigits(date.getSeconds())}`}>{prefix}{time}</time>
 }
 
-export function OrchestrateTranscriptRows({ transcript, showTools, historical = false }: {
-  transcript: OrchestrateTranscript; showTools: boolean; historical?: boolean
+export function ConsoleTranscriptRows({ transcript, showTools, historical = false }: {
+  transcript: ConsoleTranscript; showTools: boolean; historical?: boolean
 }) {
   const rows = []
   const today = new Date()
@@ -87,13 +87,13 @@ export function OrchestrateTranscriptRows({ transcript, showTools, historical = 
       rows.push(toolRow(tool, historical))
       tool = tools?.[++toolIndex]
     }
-    rows.push(<li key={message.entryId} className="orchestrate-message" data-role={message.role}>
-      <span className="orchestrate-message-role">
+    rows.push(<li key={message.entryId} className="console-message" data-role={message.role}>
+      <span className="console-message-role">
         {message.role === 'user' ? '用户' : '助手'}
         {message.timestamp !== undefined && messageTime(message.timestamp, today)}
       </span>
-      {message.role === 'user' ? <p className="orchestrate-user-text">{message.text}</p>
-        : <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
+      {message.role === 'user' ? <p className="console-user-text">{message.text}</p>
+        : <div className="console-markdown"><Markdown skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
     </li>)
   }
   while (tool) {
@@ -107,8 +107,8 @@ type TranscriptProps = {
   showTools: boolean
   mobile: boolean
   conversationId: number
-  transcript?: OrchestrateTranscript
-  snapshot?: OrchestrateSnapshot
+  transcript?: ConsoleTranscript
+  snapshot?: ConsoleSnapshot
   active: boolean
 }
 
@@ -160,27 +160,27 @@ function ConversationReader({ conversationId, transcript, snapshot, active, mobi
     element.addEventListener('scroll', onScroll)
     const observer = new ResizeObserver(sync)
     observer.observe(element)
-    observer.observe(mobile ? region.closest('.orchestrate-conversation')! : content.current!)
+    observer.observe(mobile ? region.closest('.console-conversation')! : content.current!)
     return () => {
       element.removeEventListener('scroll', onScroll)
       observer.disconnect()
       scroller.current = null
     }
   }, [active, mobile, conversationId, positions])
-  return <div className="orchestrate-timeline">
-    <div className="orchestrate-transcript-scroll" ref={viewport} tabIndex={0} role="region" aria-label="对话阅读区">
-      <ol className="orchestrate-transcript" role="list" aria-label="对话正文" ref={content}>
-        {transcript && <OrchestrateTranscriptRows transcript={transcript} showTools={showTools} />}
-        {snapshot?.streamingText && <li className="orchestrate-message" data-role="assistant">
-          <span className="orchestrate-message-role">助手（生成中）</span>
-          <div className="orchestrate-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
+  return <div className="console-timeline">
+    <div className="console-transcript-scroll" ref={viewport} tabIndex={0} role="region" aria-label="对话阅读区">
+      <ol className="console-transcript" role="list" aria-label="对话正文" ref={content}>
+        {transcript && <ConsoleTranscriptRows transcript={transcript} showTools={showTools} />}
+        {snapshot?.streamingText && <li className="console-message" data-role="assistant">
+          <span className="console-message-role">助手（生成中）</span>
+          <div className="console-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
         </li>}
       </ol>
       {!transcript?.messages.length && !(showTools && transcript?.tools?.length) && !snapshot?.streamingText &&
-        <p className="orchestrate-transcript-empty">{!transcript ? '正在读取对话正文…'
+        <p className="console-transcript-empty">{!transcript ? '正在读取对话正文…'
           : transcript.tools?.length ? '暂无对话消息。' : '还没有消息，从下方开始对话。'}</p>}
     </div>
-    {readingEarlier && <div className="orchestrate-jump"><button type="button" onClick={() => {
+    {readingEarlier && <div className="console-jump"><button type="button" onClick={() => {
       positions.delete(conversationId)
       restoring.current = false
       following.current = true; followLatest(); setReadingEarlier(false)
@@ -188,11 +188,11 @@ function ConversationReader({ conversationId, transcript, snapshot, active, mobi
   </div>
 }
 
-function mergeMessages(left: OrchestrateTranscript['messages'], right: OrchestrateTranscript['messages']) {
+function mergeMessages(left: ConsoleTranscript['messages'], right: ConsoleTranscript['messages']) {
   const [base, extra] = left.length >= right.length ? [left, right] : [right, left]
   // Snapshots normally repeat a bounded tail. Search the shorter list and
   // avoid copying the transcript unless at least one entry is new to it.
-  let missing: OrchestrateTranscript['messages'] | undefined
+  let missing: ConsoleTranscript['messages'] | undefined
   for (const message of extra) {
     let lo = 0
     let hi = base.length
@@ -206,7 +206,7 @@ function mergeMessages(left: OrchestrateTranscript['messages'], right: Orchestra
   return missing ? base.concat(missing).sort((a, b) => a.entryId - b.entryId) : base
 }
 
-function mergeTranscript(older: OrchestrateTranscript | undefined, newer: OrchestrateTranscript): OrchestrateTranscript {
+function mergeTranscript(older: ConsoleTranscript | undefined, newer: ConsoleTranscript): ConsoleTranscript {
   if (!older) return { messages: newer.messages, tools: newer.tools }
   const messages = mergeMessages(older.messages, newer.messages)
   if (!older.tools?.length) return { messages, tools: newer.tools }
@@ -225,8 +225,8 @@ function mergeTranscript(older: OrchestrateTranscript | undefined, newer: Orches
 }
 
 type PendingInput = { requestId: string; text: string }
-const pendingPrefix = (agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>) => `orchestrate:pending:${agent.agentId}:${agent.runId}:`
-const pendingKey = (agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>, conversationId: number) => pendingPrefix(agent) + conversationId
+const pendingPrefix = (agent: Pick<ConsoleAgent, 'agentId' | 'runId'>) => `console:pending:${agent.agentId}:${agent.runId}:`
+const pendingKey = (agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, conversationId: number) => pendingPrefix(agent) + conversationId
 const UNKNOWN_INPUT = '未确认输入是否提交；不自动重发。'
 
 function storedInput(key: string): PendingInput | undefined {
@@ -240,7 +240,7 @@ function forgetInput(key: string, requestId?: string) {
   } catch { /* The server's receipt remains authoritative. */ }
 }
 
-function forgetAgentInputs(agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>) {
+function forgetAgentInputs(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>) {
   try {
     const prefix = pendingPrefix(agent)
     for (let index = localStorage.length - 1; index >= 0; index -= 1) {
@@ -262,13 +262,13 @@ const emptyComposer = (): ComposerState => ({ draft: '', submitting: false, acce
 
 function Composer({ agent, conversationId, unavailable, mobile, focusPending = false }: {
   mobile: boolean
-  agent: OrchestrateAgent; conversationId: number; unavailable: boolean; focusPending?: boolean
+  agent: ConsoleAgent; conversationId: number; unavailable: boolean; focusPending?: boolean
 }) {
   const [states, setStates] = useState<Record<number, ComposerState>>({})
   const current = states[conversationId] ?? emptyComposer()
   const { pending, submitting, accepted, error } = current
   const disabled = submitting || unavailable || focusPending
-  const inputId = 'orchestrate-input-' + agent.agentId + '-' + conversationId
+  const inputId = 'console-input-' + agent.agentId + '-' + conversationId
 
   // A stored send belongs to the conversation that dispatched it, not to
   // whichever conversation is selected when the page reloads.
@@ -307,7 +307,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
       }
     }
     update(target, value => ({ ...value, submitting: true, accepted: false, error: null }))
-    const result = await sendOrchestrateInput(agent, input.requestId, input.text, target)
+    const result = await sendConsoleInput(agent, input.requestId, input.text, target)
     if (result.kind === 'ok') {
       forgetInput(key, input.requestId)
       update(target, value => ({ ...value, submitting: false, pending: undefined, accepted: true,
@@ -325,8 +325,8 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
   useLayoutEffect(() => {
     if (!mobile) return
     const composer = form.current!
-    const panel = composer.closest<HTMLElement>('.orchestrate-conversation')!
-    const alerts = panel.querySelector<HTMLElement>('.orchestrate-conversation-alerts')!
+    const panel = composer.closest<HTMLElement>('.console-conversation')!
+    const alerts = panel.querySelector<HTMLElement>('.console-conversation-alerts')!
     // Keep the jump action above the growing input and any approval or error.
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) {
@@ -339,7 +339,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
     return () => observer.disconnect()
   }, [mobile])
 
-  return <form ref={form} className="orchestrate-composer" onSubmit={event => {
+  return <form ref={form} className="console-composer" onSubmit={event => {
     event.preventDefault()
     if (!disabled && !pending && current.draft.trim() !== '') void submit()
   }}>
@@ -355,7 +355,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
         const draft = event.target.value
         update(conversationId, value => ({ ...value, draft, accepted: false }))
       }} />
-    <div className="orchestrate-composer-footer">
+    <div className="console-composer-footer">
       <span id={inputId + '-hint'}>{focusPending ? '正在切换 conversation；确认后才能输入。'
         : unavailable ? '当前运行不可输入；请查看会话状态。' : 'Enter 换行 · Ctrl / ⌘ + Enter 发送'}</span>
       <NierButton type="submit" variant="primary"
@@ -363,7 +363,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
         {submitting ? '提交中…' : '发送'}
       </NierButton>
     </div>
-    {accepted && <p className="orchestrate-input-receipt" role="status">输入已接纳，回复以对话正文为准。</p>}
+    {accepted && <p className="console-input-receipt" role="status">输入已接纳，回复以对话正文为准。</p>}
     {pending && <NierButton disabled={disabled}
       onClick={() => void submit(pending)}>按同一请求重传</NierButton>}
     {(error || pending) && <p className="dock-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
@@ -372,7 +372,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
 
 const UNKNOWN_CONFIRMATION = '未确认审核结果；不自动重发。'
 
-type NativeConfirmation = Extract<OrchestrateConfirmation, { replaySafe: true }>
+type NativeConfirmation = Extract<ConsoleConfirmation, { replaySafe: true }>
 
 type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
   approved: boolean
@@ -390,9 +390,9 @@ function storedApprovalIntents(key: string): NativeApprovalIntent[] {
 }
 
 function NativeConfirmationQueue({ agent, confirmations, active }: {
-  agent: OrchestrateAgent; confirmations?: NativeConfirmation[]; active: boolean
+  agent: ConsoleAgent; confirmations?: NativeConfirmation[]; active: boolean
 }) {
-  const key = `orchestrate:approval-intents:${agent.agentId}`
+  const key = `console:approval-intents:${agent.agentId}`
   const [intents, setIntents] = useState(() => {
     try { return storedApprovalIntents(key) } catch { return [] }
   })
@@ -432,12 +432,12 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
     inFlight.current = true
     setSending(id)
     setFeedback(undefined)
-    const receipt = await confirmOrchestrateOperation(agent, id, approved, parameters)
+    const receipt = await confirmConsoleOperation(agent, id, approved, parameters)
     inFlight.current = false
     setSending(undefined)
     if (receipt.kind === 'rejected') {
       setFeedback({ id, message: receipt.message, error: true })
-      if (receipt.code === 'orchestrate-parameter-invalid') {
+      if (receipt.code === 'console-parameter-invalid') {
         try {
           const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
           if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
@@ -446,7 +446,7 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
         } catch { /* The form remains available for a new attempt. */ }
       }
     }
-    if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'orchestrate-approval-unavailable')) return
+    if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'console-approval-unavailable')) return
 
     setSettled(current => new Set(current).add(id))
     drafts.current.delete(id)
@@ -459,7 +459,7 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
     if (receipt.kind === 'ok' && approved) { setFeedback({ id, message: '批准已提交，不代表业务已完成。' }); return }
     if (receipt.kind !== 'ok') return
     if (rejection?.trim()) {
-      const sent = await sendOrchestrateInput(agent, `approval-feedback:${id}`, rejection)
+      const sent = await sendConsoleInput(agent, `approval-feedback:${id}`, rejection)
       if (sent.kind !== 'ok') { setFeedback({ id, error: true, message: sent.kind === 'rejected' ? sent.message : '拒绝已提交；反馈未确认。' }); return }
     }
     setFeedback({ id, message: '已拒绝本次操作。' })
@@ -505,7 +505,7 @@ type Operation = { pending?: boolean; error?: string }
 type Operations = Partial<Record<'abort' | 'release', Operation>>
 
 type DesktopPanel = { collapsed: boolean; height?: number }
-const desktopPanelKey = 'orchestrate.desktop-panel'
+const desktopPanelKey = 'console.desktop-panel'
 
 function readDesktopPanel(): DesktopPanel {
   try {
@@ -535,7 +535,7 @@ function MobileIcon({ name }: { name: keyof typeof mobileIcons }) {
 }
 
 type DrawerPage = 'tree' | 'details'
-const drawerHeightKey = 'orchestrate.drawer-height'
+const drawerHeightKey = 'console.drawer-height'
 
 function MobileDrawer({ id, page, tree, details, error, onPage, tall, resize }: {
   id: string; page?: DrawerPage; tree: ReactNode; details: ReactNode; error?: string
@@ -559,19 +559,19 @@ function MobileDrawer({ id, page, tree, details, error, onPage, tall, resize }: 
   }, [open])
   useLayoutEffect(() => {
     if (page === 'tree') {
-      const selected = dialog.current?.querySelector<HTMLButtonElement>('.orchestrate-tree-edge[aria-current="true"]')
+      const selected = dialog.current?.querySelector<HTMLButtonElement>('.console-tree-edge[aria-current="true"]')
       selected?.focus({ preventScroll: true })
       selected?.scrollIntoView?.({ block: 'nearest' })
     } else if (page) dialog.current?.focus({ preventScroll: true })
   }, [page])
 
-  return <dialog id={id} ref={dialog} className="orchestrate-drawer" aria-label="编排详情" data-tall={tall}
+  return <dialog id={id} ref={dialog} className="console-drawer" aria-label="编排详情" data-tall={tall}
     onCancel={event => { event.preventDefault(); onPage() }}>
-    <div className="orchestrate-drawer-actions">
+    <div className="console-drawer-actions">
       {page === 'details' && tree && <button type="button" onClick={() => onPage('tree')}>
         <span aria-hidden="true">‹ </span>返回会话树
       </button>}
-      <button type="button" className="orchestrate-drawer-grip" aria-label={tall ? '切换至半屏' : '展开至全屏'}
+      <button type="button" className="console-drawer-grip" aria-label={tall ? '切换至半屏' : '展开至全屏'}
         onPointerDown={event => {
           if (!event.isPrimary || event.button !== 0) return
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -595,7 +595,7 @@ function MobileDrawer({ id, page, tree, details, error, onPage, tall, resize }: 
           if (!event.detail || swipe.current !== null) resize(!tall)
           swipe.current = null
         }}><span aria-hidden="true">{tall ? '半屏' : '全屏'}</span></button>
-      <button type="button" className="orchestrate-drawer-close" onClick={() => onPage()}>关闭</button>
+      <button type="button" className="console-drawer-close" onClick={() => onPage()}>关闭</button>
     </div>
     {error && <p role="alert">{error}</p>}
     <div hidden={page !== 'tree'}>{tree}</div>
@@ -635,9 +635,9 @@ function ContextPanel({ id, collapsed, height, onResize, children }: {
   }
 
   return <>
-    <div ref={panel} id={id} className="orchestrate-context" hidden={collapsed}
+    <div ref={panel} id={id} className="console-context" hidden={collapsed}
       data-sized={size !== undefined || undefined} style={{ height: size }}>{children}</div>
-    {!collapsed && <div ref={separator} role="separator" tabIndex={0} className="orchestrate-resize"
+    {!collapsed && <div ref={separator} role="separator" tabIndex={0} className="console-resize"
       aria-label="调整编排区高度" aria-controls={id} aria-orientation="horizontal" title="拖动或按上下方向键调整编排区高度"
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary) return
@@ -663,8 +663,8 @@ function ContextPanel({ id, collapsed, height, onResize, children }: {
 type ViewState = {
   location?: FailureLocation
   tasks?: Map<string, string>
-  snapshot?: OrchestrateSnapshot
-  transcript?: OrchestrateTranscript
+  snapshot?: ConsoleSnapshot
+  transcript?: ConsoleTranscript
   transcriptConversationId?: number
   focusedConversationId?: number
   focusConfirmed?: symbol
@@ -673,7 +673,7 @@ type ViewState = {
   historyError?: string
 }
 
-function tabFeedback(snapshot: OrchestrateSnapshot | undefined, launch: OrchestrateAgent, operations?: Operations):
+function tabFeedback(snapshot: ConsoleSnapshot | undefined, launch: ConsoleAgent, operations?: Operations):
   { kind: 'working' | 'failure' | 'completed'; text: string } | null {
   if (snapshot?.confirmations?.length && snapshot.status === 'ready') return { kind: 'working', text: '等待审核' }
   if (operations?.release?.error || snapshot?.releaseFailure) return { kind: 'failure', text: '释放未确认' }
@@ -690,8 +690,8 @@ function tabFeedback(snapshot: OrchestrateSnapshot | undefined, launch: Orchestr
   return null
 }
 
-export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, onSelect, onReleased }: {
-  agents: OrchestrateAgent[]
+export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSelect, onReleased }: {
+  agents: ConsoleAgent[]
   selectedId: string | null
   active?: boolean
   onSelect: (id: string) => void
@@ -724,7 +724,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
   const viewsRef = useRef(views)
   viewsRef.current = views
 
-  function forget(agent: OrchestrateAgent) {
+  function forget(agent: ConsoleAgent) {
     const { agentId, runId } = agent
     forgetAgentInputs(agent)
     setViews(({ [runId]: _, ...current }) => current)
@@ -732,13 +732,13 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
     onReleased(agentId, runId)
   }
 
-  async function focusConversation(agent: OrchestrateAgent, conversationId: number, showDetails = false) {
+  async function focusConversation(agent: ConsoleAgent, conversationId: number, showDetails = false) {
     const view = viewsRef.current[agent.runId]
     if (view?.focusPending || (view?.focusedConversationId ?? agent.conversationId) === conversationId) return
     setViews(current => ({ ...current, [agent.runId]: {
       ...current[agent.runId], focusPending: true, focusError: undefined,
     } }))
-    const result = await focusOrchestrateConversation(agent, conversationId)
+    const result = await focusConsoleConversation(agent, conversationId)
     if (result.kind !== 'ok') {
       setViews(current => {
         const currentView = current[agent.runId]
@@ -763,7 +763,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
         transcript: sameConversation ? currentView.transcript : undefined, historyError: undefined,
       } }
     })
-    const history = await fetchOrchestrateTranscript(agent.agentId, conversationId === agent.conversationId ? undefined : conversationId)
+    const history = await fetchConsoleTranscript(agent.agentId, conversationId === agent.conversationId ? undefined : conversationId)
     const wrongConversation = history.kind === 'ok' &&
       (history.value.transcriptConversationId ?? agent.conversationId) !== conversationId
     if (history.kind !== 'ok' || wrongConversation) {
@@ -783,9 +783,9 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
     })
   }
 
-  async function operate(agent: OrchestrateAgent, kind: 'abort' | 'release') {
+  async function operate(agent: ConsoleAgent, kind: 'abort' | 'release') {
     setOperations(current => ({ ...current, [agent.runId]: { ...current[agent.runId], [kind]: { pending: true } } }))
-    const result = await operateOrchestrateAgent(agent, kind)
+    const result = await operateConsoleAgent(agent, kind)
     if (result.kind === 'ok' && kind === 'release') {
       forget(agent)
       return
@@ -801,7 +801,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
     let connection = 0
     let observing = true
     const retired = new Set<string>()
-    const stop = observeOrchestrateAgents(agents, (runId, snapshot) => {
+    const stop = observeConsoleAgents(agents, (runId, snapshot) => {
       if (!observing || retired.has(runId)) return
       if (snapshot.status === 'released') {
         const agent = agents.find(item => item.runId === runId)
@@ -839,7 +839,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
       for (const agent of agents) {
         const previous = viewsRef.current[agent.runId]
         const conversationId = previous?.focusedConversationId ?? agent.conversationId
-        void fetchOrchestrateTranscript(agent.agentId, conversationId === agent.conversationId ? undefined : conversationId).then(result => {
+        void fetchConsoleTranscript(agent.agentId, conversationId === agent.conversationId ? undefined : conversationId).then(result => {
           if (!observing || started !== connection || retired.has(agent.runId)) return
           setViews(current => {
             const view = current[agent.runId]
@@ -859,19 +859,19 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
     })
     return () => { observing = false; stop() }
   }, [agents, onReleased])
-  if (agents.length === 0) return <div className="nier-sheet nier-empty orchestrate-workspace-empty">
+  if (agents.length === 0) return <div className="nier-sheet nier-empty console-workspace-empty">
     <h2>从一条消息开始</h2>
-    <p>尚无打开的 Orchestrate Agent。</p>
+    <p>尚无打开的 Console Agent。</p>
     <p>发起 Agent 开始对话，或从历史中恢复已有对话。</p>
   </div>
-  return <div className="orchestrate-workspace" data-list-open={listOpen}>
-    {!mobile && <button type="button" className="orchestrate-switcher" aria-expanded={listOpen} aria-controls="orchestrate-agent-list"
+  return <div className="console-workspace" data-list-open={listOpen}>
+    {!mobile && <button type="button" className="console-switcher" aria-expanded={listOpen} aria-controls="console-agent-list"
       onClick={() => setListOpen(!listOpen)}>{listOpen ? '收起会话列表' : '切换会话'} · {agents.length}</button>}
-    <aside className="orchestrate-agent-list" id="orchestrate-agent-list" aria-label="打开的会话" popover={mobile ? 'auto' : undefined}>
+    <aside className="console-agent-list" id="console-agent-list" aria-label="打开的会话" popover={mobile ? 'auto' : undefined}>
     <h2>打开的会话 <span>{agents.length}</span>
-      {mobile && <button type="button" popoverTarget="orchestrate-agent-list" popoverTargetAction="hide">关闭</button>}
+      {mobile && <button type="button" popoverTarget="console-agent-list" popoverTargetAction="hide">关闭</button>}
     </h2>
-    <div className="orchestrate-agent-tabs" role="tablist" aria-label="Orchestrate Agents" aria-orientation="vertical"
+    <div className="console-agent-tabs" role="tablist" aria-label="Console Agents" aria-orientation="vertical"
       onKeyDown={event => {
         if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -879,24 +879,24 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? agents.length - 1
           : (index + (event.key === 'ArrowDown' ? 1 : -1) + agents.length) % agents.length
         onSelect(agents[next].agentId)
-        document.getElementById('orchestrate-tab-' + agents[next].agentId)?.focus()
+        document.getElementById('console-tab-' + agents[next].agentId)?.focus()
       }}>
       {agents.map(agent => {
         const feedback = tabFeedback(views[agent.runId]?.snapshot, agent, operations[agent.runId])
-        const statusId = 'orchestrate-status-' + agent.agentId
+        const statusId = 'console-status-' + agent.agentId
         return <button key={agent.agentId} type="button" role="tab"
-          className="dock-dialog__cancel" id={'orchestrate-tab-' + agent.agentId}
+          className="dock-dialog__cancel" id={'console-tab-' + agent.agentId}
           aria-label={agent.name} aria-describedby={feedback ? statusId : undefined}
-          aria-selected={selectedId === agent.agentId} aria-controls={'orchestrate-agent-' + agent.agentId}
+          aria-selected={selectedId === agent.agentId} aria-controls={'console-agent-' + agent.agentId}
           tabIndex={selectedId === agent.agentId ? 0 : -1}
           onClick={event => {
             if (mobile) event.currentTarget.closest('aside')?.hidePopover()
             onSelect(agent.agentId)
-            if (listOpen) document.querySelector<HTMLButtonElement>('.orchestrate-switcher')?.focus()
+            if (listOpen) document.querySelector<HTMLButtonElement>('.console-switcher')?.focus()
             setListOpen(false)
           }}>
-          <span className="orchestrate-agent-name">{agent.name}</span>
-          {feedback && <span id={statusId} className="orchestrate-tab-status" data-kind={feedback.kind}>{feedback.text}</span>}
+          <span className="console-agent-name">{agent.name}</span>
+          {feedback && <span id={statusId} className="console-tab-status" data-kind={feedback.kind}>{feedback.text}</span>}
         </button>
       })}
     </div>
@@ -915,7 +915,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
       const showTree = calls.length > (root ? 1 : 0) || Boolean(tasks?.size)
       const panelLabel = showTree ? '会话树' : selectedCall ? '执行详情' : undefined
       const navigation = panelLabel ? managerBranches(calls, root) : undefined
-      const panelId = 'orchestrate-context-' + agent.agentId
+      const panelId = 'console-context-' + agent.agentId
       const page = drawer?.runId === agent.runId ? drawer.page : undefined
       const collapsed = mobile ? !page : desktopPanel.collapsed
       function showPage(next?: DrawerPage) {
@@ -973,20 +973,20 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
       const tree = navigation && showTree && <SessionTree agent={agent} failures={navigation.failures} branches={navigation.top}
         root={root} tasks={tasks} phases={snapshot?.phases} focusedConversationId={focusedConversationId} {...focus} />
       const details = navigation && <MapDetails call={selectedCall} branches={navigation.branches} {...focus} />
-      return <section className="orchestrate-conversation" key={agent.runId} role="tabpanel" id={'orchestrate-agent-' + agent.agentId}
-        aria-labelledby={'orchestrate-tab-' + agent.agentId} hidden={selectedId !== agent.agentId}>
-        <header className="orchestrate-conversation-header">
-        <div className="orchestrate-conversation-heading">
-          {!mobile && <h2>{agent.name}{selectedCall && <span className="orchestrate-current-manager"> / {selectedCall.mapTitle}</span>}</h2>}
+      return <section className="console-conversation" key={agent.runId} role="tabpanel" id={'console-agent-' + agent.agentId}
+        aria-labelledby={'console-tab-' + agent.agentId} hidden={selectedId !== agent.agentId}>
+        <header className="console-conversation-header">
+        <div className="console-conversation-heading">
+          {!mobile && <h2>{agent.name}{selectedCall && <span className="console-current-manager"> / {selectedCall.mapTitle}</span>}</h2>}
           <p data-kind={feedback?.kind}>{mobile && <MobileIcon name={feedback?.kind ?? 'idle'} />}
             {feedback?.text ?? (snapshot ? '等待输入' : '正在连接…')}</p>
-          <p className="orchestrate-model-settings"><span>{!mobile && '模型：'}{agent.model}</span><span>{mobile ? '思考 ' : '思考强度：'}{agent.thinking}</span></p>
+          <p className="console-model-settings"><span>{!mobile && '模型：'}{agent.model}</span><span>{mobile ? '思考 ' : '思考强度：'}{agent.thinking}</span></p>
         </div>
-        <div className="orchestrate-agent-actions">
-          {mobile && <button type="button" popoverTarget="orchestrate-agent-list" aria-label="切换会话">
+        <div className="console-agent-actions">
+          {mobile && <button type="button" popoverTarget="console-agent-list" aria-label="切换会话">
             <MobileIcon name="agents" />切换{agents.length > 1 && <span>{agents.length}</span>}
           </button>}
-          {panelLabel && <button type="button" className="orchestrate-panel-toggle" aria-label={panelLabel} aria-expanded={mobile ? page === (showTree ? 'tree' : 'details') : !collapsed}
+          {panelLabel && <button type="button" className="console-panel-toggle" aria-label={panelLabel} aria-expanded={mobile ? page === (showTree ? 'tree' : 'details') : !collapsed}
             aria-controls={panelId} aria-haspopup={mobile ? 'dialog' : undefined} onClick={togglePanel}>
             {mobile ? <MobileIcon name={showTree ? 'tree' : 'details'} /> : <span aria-hidden="true">{collapsed ? '▸' : '▾'} </span>}{panelLabel}
             {compactStatus && <span> · {callStatusLabel(compactStatus)}</span>}
@@ -996,11 +996,11 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
             <MobileIcon name="details" />详情
           </button>}
           {!!transcript?.tools?.length && <ToolToggle visible={toolsVisible} onChange={setShowTools} />}
-          {firstFailure && <button type="button" className="orchestrate-failure-count" disabled={focusPending}
+          {firstFailure && <button type="button" className="console-failure-count" disabled={focusPending}
             title="定位首个失败节点" onClick={locateFailure}>{navigation.failures} 失败</button>}
-          <button type="button" className="dock-dialog__cancel orchestrate-abort" disabled={unavailable} aria-label="中止" title="中止"
+          <button type="button" className="dock-dialog__cancel console-abort" disabled={unavailable} aria-label="中止" title="中止"
             onClick={() => void operate(agent, 'abort')}>{mobile ? <MobileIcon name="abort" /> : '中止'}</button>
-          <button type="button" className="dock-dialog__cancel orchestrate-release" disabled={releasing} aria-label="释放会话" title="释放会话"
+          <button type="button" className="dock-dialog__cancel console-release" disabled={releasing} aria-label="释放会话" title="释放会话"
             onClick={() => void operate(agent, 'release')}>{mobile ? <MobileIcon name="release" /> : '释放会话'}</button>
         </div>
         </header>
@@ -1010,7 +1010,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
             onPage={showPage} tall={tall} resize={resizeDrawer} />
           : <ContextPanel id={panelId} collapsed={collapsed} height={desktopPanel.height}
             onResize={height => saveDesktopPanel({ ...desktopPanel, height })}>{tree}{details}</ContextPanel>)}
-        <div className="orchestrate-conversation-alerts">
+        <div className="console-conversation-alerts">
         {releaseError && <p role="alert">{releaseError}</p>}
         {abortError && <p role="alert">{abortError}</p>}
         {agent.initialInputFailure && <p role="alert">{agent.initialInputFailure.message}</p>}

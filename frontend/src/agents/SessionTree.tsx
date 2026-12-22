@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { OrchestrateAgent, OrchestrateConversationPhase, OrchestratePhase, OrchestrateTool, OrchestrateWorkflow } from '../controllers/agentController'
+import type { ConsoleAgent, ConsoleConversationPhase, ConsolePhase, ConsoleTool, ConsoleWorkflow } from '../controllers/agentController'
 
-type WorkflowCall = OrchestrateWorkflow['calls'][number]
+type WorkflowCall = ConsoleWorkflow['calls'][number]
 const callStatuses = { active: '执行中', finished: '已结束', cancelled: '已取消' } as const
 export function callStatusLabel(status: WorkflowCall['status']) {
   return callStatuses[status]
@@ -9,14 +9,14 @@ export function callStatusLabel(status: WorkflowCall['status']) {
 
 const phaseLabels = { generating: '生成中', tools: '工具中', waiting: '等待中', 'after-run': '运行后', idle: '空闲', failed: '失败' } as const
 
-function ConversationPhase({ phase }: { phase?: OrchestratePhase }) {
+function ConversationPhase({ phase }: { phase?: ConsolePhase }) {
   return phase && <>
-    <span className="orchestrate-tree-phase" data-phase={phase}>{phaseLabels[phase]}</span>
-    <span className="orchestrate-tree-flow" aria-hidden="true" />
+    <span className="console-tree-phase" data-phase={phase}>{phaseLabels[phase]}</span>
+    <span className="console-tree-flow" aria-hidden="true" />
   </>
 }
 
-export function directTasks(tools: OrchestrateTool[] | undefined, rootId: number) {
+export function directTasks(tools: ConsoleTool[] | undefined, rootId: number) {
   if (!tools?.length) return
   let tasks: Map<string, string> | undefined
   for (const tool of tools) {
@@ -91,7 +91,7 @@ type FocusProps = {
   focusedConversationId: number
   disabled: boolean
   onFocus: (conversationId: number) => void
-  phases: Map<number, OrchestratePhase>
+  phases: Map<number, ConsolePhase>
 }
 
 function TreeItem({ title, disambiguator, call, conversationId, children, root = false, focus, tasks, failures }: {
@@ -119,20 +119,20 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
   }, [focus.location, root, call?.callId])
   const hasChildren = children.length > 0 || Boolean(tasks?.size)
   return <li aria-label={label}>
-    <div className="orchestrate-tree-item">
-      {hasChildren && <button type="button" className="orchestrate-tree-disclosure" aria-expanded={expanded}
+    <div className="console-tree-item">
+      {hasChildren && <button type="button" className="console-tree-disclosure" aria-expanded={expanded}
         aria-label={branchLabel} onClick={() => setExpanded(!expanded)}>{expanded ? '▾' : '▸'}</button>}
-      <button type="button" className="orchestrate-tree-row orchestrate-tree-edge" aria-label={label}
+      <button type="button" className="console-tree-row console-tree-edge" aria-label={label}
         title={fullName} aria-description={fullName}
         data-located={located || undefined} aria-current={conversationId === focus.focusedConversationId ? 'true' : undefined} data-phase={phase}
         disabled={focus.disabled || conversationId === undefined}
         onClick={() => { if (conversationId !== undefined) focus.onFocus(conversationId) }}>
-        {root && <span className="orchestrate-tree-kind">根</span>}
+        {root && <span className="console-tree-kind">根</span>}
         <strong>{title}</strong>
-        {disambiguator && <span className="orchestrate-node-id">{disambiguator}</span>}
-        {failures > 0 && <span className="orchestrate-failure-count">{failures} 失败</span>}
-        {call && (terminal || (!phase && !failures)) && <span className="orchestrate-tree-status">{callStatusLabel(call.status)}</span>}
-        {conversationId === undefined && <span className="orchestrate-tree-status">{call?.status === 'active' ? '正在建立会话' : '会话不可用'}</span>}
+        {disambiguator && <span className="console-node-id">{disambiguator}</span>}
+        {failures > 0 && <span className="console-failure-count">{failures} 失败</span>}
+        {call && (terminal || (!phase && !failures)) && <span className="console-tree-status">{callStatusLabel(call.status)}</span>}
+        {conversationId === undefined && <span className="console-tree-status">{call?.status === 'active' ? '正在建立会话' : '会话不可用'}</span>}
         <ConversationPhase phase={phase} />
       </button>
     </div>
@@ -141,7 +141,7 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
         disambiguator={duplicates?.has(branchName(branch)) ? branch.source?.nodeId ?? branch.call.callId : undefined}
         conversationId={branch.call.conversationId} failures={branch.failures} focus={focus}>{branch.children}</TreeItem>)}
       {tasks && Array.from(tasks, ([id, name]) => <li key={id} aria-label={`Task 委派 ${name}`}>
-        <div className="orchestrate-tree-row orchestrate-tree-task"><span className="orchestrate-tree-kind">Task</span><strong title={name}>{name}</strong></div>
+        <div className="console-tree-row console-tree-task"><span className="console-tree-kind">Task</span><strong title={name}>{name}</strong></div>
       </li>)}
     </ol>}
   </li>
@@ -149,18 +149,18 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
 
 export function SessionTree({ agent, branches, root, tasks, phases, failures, ...focus }: {
   failures: number
-  agent: OrchestrateAgent
+  agent: ConsoleAgent
   branches: Branch[]
   root?: WorkflowCall
   tasks?: Map<string, string>
-  phases?: OrchestrateConversationPhase[]
+  phases?: ConsoleConversationPhase[]
 } & Omit<FocusProps, 'phases'>) {
   const phaseById = new Map(phases?.map(entry => [entry.conversationId, entry.phase]))
   const tree = useRef<HTMLElement>(null)
   useEffect(() => {
     if (focus.location) tree.current?.querySelector('[data-located]')?.scrollIntoView?.({ block: 'nearest' })
   }, [focus.location])
-  return <section ref={tree} className="orchestrate-session-tree" aria-label="会话树">
+  return <section ref={tree} className="console-session-tree" aria-label="会话树">
     <h3>会话树</h3>
     <ol>
       <TreeItem root failures={failures} title={root?.mapTitle ?? agent.name} call={root} conversationId={agent.conversationId}

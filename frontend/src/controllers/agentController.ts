@@ -174,7 +174,7 @@ export function launchAgent(input: {
   return request('/api/agents', jsonInit('POST', input), isAgentLaunch)
 }
 
-export type OrchestrateAgent = {
+export type ConsoleAgent = {
   model: string
   thinking: string
   agentId: string
@@ -186,7 +186,7 @@ export type OrchestrateAgent = {
   failure?: { code: string; message: string; exitUnconfirmed?: boolean }
 }
 
-export async function launchOrchestrateAgent(input: {
+export async function launchConsoleAgent(input: {
   dockId: string
   taskId: string
   purpose?: 'chief'
@@ -198,9 +198,9 @@ export async function launchOrchestrateAgent(input: {
   prompt?: string
   input: string
   sendInitialMessage?: boolean
-}): Promise<AgentResult<OrchestrateAgent>> {
+}): Promise<AgentResult<ConsoleAgent>> {
   try {
-    const response = await fetch('/api/agents/orchestrate', jsonInit('POST', input))
+    const response = await fetch('/api/agents/console', jsonInit('POST', input))
     const body = await response.json()
     if (body?.status === 'ready' && typeof body.agentId === 'string' && typeof body.runId === 'string' &&
         typeof body.name === 'string' && Number.isSafeInteger(body.conversationId) && body.conversationId > 0 &&
@@ -215,11 +215,11 @@ export async function launchOrchestrateAgent(input: {
   return { kind: 'unreachable' }
 }
 
-type OrchestrateMessage = { entryId: number; role: 'user' | 'assistant'; text: string; timestamp?: number }
+type ConsoleMessage = { entryId: number; role: 'user' | 'assistant'; text: string; timestamp?: number }
 
-const ORCHESTRATE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
+const CONSOLE_STATUSES = ['ready', 'aborting', 'releasing', 'released', 'release-unconfirmed', 'failed'] as const
 
-export type OrchestrateTool = {
+export type ConsoleTool = {
   conversationId: number
   entryId: number
   callId: string
@@ -238,7 +238,7 @@ export type OrchestrateTool = {
   offset?: number
   limit?: number
   timeout?: number
-  target?: OrchestrateToolTarget
+  target?: ConsoleToolTarget
   dispatchAttempt?: { attemptId: string; script?: boolean }
 }
 
@@ -251,7 +251,7 @@ export type ScriptOutputObservation = {
 
 // A chief delegation receipt carries a structured target. Only the target
 // shape is projected; the page never reads the child Agent.
-export type OrchestrateToolTarget = {
+export type ConsoleToolTarget = {
   kind: 'task' | 'map'
   botId?: string
   callId?: string
@@ -264,7 +264,7 @@ export type MapApprovalSchema = { type: 'object'; properties?: Record<string, Ma
 export type MapApprovalInput = { id: string; required: boolean; schema?: MapApprovalSchema }
 export type MapApprovalForm = { inputs?: MapApprovalInput[]; parameters?: Record<string, unknown> }
 
-export type OrchestrateConfirmation = {
+export type ConsoleConfirmation = {
   confirmationId: string
   title: string
   message: string
@@ -273,17 +273,17 @@ export type OrchestrateConfirmation = {
 
 type WorkflowOutputs = { id: string; path: string }[]
 
-export type OrchestrateNodeExecution =
+export type ConsoleNodeExecution =
   | { kind: 'native'; conversationId: number }
   | { kind: 'external'; agentId?: string }
   | { kind: 'script'; pid?: number }
   | { kind: 'end'; agentId?: string }
 
-export const ORCHESTRATE_PHASES = ['generating', 'tools', 'waiting', 'after-run', 'idle', 'failed'] as const
-export type OrchestratePhase = typeof ORCHESTRATE_PHASES[number]
-export type OrchestrateConversationPhase = { conversationId: number; phase: OrchestratePhase }
+export const CONSOLE_PHASES = ['generating', 'tools', 'waiting', 'after-run', 'idle', 'failed'] as const
+export type ConsolePhase = typeof CONSOLE_PHASES[number]
+export type ConsoleConversationPhase = { conversationId: number; phase: ConsolePhase }
 
-export type OrchestrateWorkflow = {
+export type ConsoleWorkflow = {
   calls: {
     callId: string
     parentCallId?: string
@@ -296,7 +296,7 @@ export type OrchestrateWorkflow = {
       title?: string
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
-      execution?: OrchestrateNodeExecution
+      execution?: ConsoleNodeExecution
       approved?: 'auto' | 'manual' | null
       collected?: boolean
       outputs?: WorkflowOutputs
@@ -305,15 +305,15 @@ export type OrchestrateWorkflow = {
   }[]
 }
 
-export type OrchestrateSnapshot = {
-  workflow?: OrchestrateWorkflow
-  phases?: OrchestrateConversationPhase[]
-  confirmations?: OrchestrateConfirmation[]
-  status: typeof ORCHESTRATE_STATUSES[number]
+export type ConsoleSnapshot = {
+  workflow?: ConsoleWorkflow
+  phases?: ConsoleConversationPhase[]
+  confirmations?: ConsoleConfirmation[]
+  status: typeof CONSOLE_STATUSES[number]
   conversationId?: number
   focusedConversationId?: number
-  messages: OrchestrateMessage[]
-  tools?: OrchestrateTool[]
+  messages: ConsoleMessage[]
+  tools?: ConsoleTool[]
   streamingText?: string
   working: boolean
   inputCompleted?: string
@@ -321,16 +321,16 @@ export type OrchestrateSnapshot = {
   abortFailure?: { code: string; message: string }
   releaseFailure?: { code: string; message: string }
   inputFailure?: { requestId: string; code: string; message: string }
-  failure?: OrchestrateAgent['failure']
+  failure?: ConsoleAgent['failure']
 }
 
 const toolStatuses = { pending: true, running: true, sleeping: true, waiting: true, done: true }
-const phaseNames = new Set<string>(ORCHESTRATE_PHASES)
+const phaseNames = new Set<string>(CONSOLE_PHASES)
 const optionalToolNumber = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value))
 const optionalToolFlag = (value: unknown) => value === undefined || typeof value === 'boolean'
 const boundedToolText = (value: unknown, limit: number) => value === undefined || (isString(value) && value.length <= limit)
 
-function isToolTarget(value: unknown): value is OrchestrateToolTarget {
+function isToolTarget(value: unknown): value is ConsoleToolTarget {
   if (!value || typeof value !== 'object') return false
   const target = value as Record<string, unknown>
   return (target.kind === 'task' || target.kind === 'map') &&
@@ -338,7 +338,7 @@ function isToolTarget(value: unknown): value is OrchestrateToolTarget {
     isNullableString(target.taskId) && isNullableString(target.agentId)
 }
 
-function isOrchestrateTool(value: unknown): value is OrchestrateTool {
+function isConsoleTool(value: unknown): value is ConsoleTool {
   if (typeof value !== 'object' || value === null) return false
   const tool = value as Record<string, unknown>
   return Number.isSafeInteger(tool.conversationId) && Number.isSafeInteger(tool.entryId) && isString(tool.callId) &&
@@ -353,7 +353,7 @@ function isOrchestrateTool(value: unknown): value is OrchestrateTool {
     (tool.dispatchAttempt === undefined || isDispatchAttempt(tool.dispatchAttempt))
 }
 
-function isDispatchAttempt(value: unknown): value is NonNullable<OrchestrateTool['dispatchAttempt']> {
+function isDispatchAttempt(value: unknown): value is NonNullable<ConsoleTool['dispatchAttempt']> {
   if (!value || typeof value !== 'object') return false
   const { attemptId, script } = value as Record<string, unknown>
   return isString(attemptId) && attemptId.length > 0 && attemptId.length <= 128 && optionalToolFlag(script)
@@ -370,26 +370,26 @@ function isScriptOutputObservation(value: unknown): value is ScriptOutputObserva
     lines.every(line => isString(line) && line.length <= 512) && isPositiveInteger(lastOutputAt)
 }
 
-function isTranscript(value: unknown): value is OrchestrateTranscript {
+function isTranscript(value: unknown): value is ConsoleTranscript {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
   return Array.isArray(view.messages) && view.messages.every(message => message && Number.isSafeInteger(message.entryId) &&
     (message.role === 'user' || message.role === 'assistant') && isString(message.text) &&
     (message.timestamp === undefined || (Number.isSafeInteger(message.timestamp) && Math.abs(message.timestamp) <= 8.64e15))) &&
-    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isOrchestrateTool)))
+    (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isConsoleTool)))
 }
 
 function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | undefined {
   return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
 }
 
-function isConversationPhase(value: unknown): value is OrchestrateConversationPhase {
+function isConversationPhase(value: unknown): value is ConsoleConversationPhase {
   if (!value || typeof value !== 'object') return false
   const entry = value as Record<string, unknown>
   return isPositiveInteger(entry.conversationId) && typeof entry.phase === 'string' && phaseNames.has(entry.phase)
 }
 
-function isNodeExecution(value: unknown): value is OrchestrateNodeExecution {
+function isNodeExecution(value: unknown): value is ConsoleNodeExecution {
   if (!value || typeof value !== 'object' || !('kind' in value)) return false
   const execution = value as Record<string, unknown>
   if (execution.kind === 'native') return Number.isSafeInteger(execution.conversationId) && (execution.conversationId as number) > 0
@@ -398,7 +398,7 @@ function isNodeExecution(value: unknown): value is OrchestrateNodeExecution {
   return false
 }
 
-function isOrchestrateWorkflow(value: unknown): value is OrchestrateWorkflow {
+function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
   if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
   const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
   return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
@@ -413,7 +413,7 @@ function isOrchestrateWorkflow(value: unknown): value is OrchestrateWorkflow {
       (node.latestReportBody === undefined || isString(node.latestReportBody))))
 }
 
-function isOrchestrateConfirmation(value: unknown): value is OrchestrateConfirmation {
+function isConsoleConfirmation(value: unknown): value is ConsoleConfirmation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) && isString(item.message) &&
@@ -421,10 +421,10 @@ function isOrchestrateConfirmation(value: unknown): value is OrchestrateConfirma
       typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt))
 }
 
-function isOrchestrateSnapshot(value: unknown): value is OrchestrateSnapshot & Pick<OrchestrateAgent, 'agentId' | 'runId'> {
+function isConsoleSnapshot(value: unknown): value is ConsoleSnapshot & Pick<ConsoleAgent, 'agentId' | 'runId'> {
   if (typeof value !== 'object' || value === null) return false
   const view = value as Record<string, unknown>
-  return isString(view.agentId) && isString(view.runId) && ORCHESTRATE_STATUSES.some(status => view.status === status) &&
+  return isString(view.agentId) && isString(view.runId) && CONSOLE_STATUSES.some(status => view.status === status) &&
     (view.conversationId === undefined || isPositiveInteger(view.conversationId)) &&
     (view.focusedConversationId === undefined || isPositiveInteger(view.focusedConversationId)) &&
     typeof view.working === 'boolean' && isNullableString(view.streamingText) && isNullableString(view.inputCompleted) &&
@@ -434,36 +434,36 @@ function isOrchestrateSnapshot(value: unknown): value is OrchestrateSnapshot & P
     (view.abortFailure === undefined || isErrorBody(view.abortFailure)) &&
     (view.releaseFailure === undefined || isErrorBody(view.releaseFailure)) &&
     (view.failure === undefined || isErrorBody(view.failure)) &&
-    (view.workflow === undefined || isOrchestrateWorkflow(view.workflow)) &&
+    (view.workflow === undefined || isConsoleWorkflow(view.workflow)) &&
     (view.phases === undefined || (Array.isArray(view.phases) && view.phases.every(isConversationPhase))) &&
-    (view.confirmations === undefined || (Array.isArray(view.confirmations) && view.confirmations.every(isOrchestrateConfirmation))) && isTranscript(view)
+    (view.confirmations === undefined || (Array.isArray(view.confirmations) && view.confirmations.every(isConsoleConfirmation))) && isTranscript(view)
 }
 
-const orchestrateBase = '/api/agents/orchestrate'
-const orchestrateAgentUrl = (agentId: string) => orchestrateBase + '/' + encodeURIComponent(agentId)
-const orchestrateHistoryUrl = orchestrateBase + '/history'
+const consoleBase = '/api/agents/console'
+const consoleAgentUrl = (agentId: string) => consoleBase + '/' + encodeURIComponent(agentId)
+const consoleHistoryUrl = consoleBase + '/history'
 
-export type OrchestrateHistoryItem = {
+export type ConsoleHistoryItem = {
   dockId: string
   agentId: string
   name: string
   conversationId: number
-  status: OrchestrateSnapshot['status'] | 'starting' | 'occupied'
+  status: ConsoleSnapshot['status'] | 'starting' | 'occupied'
 }
 
-export type OrchestrateTranscript = Pick<OrchestrateSnapshot, 'messages' | 'tools'>
-export type OrchestrateHistoryTranscript = OrchestrateHistoryItem & OrchestrateTranscript & { transcriptConversationId?: number }
+export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools'>
+export type ConsoleHistoryTranscript = ConsoleHistoryItem & ConsoleTranscript & { transcriptConversationId?: number }
 
-function isHistoryItem(value: unknown): value is Omit<OrchestrateHistoryItem, 'dockId'> {
+function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryItem, 'dockId'> {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.agentId) && isString(item.name) && typeof item.conversationId === 'number' &&
     Number.isSafeInteger(item.conversationId) && item.conversationId > 0 &&
-    (item.status === 'starting' || item.status === 'occupied' || ORCHESTRATE_STATUSES.some(status => item.status === status))
+    (item.status === 'starting' || item.status === 'occupied' || CONSOLE_STATUSES.some(status => item.status === status))
 }
 
-export function fetchActiveOrchestrateAgents() {
-  return request(orchestrateBase, { cache: 'no-store' }, (value): value is { agents: OrchestrateAgent[] } => {
+export function fetchActiveConsoleAgents() {
+  return request(consoleBase, { cache: 'no-store' }, (value): value is { agents: ConsoleAgent[] } => {
     return Boolean(value && typeof value === 'object' && 'agents' in value && Array.isArray(value.agents) &&
       value.agents.every(agent => isHistoryItem(agent) && 'runId' in agent && isString(agent.runId) &&
         (agent.status === 'ready' || agent.status === 'aborting' || agent.status === 'releasing' ||
@@ -471,18 +471,18 @@ export function fetchActiveOrchestrateAgents() {
   })
 }
 
-export type OrchestrateHistoryPage = {
-  agents: OrchestrateHistoryItem[]
+export type ConsoleHistoryPage = {
+  agents: ConsoleHistoryItem[]
   page: number
   pageSize: number
   total: number
   totalPages: number
 }
 
-export function fetchOrchestrateHistory({ page, q }: { page: number; q: string }, signal: AbortSignal) {
+export function fetchConsoleHistory({ page, q }: { page: number; q: string }, signal: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })
   if (q) query.set('q', q)
-  return request(`${orchestrateHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is OrchestrateHistoryPage => {
+  return request(`${consoleHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is ConsoleHistoryPage => {
     if (!value || typeof value !== 'object') return false
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
@@ -491,9 +491,9 @@ export function fetchOrchestrateHistory({ page, q }: { page: number; q: string }
   })
 }
 
-export function fetchOrchestrateTranscript(agentId: string, conversationId?: number) {
+export function fetchConsoleTranscript(agentId: string, conversationId?: number) {
   const query = conversationId === undefined ? '' : '?conversationId=' + conversationId
-  return request(orchestrateHistoryUrl + '/' + encodeURIComponent(agentId) + query, { cache: 'no-store' }, (value): value is OrchestrateHistoryTranscript => {
+  return request(consoleHistoryUrl + '/' + encodeURIComponent(agentId) + query, { cache: 'no-store' }, (value): value is ConsoleHistoryTranscript => {
     if (!isHistoryItem(value) || !('dockId' in value) || !isString(value.dockId) || value.agentId !== agentId) return false
     const transcriptConversationId = (value as Record<string, unknown>).transcriptConversationId
     return (transcriptConversationId === undefined || isPositiveInteger(transcriptConversationId)) &&
@@ -502,7 +502,7 @@ export function fetchOrchestrateTranscript(agentId: string, conversationId?: num
 }
 
 export function fetchScriptOutputPreviews(agentId: string, attemptIds: string[], signal: AbortSignal) {
-  return request(orchestrateAgentUrl(agentId) + '/script-output-previews', {
+  return request(consoleAgentUrl(agentId) + '/script-output-previews', {
     ...jsonInit('POST', { attemptIds }), cache: 'no-store',
     signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
   }, (value): value is { previews: Record<string, ScriptOutputObservation> } => {
@@ -513,19 +513,19 @@ export function fetchScriptOutputPreviews(agentId: string, attemptIds: string[],
   })
 }
 
-export async function resumeOrchestrateAgent(agentId: string): Promise<AgentResult<OrchestrateAgent>> {
+export async function resumeConsoleAgent(agentId: string): Promise<AgentResult<ConsoleAgent>> {
   try {
-    const response = await fetch(orchestrateAgentUrl(agentId) + '/resume', { method: 'POST' })
+    const response = await fetch(consoleAgentUrl(agentId) + '/resume', { method: 'POST' })
     const body = await response.json()
     if (isHistoryItem(body) && body.agentId === agentId && 'runId' in body && isString(body.runId)) {
       if ((response.status === 200 || response.status === 201) && (body.status === 'ready' || body.status === 'aborting')) {
-        return { kind: 'ok', value: body as OrchestrateAgent }
+        return { kind: 'ok', value: body as ConsoleAgent }
       }
       // The native startup was not confirmed, and Windows hasn't confirmed
       // exit either. Keep this run visible so the user can release it.
       if (response.status === 502 && body.status === 'failed' && 'failure' in body && isErrorBody(body.failure) &&
           'exitUnconfirmed' in body.failure && body.failure.exitUnconfirmed === true) {
-        return { kind: 'ok', value: body as OrchestrateAgent }
+        return { kind: 'ok', value: body as ConsoleAgent }
       }
     }
     if (!response.ok) {
@@ -536,12 +536,12 @@ export async function resumeOrchestrateAgent(agentId: string): Promise<AgentResu
   return { kind: 'unreachable' }
 }
 
-const ORCHESTRATE_INPUT_REJECTIONS = new Set(['orchestrate-agent-not-found', 'orchestrate-run-not-ready', 'invalid-orchestrate-input',
-  'orchestrate-input-rejected', 'orchestrate-input-unknown'])
+const CONSOLE_INPUT_REJECTIONS = new Set(['console-agent-not-found', 'console-run-not-ready', 'invalid-console-input',
+  'console-input-rejected', 'console-input-unknown'])
 
-export async function sendOrchestrateInput(agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>, requestId: string, text: string,
+export async function sendConsoleInput(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, requestId: string, text: string,
   conversationId?: number): Promise<AgentResult<{ submissionId: number }>> {
-  const result = await request(orchestrateAgentUrl(agent.agentId) + '/input',
+  const result = await request(consoleAgentUrl(agent.agentId) + '/input',
     jsonInit('POST', { runId: agent.runId, requestId, text, ...(conversationId === undefined ? {} : { conversationId }) }),
     (value): value is { submissionId: number } => {
       if (typeof value !== 'object' || value === null) return false
@@ -549,26 +549,26 @@ export async function sendOrchestrateInput(agent: Pick<OrchestrateAgent, 'agentI
       return receipt.agentId === agent.agentId && receipt.runId === agent.runId && receipt.requestId === requestId &&
         typeof receipt.submissionId === 'number' && Number.isSafeInteger(receipt.submissionId) && receipt.submissionId > 0
     })
-  return result.kind === 'rejected' && !ORCHESTRATE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
+  return result.kind === 'rejected' && !CONSOLE_INPUT_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-const ORCHESTRATE_FOCUS_REJECTIONS = new Set([
-  'orchestrate-agent-not-found', 'orchestrate-run-mismatch', 'orchestrate-run-not-ready', 'orchestrate-focus-unknown',
-  'orchestrate-focus-unavailable', 'orchestrate-focus-unconfirmed', 'invalid-orchestrate-focus',
+const CONSOLE_FOCUS_REJECTIONS = new Set([
+  'console-agent-not-found', 'console-run-mismatch', 'console-run-not-ready', 'console-focus-unknown',
+  'console-focus-unavailable', 'console-focus-unconfirmed', 'invalid-console-focus',
 ])
 
-export async function focusOrchestrateConversation(agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>, conversationId: number): Promise<AgentResult<{ conversationId: number }>> {
-  const result = await request(orchestrateAgentUrl(agent.agentId) + '/focus', jsonInit('POST', { runId: agent.runId, conversationId }),
+export async function focusConsoleConversation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, conversationId: number): Promise<AgentResult<{ conversationId: number }>> {
+  const result = await request(consoleAgentUrl(agent.agentId) + '/focus', jsonInit('POST', { runId: agent.runId, conversationId }),
     (value): value is { conversationId: number } => {
       if (typeof value !== 'object' || value === null) return false
       const receipt = value as Record<string, unknown>
       return receipt.agentId === agent.agentId && receipt.runId === agent.runId && receipt.conversationId === conversationId
     })
-  return result.kind === 'rejected' && !ORCHESTRATE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
+  return result.kind === 'rejected' && !CONSOLE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmOrchestrateOperation(agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
-  return request(orchestrateAgentUrl(agent.agentId) + '/confirm', jsonInit('POST', {
+export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
+  return request(consoleAgentUrl(agent.agentId) + '/confirm', jsonInit('POST', {
     runId: agent.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
   }),
     (value): value is { confirmationId: string; approved: boolean } => {
@@ -579,9 +579,9 @@ export function confirmOrchestrateOperation(agent: Pick<OrchestrateAgent, 'agent
     })
 }
 
-export function operateOrchestrateAgent(agent: Pick<OrchestrateAgent, 'agentId' | 'runId'>, operation: 'abort' | 'release') {
+export function operateConsoleAgent(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, operation: 'abort' | 'release') {
   const outcome = operation === 'abort' ? 'aborted' : 'released'
-  return request(orchestrateAgentUrl(agent.agentId) + '/' + operation, jsonInit('POST', { runId: agent.runId }),
+  return request(consoleAgentUrl(agent.agentId) + '/' + operation, jsonInit('POST', { runId: agent.runId }),
     (value): value is { outcome: typeof outcome } => {
       if (typeof value !== 'object' || value === null) return false
       const receipt = value as Record<string, unknown>
@@ -589,10 +589,10 @@ export function operateOrchestrateAgent(agent: Pick<OrchestrateAgent, 'agentId' 
     })
 }
 
-export function observeOrchestrateAgents(agents: readonly OrchestrateAgent[], receive: (runId: string, snapshot: OrchestrateSnapshot) => void, reconnect: () => void) {
+export function observeConsoleAgents(agents: readonly ConsoleAgent[], receive: (runId: string, snapshot: ConsoleSnapshot) => void, reconnect: () => void) {
   const expectedRuns = new Map(agents.map(agent => [agent.agentId, agent.runId]))
   const query = new URLSearchParams({ ids: [...expectedRuns.keys()].join(',') })
-  const url = orchestrateBase + '/events?' + query
+  const url = consoleBase + '/events?' + query
   let source: EventSource | undefined
   function pause() {
     source?.close()
@@ -610,7 +610,7 @@ export function observeOrchestrateAgents(agents: readonly OrchestrateAgent[], re
       if (source !== current) return
       let value: unknown
       try { value = JSON.parse(event.data) } catch { return }
-      if (isOrchestrateSnapshot(value) && expectedRuns.get(value.agentId) === value.runId) receive(value.runId, value)
+      if (isConsoleSnapshot(value) && expectedRuns.get(value.agentId) === value.runId) receive(value.runId, value)
     })
   }
   document.addEventListener('visibilitychange', sync)
@@ -729,7 +729,7 @@ export function startLabel(start?: HarnessStartOutcome) {
 export type ChiefOpenResult =
   | { kind: 'absent' }
   | { kind: 'starting' }
-  | { kind: 'orchestrate'; agent: OrchestrateAgent }
+  | { kind: 'console'; agent: ConsoleAgent }
   | { kind: 'located'; message: string }
   | { kind: 'unavailable'; agentId: string; message: string }
 
@@ -743,11 +743,11 @@ export async function openChiefAgent(): Promise<ChiefOpenResult> {
   if (typeof body.current?.phase !== 'string') throw new Error('unconfirmed authority')
   if (body.current.phase !== 'registered') return { kind: 'starting' }
   if (body.current.target?.kind === 'pi-durable' && typeof body.current.target.agentId === 'string') {
-    const active = await fetchActiveOrchestrateAgents()
-    if (active.kind !== 'ok') throw new Error('unconfirmed orchestrate chief')
+    const active = await fetchActiveConsoleAgents()
+    if (active.kind !== 'ok') throw new Error('unconfirmed console chief')
     const agent = active.value.agents.find(item => item.agentId === body.current.target.agentId)
-    return agent ? { kind: 'orchestrate', agent }
-      : { kind: 'unavailable', agentId: body.current.target.agentId, message: '当前 chief 不在线，请从 Orchestrate 历史恢复。' }
+    return agent ? { kind: 'console', agent }
+      : { kind: 'unavailable', agentId: body.current.target.agentId, message: '当前 chief 不在线，请从 Console 历史恢复。' }
   }
   if (typeof body.current.agentId === 'string') {
     const reply = await fetch('/api/chief/locate', { method: 'POST' })

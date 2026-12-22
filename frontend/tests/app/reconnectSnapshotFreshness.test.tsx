@@ -65,7 +65,7 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
       return jsonResponse(200, { agents: [] })
     }
     calls.push(url)

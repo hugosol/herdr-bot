@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { fetchScriptOutputPreviews, type OrchestrateTool, type ScriptOutputObservation } from '../controllers/agentController'
+import { fetchScriptOutputPreviews, type ConsoleTool, type ScriptOutputObservation } from '../controllers/agentController'
 
 type PreviewRead = { observation?: ScriptOutputObservation; unavailable?: boolean }
 const emptyPreviewReads = new Map<string, PreviewRead>()
@@ -18,7 +18,7 @@ const WatchNode = createContext<((id: string) => () => void) | undefined>(undefi
 
 export function ScriptPreviews({ agentId, tools, active, historical = false, nodesVisible = false, children }: {
   agentId: string
-  tools?: OrchestrateTool[]
+  tools?: ConsoleTool[]
   active: boolean
   historical?: boolean
   nodesVisible?: boolean
@@ -104,7 +104,7 @@ export function ScriptOutput({ attemptId, known, node = false }: { attemptId: st
     : observation?.state === 'finished' ? '执行已结束 · 最后保存'
     : observation?.state === 'interrupted' ? '跟踪已中断 · 最后保存'
     : read ? '无已保存的输出预览' : '正在读取脚本输出预览…'
-  return <section className="orchestrate-script-preview" aria-label="脚本输出预览">
+  return <section className="console-script-preview" aria-label="脚本输出预览">
     <p>脚本输出预览 · {status}{observation?.saveFailed && ' · 最新输出未能保存'}</p>
     {preview && <pre tabIndex={0}>{preview.lines.join('\n')}</pre>}
   </section>

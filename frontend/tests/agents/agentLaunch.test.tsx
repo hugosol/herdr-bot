@@ -32,7 +32,7 @@ function mockFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    if (url === '/api/agents/orchestrate' && method === 'GET') return jsonResponse(200, { agents: activeAgents })
+    if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: activeAgents })
     return url === '/api/scheduler/bots' ? loadBots() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -124,7 +124,7 @@ async function submitLaunch(user: UserEvent) {
   return dialog
 }
 
-it('orchestrate:launch selects each new initialized Agent and keeps failed attempts out of the tabs', async () => {
+it('console:launch selects each new initialized Agent and keeps failed attempts out of the tabs', async () => {
   // S1 / P3, P5, P10: even identically named launches have distinct IDs; pending or failed initialization is not a tab.
   vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
@@ -146,7 +146,7 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
       ...PREVIEW, harness: 'pi-durable', dockName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       name: '[pi-durable-test] alpha · a7f3c2',
     })
-    if (url === '/api/agents/orchestrate' && method === 'POST') return pending.promise
+    if (url === '/api/agents/console' && method === 'POST') return pending.promise
     if (url.startsWith('/api/agents/history')) return jsonResponse(200, { sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
     return jsonResponse(404, {})
   }, undefined, activeAgents)
@@ -163,10 +163,10 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   await user.click(screen.getByTestId('agent-launch-submit'))
   expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('tab', { name })).not.toBeInTheDocument()
-  const first = calls.find(call => call.url === '/api/agents/orchestrate' && call.method === 'POST')!
+  const first = calls.find(call => call.url === '/api/agents/console' && call.method === 'POST')!
   expect(JSON.parse(first.body!)).toMatchObject({ dockId: 'test/alpha', quickTitle: '配对', expectedName: name, input: '' })
   await act(() => answer(201, { agentId: 'first', runId: 'run-first', name, status: 'ready', conversationId: 1 }))
-  expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('button', { name: '发起 Agent' }))
   const second = within(screen.getByRole('dialog', { name: /发起 Agent/ }))
@@ -197,12 +197,12 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   const start = second.getByTestId('agent-launch-submit')
   await vi.waitFor(() => expect(start).toBeEnabled())
   await user.click(start)
-  const request = JSON.parse(calls.filter(call => call.url === '/api/agents/orchestrate' && call.method === 'POST').at(-1)!.body!)
+  const request = JSON.parse(calls.filter(call => call.url === '/api/agents/console' && call.method === 'POST').at(-1)!.body!)
   expect(request).toMatchObject({ sendInitialMessage: false, input: '', model: 'pi-model', thinking: 'high', quickTitle: '配对', expectedName: name })
   expect(request).not.toHaveProperty('prompt')
   expect(second.getByRole('progressbar', { name: '发起进度' })).not.toHaveAttribute('value')
   await act(() => answer(201, { agentId: 'second', runId: 'run-second', name, status: 'ready', conversationId: 1 }))
-  const tabs = within(screen.getByRole('tablist', { name: 'Orchestrate Agents' })).getAllByRole('tab')
+  const tabs = within(screen.getByRole('tablist', { name: 'Console Agents' })).getAllByRole('tab')
   expect(tabs).toHaveLength(2)
   expect(tabs[0]).toHaveAttribute('aria-selected', 'false')
   expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
@@ -212,7 +212,7 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
   expect(await dialog.findByRole('alert')).toHaveTextContent('未在时限内确认 pi-durable 对话就绪。')
   expect(dialog.queryByRole('progressbar')).toBeNull()
-  expect(within(screen.getByRole('tablist', { name: 'Orchestrate Agents' })).getAllByRole('tab')).toHaveLength(2)
+  expect(within(screen.getByRole('tablist', { name: 'Console Agents' })).getAllByRole('tab')).toHaveLength(2)
 
   // A reply for a dismissed launch must not discard the next draft or navigate away from it.
   await submit()
@@ -224,10 +224,10 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   expect(draft).toBeVisible()
   expect(draft).toHaveValue('新草稿')
   expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
-  expect(calls.filter(call => call.url === '/api/agents/orchestrate' && call.method === 'POST')).toHaveLength(4)
+  expect(calls.filter(call => call.url === '/api/agents/console' && call.method === 'POST')).toHaveLength(4)
 })
 
-it('orchestrate:launch uses the latest Task default when docks arrive after selection', async () => {
+it('console:launch uses the latest Task default when docks arrive after selection', async () => {
   const user = userEvent.setup()
   const docks = Promise.withResolvers<Response>()
   const preset = { ...TASK, harness: 'pi-durable', defaultDock: 'test/beta', model: 'pi-model', thinking: 'medium' }
@@ -240,7 +240,7 @@ it('orchestrate:launch uses the latest Task default when docks arrive after sele
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', taskId: 'second', taskName: 'Second', name: '[Second] alpha · a7f3c2' })
     return jsonResponse(404, {})
   })
-  render(<AgentLaunchDialog orchestrateOnly useTaskDefaultDock onOrchestrateLaunched={vi.fn()} onClose={vi.fn()} />)
+  render(<AgentLaunchDialog consoleOnly useTaskDefaultDock onConsoleLaunched={vi.fn()} onClose={vi.fn()} />)
   await pickLaunchOption(user, screen.getByTestId('task'), 'second')
   await act(async () => docks.resolve(jsonResponse(200, { docks: [
     { id: 'test/beta', path: 'C:\\work\\beta' }, { id: 'test/alpha', path: PREVIEW.dock },
@@ -251,7 +251,7 @@ it('orchestrate:launch uses the latest Task default when docks arrive after sele
     .toMatchObject([{ taskId: 'second', dock: 'test/alpha' }])
 })
 
-it('orchestrate:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
+it('console:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
@@ -262,7 +262,7 @@ it('orchestrate:auth_errors displays a failed startup in the launch alert, not a
     } })
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable' })
-    if (url === '/api/agents/orchestrate' && method === 'POST') return jsonResponse(502, {
+    if (url === '/api/agents/console' && method === 'POST') return jsonResponse(502, {
       agentId: 'owned-agent', runId: 'owned-run', status: 'failed',
       failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
     })

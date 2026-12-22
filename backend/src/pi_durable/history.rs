@@ -39,20 +39,16 @@ const COLUMNS: &str = "agent_id, conversation_id, anchor_conversation_id, launch
 
 impl<S: AsRef<str>, L: std::borrow::Borrow<Launch>, O: Serialize> Metadata<S, L, O> {
     pub(super) fn insert(&self, db: &Connection, recorded: u64) -> anyhow::Result<usize> {
-        self.insert_row(db, recorded, &format!("INSERT INTO inner_agents ({COLUMNS}, first_recorded_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO NOTHING"),
-            self.launch_options.as_ref().map(serde_json::to_string).transpose()?)
-    }
-
-    fn insert_row(&self, db: &Connection, recorded: u64, sql: &str, options: Option<String>) -> anyhow::Result<usize> {
         let launch = self.launch.borrow();
+        let options = self.launch_options.as_ref().map(serde_json::to_string).transpose()?;
         let kind = match self.runtime_kind { RuntimeKind::Legacy => "legacy", RuntimeKind::Native => "native" };
         let purpose = self.purpose.map(|p| match p { Purpose::Chief => "chief", Purpose::Manager => "manager" });
         let thinking = match launch.thinking {
             Thinking::Off => "off", Thinking::Minimal => "minimal", Thinking::Low => "low",
             Thinking::Medium => "medium", Thinking::High => "high", Thinking::Xhigh => "xhigh", Thinking::Max => "max",
         };
-        let mut statement = db.prepare_cached(sql)?;
+        let mut statement = db.prepare_cached(&format!("INSERT INTO inner_agents ({COLUMNS}, first_recorded_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO NOTHING"))?;
         Ok(statement.execute(params![
             self.agent_id.as_ref(), self.conversation_id, self.anchor_conversation_id,
             self.launch_run_id.as_ref().map(AsRef::as_ref), kind, purpose, launch.name, launch.dock_id,
@@ -82,7 +78,7 @@ fn from_row(row: &Row<'_>) -> anyhow::Result<StoredAgent> {
         launch_options: row.get_ref(12)?.as_str_or_null()?.map(serde_json::from_str).transpose()?,
         instructions: row.get(13)?,
     };
-    anyhow::ensure!(valid_id(&metadata.agent_id) && complete(&metadata), "Orchestrate 记录不完整");
+    anyhow::ensure!(valid_id(&metadata.agent_id) && complete(&metadata), "Console 记录不完整");
     Ok(metadata)
 }
 
@@ -90,44 +86,6 @@ fn complete(agent: &StoredAgent) -> bool {
     agent.conversation_id > 0 && Path::new(&agent.cwd).is_absolute()
         && (agent.purpose != Some(Purpose::Manager) || (agent.launch_run_id.is_some()
             && agent.anchor_conversation_id.is_some_and(|anchor| anchor != 0 && anchor != agent.conversation_id)))
-}
-
-/// Only the offline v1→v2 importer reads chat.json and writes the v2 column names.
-pub struct InnerAgentImport(StoredAgent);
-
-impl InnerAgentImport {
-    pub fn parse(id: &str, bytes: &[u8]) -> Option<Self> {
-        let mut record: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-        let fields = record.as_object_mut()?;
-        let original_id = fields.remove("chatId")?;
-        fields.insert("agentId".into(), original_id);
-        let dock_id = fields.remove("zoneId")?;
-        fields.insert("dockId".into(), dock_id);
-        if let Some(options) = fields.get_mut("launchOptions").and_then(serde_json::Value::as_object_mut) {
-            let harness = options.remove("agent")?;
-            options.insert("harness".into(), harness);
-            if let Some(id) = options.remove("zoneId") {
-                options.insert("dockId".into(), id);
-            }
-        }
-        let agent: StoredAgent = serde_json::from_value(record).ok()?;
-        (valid_id(id) && agent.agent_id == id && complete(&agent) && validate_workflow(&agent).is_ok()
-            && agent.conversation_id <= i64::MAX as u64
-            && agent.anchor_conversation_id.is_none_or(|v| v <= i64::MAX as u64)).then_some(Self(agent))
-    }
-
-    pub fn insert(&self, db: &Connection, recorded: u64) -> anyhow::Result<bool> {
-        let options = self.0.launch_options.as_ref().map(|launch| {
-            let mut value = serde_json::to_value(launch)?;
-            value["agent"] = value.as_object_mut().unwrap().remove("harness").unwrap();
-            if let Some(id) = value.as_object_mut().unwrap().remove("dockId") {
-                value["zoneId"] = id;
-            }
-            serde_json::to_string(&value)
-        }).transpose()?;
-        Ok(self.0.insert_row(db, recorded, "INSERT INTO inner_chats
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(chat_id) DO NOTHING", options)? == 1)
-    }
 }
 
 pub(super) fn validate_workflow(metadata: &StoredAgent) -> Result<(), Failure> {
@@ -232,12 +190,12 @@ pub(super) async fn read(State(state): State<AppState>, AgentPath(id): AgentPath
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.clone().filter(|_| valid_id(&id)) else { return not_found(); };
     if query.conversation_id == Some(0) {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-history", "conversation 标识必须为正整数。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-console-history", "conversation 标识必须为正整数。");
     }
     if let (Some(target), Some(agent)) = (query.conversation_id, runtime.get(&id)) {
         let view = agent.status.borrow();
         if matches!(view.status, Status::Ready | Status::Aborting) && !view_owns_conversation(&view, target) {
-            return rejected(StatusCode::NOT_FOUND, "orchestrate-conversation-not-found", "该 conversation 不属于当前 Agent 的运行。");
+            return rejected(StatusCode::NOT_FOUND, "console-conversation-not-found", "该 conversation 不属于当前 Agent 的运行。");
         }
     }
     match tokio::task::spawn_blocking(move || -> Result<Response, Failure> {

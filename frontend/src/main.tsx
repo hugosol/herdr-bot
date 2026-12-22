@@ -19,6 +19,20 @@ if (!root) {
   throw new Error('缺少 #root 挂载点')
 }
 
+function migrateConsoleStorage() {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!/^orchestrate(?:\.(?:desktop-panel|drawer-height)$|:(?:pending|approval-intents):)/.test(key)) continue
+      const target = 'console' + key.slice('orchestrate'.length)
+      const value = localStorage.getItem(key)
+      if (value === null || localStorage.getItem(target) !== null) continue
+      localStorage.setItem(target, value)
+      localStorage.removeItem(key)
+    }
+  } catch { /* Storage may be blocked or full. Keep unmoved entries for the next load. */ }
+}
+
+migrateConsoleStorage()
 bindViewport()
 const page = createRoot(root)
 page.render(<main className="panel"><p role="status">正在读取启动模式……</p></main>)

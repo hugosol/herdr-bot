@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import { startServer } from '../../support/support'
 
-const AGENTS = '/api/agents/orchestrate'
+const AGENTS = '/api/agents/console'
 const agentId = 'phase-agent'
 const runId = 'phase-run'
 
@@ -26,7 +26,7 @@ function phaseFrames(rootPhase: string, runningPhase: string, waitingPhase: stri
 }
 
 async function animationName(edge: Locator) {
-  return edge.locator('.orchestrate-tree-flow').evaluate(element => getComputedStyle(element).animationName)
+  return edge.locator('.console-tree-flow').evaluate(element => getComputedStyle(element).animationName)
 }
 
 async function routeAgent(page: Page, agent: object, nextSnapshot: () => object | Promise<object>) {
@@ -55,7 +55,7 @@ async function routeAgent(page: Page, agent: object, nextSnapshot: () => object 
   return { focusBodies, abortRequests }
 }
 
-test('orchestrate:phase locates the first failed branch only on request and keeps a closed failure closed', async ({ page }, info) => {
+test('console:phase locates the first failed branch only on request and keeps a closed failure closed', async ({ page }, info) => {
   const server = await startServer()
   const allowFailures = Promise.withResolvers<void>()
   const allowRefresh = Promise.withResolvers<void>()
@@ -146,7 +146,7 @@ test('orchestrate:phase locates the first failed branch only on request and keep
   }
 })
 
-test('orchestrate:phase conversation edges animate only while generating or using tools and respect reduced motion', async ({ page }) => {
+test('console:phase conversation edges animate only while generating or using tools and respect reduced motion', async ({ page }) => {
   const server = await startServer()
   const initial = phaseFrames('idle', 'tools', 'waiting')
   let snapshot = initial.snapshot
@@ -161,13 +161,13 @@ test('orchestrate:phase conversation edges animate only while generating or usin
     await expect(running).toContainText('工具中')
     await expect(waiting).toHaveAttribute('data-phase', 'waiting')
     await expect(waiting).toContainText('等待中')
-    await expect.poll(() => animationName(running)).toBe('orchestrate-tree-flow')
+    await expect.poll(() => animationName(running)).toBe('console-tree-flow')
     expect(await animationName(waiting)).toBe('none')
     // Only conversation edges animate. External tasks appear in the selected Map's details.
     await expect(tree.getByText('virtual', { exact: true })).toHaveCount(0)
     const virtual = page.getByRole('region', { name: '执行详情' }).getByLabel('节点 virtual 已启动')
     await expect(virtual).toBeVisible()
-    await expect(virtual.locator('.orchestrate-tree-flow')).toHaveCount(0)
+    await expect(virtual.locator('.console-tree-flow')).toHaveCount(0)
 
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await expect.poll(() => animationName(running)).toBe('none')
@@ -184,7 +184,7 @@ test('orchestrate:phase conversation edges animate only while generating or usin
     expect(focusBodies[0]).toEqual({ runId, conversationId: 3 })
     await expect(root).toHaveAttribute('data-phase', 'generating')
     await expect(root).toContainText('生成中')
-    await expect.poll(() => animationName(root)).toBe('orchestrate-tree-flow')
+    await expect.poll(() => animationName(root)).toBe('console-tree-flow')
     expect(abortRequests).toEqual([])
   } finally {
     await server.stop()

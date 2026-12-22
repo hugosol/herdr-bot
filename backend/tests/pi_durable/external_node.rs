@@ -263,7 +263,7 @@ async fn split_dispatch_keeps_rejected_and_unknown_results_without_replay() {
         assert!(read_json_lines(&host.path().join("submitted.jsonl")).is_empty());
         fs::write(setup.fixture.path("dock/submit"), "").unwrap();
         let result = script_evidence(&setup, "outcomes.json").await;
-        assert_eq!(result["wrong"]["error"]["code"], "orchestrate-operation-invalid");
+        assert_eq!(result["wrong"]["error"]["code"], "console-operation-invalid");
         assert_eq!(result["first"]["ok"], false);
         let message = result["first"]["error"]["message"].as_str().unwrap();
         assert!(message.contains("Agent started") && message.contains(reason), "{message}");

@@ -32,7 +32,7 @@ function mockDockFetch(
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
-    if (url === '/api/agents/orchestrate' && method === 'GET') return jsonResponse(200, { agents: [] })
+    if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     return reply(url, method, body)

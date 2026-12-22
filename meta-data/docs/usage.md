@@ -104,7 +104,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Orchestrate 历史目录与普通 Agent 共用 `herdr-bot.db`，升级前请先[迁移历史目录](../../docs/usage.md#升级前检查)。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `herdr-bot.db`，升级前请先[迁移历史目录](../../docs/usage.md#升级前检查)。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Agent 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -112,7 +112,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## Trigger 页面
 
-在主界面工作组打开 Trigger，与 Orchestrate、agent、Dock 并列，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、Dock 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
+在主界面工作组打开 Trigger，与 Console、agent、Dock 并列，查看当前配置文件中的触发配置，包括禁用项。列表显示配置 ID、启用状态、Bot 名称、目标类型与名称及触发条件摘要；消息动作显示接收目标。点击一项查看完整触发条件、初始发送信息、Dock 及按顺序排列的降级配置。文件输入在编辑发起配置时查看。无法解析的配置或目标引用会显示错误，不代表已生效或执行成功。
 
 点击“新增 Trigger”进入与编辑规则相同的表单。ID 自动生成且不可修改，新规则默认停用，触发条件为“启动时”，主动作为“调用 Bot”，不会自动选择 Bot。保存成功后留在详情；取消或返回列表丢弃新增草稿，不写入配置。新规则的有序降级为空。
 
@@ -177,7 +177,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 `dock_id` 是管理者实际执行位置，不使用 Task 默认 Dock。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 Dock 解析；管理者检查和确认输入后才能派发。`manager_task_id` 只适用于 Map 型 Bot，必须引用 pi-durable manager Task。发起使用所选 Task 的模型、思考级别与固定指示，不改变 Map 或 Task 定义；不支持 Suite 或初始 Skill。服务须配置可加载的 pi-durable 原生 workflow 模块，缺少配置时拒绝发起，不回退到 pi/omp。
 
-旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/agents/orchestrate/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
+旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/agents/console/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
 ## Trigger 定时规则
 
@@ -339,7 +339,7 @@ Task 型 Bot 委派使用公开 HTTP：
 
 ### chief 按 Bot 委派 Map Run
 
-本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的 Orchestrate 中的 chief 与 Map 编排。
+本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的 Console 中的 chief 与 Map 编排。
 
 - 预览请求明确提供 `agentId`、Map 型 `botId`、本次业务 `input`、manager 的 `dockId`、`managerTaskId` 和 `materials: [{id, dockId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`。普通必需材料可以在启动管理者后准备；声明 `parameters: "json"` 或 `parameters: "text"` 的必需参数文件必须在预览前提供，以便用户核对实际参数。不接受未声明的材料 ID、非法／不可读的文件或格式无效的参数内容。文件解析及预检复用既有 Dock／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
 - 确认框显示 Bot 名称、Map 型、manager Dock 与实际目录，以及 `facts.businessInputs`。其中 `userInput` 是本次要求，`parameters` 按参数文件 ID 包含真实 JSON 值或 UTF-8 原文，普通 `materials` 仅保留调用方提供的位置，`outputRule` 是本次输出要求；没有内容的可选区块省略。参数内容完整展示，不以参数文件路径、description 或模型摘要替代。例如 GitHub 仓库探索展示 `clone_request` 内的 `github_url`、`parent_directory` 和本次探索要求。
@@ -641,15 +641,15 @@ Task 页以紧凑清单展示名称、用途、Harness、模型／思考级别�
 模型和可用思考级别以当前 [Task 选项目录](../task-options.toml)为准。`default` 沿用 Harness 默认值，不显式指定思考级别。修改选项目录后，下次打开编辑、保存或发起 Agent 时重新读取，无需重启。
 删除 Task 时先询问是否删除，取消不发出删除请求；删除不影响已经发起的 Agent。
 
-## 从 Task 发起 Orchestrate Agent
+## 从 Task 发起 Console Agent
 
-将普通 Task 的 `harness` 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、Dock 或顶层 `Orchestrate` 入口点击「发起 Agent」，选择已登记的 Dock 和明确的模型；可调整本次的标题、补充说明、模型和思考级别，固定指示只读，不改写 Task。确认初始化后才新增并自动选中该 Agent 的 tab；初始输入投递未确认时会提示，不会自动重发。
+将普通 Task 的 `harness` 设为 `pi-durable`，或使用交付的 `pi-durable-test`。从 Task、Dock 或顶层 `Console` 入口点击「发起 Agent」，选择已登记的 Dock 和明确的模型；可调整本次的标题、补充说明、模型和思考级别，固定指示只读，不改写 Task。确认初始化后才新增并自动选中该 Agent 的 tab；初始输入投递未确认时会提示，不会自动重发。
 
-Orchestrate 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责，也不通过 Trigger 发起。已有的不兼容选择需显式移除。`Orchestrate` 入口位于 `agent` 前。`agent` 列表不展示 Orchestrate Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
+Console 中的普通裸连 Agent 当前使用 pi-durable，不使用 Herdr，不兼容 Pi Suite、可选扩展或初始 Skill；普通裸连 Agent 不承担 chief 或 Map 管理职责，也不通过 Trigger 发起。已有的不兼容选择需显式移除。`Console` 入口位于 `agent` 前。`agent` 列表不展示 Console Agent。chief 与 Map 的发起方式见[chief bot 入口](#chief-bot-入口)及 [scheduler 使用与参考](scheduler.md#从选中-map-校验启动配置)。
 
 对话标题下显示该 Agent 的模型（provider/model）和思考强度；切换、刷新或 Resume 后仍对应所选 Agent，不跟随 Task 后续修改。
 
-普通刷新或重新打开首页时，默认进入 `Orchestrate`，可直接看到活动 Agent；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
+普通刷新或重新打开首页时，默认进入 `Console`，可直接看到活动 Agent；不用点 Resume 或重新发起。页面读取持久正文来补齐观察中断期间的消息和工具结果。若输入回执未确认，页面显示「未确认输入是否提交」，不会自动补发；可点击「按同一请求重传」，不会重复追加已经接纳的输入。待确认的原文和请求标识暂存在当前浏览器，以便关页再打开后仍能重传；未提交的草稿不跨刷新保存。
 
 Agent 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保留路径或单行命令及适用的范围／超时；长命令会省略，工具正文和输出不会显示。状态使用原生值，`done` 仅表示结束，错误和未确认的结果会单独标记。工具以服务用户权限执行；Dock 只决定工作目录，不是沙箱。
 
@@ -671,7 +671,7 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 发起弹窗用亮紫色边框标出入口带入的 Dock、Task 和 Suite。弹窗自动选择的首个 Task 及其默认值不标色。修改选项后，对应边框恢复普通样式，改回原值也不再标色。切换 Task 会同时取消 Task 和 Suite 的标色，即使两个 Task 使用相同的 Suite；未变的 Dock 保留标色。关闭后重新打开弹窗，按本次入口重新标色。
 
-默认选择 **启动并发送**。改选并点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口切回“启动并发送”可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Orchestrate 中等待输入。此选择不修改 Task。
+默认选择 **启动并发送**。改选并点击 **仅启动**，会话照常加载所选环境并登记历史，不发送固定指示、初始 Skill 或本次输入，Retro 也不生成复盘上下文。在同一窗口切回“启动并发送”可继续编辑原来的输入。Pi 和 OMP 在所选宿主的终端中等待输入，pi-durable（包括 chief）在 Console 中等待输入。此选择不修改 Task。
 
 历史 Agent 的 **Rerun** 打开同一个发起弹窗，沿用上次是否发送初始指示的选择，按已记录的来源 Task、harness、Suite、model、thinking、初始 Skill、固定 prompt、Dock、补充说明和快捷标题预填。没有已记录的快捷标题时使用新的显示编号，不从旧名称猜测标题。缺失信息沿用发起弹窗默认值，可手动补充；不读取当前 node.input 补造历史输入。历史选择不可用时仍打开窗口并提示，修正后才能发起。确认后发起独立 Agent，不加载历史聊天正文，也不继承旧 workflow 执行身份；Suite 资源内容仍使用当前定义。
 
@@ -709,7 +709,7 @@ chief 先呈现已核实的复用方案。用户拒绝复用时，由用户决�
 
 ## 当前 chief 的后端权威
 
-pi-durable chief Task 经 `POST /api/agents/orchestrate`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 Orchestrate 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、Dock 或 Task 分区。pi/omp 的 generic `/api/agents` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
+pi-durable chief Task 经 `POST /api/agents/console`（`purpose=chief`）发起，通过 `POST /api/chief/locate` 定位，并经 Console 历史显式选择记录恢复；所有入口共享同一占位，不按浏览器、Dock 或 Task 分区。pi/omp 的 generic `/api/agents` chief 入口已退役。占位先在本次服务运行中取得再调用 Herdr；chief 启动须在提交初始输入前确认真实原生身份并保存来源。普通会话的名称、客户端声明角色或同名 Task 不授予 chief 资格。
 
 - `GET /api/chief` 返回 `{current: null}` 或 `{current: {claimId, launchId?, agentId?, phase}}`。`claimId` 是本次授权身份，不是密码；`launchId` 标识本次发起，`agentId` 仅在原生身份已确认或用户明确恢复该历史 Agent 时出现。
 - `phase` 为 `starting`（新发起）、`resuming`（恢复占位）、`awaiting-registration`（身份已确认，等待登记）、`registered`（Agent 的角色已确认，不代表在线）或 `uncertain`（已尝试的外部效果未确认）。不能把无 `agentId` 的占位或 `uncertain` 当作“没有 chief”再次发起。

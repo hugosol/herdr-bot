@@ -44,7 +44,7 @@ export function seedHistory(server: E2EServer, records: HistoryFixture[]) {
   usingDatabase(server.dataDirectory, db => insertHistory(db, records))
 }
 
-export function seedOrchestrateHistory(server: E2EServer, records: {
+export function seedConsoleHistory(server: E2EServer, records: {
   agentId: string; name: string; dockId: string; firstRecordedAt: number
 }[]) {
   usingDatabase(server.dataDirectory, db => {

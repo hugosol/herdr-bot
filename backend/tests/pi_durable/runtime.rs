@@ -25,7 +25,7 @@ use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Thre
 use tokio::time::timeout;
 
 const CLI: &str = "pi-durable/dist/cli.mjs";
-const CREATE: &str = "/api/agents/orchestrate";
+const CREATE: &str = "/api/agents/console";
 const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
 

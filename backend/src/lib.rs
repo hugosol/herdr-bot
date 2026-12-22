@@ -70,8 +70,6 @@ pub mod windows_owned_runtime;
 mod node;
 #[cfg(windows)]
 mod pi_durable;
-#[cfg(windows)]
-pub use pi_durable::history::InnerAgentImport;
 pub mod docks;
 
 use std::io;

@@ -498,6 +498,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
         let diagnostic = startup_failure(root.path());
         assert!(diagnostic.contains("herdr-bot.db"), "{diagnostic}");
         assert_eq!(fs::read(&database).unwrap(), before);
+        diagnostic
     };
     fs::write(&database, b"not a SQLite database\0").unwrap();
     rejected();
@@ -507,7 +508,8 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     drop(db);
     rejected();
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
-    rejected();
+    let diagnostic = rejected();
+    assert!(diagnostic.contains("75dc3d07") && diagnostic.contains("migrate-orchestrate-history"), "{diagnostic}");
     fs::remove_file(&database).unwrap();
     common::seed_history(&data, json!({
         "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]

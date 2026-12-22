@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { preflightRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
-import type { OrchestrateAgent } from '../../controllers/agentController'
+import type { ConsoleAgent } from '../../controllers/agentController'
 import { MapLaunchConfirmation } from './MapLaunchConfirmation'
 
 type Props = {
@@ -17,11 +17,11 @@ type Props = {
   onBot: (id: string) => void
   onTask: (id?: string) => void
   onDocks: () => void
-  onOrchestrateLaunched: (agent: OrchestrateAgent) => void
+  onConsoleLaunched: (agent: ConsoleAgent) => void
 }
 
 /** Preflight and launch share the backend's whole-Map admission check. */
-export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultDock, active, onClose, onNode, onBot, onTask, onDocks, onOrchestrateLaunched }: Props) {
+export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultDock, active, onClose, onNode, onBot, onTask, onDocks, onConsoleLaunched }: Props) {
   const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', dock: '', userInput: '' })
   const appliedDefaults = useRef({ file, applied: false })
   useEffect(() => {
@@ -93,7 +93,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
   return <form className="scheduler-run-form" aria-label="发起 Run" onSubmit={event => { event.preventDefault(); void check() }}>
     {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
       setPreview(null)
-      if (result.kind === 'orchestrate') onOrchestrateLaunched(result.agent)
+      if (result.kind === 'console') onConsoleLaunched(result.agent)
       else window.location.hash = `workflow/${encodeURIComponent(result.runId)}`
     }} />}
     <h3>发起 Map · {file}</h3>

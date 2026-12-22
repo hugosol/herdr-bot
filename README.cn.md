@@ -52,11 +52,11 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 | Dock | 在哪里工作。登记本机目录，管理其中的 Git 仓库，发起会话时用它作为工作目录。 |
 | Bot | 哪些能力可以复用。把 Task、TypeScript 脚本或工作流封装成 Bot，既能单独调用，也能组合成流程。 |
 | Scheduler | 多个 Bot 如何协作。用一张 **Map** 定义步骤、依赖和交接方式。Map 还可以调用另一张 Map。 |
-| Orchestrate | 在哪里对话和调度。你可以让 **chief** 先问清需求、推荐合适的 Bot，经你确认后再委派工作，在这里跟进进展。 |
+| Console | 在哪里对话和调度。你可以让 **chief** 先问清需求、推荐合适的 Bot，经你确认后再委派工作，在这里跟进进展。 |
 
 ## 可中断、可恢复的调度
 
-工作流不用一直开着。**pi-durable** 会保存调度链，包括嵌套的 Map。你可以随时关闭服务，之后重新启动，在 **Orchestrate → 历史** 点 **Resume** 接着做。想看某个步骤进行到了哪里，可以进入子 Map 查看，再回到上一级。
+工作流不用一直开着。**pi-durable** 会保存调度链，包括嵌套的 Map。你可以随时关闭服务，之后重新启动，在 **Console → 历史** 点 **Resume** 接着做。想看某个步骤进行到了哪里，可以进入子 Map 查看，再回到上一级。
 
 例如，[创建 Task](./meta-data/workflow-maps/create-task-v2.json) 会调用[创建 Bot](./meta-data/workflow-maps/create-bot-v2.json)，让其他工作流也能使用这个新 Task。即使你在中途改了 Map，恢复时，已经发起的调用仍沿用当时的定义。
 
@@ -81,11 +81,13 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ### 安装 Windows x64 发布版
 
+[Console 中的 pi-durable 对话](./docs/usage.md#console-平台支持与工具权限)目前仅支持 Windows，Linux 尚未适配或验收。
+
 将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。双击 `herdr-bot.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)配置要用的功能。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停止服务及其他写入者并备份，先按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)核对数据格式，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会自动迁移或移动 Task。版本 1 的数据库须停服运行 `migrate-orchestrate-history` 升级。保留的旧 Task 和 Trigger 定义用 `migrate-chat-names` 离线移除命名规则；旧本机配置和 Suite 声明用 `migrate-config` 迁移。最后用 Python 3.11 或更高版本执行 `python scripts/migrate-agents.py --root PATH`，把 `PATH` 换成安装目录。核对预览后追加 `--apply`，转换配置与定义并将数据库升至版本 3。版本 3 的安装运行 `python scripts/migrate-docks.py --root PATH`，核对后追加 `--apply`，转换 Dock 引用并升至版本 4。定制宿主请另存为新文件。
+升级前停止服务及其他写入者并备份，先按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)核对数据格式，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会自动迁移或移动 Task。版本 1 的数据库须先用源码提交 `75dc3d07` 中的 `migrate-orchestrate-history` 在独立副本上升级并核对历史。保留的旧 Task 和 Trigger 定义用 `migrate-chat-names` 离线移除命名规则；旧本机配置和 Suite 声明用 `migrate-config` 迁移。最后用 Python 3.11 或更高版本执行 `python scripts/migrate-agents.py --root PATH`，把 `PATH` 换成安装目录。核对预览后追加 `--apply`，转换配置与定义并将数据库升至版本 3。版本 3 的安装运行 `python scripts/migrate-docks.py --root PATH`，核对后追加 `--apply`，转换 Dock 引用并升至版本 4。定制宿主请另存为新文件。
 
 ### 在 Windows 上编译
 
@@ -112,7 +114,7 @@ node scripts/release.mjs
 
 ### 从源码运行
 
-如果要直接在仓库中运行，改用以下命令构建网页 `backend/static/`、后端和 Orchestrate 使用的 `pi-durable/dist/cli.mjs`：
+如果要直接在仓库中运行，改用以下命令构建网页 `backend/static/`、后端和 Console 使用的 `pi-durable/dist/cli.mjs`：
 
 ```powershell
 npm --prefix frontend run build
@@ -136,9 +138,9 @@ npm --prefix pi-durable run build
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
-| 在 Orchestrate 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
+| 在 Console 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.agent.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
-| 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `core.agent.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#orchestrate-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
+| 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `core.agent.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
 在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。仍在使用 `[core.herdr]` 的部署，请在升级前把宿主选择及命令显式写入 `core.agent_host`。
 
@@ -152,7 +154,7 @@ npm --prefix pi-durable run build
 
 1. 打开 [herdr-bot](http://127.0.0.1:18787/)，进入 **dock → 登记已有目录**，登记一个项目目录。
 2. 在 **task** 创建普通 Task，选好 Harness 和可用的模型。第一次可以先不选 Suite 和初始 Skill。
-3. 点击 **发起 Agent**，选择 Dock，填入本次要求，点击 **发起**。Pi 和 OMP 会话在 **agent** 中查看，pi-durable 对话在 **Orchestrate** 中查看。
+3. 点击 **发起 Agent**，选择 Dock，填入本次要求，点击 **发起**。Pi 和 OMP 会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。
 
 ### 使用 Suite
 

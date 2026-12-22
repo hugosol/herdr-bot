@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { selectAgentOption } from '../../support/ui'
 
-const agentsPath = '/api/agents/orchestrate'
+const agentsPath = '/api/agents/console'
 
 // Only model decisions are controlled. The page, transport, SDK and SQLite are real.
 test('native candidate approval survives page and execution reopen without a second delegation', async ({ page }, info) => {
@@ -161,9 +161,9 @@ test('native candidate approval survives page and execution reopen without a sec
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
     await page.getByRole('tab', { name: '历史', exact: true }).click()
-    const history = page.getByRole('region', { name: 'Orchestrate 历史' })
+    const history = page.getByRole('region', { name: 'Console 历史' })
     await history.locator('summary').click()
     const resumeResponse = page.waitForResponse(response => response.url() === agentUrl + '/resume')
     await history.getByRole('button', { name: `Resume ${identity.name}`, exact: true }).click()
@@ -191,7 +191,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect((await current()).workflow.calls).toHaveLength(1)
     await page.screenshot({ path: info.outputPath('native-single-delegation.png'), fullPage: true })
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath('07-released.png') })
     expect(operations).toEqual([
       { operation: 'abort', runId: oldRun },

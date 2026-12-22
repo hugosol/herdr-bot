@@ -209,12 +209,12 @@ export function createNativeWorkflow(sdk, context, options) {
       await expectDialogInsideViewport(dialog)
       await scrollToDialogAction(dialog, submit)
     }
-    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/orchestrate' && response.request().method() === 'POST')
+    const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/console' && response.request().method() === 'POST')
     await activate(submit, touch)
     const launch = await launchResponse
     expect(launch.ok(), await launch.text()).toBe(true)
     let identity = await launch.json()
-    const agentUrl = server.baseURL + '/api/agents/orchestrate/' + identity.agentId
+    const agentUrl = server.baseURL + '/api/agents/console/' + identity.agentId
     const focusBodies: unknown[] = []
     page.on('request', request => {
       if (request.method() === 'POST' && request.url() === agentUrl + '/focus') focusBodies.push(request.postDataJSON())
@@ -256,9 +256,9 @@ export function createNativeWorkflow(sdk, context, options) {
       // Release only the failed registry entry, after the kernel has confirmed the crash.
       await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toHaveCount(0)
       await page.getByRole('button', { name: '释放会话', exact: true }).click()
-      await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+      await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      const historyPanel = page.getByRole('region', { name: 'Orchestrate 历史' })
+      const historyPanel = page.getByRole('region', { name: 'Console 历史' })
       await historyPanel.locator('summary').click()
       const resumedResponse = page.waitForResponse(response => response.url() === agentUrl + '/resume')
       await historyPanel.getByRole('button', { name: `Resume ${identity.name}`, exact: true }).click()
@@ -295,7 +295,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await expect(retry).toBeEnabled()
     expect(lostStatus).toBe(200)
     await page.reload()
-    await activate(page.getByRole('tab', { name: 'Orchestrate', exact: true }), touch)
+    await activate(page.getByRole('tab', { name: 'console', exact: true }), touch)
     await activate(retry, touch)
     await expect(retry).toHaveCount(0)
     expect(answers).toHaveLength(2)
@@ -384,7 +384,7 @@ export function createNativeWorkflow(sdk, context, options) {
     if (touch) await close.tap()
     await expect(page.getByText('已交付嵌套 Map 结果。文件：' + artifact, { exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath('native-chief-result.png'), fullPage: true })
-    const historyResponse = await page.request.get(server.baseURL + '/api/agents/orchestrate/history/' + identity.agentId)
+    const historyResponse = await page.request.get(server.baseURL + '/api/agents/console/history/' + identity.agentId)
     const history = await historyResponse.json()
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Workflow result:'))).toHaveLength(1)
     if (recovery) {
@@ -409,7 +409,7 @@ export function createNativeWorkflow(sdk, context, options) {
     const { agentId, runId } = identity
     expect(release.request().postDataJSON()).toEqual({ runId })
     expect(await release.json()).toMatchObject({ agentId, runId, outcome: 'released' })
-    await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
     expect(focusBodies).toEqual([
       { runId, conversationId: outer.conversationId },
       { runId, conversationId: inner.conversationId },

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { AgentLaunchDialog } from './AgentLaunchDialog'
 import { agentHistoryHref } from './AgentPanel'
-import { openChiefAgent, type OrchestrateAgent } from '../controllers/agentController'
+import { openChiefAgent, type ConsoleAgent } from '../controllers/agentController'
 
 /** Resolve on every click: another browser can acquire or remove the chief. */
-export function ChiefEntry({ onOrchestrateLaunched }: { onOrchestrateLaunched: (agent: OrchestrateAgent) => void }) {
+export function ChiefEntry({ onConsoleLaunched }: { onConsoleLaunched: (agent: ConsoleAgent) => void }) {
   const [pending, setPending] = useState(false)
   const [launching, setLaunching] = useState(false)
   const [feedback, setFeedback] = useState<{ failed: boolean; message: string; agentId?: string } | null>(null)
@@ -17,8 +17,8 @@ export function ChiefEntry({ onOrchestrateLaunched }: { onOrchestrateLaunched: (
       const result = await openChiefAgent()
       if (result.kind === 'absent') {
         setLaunching(true)
-      } else if (result.kind === 'orchestrate') {
-        onOrchestrateLaunched(result.agent)
+      } else if (result.kind === 'console') {
+        onConsoleLaunched(result.agent)
       } else if (result.kind === 'located') {
         setFeedback({ failed: false, message: result.message })
       } else if (result.kind === 'unavailable') {
@@ -40,6 +40,6 @@ export function ChiefEntry({ onOrchestrateLaunched }: { onOrchestrateLaunched: (
       {pending ? '正在打开…' : 'chief bot'}
     </button>
     {feedback && <p className="chief-entry-feedback" role={feedback.failed ? 'alert' : 'status'}>{feedback.message}{feedback.agentId && <> <a href={agentHistoryHref(feedback.agentId)}>查看历史记录</a></>}</p>}
-    {launching && <AgentLaunchDialog chief onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunching(false)} />}
+    {launching && <AgentLaunchDialog chief onConsoleLaunched={onConsoleLaunched} onClose={() => setLaunching(false)} />}
   </>
 }

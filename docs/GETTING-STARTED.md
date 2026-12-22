@@ -56,7 +56,7 @@
 
 如果默认容器名称不同，把对应的 `implementations.app.config` 或 `implementations.tui.config` 中的 `workspace_name` 改为实际名称。可执行文件不在 `PATH` 时，把相应的命令名改为绝对路径。
 
-### 在 Orchestrate 中使用 pi-durable
+### 在 Console 中使用 pi-durable
 
 普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 pi-pidgin。准备可用的 Pi `auth.json`。`config.toml` 已包含以下设置，确认 `core.agent.harnesses.pi` 指向存放认证文件的目录：
 
@@ -80,7 +80,7 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 1. 双击 `herdr-bot.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\herdr-bot.exe`。默认先读取 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\herdr-bot\herdr-bot.exe --config D:\Apps\herdr-bot\herdr-bot.toml`。
 2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
 3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
-4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Orchestrate** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
+4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
 
 使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
 
@@ -157,19 +157,16 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
+原 Orchestrate 入口现为 **Console**。升级前关闭旧页面，同步更新调用方的 `/api/agents/console` 路径、`kind: "console"` 发起结果和错误码。旧接口不再提供。使用原浏览器和地址重新打开页面时，已保存的待重传输入、审批决定和面板偏好会移到新名称下。仅此次更名不需要升级版本 4 数据库。
+
 使用 chief 或 Map 时，请停服备份数据和原有模块，并同时更新 herdr-bot 的 pi-durable 宿主与上文的 `durable-workflow.mjs`。新版只支持原生 Workflow deployment v4。旧版记录仍在历史目录中，但不能查看正文或恢复；请重新发起 chief 或 Map。要查看旧工作流，请在隔离副本中使用配套的旧宿主和旧模块。此限制不影响普通 Agent 和未启用工作流的裸连对话，`herdr-bot.db` 的版本 4 升级独立于 Workflow deployment。
 
 新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Agent 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。
-2. 从新升级包单独解压 `migrate-orchestrate-history.exe`、`migrate-chat-names.exe`、`migrate-config.exe`、`scripts/migrate-agents.py`、`scripts/migrate-docks.py`、`backend/database/002_to_003_agents.sql` 和 `backend/database/003_to_004_docks.sql`，保留目录结构。在安装目录用 PowerShell 预览历史迁移。若修改过 `core.roots.data`，使用实际目录代替 `.data`。没有数据库和 Orchestrate 历史的新安装不需要迁移。
+2. **版本 1 的数据库必须先升级到版本 2，即使没有 Console 历史。** 旧工具不再随包交付。使用源码提交 `75dc3d07` 的 `migrate-orchestrate-history`，按该版本的 `docs/usage.md` 在独立副本上先预览，再执行。只有旧 `pi-durable-native` 目录而没有数据库，或版本 2 仍需补导旧历史时，也用该工具。核对导入、重复和无效记录，再用核对过的副本继续升级。保留 `pi-durable-native`，查看正文和恢复仍需要原生数据库。版本 3 和 4 不要运行该工具。
 
-   ```powershell
-   .\migrate-orchestrate-history.exe --data .data
-   .\migrate-orchestrate-history.exe --data .data --apply
-   ```
-
-   先核对第一条命令的预览，再执行第二条。**版本 1 的数据库必须升级才能启动新版服务。** 工具在同目录备份旧库，再升级到版本 2 并导入 Orchestrate 历史目录。无效格式和已有记录会跳过。不要删除 `pi-durable-native`，查看正文和恢复仍需其中的原生数据库。若迁移失败，请先解决报错再重试。
+   从新升级包单独解压 `migrate-chat-names.exe`、`migrate-config.exe`、`scripts/migrate-agents.py`、`scripts/migrate-docks.py`、`backend/database/002_to_003_agents.sql` 和 `backend/database/003_to_004_docks.sql`，保留目录结构。
 
    在安装目录中预览移除旧的命名规则，列出主 Task 文件、每个有 Task 的 Suite 和 Trigger 文件。只传实际存在的文件，可重复指定。核对后在命令末尾加 `--apply`；历史名称不变，不要传入运行数据。
 

@@ -35,7 +35,7 @@ pub fn open(directory: &Path) -> Result<Connection> {
                 transaction.commit()?;
             }
             let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            ensure!(version != 1, "数据库结构版本为 1，请停服并运行 migrate-orchestrate-history --data <运行数据目录> --apply");
+            ensure!(version != 1, "数据库结构版本为 1。请停服备份，按升级指南在独立副本中使用源码提交 75dc3d07 的 migrate-orchestrate-history 升到版本 2，再依次升到版本 3 和 4。");
             ensure!(version != 2, "数据库结构版本为 2，请停服并运行 python scripts/migrate-agents.py --root <安装目录> --apply");
             ensure!(version != 3, "数据库结构版本为 3，请停服并运行 python scripts/migrate-docks.py --root <安装目录> --apply");
             ensure!(version == VERSION, "不支持的数据库结构版本 {version}，需要版本 {VERSION}");

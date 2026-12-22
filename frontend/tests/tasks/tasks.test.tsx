@@ -29,7 +29,7 @@ function mockTaskFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    if (url === '/api/agents/orchestrate' && method === 'GET') return jsonResponse(200, { agents: [] })
+    if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
     if (url === '/api/scheduler/bots') return loadBots()
     return url === '/api/docks' && method === 'GET' ? loadDocks() : reply(url, method, body)
   })
@@ -616,7 +616,7 @@ describe('Task tab：读取与展示', () => {
     expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', harness })
   })
 
-  it('orchestrate:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
+  it('console:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
     // S1 / P8: changing the harness while editing a valid Pi Task must not erase its choices to make the save pass.
     const user = userEvent.setup()
     const suite = { id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }

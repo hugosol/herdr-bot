@@ -144,7 +144,7 @@ else process.exit(97);
     const committed = await commitResponse
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
-    const agentUrl = `${endpoint}/api/agents/orchestrate/${launch.agent.agentId}`
+    const agentUrl = `${endpoint}/api/agents/console/${launch.agent.agentId}`
     await expect.poll(async () => {
       const response = await page.request.get(agentUrl)
       if (!response.ok()) return response.status()

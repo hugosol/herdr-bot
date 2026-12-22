@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import './orchestrate-agent.css'
+import './console-agent.css'
 
 type Props = {
   title: string

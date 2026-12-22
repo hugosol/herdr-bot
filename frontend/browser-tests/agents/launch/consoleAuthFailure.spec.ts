@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
 import { jsonPost, selectAgentOption, dockRowFor } from '../../support/ui'
 
-test('orchestrate:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
+test('console:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
   const server = await startServer()
   const secret = 'owned-browser-auth-sentinel'
   try {
@@ -32,7 +32,7 @@ test('orchestrate:auth_errors shows a real structured authentication refusal in 
     await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
     const dialog = page.getByTestId('agent-launch-dialog')
     await selectAgentOption(dialog.getByTestId('task'), task.id)
-    const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/agents/orchestrate` && response.request().method() === 'POST')
+    const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/agents/console` && response.request().method() === 'POST')
     await dialog.getByTestId('agent-launch-submit').click()
     const response = await submission
     expect(response.status()).toBe(502)

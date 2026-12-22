@@ -33,7 +33,7 @@ const manifest = ['--locked', '--manifest-path', 'backend/Cargo.toml'];
 const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--format-version=1', '--no-deps', ...manifest], { cwd: root, encoding: 'utf8' }));
 const { version } = metadata.packages.find(pkg => pkg.name === 'herdr-bot');
 const stem = `herdr-bot-${version}-windows-x64`;
-const binaries = ['herdr-bot', 'migrate-chat-names', 'migrate-config', 'migrate-orchestrate-history'];
+const binaries = ['herdr-bot', 'migrate-chat-names', 'migrate-config'];
 const common = [
     ...binaries.map(name => name + '.exe'), 'herdr-bot.toml',
     'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host', 'scripts', 'backend',

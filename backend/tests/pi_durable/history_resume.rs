@@ -4,7 +4,7 @@
 use super::*;
 use axum::{Json, Router, routing::post};
 
-const HISTORY: &str = "/api/agents/orchestrate/history";
+const HISTORY: &str = "/api/agents/console/history";
 const QUESTION: &str = "Original stored question";
 const ANSWER: &str = "A committed answer.";
 
@@ -254,7 +254,7 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
         "taskId":"pi-durable-test", "quickTitle":"  Review {agent.no}  ", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
     });
     let rejected = post_json_over_tcp(server.addr(), CREATE, &request.to_string()).await;
-    assert_eq!(body(rejected, 400)["code"], "invalid-orchestrate-input");
+    assert_eq!(body(rejected, 400)["code"], "invalid-console-input");
 
     request["sendInitialMessage"] = json!(false);
     let opened = timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &request.to_string())).await.unwrap();
@@ -330,7 +330,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     let focused = body(resume(&server, id).await, 200);
     assert_eq!(focused["runId"], reopened["runId"]);
     assert_eq!(focused["pid"], reopened["pid"]);
-    assert_eq!(body(operate(&server, &old, "release").await, 409)["code"], "orchestrate-run-mismatch");
+    assert_eq!(body(operate(&server, &old, "release").await, 409)["code"], "console-run-mismatch");
     let stale = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
         "runId":old["runId"], "requestId":"stale", "text":"Must not reach the new run",
     }).to_string()).await;
@@ -346,7 +346,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     assert_eq!(history["agents"].as_array().unwrap().len(), 1);
     let previous_history = get_over_tcp(server.addr(), "/api/agents/history").await;
     assert_eq!(previous_history.status, 200);
-    assert!(!previous_history.body.contains(id), "orchestrate Agent leaked into Herdr history");
+    assert!(!previous_history.body.contains(id), "console Agent leaked into Herdr history");
     body(operate(&server, &reopened, "release").await, 200);
     reopened_process.assert_exited().await;
     drop((server, provider));
@@ -454,15 +454,15 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     let contender = timeout(Duration::from_secs(2), post_json_over_tcp(second.addr, &route, "{}")).await;
     fs::remove_file(gate).unwrap();
     let winner = body(timeout(WAIT, starting).await.unwrap().unwrap(), 201);
-    assert_eq!(body(local, 409)["code"], "orchestrate-agent-occupied");
-    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(local, 409)["code"], "console-agent-occupied");
+    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "console-agent-occupied");
     assert_eq!(winner["pid"], held_pid);
     assert!(transcript(&winner).is_empty());
     assert_eq!(winner["working"], false);
     assert!(winner.get("streamingText").is_none());
     assert_eq!(body(get_over_tcp(second.addr, HISTORY).await, 200)["agents"][0]["status"], "occupied");
     assert_eq!(fs::read_to_string(&observation).unwrap().lines().count(), 1);
-    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "console-agent-occupied");
     body(operate(&first, &winner, "release").await, 200);
     held.assert_exited().await;
     let transferred = body(post_json_over_tcp(second.addr, &route, "{}").await, 201);
@@ -502,17 +502,17 @@ async fn refuses_resume_during_release_and_keeps_the_writer_until_exit_is_confir
     timeout(WAIT, exit_held).await.unwrap().unwrap();
     assert_eq!(view(&first, id).await["status"], "releasing");
     let path = format!("{CREATE}/{id}/resume");
-    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-agent-occupied");
-    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "console-agent-occupied");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "console-agent-occupied");
     let failure = body(timeout(WAIT, releasing).await.unwrap().unwrap(), 502);
-    assert_eq!(failure["code"], "orchestrate-release-unconfirmed");
+    assert_eq!(failure["code"], "console-release-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(old.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
     assert_eq!(view(&first, id).await["status"], "release-unconfirmed");
-    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "console-agent-occupied");
     continue_exit.send(()).unwrap();
     debug.join().unwrap();
     old.assert_exited().await;
-    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "console-agent-occupied");
     assert_eq!(body(operate(&first, &agent, "release").await, 200)["outcome"], "released");
     let reopened = body(post_json_over_tcp(other.addr, &path, "{}").await, 201);
     let new = OwnedNode::open(&reopened);
@@ -628,10 +628,10 @@ async fn writer_stays_occupied_after_root_exit_until_the_last_tool_signals() {
         timeout(WAIT, held).await.unwrap().unwrap();
         root.assert_exited().await;
     });
-    assert_eq!(body(response, 502)["code"], "orchestrate-release-unconfirmed");
+    assert_eq!(body(response, 502)["code"], "console-release-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(tool.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
     assert_eq!(body(post_json_over_tcp(other.addr, &format!("{path}/resume"), "{}").await, 409)["code"],
-               "orchestrate-agent-occupied");
+               "console-agent-occupied");
     // A subsequent explicit release must still wait on the original handle,
     // even though a new Job snapshot can no longer find the terminating tool.
     let (response, ()) = tokio::join!(post_json_over_tcp(owner.addr, &release, &run), async {

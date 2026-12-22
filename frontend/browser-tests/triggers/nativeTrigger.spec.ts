@@ -84,7 +84,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     await server.restart()
     type Agent = { agentId: string; runId: string; name: string }
     async function agents(): Promise<Agent[]> {
-      const response = await page.request.get(server.baseURL + '/api/agents/orchestrate')
+      const response = await page.request.get(server.baseURL + '/api/agents/console')
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).agents
     }
@@ -96,7 +96,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     const initialAgents = await agents()
     const chief = initialAgents.find(agent => chiefName.test(agent.name))!
     async function messages() {
-      const response = await page.request.get(server.baseURL + '/api/agents/orchestrate/history/' + chief.agentId)
+      const response = await page.request.get(server.baseURL + '/api/agents/console/history/' + chief.agentId)
       expect(response.ok(), await response.text()).toBe(true)
       const transcript = await response.json()
       return transcript.messages.filter((message: { role: string }) => message.role === 'user').map((message: { text: string }) => message.text) as string[]

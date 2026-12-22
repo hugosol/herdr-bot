@@ -84,7 +84,7 @@ describe('多页面经由各自的观察连接收敛', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+        if (String(input) === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
           return Response.json({ agents: [] })
         }
         const body = typeof init?.body === 'string' ? init.body : null

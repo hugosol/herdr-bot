@@ -104,8 +104,8 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const conversationWrites: { url: string; runId: string; conversationId: number }[] = []
     page.on('request', request => {
       const pathname = new URL(request.url()).pathname
-      if (pathname.startsWith('/api/agents/orchestrate/history/')) historyReads.push(request.url())
-      if (request.method() === 'POST' && /^\/api\/agents\/orchestrate\/[^/]+\/(focus|input)$/.test(pathname)) {
+      if (pathname.startsWith('/api/agents/console/history/')) historyReads.push(request.url())
+      if (request.method() === 'POST' && /^\/api\/agents\/console\/[^/]+\/(focus|input)$/.test(pathname)) {
         const { runId, conversationId } = request.postDataJSON()
         conversationWrites.push({ url: request.url(), runId, conversationId })
       }
@@ -154,12 +154,12 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const committed = await commitResponse
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
-    expect(launch.kind).toBe('orchestrate')
+    expect(launch.kind).toBe('console')
     expect(launch.agent).toMatchObject({ purpose: 'manager', thinking: 'low' })
     const identity = launch.agent
-    const agentUrl = `${endpoint}/api/agents/orchestrate/${identity.agentId}`
-    const orchestrateTab = page.getByRole('tab', { name: 'Orchestrate', exact: true })
-    await expect(orchestrateTab).toHaveAttribute('aria-selected', 'true')
+    const agentUrl = `${endpoint}/api/agents/console/${identity.agentId}`
+    const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
+    await expect(consoleTab).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toHaveCount(0)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
       expect.objectContaining({ agent_kind: harness, args: expect.arrayContaining([entrypoint]) }),
@@ -268,7 +268,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const childConversationId = childCall.conversationId
     expect(historyReads.filter(url => url.includes('conversationId=' + childConversationId))).toEqual([])
     const childHistory = page.waitForResponse(response => response.url() ===
-      `${endpoint}/api/agents/orchestrate/history/${identity.agentId}?conversationId=${childConversationId}`)
+      `${endpoint}/api/agents/console/history/${identity.agentId}?conversationId=${childConversationId}`)
     await childEdge.click()
     expect((await childHistory).ok(), 'child history read').toBe(true)
     await observeCompletedChild()
@@ -296,7 +296,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await expect(showTools).toBeVisible()
     await expect(dispatch).toBeHidden()
     const rootHistory = page.waitForResponse(response => response.url() ===
-      `${endpoint}/api/agents/orchestrate/history/${identity.agentId}`)
+      `${endpoint}/api/agents/console/history/${identity.agentId}`)
     await rootEdge.click()
     expect((await rootHistory).ok(), 'root history read').toBe(true)
     await expect(rootEdge).toHaveAttribute('aria-current', 'true')
@@ -381,9 +381,9 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     expect(followUpConversation).toContain('"map":"' + childMap + '"')
     expect(followUpConversation).not.toContain('"request":"' + requestText + '"')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
-    expect((await (await page.request.get(endpoint + '/api/agents/orchestrate')).json()).agents).toHaveLength(1)
+    expect((await (await page.request.get(endpoint + '/api/agents/console')).json()).agents).toHaveLength(1)
     const rootAfterInput = page.waitForResponse(response => response.url() ===
-      `${endpoint}/api/agents/orchestrate/history/${identity.agentId}`)
+      `${endpoint}/api/agents/console/history/${identity.agentId}`)
     await details.getByRole('button', { name: '返回父 Manager', exact: true }).click()
     expect((await rootAfterInput).ok(), 'root history after child input').toBe(true)
     await expect(composer).toHaveValue(parentDraft)
@@ -398,15 +398,15 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await expect(transcript).toContainText(followUpReply)
 
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
     const deleted = await page.request.post(`${endpoint}/api/scheduler/maps/${rootMap}/delete`, { data: {} })
     expect(deleted.ok(), await deleted.text()).toBe(true)
     expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
     const replay = await page.request.post(committed.url(), { data: { approved: true } })
     expect(replay.ok(), await replay.text()).toBe(true)
-    expect(await replay.json()).toMatchObject({ kind: 'orchestrate', agent: { agentId: identity.agentId, runId: identity.runId,
+    expect(await replay.json()).toMatchObject({ kind: 'console', agent: { agentId: identity.agentId, runId: identity.runId,
       conversationId: identity.conversationId } })
-    const historyResponse = await page.request.get(`${endpoint}/api/agents/orchestrate/history/${identity.agentId}`)
+    const historyResponse = await page.request.get(`${endpoint}/api/agents/console/history/${identity.agentId}`)
     expect(historyResponse.ok(), await historyResponse.text()).toBe(true)
     expect((await historyResponse.json()).messages.filter((message: { role: string; text: string }) => message.role === 'user')).toEqual([
       expect.objectContaining({ text: expect.stringContaining(requestText) }),
@@ -426,7 +426,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await observeCompletedChild()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
-    await expect(page.getByText('尚无打开的 Orchestrate Agent。', { exact: true })).toBeVisible()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
   } finally {
     await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
     await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })

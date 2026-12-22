@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
-import type { OrchestrateAgent } from '../controllers/agentController'
+import type { ConsoleAgent } from '../controllers/agentController'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
@@ -56,9 +56,9 @@ function describeFailure(result: DockResult, action: string): string {
 export function DocksPanel({
   active,
   watchFeed,
-  onOrchestrateLaunched,
+  onConsoleLaunched,
 }: {
-  onOrchestrateLaunched?: (agent: OrchestrateAgent) => void
+  onConsoleLaunched?: (agent: ConsoleAgent) => void
   active: boolean
   watchFeed?: DockWatchFeed
 }) {
@@ -661,7 +661,7 @@ export function DocksPanel({
       )}
 
       {agentDock !== null && (
-        <AgentLaunchDialog dock={agentDock} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setAgentDock(null)} />
+        <AgentLaunchDialog dock={agentDock} onConsoleLaunched={onConsoleLaunched} onClose={() => setAgentDock(null)} />
       )}
     </section>
   )

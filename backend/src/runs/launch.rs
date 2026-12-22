@@ -320,14 +320,19 @@ async fn outcome(state: &AppState, id: &str, record: Receipt) -> Result<Value, R
             let (boot_id, started) = epoch(state);
             Err(if &preview_boot == boot_id && deadline > started.elapsed().as_millis() as u64 { pending(id) } else { expired(id) })
         }
-        Receipt::Accepted { result } => Ok(result),
+        Receipt::Accepted { mut result } => {
+            if result["kind"] == "orchestrate" {
+                result["kind"] = json!("console");
+            }
+            Ok(result)
+        }
         Receipt::Rejected { rejection, payload } => Err(rejection.error(payload)),
         Receipt::Submitted { target: Target::Native, run_id } => {
             if matches!(state.runs.read_saved(state, &run_id).await, Ok(SavedRun::Execution(_))) { Ok(json!({"kind":"native","runId":run_id})) }
             else { Err(unknown(id)) }
         }
         Receipt::Submitted { target: Target::Durable, .. } => crate::pi_durable::map_receipt(state, id).await
-            .map(|agent| json!({"kind":"orchestrate","agent":agent})).ok_or_else(|| unknown(id)),
+            .map(|agent| json!({"kind":"console","agent":agent})).ok_or_else(|| unknown(id)),
     }
 }
 
@@ -374,7 +379,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             drop(operation);
             let agent = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.dock, start).await
                 .ok_or_else(|| unknown(&id))?;
-            json!({"kind":"orchestrate","agent":agent})
+            json!({"kind":"console","agent":agent})
         };
         if save(&state, &id, &Receipt::Accepted { result: result.clone() }).is_err() {
             eprintln!("[herdr-bot] cannot cache accepted Map launch receipt {id}");

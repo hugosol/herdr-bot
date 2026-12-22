@@ -413,7 +413,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(menu).toBeFocused()
       await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
       await page.setViewportSize(desktop)
-      await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toBeVisible()
+      await expect(page.getByRole('tab', { name: 'console', exact: true })).toBeVisible()
       await expect(page.getByLabel('Bot 内容 JSON', { exact: true })).toHaveValue(raw)
       expect(page.url()).toBe(url)
       await expect(page.getByTestId('tab-bot')).toHaveAttribute('aria-selected', 'true')
@@ -452,7 +452,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(listing).toBeVisible()
     }
     else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     else if (action === 'hash') {
       await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
       await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { appendFileSync } from 'node:fs'
 import { postAsAgent, registerAgent, startServer, type E2EServer } from '../../support/support'
-import { blockHistoryReads, historyAgent, seedOrchestrateHistory } from '../../support/history'
+import { blockHistoryReads, historyAgent, seedConsoleHistory } from '../../support/history'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -133,7 +133,7 @@ test('Agent search waits for composition and pages whole groups across the catal
 })
 
 for (const width of [1280, 390]) {
-  test(`orchestrate pages the full set of matches and returns to the top at ${width}px`, async ({ page }) => {
+  test(`console pages the full set of matches and returns to the top at ${width}px`, async ({ page }) => {
     server = await startServer()
     appendFileSync(server.localConfigPath, "\n[core.agent.pi-durable]\nauth_file = 'auth.json'\n")
     await server.restart()
@@ -141,17 +141,17 @@ for (const width of [1280, 390]) {
       agentId: index.toString(16).padStart(32, '0'), name: `Report ${index} Review ${index % 2 ? 'AX' : '%_'}`,
       dockId: 'dock-only', firstRecordedAt: 946684800000 - index * 1000,
     }))
-    seedOrchestrateHistory(server, records)
+    seedConsoleHistory(server, records)
     const reads: URL[] = []
     page.on('request', request => {
       const url = new URL(request.url())
-      if (url.pathname === '/api/agents/orchestrate/history') reads.push(url)
+      if (url.pathname === '/api/agents/console/history') reads.push(url)
     })
     await page.setViewportSize({ width, height: 844 })
     await page.goto(server.baseURL)
-    await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: '历史', exact: true }).click()
-    const history = page.getByRole('region', { name: 'Orchestrate 历史' })
+    const history = page.getByRole('region', { name: 'Console 历史' })
     const search = history.getByRole('searchbox', { name: '查找历史' })
     const bottom = pager(page, '底部')
     const rows = history.getByRole('button', { name: /^Report / })
@@ -175,7 +175,7 @@ for (const width of [1280, 390]) {
     expect(reads.map(url => [url.searchParams.get('page'), url.searchParams.get('q')])).toEqual([
       ['1', null], ['3', null], ['1', 'rEvIeW %_'], ['2', 'rEvIeW %_'],
     ])
-    await page.screenshot({ path: test.info().outputPath(`orchestrate-pagination-${width}.png`) })
+    await page.screenshot({ path: test.info().outputPath(`console-pagination-${width}.png`) })
     await pager(page).getByRole('button', { name: '上一页' }).click()
     await expect(rows.first()).toHaveAccessibleName('Report 0 Review %_')
     await expect(rows.first()).toBeInViewport()
@@ -226,7 +226,7 @@ test('history follows membership changes without polling and reopens with fresh 
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
   await page.reload()
-  await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: 'agent', exact: true }).click()
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Agent 历史' })).toHaveCount(0)

@@ -324,7 +324,7 @@ async fn prepare_launch(
     if task.task_type != tasks::TaskType::Normal {
         return Err(Error::Invalid(
             "task-role-retired",
-            "pi/omp 的 chief 与 manager 发起入口已退役；请在 Orchestrate 发起 chief，或通过 Map 发起 manager。".to_string(),
+            "pi/omp 的 chief 与 manager 发起入口已退役；请在 Console 发起 chief，或通过 Map 发起 manager。".to_string(),
         ).into());
     }
     task.harness.require_herdr().map_err(task_preparation_error)?;

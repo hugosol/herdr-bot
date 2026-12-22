@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { OrchestrateNodeExecution, OrchestrateWorkflow } from '../controllers/agentController'
+import type { ConsoleNodeExecution, ConsoleWorkflow } from '../controllers/agentController'
 import { callStatusLabel, duplicateTitles, type Branch, type FailureLocation } from './SessionTree'
 import { ScriptOutput } from './ScriptOutput'
 import './map-details.css'
 
-type WorkflowCall = OrchestrateWorkflow['calls'][number]
+type WorkflowCall = ConsoleWorkflow['calls'][number]
 type WorkflowNode = WorkflowCall['nodes'][number]
 type NodeStatus = WorkflowNode['status']
 
-const executionLabels: Record<OrchestrateNodeExecution['kind'], string> = {
+const executionLabels: Record<ConsoleNodeExecution['kind'], string> = {
   native: 'Map', external: 'Task', script: 'Script', end: 'End',
 }
 
@@ -73,7 +73,7 @@ function NodeDetails({ node, duplicate, seen, location }: {
     onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary aria-label={`节点 ${identity} ${statusLabels[status]}`} title={identity}>
       <strong>{name}</strong>
-      {duplicate && name !== nodeId && <span className="orchestrate-node-id">{nodeId}</span>}
+      {duplicate && name !== nodeId && <span className="console-node-id">{nodeId}</span>}
       <span data-status={status}>{statusLabels[status]}</span>
     </summary>
     <div className="map-node-body" role="group" aria-label={`节点 ${nodeId} 的详情`}>
@@ -137,7 +137,7 @@ function CallDetails({ call, readings, branches, disabled, onFocus, location }: 
   const branch = branches.get(call.callId)
   const parent = branch?.parent
   const duplicates = duplicateTitles(call.nodes, nodeName)
-  return <section ref={viewport} className="orchestrate-map-details" aria-label="执行详情">
+  return <section ref={viewport} className="console-map-details" aria-label="执行详情">
     {parent && <button type="button" className="map-navigation" disabled={disabled || parent.conversationId === undefined}
       onClick={() => { if (parent.conversationId !== undefined) onFocus(parent.conversationId) }}>
       <span aria-hidden="true">‹ </span>返回父 Manager

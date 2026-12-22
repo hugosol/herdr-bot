@@ -26,7 +26,7 @@ const page = {
 
 function mockHistoryFetch(reply: (url: string, init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    if (url === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') return Response.json({ agents: [] })
+    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') return Response.json({ agents: [] })
     return reply(url, init)
   })
 }

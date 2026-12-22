@@ -6,10 +6,10 @@ import { startServer } from '../../support/support'
 import type { E2EServer } from '../../support/support'
 import { expectDialogInsideViewport, expectNoHorizontalOverflow, swipe } from '../../support/ui'
 
-const AGENTS = '/api/agents/orchestrate'
+const AGENTS = '/api/agents/console'
 const agentId = 'f47ac10b-58cc-4372-a567-0e02b2c3d479'
 const runId = 'tree-acceptance-run'
-const evidenceRoot = process.env.HERDR_ORCHESTRATE_EVIDENCE_DIR
+const evidenceRoot = process.env.HERDR_CONSOLE_EVIDENCE_DIR
 
 type Phase = 'generating' | 'tools' | 'waiting' | 'after-run' | 'idle' | 'failed'
 
@@ -88,7 +88,7 @@ async function openWorkspace(page: Page, server: E2EServer, initial: object, ear
 }
 
 async function animationState(control: Locator) {
-  return control.locator('.orchestrate-tree-flow').evaluate(element => {
+  return control.locator('.console-tree-flow').evaluate(element => {
     const style = getComputedStyle(element)
     return { animationName: style.animationName, animationDuration: style.animationDuration,
       animationPlayState: style.animationPlayState }
@@ -112,7 +112,7 @@ async function expectTreeFits(tree: Locator) {
   return overflow
 }
 
-test('orchestrate:390px keeps the session tree navigable without horizontal scrolling', async ({ page }, testInfo) => {
+test('console:390px keeps the session tree navigable without horizontal scrolling', async ({ page }, testInfo) => {
   const server = await startServer()
   try {
     await page.setViewportSize({ width: 390, height: 844 })
@@ -220,7 +220,7 @@ test('orchestrate:390px keeps the session tree navigable without horizontal scro
   }
 })
 
-test.describe('orchestrate:mobile drawer', () => {
+test.describe('console:mobile drawer', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
   test('long history scrolls with the page and restores the reading position after switching branches', async ({ page }) => {
@@ -265,7 +265,7 @@ test.describe('orchestrate:mobile drawer', () => {
       await expect(latest).toBeInViewport({ ratio: 1 })
       await expect(jump).toBeHidden()
       await page.getByRole('button', { name: '返回主导航' }).tap()
-      await expect(page.getByRole('tab', { name: 'Orchestrate', exact: true })).toBeInViewport()
+      await expect(page.getByRole('tab', { name: 'console', exact: true })).toBeInViewport()
     } finally {
       await server.stop()
       await server.cleanup()
@@ -415,7 +415,7 @@ test.describe('orchestrate:mobile drawer', () => {
   })
 })
 
-test('orchestrate:desktop restores reading positions, disclosures and drafts across Manager navigation', async ({ page }, info) => {
+test('console:desktop restores reading positions, disclosures and drafts across Manager navigation', async ({ page }, info) => {
   const server = await startServer()
   try {
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -484,7 +484,7 @@ test('orchestrate:desktop restores reading positions, disclosures and drafts acr
   }
 })
 
-test('orchestrate:desktop resizes independent reading panes and restores height after a collapsed reload', async ({ page }, info) => {
+test('console:desktop resizes independent reading panes and restores height after a collapsed reload', async ({ page }, info) => {
   const server = await startServer()
   try {
     const desktop = { width: 1440, height: 1100 }
@@ -508,7 +508,7 @@ test('orchestrate:desktop resizes independent reading panes and restores height 
     const send = conversation.getByRole('button', { name: '发送', exact: true })
     const toggle = conversation.getByRole('button', { name: '会话树', exact: true })
     const separator = conversation.getByRole('separator', { name: '调整编排区高度' })
-    const panelHeight = () => conversation.locator('.orchestrate-context').evaluate(element => Math.round(element.getBoundingClientRect().height))
+    const panelHeight = () => conversation.locator('.console-context').evaluate(element => Math.round(element.getBoundingClientRect().height))
 
     await expect(separator).toHaveAttribute('aria-orientation', 'horizontal')
     const initial = await panelHeight()
@@ -589,7 +589,7 @@ test('orchestrate:desktop resizes independent reading panes and restores height 
   }
 })
 
-test('orchestrate:H1 evidence covers responsive widths, node and panel expansion, animation and reduced motion', async ({ page }, testInfo) => {
+test('console:H1 evidence covers responsive widths, node and panel expansion, animation and reduced motion', async ({ page }, testInfo) => {
   const server = await startServer()
   const requireEvidence = Boolean(evidenceRoot)
   if (requireEvidence) await page.context().tracing.start({ screenshots: true, snapshots: true, sources: true })
@@ -607,7 +607,7 @@ test('orchestrate:H1 evidence covers responsive widths, node and panel expansion
 
     const running = await animationState(child)
     const paused = await animationState(waiting)
-    expect(running.animationName).toBe('orchestrate-tree-flow')
+    expect(running.animationName).toBe('console-tree-flow')
     expect(running.animationPlayState).toBe('running')
     expect(paused.animationName).toBe('none')
 
@@ -635,7 +635,7 @@ test('orchestrate:H1 evidence covers responsive widths, node and panel expansion
     await expect(waiting).toContainText('等待中')
     if (requireEvidence) await page.screenshot({ path: evidencePath(testInfo, 'h1-reduced-motion.png') })
     await page.emulateMedia({ reducedMotion: 'no-preference' })
-    await expect.poll(async () => (await animationState(child)).animationName).toBe('orchestrate-tree-flow')
+    await expect.poll(async () => (await animationState(child)).animationName).toBe('console-tree-flow')
 
     const execution = page.getByRole('region', { name: '执行详情' })
     const external = execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动')

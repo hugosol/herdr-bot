@@ -17,18 +17,18 @@ function mobileViewport() {
 }
 
 describe('App navigation', () => {
-  it('opens Orchestrate conversations first and returns there after reloading from Agent', async () => {
+  it('opens Console conversations first and returns there after reloading from Agent', async () => {
     const user = userEvent.setup()
     const page = render(<App />)
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
-    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Orchestrate', 'agent', 'dock', 'trigger', 'task', 'suite', 'bot', 'scheduler', 'config'])
-    expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('Orchestrate')
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['console', 'agent', 'dock', 'trigger', 'task', 'suite', 'bot', 'scheduler', 'config'])
+    expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('console')
     expect(screen.getByRole('tabpanel', { name: '对话' })).toBeVisible()
     await user.click(nav.getByRole('tab', { name: 'agent' }))
     expect(screen.getByTestId('panel-agent')).toBeVisible()
     page.unmount()
     render(<App />)
-    expect(screen.getByRole('tabpanel', { name: 'Orchestrate' })).toBeVisible()
+    expect(screen.getByRole('tabpanel', { name: 'console' })).toBeVisible()
     expect(screen.getByTestId('panel-agent')).not.toBeVisible()
   })
 
@@ -45,11 +45,11 @@ describe('App navigation', () => {
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'trigger' })).toBeVisible()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'console' })).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveFocus()
     await user.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveAttribute('aria-selected', 'true')
   })
@@ -138,6 +138,6 @@ describe('App navigation', () => {
   it('keeps the application brand and the active page heading', () => {
     render(<App />)
     expect(screen.getByText('herdr-bot', { exact: true })).toBeVisible()
-    expect(screen.getByRole('heading', { level: 1, name: 'Orchestrate' })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1, name: 'Console' })).toBeVisible()
   })
 })

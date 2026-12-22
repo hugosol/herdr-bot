@@ -224,11 +224,11 @@ impl LaunchRequest {
                 };
                 let expected = match input.purpose {
                     Some(Purpose::Chief) => TaskType::Chief,
-                    Some(Purpose::Manager) => return Err(Error::Invalid("orchestrate-manager-map-required", "manager 必须通过 Map 发起。".into())),
+                    Some(Purpose::Manager) => return Err(Error::Invalid("console-manager-map-required", "manager 必须通过 Map 发起。".into())),
                     None => TaskType::Normal,
                 };
                 if task.harness != Harness::PiDurable || task.task_type != expected {
-                    return Err(Error::Invalid("orchestrate-task-required", "实际 Task 的 harness 与角色必须匹配所选发起入口。".into()));
+                    return Err(Error::Invalid("console-task-required", "实际 Task 的 harness 与角色必须匹配所选发起入口。".into()));
                 }
                 let send_initial_message = input.send_initial_message;
                 if task.env.suite.is_some() || (send_initial_message && task.trigger.skill.is_some()) {
@@ -258,7 +258,7 @@ impl LaunchRequest {
                     let initial = state.prompts.task(&task.trigger.prompt, input.input.as_deref().unwrap_or_default(), files)
                         .map_err(|error| Error::Invalid("prompt-dictionary-invalid", error.to_string()))?;
                     if initial.len() > MAX_INPUT {
-                        return Err(Error::Invalid("invalid-orchestrate-input", "初始指示和输入合计不得超过 64 KiB。".into()));
+                        return Err(Error::Invalid("invalid-console-input", "初始指示和输入合计不得超过 64 KiB。".into()));
                     }
                     (initial, input.input)
                 } else {
@@ -628,19 +628,19 @@ struct Metadata<S, L, O> {
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/agents/orchestrate", get(active_agents).post(launch))
-        .route("/api/agents/orchestrate/history", get(history::list))
-        .route("/api/agents/orchestrate/history/{id}", get(history::read))
-        .route("/api/agents/orchestrate/{id}", get(read_agent))
-        .route("/api/agents/orchestrate/{id}/resume", post(resume))
-        .route("/api/agents/orchestrate/{id}/input", post(submit_input))
-        .route("/api/agents/orchestrate/{id}/focus", post(focus))
-        .route("/api/agents/orchestrate/{id}/script-output-previews", post(native::read_previews))
-        .route("/api/agents/orchestrate/{id}/confirm", post(confirm))
-        .route("/api/agents/orchestrate/{id}/abort", post(abort_agent))
-        .route("/api/agents/orchestrate/{id}/release", post(release_agent))
-        .route("/api/agents/orchestrate/{id}/events", get(events))
-        .route("/api/agents/orchestrate/events", get(workspace_events))
+        .route("/api/agents/console", get(active_agents).post(launch))
+        .route("/api/agents/console/history", get(history::list))
+        .route("/api/agents/console/history/{id}", get(history::read))
+        .route("/api/agents/console/{id}", get(read_agent))
+        .route("/api/agents/console/{id}/resume", post(resume))
+        .route("/api/agents/console/{id}/input", post(submit_input))
+        .route("/api/agents/console/{id}/focus", post(focus))
+        .route("/api/agents/console/{id}/script-output-previews", post(native::read_previews))
+        .route("/api/agents/console/{id}/confirm", post(confirm))
+        .route("/api/agents/console/{id}/abort", post(abort_agent))
+        .route("/api/agents/console/{id}/release", post(release_agent))
+        .route("/api/agents/console/{id}/events", get(events))
+        .route("/api/agents/console/events", get(workspace_events))
 }
 
 #[derive(Deserialize)]
@@ -649,16 +649,16 @@ struct ConfirmRequest { run_id: String, confirmation_id: String, approved: bool,
 
 async fn confirm(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(request): Json<ConfirmRequest>) -> Response {
     let Some(agent) = state.pi_durable.get(&id) else { return not_found(); };
-    if agent.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Agent 的运行实例。"); }
+    if agent.run_id != request.run_id { return rejected(StatusCode::CONFLICT, "console-run-mismatch", "该操作不属于此 Agent 的运行实例。"); }
     if agent.runtime_kind != RuntimeKind::Native {
-        return rejected(StatusCode::CONFLICT, "orchestrate-approval-unavailable", "该 Agent 不接受原生审批。");
+        return rejected(StatusCode::CONFLICT, "console-approval-unavailable", "该 Agent 不接受原生审批。");
     }
     if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-approval", "审批标识必须非空且不得超过 128 字节。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-console-approval", "审批标识必须非空且不得超过 128 字节。");
     }
     match agent.answer_native_approval(&request.confirmation_id, request.approved, request.parameters.as_ref()).await {
         Ok(true) => {}
-        Ok(false) => return rejected(StatusCode::CONFLICT, "orchestrate-approval-unavailable", "该审批已关闭或不接受此决定。"),
+        Ok(false) => return rejected(StatusCode::CONFLICT, "console-approval-unavailable", "该审批已关闭或不接受此决定。"),
         Err(response) => return response,
     }
     Json(serde_json::json!({"agentId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response()
@@ -695,7 +695,7 @@ pub(crate) async fn launch_chief_bot(state: &AppState, prepared: PreparedLaunch)
         let (reason, fallback) = match error {
             StartError::Chief(crate::chief::Error::Occupied) => ("chief-already-exists", Some(agents::AgentLaunchFallback::ChiefAlreadyExists)),
             StartError::Chief(_) => ("chief-authority-failed", None),
-            StartError::Identity => ("orchestrate-identity-failed", None),
+            StartError::Identity => ("console-identity-failed", None),
             StartError::Configuration(error) => (error.diagnostic().0, None),
         };
         ChiefBotFailure { agent_id: None, effect: NotStarted, reason, fallback }
@@ -771,7 +771,7 @@ fn existing_run(agent: &Agent) -> Response {
 }
 
 fn occupied() -> Response {
-    rejected(StatusCode::CONFLICT, "orchestrate-agent-occupied", "此 Agent 的运行存储已被占用，尚不能恢复。")
+    rejected(StatusCode::CONFLICT, "console-agent-occupied", "此 Agent 的运行存储已被占用，尚不能恢复。")
 }
 
 enum StartError {
@@ -821,7 +821,7 @@ fn launch_config(runtime: &Runtime, purpose: Option<Purpose>) -> Result<&PiDurab
 }
 
 fn identity_failed() -> Response {
-    rejected(StatusCode::INTERNAL_SERVER_ERROR, "orchestrate-identity-failed", "无法分配 Agent 运行身份。")
+    rejected(StatusCode::INTERNAL_SERVER_ERROR, "console-identity-failed", "无法分配 Agent 运行身份。")
 }
 
 async fn startup(runtime: Arc<Runtime>, agent: Arc<Agent>, config: PiDurableConfig, initial_input: String, map_start: Option<map::MapStart>) -> watch::Receiver<View> {
@@ -922,7 +922,7 @@ struct WorkspaceEvents { ids: String }
 
 async fn workspace_events(State(state): State<AppState>, Query(query): Query<WorkspaceEvents>) -> Response {
     // A browser has a finite connection pool per origin. Multiplex the open
-    // Agents rather than taking one orchestrate HTTP connection per tab.
+    // Agents rather than taking one console HTTP connection per tab.
     let observers: Vec<_> = {
         let agents = state.pi_durable.agents.lock().unwrap();
         query.ids.split(',').filter_map(|id| agents.get(id).map(|agent| agent.status.subscribe())).collect()
@@ -996,9 +996,9 @@ pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim
     Some(async {
         if agent.purpose != Some(Purpose::Chief) { return Err(MessageError::DurableUnsupported); }
         if text.trim().is_empty() || text.len() > MAX_INPUT {
-            return Err(MessageError::NativeRejected("invalid-orchestrate-input"));
+            return Err(MessageError::NativeRejected("invalid-console-input"));
         }
-        let request_id = crate::herdr::secure_id().map_err(|_| MessageError::NativeRejected("orchestrate-identity-failed"))?;
+        let request_id = crate::herdr::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
         if let Some(claim_id) = claim_id {
             let _membership = state.chief.membership.lock().await;
             state.chief.authorize(agent_id, |current| {
@@ -1012,7 +1012,7 @@ pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim
         let (_, result) = agent.dispatch_input(&request_id, text, None).await;
         match result {
             InputResult::Admitted { .. } => Ok(()),
-            InputResult::Failed { code: "orchestrate-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("orchestrate-input-unconfirmed")),
+            InputResult::Failed { code: "console-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("console-input-unconfirmed")),
             InputResult::Failed { code, .. } => Err(MessageError::NativeRejected(code)),
         }
     }.await)
@@ -1021,19 +1021,19 @@ pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim
 async fn submit_input(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(input): Json<Input>) -> Response {
     let Some(agent) = state.pi_durable.get(&id) else { return not_found(); };
     if input.run_id != agent.run_id || agent.status.borrow().status != Status::Ready {
-        return rejected(StatusCode::CONFLICT, "orchestrate-run-not-ready", "该 Agent 运行实例不接受输入。");
+        return rejected(StatusCode::CONFLICT, "console-run-not-ready", "该 Agent 运行实例不接受输入。");
     }
     if input.text.trim().is_empty() || input.text.len() > MAX_INPUT
         || input.request_id.trim().is_empty() || input.request_id.len() > 128
     {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-console-input", "输入与请求标识必须非空，分别不得超过 64 KiB 和 128 字节。");
     }
     if let Some(conversation_id) = input.conversation_id {
         if conversation_id == 0 {
-            return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-input", "conversation 标识必须为正整数。");
+            return rejected(StatusCode::BAD_REQUEST, "invalid-console-input", "conversation 标识必须为正整数。");
         }
         if !view_owns_conversation(&agent.status.borrow(), conversation_id) {
-            return rejected(StatusCode::BAD_REQUEST, "orchestrate-input-unknown", "该 conversation 不属于当前 Agent 的运行。");
+            return rejected(StatusCode::BAD_REQUEST, "console-input-unknown", "该 conversation 不属于当前 Agent 的运行。");
         }
     }
     let (status, result) = agent.dispatch_input(&input.request_id, &input.text, input.conversation_id).await;
@@ -1052,27 +1052,27 @@ struct FocusRequest {
 async fn focus(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(request): Json<FocusRequest>) -> Response {
     let Some(agent) = state.pi_durable.get(&id) else { return not_found(); };
     if request.run_id != agent.run_id {
-        return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Agent 的运行实例。");
+        return rejected(StatusCode::CONFLICT, "console-run-mismatch", "该操作不属于此 Agent 的运行实例。");
     }
     if request.conversation_id == 0 {
-        return rejected(StatusCode::BAD_REQUEST, "invalid-orchestrate-focus", "conversation 标识必须为正整数。");
+        return rejected(StatusCode::BAD_REQUEST, "invalid-console-focus", "conversation 标识必须为正整数。");
     }
     let (status, current, known) = {
         let view = agent.status.borrow();
         (view.status, view.focused_conversation_id.or(view.conversation_id), view_owns_conversation(&view, request.conversation_id))
     };
     if status != Status::Ready {
-        return rejected(StatusCode::CONFLICT, "orchestrate-focus-unavailable", "该 Agent 运行实例当前不可切换 conversation。");
+        return rejected(StatusCode::CONFLICT, "console-focus-unavailable", "该 Agent 运行实例当前不可切换 conversation。");
     }
     if current == Some(request.conversation_id) {
         return focus_receipt(&agent, request.conversation_id);
     }
     if !known {
-        return rejected(StatusCode::BAD_REQUEST, "orchestrate-focus-unknown", "该 conversation 不属于当前 Agent 的运行。");
+        return rejected(StatusCode::BAD_REQUEST, "console-focus-unknown", "该 conversation 不属于当前 Agent 的运行。");
     }
     match agent.focus_conversation(request.conversation_id).await {
         Ok(true) => focus_receipt(&agent, request.conversation_id),
-        Ok(false) => rejected(StatusCode::CONFLICT, "orchestrate-focus-unavailable", "该 Agent 运行实例当前不可切换 conversation。"),
+        Ok(false) => rejected(StatusCode::CONFLICT, "console-focus-unavailable", "该 Agent 运行实例当前不可切换 conversation。"),
         Err(response) => response,
     }
 }
@@ -1114,11 +1114,11 @@ impl Agent {
             }
         }).await {
             Ok(Some(Ok(reply))) => match reply.error {
-                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "orchestrate-parameter-invalid", error.message)),
+                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "console-parameter-invalid", error.message)),
                 None => Ok(reply.accepted),
             },
-            Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "orchestrate-run-not-ready", "该 Agent 运行实例当前不接受审批答复。")),
-            _ => Err(rejected(StatusCode::BAD_GATEWAY, "orchestrate-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
+            Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "console-run-not-ready", "该 Agent 运行实例当前不接受审批答复。")),
+            _ => Err(rejected(StatusCode::BAD_GATEWAY, "console-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
         }
     }
 
@@ -1145,7 +1145,7 @@ impl Agent {
         }).await;
         match result {
             Ok(Some(applied)) => Ok(applied),
-            _ => Err(rejected(StatusCode::BAD_GATEWAY, "orchestrate-focus-unconfirmed", "未确认切换 conversation；仍保留原正文。")),
+            _ => Err(rejected(StatusCode::BAD_GATEWAY, "console-focus-unconfirmed", "未确认切换 conversation；仍保留原正文。")),
         }
     }
 
@@ -1176,13 +1176,13 @@ impl Agent {
         match result {
         Ok(Some(Ok(Some(submission_id)))) => (StatusCode::ACCEPTED, InputResult::Admitted { submission_id }),
         Ok(Some(Err(()))) => (StatusCode::CONFLICT, InputResult::Failed {
-            code: "orchestrate-run-not-ready", message: "该 Agent 运行实例不接受输入。",
+            code: "console-run-not-ready", message: "该 Agent 运行实例不接受输入。",
         }),
         Ok(Some(Ok(None))) => (StatusCode::BAD_GATEWAY, InputResult::Failed {
-            code: "orchestrate-input-rejected", message: "原生对话拒绝提交输入。",
+            code: "console-input-rejected", message: "原生对话拒绝提交输入。",
         }),
         _ => (StatusCode::BAD_GATEWAY, InputResult::Failed {
-            code: "orchestrate-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
+            code: "console-input-unconfirmed", message: "未确认输入是否提交；不自动重发。",
         }),
         }
     }
@@ -1200,14 +1200,14 @@ impl OperationError {
 }
 
 const ABORT_REJECTED: OperationError = OperationError {
-    code: "orchestrate-abort-failed", message: "原生对话未能中止；仍可释放会话。",
+    code: "console-abort-failed", message: "原生对话未能中止；仍可释放会话。",
 };
 const ABORT_UNCONFIRMED: OperationError = OperationError {
-    code: "orchestrate-abort-unconfirmed", message: "尚未确认中止；仍可释放会话。",
+    code: "console-abort-unconfirmed", message: "尚未确认中止；仍可释放会话。",
 };
 
 const RELEASE_UNCONFIRMED: OperationError = OperationError {
-    code: "orchestrate-release-unconfirmed", message: "未确认进程树退出；已保留此 Agent 的占用。",
+    code: "console-release-unconfirmed", message: "未确认进程树退出；已保留此 Agent 的占用。",
 };
 
 fn run_receipt(agent: &Agent, outcome: &'static str) -> Response {
@@ -1217,7 +1217,7 @@ fn run_receipt(agent: &Agent, outcome: &'static str) -> Response {
 async fn abort_agent(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(run): Json<RunRequest>) -> Response {
     let Some(agent) = state.pi_durable.get(&id) else { return not_found(); };
     if run.run_id != agent.run_id {
-        return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Agent 的运行实例。");
+        return rejected(StatusCode::CONFLICT, "console-run-mismatch", "该操作不属于此 Agent 的运行实例。");
     }
     let command_id = agent.next_command.fetch_add(1, Ordering::Relaxed);
     let (sender, receiver) = oneshot::channel();
@@ -1230,7 +1230,7 @@ async fn abort_agent(State(state): State<AppState>, AgentPath(id): AgentPath<Str
         view.abort_failure = None;
         true
     }) {
-        return rejected(StatusCode::CONFLICT, "orchestrate-abort-unavailable", "该 Agent 运行实例当前不可中止。");
+        return rejected(StatusCode::CONFLICT, "console-abort-unavailable", "该 Agent 运行实例当前不可中止。");
     }
     // Dispatch and track completion even when the HTTP client goes away.
     let abort = tokio::spawn(async move {
@@ -1261,7 +1261,7 @@ async fn release_agent(State(state): State<AppState>, AgentPath(id): AgentPath<S
     let runtime = state.pi_durable;
     let Some(agent) = runtime.get(&id) else { return not_found(); };
     if run.run_id != agent.run_id {
-        return rejected(StatusCode::CONFLICT, "orchestrate-run-mismatch", "该操作不属于此 Agent 的运行实例。");
+        return rejected(StatusCode::CONFLICT, "console-run-mismatch", "该操作不属于此 Agent 的运行实例。");
     }
     // Kernel termination must not wait on the native command loop or on an
     // HTTP caller remaining connected. Keep the map entry while it owns the Job.
@@ -1274,7 +1274,7 @@ async fn release_agent(State(state): State<AppState>, AgentPath(id): AgentPath<S
             view.abort.take();
             true
         }) {
-            return rejected(StatusCode::CONFLICT, "orchestrate-release-unavailable", "该 Agent 运行实例当前不可释放。");
+            return rejected(StatusCode::CONFLICT, "console-release-unavailable", "该 Agent 运行实例当前不可释放。");
         }
         if let Some(child) = process.as_ref()
             && let Err(error) = child.release(EXIT_TIMEOUT)
@@ -1306,7 +1306,7 @@ async fn release_agent(State(state): State<AppState>, AgentPath(id): AgentPath<S
 }
 
 fn not_found() -> Response {
-    rejected(StatusCode::NOT_FOUND, "orchestrate-agent-not-found", "找不到此 Orchestrate Agent 运行实例。")
+    rejected(StatusCode::NOT_FOUND, "console-agent-not-found", "找不到此 Console Agent 运行实例。")
 }
 
 impl Agent {

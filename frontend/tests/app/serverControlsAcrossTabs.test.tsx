@@ -64,7 +64,7 @@ function mockFetch(
       const method = init?.method ?? 'GET'
       calls.push({ url, method })
       return (
-        (url.pathname === '/api/agents/orchestrate' && method === 'GET'
+        (url.pathname === '/api/agents/console' && method === 'GET'
           ? jsonResponse(200, { agents: [] })
           : await reply(url, method)) ??
         jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -83,7 +83,7 @@ afterEach(() => {
 })
 
 describe('跨流程回归：文件功能不改变既有行为', () => {
-  it('全局关机提醒在 Orchestrate、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
+  it('全局关机提醒在 Console、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
     const sessions: SessionView[] = [
       {
         agentId: 'agent-one-id',
@@ -107,7 +107,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
-    expect(screen.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 

@@ -4,8 +4,8 @@ import { createPortal } from 'react-dom'
 import {
   launchAgent,
   fetchAgentLaunch,
-  launchOrchestrateAgent,
-  type OrchestrateAgent,
+  launchConsoleAgent,
+  type ConsoleAgent,
   previewAgent,
   type AgentLaunch,
   type AgentPreview,
@@ -90,8 +90,8 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultDock = false, orchestrateOnly = false, retro, rerun, onClose, onOrchestrateLaunched }: { useTaskDefaultDock?: boolean; orchestrateOnly?: boolean; onOrchestrateLaunched?: (agent: OrchestrateAgent) => void; chief?: boolean; dock?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
-  const allowOrchestrate = onOrchestrateLaunched !== undefined && !retro && !rerun
+export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultDock = false, consoleOnly = false, retro, rerun, onClose, onConsoleLaunched }: { useTaskDefaultDock?: boolean; consoleOnly?: boolean; onConsoleLaunched?: (agent: ConsoleAgent) => void; chief?: boolean; dock?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
+  const allowConsole = onConsoleLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
   const retroSelector = retro?.selector ?? history?.retro ?? undefined
@@ -193,7 +193,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
         const available = result.tasks.filter(task =>
           (chief
             ? task.taskType === 'chief' && task.harness === 'pi-durable'
-            : task.taskType === 'normal' && (task.harness === 'pi-durable' ? allowOrchestrate : !orchestrateOnly)) &&
+            : task.taskType === 'normal' && (task.harness === 'pi-durable' ? allowConsole : !consoleOnly)) &&
           (chief || isTaskVisible(botsByTask.get(task.id))),
         )
         setTasks(available)
@@ -220,7 +220,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
     return () => {
       cancelled = true
     }
-  }, [groupRevision, chief, orchestrateOnly, allowOrchestrate, startingTaskId])
+  }, [groupRevision, chief, consoleOnly, allowConsole, startingTaskId])
 
   useEffect(() => {
     let cancelled = false
@@ -367,8 +367,8 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
     setRequestError(null)
     setObservationError(null)
     const initialMessage = sendInitialMessage ? { input } : { input: '', sendInitialMessage: false }
-    if (durable && onOrchestrateLaunched) {
-      const result = await launchOrchestrateAgent({
+    if (durable && onConsoleLaunched) {
+      const result = await launchConsoleAgent({
         dockId: dock, taskId: preview.taskId, agentNo: preview.agentNo, expectedName: name,
         quickTitle, ...initialMessage, model: selection.model, thinking: selection.thinking,
         ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
@@ -378,10 +378,10 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       if (!dialog.current) return
       setSubmitting(false)
       if (result.kind === 'ok') {
-        onOrchestrateLaunched(result.value)
+        onConsoleLaunched(result.value)
         onClose()
       } else {
-        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 Orchestrate Agent 已初始化；不会自动重试。')
+        setRequestError(result.kind === 'rejected' ? result.message : '无法确认 Console Agent 已初始化；不会自动重试。')
       }
       return
     }
@@ -478,15 +478,15 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
               disabled={disabled} onChange={next => {
                 if (next === taskId) return
                 if (prefilled.task || prefilled.suite) setPrefilled(current => ({ ...current, task: false, suite: false }))
-                // Orchestrate follows the selected Task even when the dock list arrives later.
-                if (useTaskDefaultDock) dockInitialized.current = !orchestrateOnly || docks !== null
+                // Console follows the selected Task even when the dock list arrives later.
+                if (useTaskDefaultDock) dockInitialized.current = !consoleOnly || docks !== null
                 previewSequence.current++
                 setPreview(null)
                 if (rerun === undefined || taskId !== '') {
                   setOverride({})
                   setSkillArgs('')
                 }
-                if (orchestrateOnly) {
+                if (consoleOnly) {
                   const defaultDock = tasks?.find(task => task.id === next)?.defaultDock
                   setDock(docks?.find(entry => entry.id === defaultDock)?.id ?? '')
                 }

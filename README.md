@@ -52,11 +52,11 @@ Once you've allowed LAN access, open `http://herdr-bot.local:18787/` or use the 
 | Dock | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
 | Bot | A reusable capability backed by a Task, a TypeScript script or a workflow. Call it on its own or use it as a step. |
 | Scheduler | How Bots work together. Define a workflow as a **Map** of steps, dependencies and handoffs. A Map can call another Map. |
-| Orchestrate | Where you talk to Agents and follow workflows. Ask the **chief** to clarify a request, propose a Bot and delegate the work with your approval. |
+| Console | Where you talk to Agents and follow workflows. Ask the **chief** to clarify a request, propose a Bot and delegate the work with your approval. |
 
 ## Durable orchestration
 
-You don't have to leave a workflow running until it finishes. **pi-durable** saves the chain of calls, including nested Maps. You can shut down the service, start it again later and choose **Resume** in the Orchestrate history. Open a child Map to see where it left off, then return to its parent.
+You don't have to leave a workflow running until it finishes. **pi-durable** saves the chain of calls, including nested Maps. You can shut down the service, start it again later and choose **Resume** in the Console history. Open a child Map to see where it left off, then return to its parent.
 
 For example, [Create Task](./meta-data/workflow-maps/create-task-v2.json) calls [Create Bot](./meta-data/workflow-maps/create-bot-v2.json) to make the new Task available to other workflows. When you resume, calls that already started keep the definitions they started with.
 
@@ -81,11 +81,13 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 ### Install the Windows x64 release
 
+[Console with pi-durable](./docs/usage.md#console-平台支持与工具权限) runs on Windows only. Linux is not supported or tested.
+
 Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click `herdr-bot.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Before starting the new server, upgrade version 1 databases offline with `migrate-orchestrate-history`. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. Then use Python 3.11 or later to preview `python scripts/migrate-agents.py --root PATH` on the installation directory. Review the changes and repeat with `--apply` to convert the retained configuration and definitions and upgrade the database to version 3. For version 3, preview `python scripts/migrate-docks.py --root PATH`, then repeat with `--apply` to migrate Dock references and upgrade to version 4. Startup does not migrate data or move Tasks. Keep custom hosts in separate files.
+To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. For a version 1 database, first use the archived `migrate-orchestrate-history` from source commit `75dc3d07` on an offline copy and verify the imported history. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. Then use Python 3.11 or later to preview `python scripts/migrate-agents.py --root PATH` on the installation directory. Review the changes and repeat with `--apply` to convert the retained configuration and definitions and upgrade the database to version 3. For version 3, preview `python scripts/migrate-docks.py --root PATH`, then repeat with `--apply` to migrate Dock references and upgrade to version 4. Startup does not migrate data or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 
@@ -112,7 +114,7 @@ The release script takes the version from `backend/Cargo.toml` and the shared co
 
 ### Run from source
 
-To run in the checkout instead, build the web UI in `backend/static/`, the backend and the Orchestrate CLI in `pi-durable/dist/cli.mjs`:
+To run in the checkout instead, build the web UI in `backend/static/`, the backend and the pi-durable CLI in `pi-durable/dist/cli.mjs`:
 
 ```powershell
 npm --prefix frontend run build
@@ -136,9 +138,9 @@ Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from 
 
 | To use | Set up |
 | --- | --- |
-| Orchestrate in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
+| Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
 | Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
-| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App. If you still use `[core.herdr]`, record your choice and commands under `core.agent_host` before upgrading.
 
@@ -152,7 +154,7 @@ If you use another name, set `workspace_name` to match it exactly.
 
 1. Open [herdr-bot](http://127.0.0.1:18787/). In **dock**, choose **登记已有目录** to register a project directory.
 2. In **task**, create a normal Task with your harness and an available model. For a first run, leave the Suite and initial skill empty.
-3. Choose **Launch Agent** (**发起 Agent**), select the Dock, enter your request and click **发起**. Open **agent** for Pi or OMP, or **Orchestrate** for pi-durable.
+3. Choose **Launch Agent** (**发起 Agent**), select the Dock, enter your request and click **发起**. Open **agent** for Pi or OMP, or **Console** for pi-durable.
 
 ### Use a Suite
 

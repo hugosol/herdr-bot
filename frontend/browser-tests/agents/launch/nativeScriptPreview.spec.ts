@@ -173,7 +173,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     gate('failure', 'finish')
     await expectOutput(failurePreviews, '执行已结束', lastLines('failure', 'partial-done'))
     await expect(failurePanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
-    const failed = await json(await page.request.get(`${endpoint}/api/agents/orchestrate/${failure.agentId}`))
+    const failed = await json(await page.request.get(`${endpoint}/api/agents/console/${failure.agentId}`))
     expect(failed.workflow.calls[0].nodes[0].status).toBe('failed')
     await expect(failurePanel.getByRole('button', { name: '1 失败', exact: true })).toBeVisible()
     await expect(failurePanel.getByLabel('节点 Work work 执行失败', { exact: true })).toBeVisible()

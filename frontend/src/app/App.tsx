@@ -12,9 +12,9 @@ import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
-import { OrchestrateAgentWorkspace } from '../agents/OrchestrateAgentWorkspace'
-import { OrchestrateAgentHistory } from '../agents/OrchestrateAgentHistory'
-import { fetchActiveOrchestrateAgents, type OrchestrateAgent } from '../controllers/agentController'
+import { ConsoleAgentWorkspace } from '../agents/ConsoleAgentWorkspace'
+import { ConsoleAgentHistory } from '../agents/ConsoleAgentHistory'
+import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
@@ -43,18 +43,18 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['orchestrate', 'agent', 'files', 'trigger'],
+  work: ['console', 'agent', 'files', 'trigger'],
   config: ['tasks', 'suite', 'bot', 'scheduler', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  orchestrate: 'Orchestrate', agent: 'agent', files: 'dock',
+  console: 'console', agent: 'agent', files: 'dock',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
-  orchestrate: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
+  console: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
   agent: 'M4 4h16v12H9l-5 4V4Z',
   files: 'M3 6h7l2 2h9v12H3V6Z',
   tasks: ENTITY_ICON_PATHS.task,
@@ -89,14 +89,14 @@ export default function App({
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : 'orchestrate'
+  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : 'console'
   const [tab, setTab] = useState<TabKey>(initialTab)
-  const [orchestrateLaunchOpen, setOrchestrateLaunchOpen] = useState(false)
-  const [orchestrateView, setOrchestrateView] = useState<'conversation' | 'history'>('conversation')
-  const retiredOrchestrateRuns = useRef(new Set<string>())
-  const [orchestrate, setOrchestrate] = useState<{ agents: OrchestrateAgent[]; selectedId: string | null }>({ agents: [], selectedId: null })
-  const [orchestrateDiscoveryError, setOrchestrateDiscoveryError] = useState<string>()
-  const orchestrateActive = tab === 'orchestrate'
+  const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
+  const [consoleView, setConsoleView] = useState<'conversation' | 'history'>('conversation')
+  const retiredConsoleRuns = useRef(new Set<string>())
+  const [consoleState, setConsoleState] = useState<{ agents: ConsoleAgent[]; selectedId: string | null }>({ agents: [], selectedId: null })
+  const [consoleDiscoveryError, setConsoleDiscoveryError] = useState<string>()
+  const consoleActive = tab === 'console'
   const mobile = useIsMobile()
   const [drawer, setDrawer] = useState<'closed' | 'open' | 'closing'>('closed')
   const drawerOpen = mobile && drawer === 'open'
@@ -117,7 +117,7 @@ export default function App({
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
   const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : TAB_ORDER
   const appLayout = useRef<HTMLDivElement>(null)
-  const conversationVisible = orchestrateActive && orchestrateView === 'conversation' && !serverOpen
+  const conversationVisible = consoleActive && consoleView === 'conversation' && !serverOpen
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -140,7 +140,7 @@ export default function App({
         top = viewport.offsetTop
         element.style.setProperty('--conversation-top', top + 'px')
       }
-      if (resized && document.activeElement?.matches('.orchestrate-composer textarea')) {
+      if (resized && document.activeElement?.matches('.console-composer textarea')) {
         document.activeElement.scrollIntoView?.({ block: 'nearest' })
       }
     }
@@ -198,26 +198,26 @@ export default function App({
   }
 
   useEffect(() => {
-    if (!orchestrateActive) return
+    if (!consoleActive) return
     let current = true
-    void fetchActiveOrchestrateAgents().then(result => {
+    void fetchActiveConsoleAgents().then(result => {
       if (!current) return
-      setOrchestrateDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Orchestrate Agent。' : undefined)
+      setConsoleDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Console Agent。' : undefined)
       if (result.kind !== 'ok') return
-      setOrchestrate(state => {
+      setConsoleState(state => {
         const existing = new Set(state.agents.map(agent => agent.agentId))
-        const additions = result.value.agents.filter(agent => !existing.has(agent.agentId) && !retiredOrchestrateRuns.current.has(agent.runId))
+        const additions = result.value.agents.filter(agent => !existing.has(agent.agentId) && !retiredConsoleRuns.current.has(agent.runId))
         if (additions.length === 0) return state
         return { agents: [...state.agents, ...additions], selectedId: state.selectedId ?? additions[0].agentId }
       })
     })
     return () => { current = false }
-  }, [orchestrateActive])
+  }, [consoleActive])
 
-  function openOrchestrateAgent(agent: OrchestrateAgent) {
-    if (retiredOrchestrateRuns.current.has(agent.runId)) return
-    setOrchestrate(current => {
-      if (retiredOrchestrateRuns.current.has(agent.runId)) return current
+  function openConsoleAgent(agent: ConsoleAgent) {
+    if (retiredConsoleRuns.current.has(agent.runId)) return
+    setConsoleState(current => {
+      if (retiredConsoleRuns.current.has(agent.runId)) return current
       const existing = current.agents.find(item => item.agentId === agent.agentId)
       if (existing?.runId === agent.runId) {
         return current.selectedId === agent.agentId ? current : { ...current, selectedId: agent.agentId }
@@ -227,13 +227,13 @@ export default function App({
         selectedId: agent.agentId,
       }
     })
-    setOrchestrateView('conversation')
-    selectTab('orchestrate', false)
+    setConsoleView('conversation')
+    selectTab('console', false)
   }
 
-  const removeOrchestrateRun = useCallback((agentId: string, runId: string) => {
-    retiredOrchestrateRuns.current.add(runId)
-    setOrchestrate(current => {
+  const removeConsoleRun = useCallback((agentId: string, runId: string) => {
+    retiredConsoleRuns.current.add(runId)
+    setConsoleState(current => {
       const index = current.agents.findIndex(agent => agent.agentId === agentId && agent.runId === runId)
       if (index === -1) return current
       const adjacent = current.agents[index + 1] ?? current.agents[index - 1]
@@ -391,7 +391,7 @@ export default function App({
           </p>
         </div>
         <div className="layout-header-actions" inert={drawerOpen}>
-          <ChiefEntry onOrchestrateLaunched={openOrchestrateAgent} />
+          <ChiefEntry onConsoleLaunched={openConsoleAgent} />
           <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{serverOpen
               ? <path d="M20 12H4m7-7-7 7 7 7" />
@@ -418,45 +418,45 @@ export default function App({
           </div>
           </div>
         </nav>
-        <main inert={drawerOpen} className={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation' ? 'panel panel--orchestrate layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'orchestrate' && orchestrateView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
+        <main inert={drawerOpen} className={!serverOpen && tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
-      <div id="panel-orchestrate" role="tabpanel" aria-labelledby="tab-orchestrate" className="tabpanel" hidden={serverOpen || tab !== 'orchestrate'}>
-        <div className="orchestrate-page-heading">
-        <button type="button" className="orchestrate-nav-return" aria-label="返回主导航" onClick={() => {
+      <div id="panel-console" role="tabpanel" aria-labelledby="tab-console" className="tabpanel" hidden={serverOpen || tab !== 'console'}>
+        <div className="console-page-heading">
+        <button type="button" className="console-nav-return" aria-label="返回主导航" onClick={() => {
           appLayout.current?.scrollTo({ top: 0 })
-          tabRefs.current.orchestrate?.focus({ preventScroll: true })
+          tabRefs.current.console?.focus({ preventScroll: true })
         }}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v12" /></svg>
         </button>
-        {orchestrateActive && !serverOpen && <h1><NierTitleText>{TAB_LABELS.orchestrate}</NierTitleText></h1>}
-        <div className="orchestrate-agent-tabs orchestrate-view-tabs" role="tablist" aria-label="Orchestrate 视图" onKeyDown={event => {
+        {consoleActive && !serverOpen && <h1><NierTitleText>Console</NierTitleText></h1>}
+        <div className="console-agent-tabs console-view-tabs" role="tablist" aria-label="Console 视图" onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
-            : orchestrateView === 'conversation' ? 'history' : 'conversation'
-          setOrchestrateView(next)
-          document.getElementById('orchestrate-view-' + next)?.focus()
+            : consoleView === 'conversation' ? 'history' : 'conversation'
+          setConsoleView(next)
+          document.getElementById('console-view-' + next)?.focus()
         }}>
           {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="dock-dialog__cancel"
-            id={'orchestrate-view-' + view} aria-selected={orchestrateView === view} aria-controls={'orchestrate-panel-' + view}
-            tabIndex={orchestrateView === view ? 0 : -1} onClick={() => setOrchestrateView(view)}>
+            id={'console-view-' + view} aria-selected={consoleView === view} aria-controls={'console-panel-' + view}
+            tabIndex={consoleView === view ? 0 : -1} onClick={() => setConsoleView(view)}>
             {view === 'conversation' ? '对话' : '历史'}
           </button>)}
         </div>
-        {orchestrateView === 'conversation' && <NierButton variant="primary" className="orchestrate-launch" onClick={() => setOrchestrateLaunchOpen(true)}>发起 Agent</NierButton>}
+        {consoleView === 'conversation' && <NierButton variant="primary" className="console-launch" onClick={() => setConsoleLaunchOpen(true)}>发起 Agent</NierButton>}
         </div>
-        <div id="orchestrate-panel-conversation" role="tabpanel" aria-labelledby="orchestrate-view-conversation" hidden={orchestrateView !== 'conversation'}>
-          {orchestrateDiscoveryError && <p role="alert">{orchestrateDiscoveryError}</p>}
-          <OrchestrateAgentWorkspace active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation'} agents={orchestrate.agents} selectedId={orchestrate.selectedId} onReleased={removeOrchestrateRun}
-            onSelect={selectedId => setOrchestrate(current => ({ ...current, selectedId }))} />
+        <div id="console-panel-conversation" role="tabpanel" aria-labelledby="console-view-conversation" hidden={consoleView !== 'conversation'}>
+          {consoleDiscoveryError && <p role="alert">{consoleDiscoveryError}</p>}
+          <ConsoleAgentWorkspace active={!serverOpen && tab === 'console' && consoleView === 'conversation'} agents={consoleState.agents} selectedId={consoleState.selectedId} onReleased={removeConsoleRun}
+            onSelect={selectedId => setConsoleState(current => ({ ...current, selectedId }))} />
         </div>
-        <div id="orchestrate-panel-history" role="tabpanel" aria-labelledby="orchestrate-view-history" hidden={orchestrateView !== 'history'}>
-          <OrchestrateAgentHistory active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'history'} onResume={openOrchestrateAgent} />
+        <div id="console-panel-history" role="tabpanel" aria-labelledby="console-view-history" hidden={consoleView !== 'history'}>
+          <ConsoleAgentHistory active={!serverOpen && tab === 'console' && consoleView === 'history'} onResume={openConsoleAgent} />
         </div>
-        {orchestrateLaunchOpen && <AgentLaunchDialog orchestrateOnly useTaskDefaultDock
-          onOrchestrateLaunched={openOrchestrateAgent} onClose={() => setOrchestrateLaunchOpen(false)} />}
+        {consoleLaunchOpen && <AgentLaunchDialog consoleOnly useTaskDefaultDock
+          onConsoleLaunched={openConsoleAgent} onClose={() => setConsoleLaunchOpen(false)} />}
       </div>
 
       <div
@@ -478,7 +478,7 @@ export default function App({
         data-testid="panel-tasks"
         hidden={serverOpen || tab !== 'tasks'}
       >
-        <TasksPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
+        <TasksPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
           onBot={(id) => { setTaskEditRequest(null); setSchedulerNavigationRequest({ kind: 'bot', id }); selectTab('bot', false) }} />
       </div>
@@ -495,7 +495,7 @@ export default function App({
         data-testid="panel-files"
         hidden={serverOpen || tab !== 'files'}
       >
-        <DocksPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && tab === 'files'} watchFeed={dockWatchFeed} />
+        <DocksPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && tab === 'files'} watchFeed={dockWatchFeed} />
       </div>
 
       <div
@@ -506,7 +506,7 @@ export default function App({
         data-testid="panel-scheduler"
         hidden={serverOpen || !schedulerTab}
       >
-        <SchedulerPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
+        <SchedulerPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}

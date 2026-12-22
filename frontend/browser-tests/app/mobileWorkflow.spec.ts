@@ -256,7 +256,7 @@ for (const profile of PROFILES) {
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const source = page.getByRole('row').filter({ hasText: '历史来源' })
       expect(await checkEntry(source.getByRole('button', { name: 'Rerun' }))).toEqual(standard)
-      await selectTab(page, 'tab-orchestrate', profile.hasTouch)
+      await selectTab(page, 'tab-console', profile.hasTouch)
       expect(await checkEntry(page.getByRole('button', { name: '发起 Agent', exact: true }), true)).toEqual(standard)
       await selectTab(page, 'tab-tasks', profile.hasTouch)
       const taskLaunch = page.getByTestId('task-launch-agent')

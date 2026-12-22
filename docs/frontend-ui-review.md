@@ -7,20 +7,20 @@
 ## 已确认的设计与交互约定
 
 - 沿用 React、TypeScript、Vite 和现有 CSS，保留 NieR 米色底、深灰棕主色、网格纹理、标题投影与逐字动画。系统要求减少动态效果时关闭非必要动画。
-- **按视图而非导航入口分类**。例如 Dock 列表属于运行时，文件浏览属于静态展示；Orchestrate 的对话和历史采用两种布局。共用基础控件，不强求所有页面使用同一种容器。
-- **Orchestrate 是首个标签，也是首次打开和普通刷新后的默认页；Agent 为第二个标签。** 保留历史深链、HTML 阅读恢复、导航分组滑动、键盘切换和离开未保存草稿时的确认。展开导航时按 Home 应选中 Orchestrate；紧凑模式按当前可见分组导航。
-- 常规一级标题桌面 32px、手机 24px；Orchestrate 对话页窄屏标题可缩小，给返回、切换和发起操作留空间。常规正文 14px，辅助信息约 13px。页面边距通常为桌面 24px、手机 16px；手机操作目标至少 44px 高。桌面树状视图允许更密集的行距。
+- **按视图而非导航入口分类**。例如 Dock 列表属于运行时，文件浏览属于静态展示；Console 的对话和历史采用两种布局。共用基础控件，不强求所有页面使用同一种容器。
+- **Console 是首个标签，也是首次打开和普通刷新后的默认页；Agent 为第二个标签。** 保留历史深链、HTML 阅读恢复、导航分组滑动、键盘切换和离开未保存草稿时的确认。展开导航时按 Home 应选中 Console；紧凑模式按当前可见分组导航。
+- 常规一级标题桌面 32px、手机 24px；Console 对话页窄屏标题可缩小，给返回、切换和发起操作留空间。常规正文 14px，辅助信息约 13px。页面边距通常为桌面 24px、手机 16px；手机操作目标至少 44px 高。桌面树状视图允许更密集的行距。
 
 ## 已完成的改造
 
 | 视图 | 当前表现与需保留的能力 | 主要维护入口 |
 | --- | --- | --- |
-| 运行时 | Orchestrate 对话、Agent 当前会话、Dock 列表、Trigger 和发起 Agent 共用圆角面板、表单和主次按钮。面板、内层信息区、控件圆角分别为 16、10、8px。区分等待输入、工作中、离线与最后上报；保留 Dock 路径、ID、Git 状态。发起弹窗的字段区独立滚动。修复空规则列表新增首条 Trigger 时未加载 Bot 目录的问题。 | `app/nier.css`、`agents/AgentLaunchDialog.tsx`、`sessions/SessionsPanel.tsx`、`docks/DocksPanel.tsx`、`triggers/TriggerPanel.tsx` |
-| 历史记录 | 桌面表格按字段对齐，窄屏转为带字段名的纵向记录。Agent 跨页搜索，翻页保留搜索条件，切换结果集不保留未保存备忘；保留 Rerun、Resume、Retro。Orchestrate 搜索完整目录，再按 50 条分页，可展开只读正文或 Resume。多页列表首尾均可翻页。 | `agents/HistoryToolbar.tsx`、`agents/history.css`、`agents/AgentPanel.tsx`、`agents/OrchestrateAgentHistory.tsx` |
+| 运行时 | Console 对话、Agent 当前会话、Dock 列表、Trigger 和发起 Agent 共用圆角面板、表单和主次按钮。面板、内层信息区、控件圆角分别为 16、10、8px。区分等待输入、工作中、离线与最后上报；保留 Dock 路径、ID、Git 状态。发起弹窗的字段区独立滚动。修复空规则列表新增首条 Trigger 时未加载 Bot 目录的问题。 | `app/nier.css`、`agents/AgentLaunchDialog.tsx`、`sessions/SessionsPanel.tsx`、`docks/DocksPanel.tsx`、`triggers/TriggerPanel.tsx` |
+| 历史记录 | 桌面表格按字段对齐，窄屏转为带字段名的纵向记录。Agent 跨页搜索，翻页保留搜索条件，切换结果集不保留未保存备忘；保留 Rerun、Resume、Retro。Console 搜索完整目录，再按 50 条分页，可展开只读正文或 Resume。多页列表首尾均可翻页。 | `agents/HistoryToolbar.tsx`、`agents/history.css`、`agents/AgentPanel.tsx`、`agents/ConsoleAgentHistory.tsx` |
 | 任务 | Task、Suite、Bot、Scheduler 采用直角面板、目录选项横向扫入、上下双线和选中反色。保留 Task 三步编辑；其余页面保留原有目录、预览和编辑流程，不强加向导。Bot 和节点编辑时，键盘焦点滚入可见区域。 | `app/Workbench.tsx`、`app/workbench.css`、`tasks/`、`suites/`、`scheduler/` |
 | 静态展示 | Config 保留只读配置树，支持文件定位、键值对齐和长路径换行。Dock 文件树、文件预览和 Git 差异共用分栏与选中样式；手机逐层进入并恢复列表位置，差异置于提交表单之前。保留 HTML 阅读、刷新恢复和退出时的其他 URL 参数。 | `app/InspectorHeading.tsx`、`app/inspector.css`、`config/`、`docks/browser/`、`docks/reader/` |
 
-基础样式变量在 `app/styles.css`。`app/NierTitleText.tsx` 已用于 Orchestrate、Trigger、Suite 等标题；`app/NierButton.tsx` 现有 `primary`、`secondary`、`quiet`、`danger`、`danger-confirm` 五种变体。`WorkbenchHeading`、`VisibilityFilter`、`HistoryToolbar` 和 `InspectorHeading` 分别负责各类视图的共同结构。
+基础样式变量在 `app/styles.css`。`app/NierTitleText.tsx` 已用于 Console、Trigger、Suite 等标题；`app/NierButton.tsx` 现有 `primary`、`secondary`、`quiet`、`danger`、`danger-confirm` 五种变体。`WorkbenchHeading`、`VisibilityFilter`、`HistoryToolbar` 和 `InspectorHeading` 分别负责各类视图的共同结构。
 
 ## 交互问题处理结果
 
@@ -40,15 +40,15 @@
 ### UI-03 · P2 · 长历史列表读到底后不便翻页
 
 - [x] 两种历史的多页列表均可从顶部、末尾翻页，翻页后焦点回到列表开头。已验证 0、1、50、51 条和多页、无匹配、末页搜索及清空、备忘、深链、正文和 Resume 目标。
-- **原问题**：Agent 原本在表格下方的分页移至顶部；Orchestrate 原本连续展示全部匹配项，现在第 51 条起需翻页。手机读完长列表必须回到顶部。入口：`agents/HistoryToolbar.tsx`、`agents/AgentPanel.tsx`、`agents/OrchestrateAgentHistory.tsx`。
-- **决定**：Agent 由服务端先搜索再分页；Orchestrate 搜索完整目录，再按每页 50 条展示。
-- **验收**：覆盖 0、1、50、51 条及多页、无匹配、末页搜索和清空搜索。核对页码、焦点、备忘草稿、历史深链、展开正文与 Resume 目标。参考 `tests/agents/historyRecords.test.tsx`、`tests/agents/orchestrateInteraction.test.tsx`、`browser-tests/agents/history/historyPagination.spec.ts`。
+- **原问题**：Agent 原本在表格下方的分页移至顶部；Console 原本连续展示全部匹配项，现在第 51 条起需翻页。手机读完长列表必须回到顶部。入口：`agents/HistoryToolbar.tsx`、`agents/AgentPanel.tsx`、`agents/ConsoleAgentHistory.tsx`。
+- **决定**：Agent 由服务端先搜索再分页；Console 搜索完整目录，再按每页 50 条展示。
+- **验收**：覆盖 0、1、50、51 条及多页、无匹配、末页搜索和清空搜索。核对页码、焦点、备忘草稿、历史深链、展开正文与 Resume 目标。参考 `tests/agents/historyRecords.test.tsx`、`tests/agents/consoleInteraction.test.tsx`、`browser-tests/agents/history/historyPagination.spec.ts`。
 
 ### UI-04 · P2 · 发起 Agent 弹窗的键盘行为不统一
 
 - [x] 发起 Agent 使用原生模态框。桌面和移动端已验证五个入口的初始焦点、Tab / Shift+Tab、背景隔离、Esc 和焦点恢复；已受理的创建在关闭后继续执行且不重复投递。
 - **原问题**：遮罩和 ARIA 声明未隔离背景。现保留标题、独立滚动区和底部操作栏，缩小可用高度时仍可读取长错误并关闭。
-- **验收**：从 Orchestrate、Dock、Task、历史记录及 chief bot 进入，检查 Tab/Shift+Tab、关闭后焦点、软键盘和长错误提示。连续按两次 Esc 应保留弹窗和输入。点击关闭后，应能从同一入口重新打开。关闭界面不得重复发起或误取消已受理的创建。参考 `tests/agents/agentLaunch.test.tsx`、`browser-tests/app/mobileWorkflow.spec.ts`。
+- **验收**：从 Console、Dock、Task、历史记录及 chief bot 进入，检查 Tab/Shift+Tab、关闭后焦点、软键盘和长错误提示。连续按两次 Esc 应保留弹窗和输入。点击关闭后，应能从同一入口重新打开。关闭界面不得重复发起或误取消已受理的创建。参考 `tests/agents/agentLaunch.test.tsx`、`browser-tests/app/mobileWorkflow.spec.ts`。
 
 ## 一致性与维护建议
 
