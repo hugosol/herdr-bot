@@ -25,7 +25,7 @@ export type Task = {
   prompt: string
   suite?: string | null
   group?: string | null
-  defaultZone?: string | null
+  defaultDock?: string | null
   cardStyle?: { front?: string; back?: string }
 }
 
@@ -101,7 +101,7 @@ function isTask(value: unknown): value is Task {
     (task.skill === null || typeof task.skill === 'string') &&
     typeof task.prompt === 'string' &&
     (task.cardStyle === undefined || isCardStyle(task.cardStyle)) &&
-    (task.defaultZone == null || typeof task.defaultZone === 'string') &&
+    (task.defaultDock == null || typeof task.defaultDock === 'string') &&
     (task.group == null || (typeof task.group === 'string' && task.group.length > 0 && task.group.trim() === task.group)) &&
     (task.suite === undefined || task.suite === null || typeof task.suite === 'string')
   )

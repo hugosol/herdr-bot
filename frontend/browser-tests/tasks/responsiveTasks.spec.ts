@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite } from '../support/support'
-import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, zoneRowFor } from '../support/ui'
+import { expectDialogInsideViewport, expectNoHorizontalOverflow, jsonPost, scrollToDialogAction, switchToTaskList, dockRowFor } from '../support/ui'
 
 // P49 approved seam: production browser UI + public HTTP, real disk and TOML.
 // Source: ticket 07. Plausible violation: navigation loses concrete selections, a
@@ -150,12 +150,12 @@ for (const profile of [
       const broken = metadata.replace(/(id = 'pi-model-cost'[\s\S]*?entrypoint = )'[^']+'/, `$1'${missing}'`)
       expect(broken).not.toBe(metadata)
       fs.writeFileSync(server.metadataFile, broken)
-      const zonePath = path.join(path.dirname(server.metadataFile), 'p49-zone')
-      fs.mkdirSync(zonePath)
-      const zone = (await jsonPost(server.baseURL, '/api/zones', { id: 'test/zone', path: zonePath })).zones[0].id
+      const dockPath = path.join(path.dirname(server.metadataFile), 'p49-dock')
+      fs.mkdirSync(dockPath)
+      const dock = (await jsonPost(server.baseURL, '/api/docks', { id: 'test/dock', path: dockPath })).docks[0].id
       if (profile.name === 'mobile-viewport') await page.getByRole('button', { name: '展开导航' }).click()
       await action('tab-files')
-      await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+      await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
       await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
       await page.getByTestId('agent-input').fill('P49 依赖失败后修正\n保留本次输入')
       await action('agent-launch-submit')
@@ -170,7 +170,7 @@ for (const profile of [
       await expect(page.getByTestId('agent-input')).toHaveValue('P49 依赖失败后修正\n保留本次输入')
       fs.writeFileSync(server.metadataFile, metadata)
       await action('agent-launch-close')
-      await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+      await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
       await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
       await action('agent-launch-close')
       actions.push('missing real dependency rejected before side effects; input retained; restored metadata; reopened launch; no successful real harness launch claimed')

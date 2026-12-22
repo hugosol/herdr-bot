@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Locator } from '@playwright/test'
 import { startServer } from '../../support/support'
-import { zoneRowFor } from '../../support/ui'
-import { currentSnapshot, readLaunch } from '../history/zoneHistoryLaunch'
+import { dockRowFor } from '../../support/ui'
+import { currentSnapshot, readLaunch } from '../history/dockHistoryLaunch'
 
 // P38 / S1+S2. The host and receiver supply only external conditions. Compare
 // each delivered page with the public launch and independent SSE/history facts.
@@ -29,8 +29,8 @@ for (const entry of ['manual', 'trigger']) {
         const base = server.baseURL
         const cwd = path.join(server.cwd, 'work')
         fs.mkdirSync(cwd)
-        const zone = await page.request.post(base + '/api/zones', { data: { id: 'work', path: cwd } })
-        expect(zone.ok(), await zone.text()).toBe(true)
+        const dock = await page.request.post(base + '/api/docks', { data: { id: 'work', path: cwd } })
+        expect(dock.ok(), await dock.text()).toBe(true)
         const task = await page.request.post(base + '/api/tasks', { data: { name: 'Review', harness: 'omp',
           model: 'default', thinking: 'default', skill: null, prompt: '' } })
         expect(task.ok(), await task.text()).toBe(true)
@@ -47,7 +47,7 @@ for (const entry of ['manual', 'trigger']) {
           fs.writeFileSync(path.join(meta, 'bots', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
             when: '', description: '', input_rule: '', output_rule: '', task_id: taskId }))
           fs.writeFileSync(path.join(meta, 'triggers.json'), JSON.stringify([{ id: 'review', enabled: true,
-            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', zone_id: 'work', input: text, file_inputs: [] }, fallbacks: [] }]))
+            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', dock_id: 'work', input: text, file_inputs: [] }, fallbacks: [] }]))
           await server.restart()
           fs.writeFileSync(gate, '')
           await expect.poll(async () => {
@@ -69,7 +69,7 @@ for (const entry of ['manual', 'trigger']) {
           launchId = triggerResult.launchId
         } else {
           await page.getByTestId('tab-files').click()
-          await zoneRowFor(page, 'work').getByTestId('zone-launch-agent').click()
+          await dockRowFor(page, 'work').getByTestId('dock-launch-agent').click()
           surface = page.getByTestId('agent-launch-dialog')
           await surface.getByTestId('agent-input').fill(text)
           const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === base + '/api/agents')

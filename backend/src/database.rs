@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::files::FileStore;
 
 const SCHEMA: &str = include_str!("../database/schema.sql");
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 /// Open before binding the listener. Only a new database gets initialized;
 /// opening a damaged or incompatible database must never recreate its tables.
@@ -21,7 +21,7 @@ pub fn open(directory: &Path) -> Result<Connection> {
             if existing {
                 let metadata = files.symlink_metadata(&path)?;
                 ensure!(
-                    metadata.is_file() && !crate::zones::browse::is_link_like(&metadata),
+                    metadata.is_file() && !crate::docks::browse::is_link_like(&metadata),
                     "数据库必须是普通文件，不能是链接或重解析点"
                 );
             } else {
@@ -37,9 +37,10 @@ pub fn open(directory: &Path) -> Result<Connection> {
             let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
             ensure!(version != 1, "数据库结构版本为 1，请停服并运行 migrate-orchestrate-history --data <运行数据目录> --apply");
             ensure!(version != 2, "数据库结构版本为 2，请停服并运行 python scripts/migrate-agents.py --root <安装目录> --apply");
+            ensure!(version != 3, "数据库结构版本为 3，请停服并运行 python scripts/migrate-docks.py --root <安装目录> --apply");
             ensure!(version == VERSION, "不支持的数据库结构版本 {version}，需要版本 {VERSION}");
             db.prepare("SELECT agents.agent_id, sessions.session_id FROM agents, sessions LIMIT 0")?;
-            db.prepare("SELECT agent_id, conversation_id, name, first_recorded_at FROM inner_agents LIMIT 0")?;
+            db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at FROM inner_agents LIMIT 0")?;
             Ok(db)
         })?
         .with_context(|| format!("打开运行数据库失败：{}", path.display()))

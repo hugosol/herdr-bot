@@ -539,9 +539,9 @@ pub fn config_with_countdown(script: &Path, working_directory: &Path, countdown_
         // 会话窗口在这些用例里不是受测对象：取缺省（在线 10 秒、离线保留 30 秒）。
         // 需要驱动配置窗口的用例自己解析 TOML 并注入策略（见 `session_window_config.rs`）。
         sessions: herdr_bot::SessionsConfig::default(),
-        zones: herdr_bot::ZonesConfig {
-            registry_file: data_directory.join("zones.json"),
-            ..herdr_bot::ZonesConfig::default()
+        docks: herdr_bot::DocksConfig {
+            registry_file: data_directory.join("docks.json"),
+            ..herdr_bot::DocksConfig::default()
         },
         // Task 定义与运行数据分开，需要写入的用例自行指定位置。
         tasks: herdr_bot::TasksConfig { metadata_file: test_metadata_file(), ..herdr_bot::TasksConfig::default() },

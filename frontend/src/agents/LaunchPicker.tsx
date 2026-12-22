@@ -3,7 +3,7 @@ import { groupItems } from '../app/entityGroups'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import type { Task } from '../controllers/taskController'
-import type { ZoneRegistration } from '../controllers/zoneController'
+import type { DockRegistration } from '../controllers/dockController'
 import './launch-picker.css'
 
 type PickerProps = {
@@ -13,12 +13,12 @@ type PickerProps = {
   prefilled: boolean
 } & (
   | { kind: 'task'; items: readonly Task[] | null }
-  | { kind: 'zone'; items: readonly ZoneRegistration[] | null }
+  | { kind: 'dock'; items: readonly DockRegistration[] | null }
 )
 
-type Entry = Task | ZoneRegistration
+type Entry = Task | DockRegistration
 type Section = { name: string; items: readonly Entry[] }
-const recentKeys = { task: 'herdr-bot:launch:tasks', zone: 'herdr-bot:launch:zones' }
+const recentKeys = { task: 'herdr-bot:launch:tasks', dock: 'herdr-bot:launch:docks' }
 
 function recentIds(key: string): string[] {
   try {
@@ -30,8 +30,8 @@ function recentIds(key: string): string[] {
   return []
 }
 
-export function rememberLaunch(taskId: string, zoneId: string) {
-  for (const [key, id] of [[recentKeys.task, taskId], [recentKeys.zone, zoneId]]) {
+export function rememberLaunch(taskId: string, dockId: string) {
+  for (const [key, id] of [[recentKeys.task, taskId], [recentKeys.dock, dockId]]) {
     if (!id) continue
     const previous = recentIds(key)
     if (previous[0] === id) continue
@@ -44,7 +44,7 @@ export function rememberLaunch(taskId: string, zoneId: string) {
 function sectionsFor(props: PickerProps, recent: readonly string[]): Section[] {
   const groups: Section[] = props.kind === 'task'
     ? groupItems(props.items ?? [], task => task.group).map(({ name, items }) => ({ name: name ?? '未分组', items }))
-    : [{ name: '全部 zone', items: props.items ?? [] }]
+    : [{ name: '全部 Dock', items: props.items ?? [] }]
   const available = recent.map(id => props.items?.find(entry => entry.id === id)).filter(entry => entry !== undefined)
   if (available.length) groups.unshift({ name: '最近使用', items: available })
   return groups
@@ -69,14 +69,14 @@ function anchorList(trigger: HTMLButtonElement, list: HTMLDivElement) {
 
 export function LaunchPicker(props: PickerProps) {
   const { kind, items, value, onChange, prefilled } = props
-  const id = kind === 'task' ? 'task' : 'agent-zone'
-  const label = kind === 'task' ? 'Task' : 'zone'
+  const id = kind === 'task' ? 'task' : 'agent-dock'
+  const label = kind === 'task' ? 'Task' : 'Dock'
   const selected = items?.find(item => item.id === value)
   const invalid = items !== null && !!value && !selected
   const disabled = props.disabled || items === null || (!items.length && !value)
   const placeholder = items === null ? `正在读取 ${label}……`
-    : items.length === 0 ? (kind === 'task' ? '没有可用的 Task' : '尚未登记 zone')
-    : kind === 'task' ? '请选择 Task' : '请选择已登记 zone'
+    : items.length === 0 ? (kind === 'task' ? '没有可用的 Task' : '尚未登记 Dock')
+    : kind === 'task' ? '请选择 Task' : '请选择已登记 Dock'
   const mobile = useIsMobile()
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
@@ -181,7 +181,7 @@ export function LaunchPicker(props: PickerProps) {
   </div>
 
   return <>
-    <label className="zone-form__label" htmlFor={id}>{label}</label>
+    <label className="dock-form__label" htmlFor={id}>{label}</label>
     <button type="button" ref={trigger} role="combobox" id={id} data-testid={id} className="launch-picker"
       value={value} disabled={disabled} data-prefilled={prefilled && !!value || undefined} aria-invalid={invalid}
       aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={!mobile ? activeId : undefined}

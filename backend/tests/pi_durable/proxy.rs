@@ -93,7 +93,7 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     drop(server);
     process.assert_exited().await;
 
-    config.zones.registry_file = fixture.path("proxy-zones.json");
+    config.docks.registry_file = fixture.path("proxy-docks.json");
     config.proxy = Some(format!("http://{}", provider.addr()));
     let server = TestServer::start(&config).await;
     expect_launch_failure(&fixture, &server, "proxy-configuration").await;

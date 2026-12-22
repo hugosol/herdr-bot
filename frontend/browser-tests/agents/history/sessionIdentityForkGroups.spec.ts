@@ -154,7 +154,7 @@ test('the saved Agent title survives different native names and memo edits', asy
   const group = (await (await page.request.get(host.baseURL + '/api/agents/history')).json()).sessions[0]
   expect(['omp', 'pi']).toContain(group.harness)
   await expect(row.locator('[data-label="harness 类型"]')).toHaveText(group.harness)
-  for (const key of ['cwd', 'sourceTaskId', 'launchOptions', 'nameFromZone']) expect(group).not.toHaveProperty(key)
+  for (const key of ['cwd', 'sourceTaskId', 'launchOptions', 'nameFromDock']) expect(group).not.toHaveProperty(key)
   expect(group.records).toEqual(expect.arrayContaining([
     expect.objectContaining({ sessionId: 'native-a', harness: 'omp', sourceTaskId: 'first-task', cwd: 'C:/branch/a' }),
     expect.objectContaining({ sessionId: 'native-b', harness: 'pi', cwd: 'C:/branch/b' }),

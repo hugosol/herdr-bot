@@ -11,7 +11,7 @@ pub fn prepare(config: &Config) -> anyhow::Result<()> {
     let paths = [
         config.data_directory.clone(),
         config.base_directory.join(".data"),
-        config.base_directory.join("zones.json"),
+        config.base_directory.join("docks.json"),
         config.base_directory.join("meta-data"),
         task_parent.to_path_buf(),
     ];
@@ -22,7 +22,7 @@ pub fn prepare(config: &Config) -> anyhow::Result<()> {
             .with_context(|| format!("创建持久文件目录失败：{}", task_parent.display()))?;
         let marker = config.data_directory.join(".runtime-layout-v1");
         if !files.try_exists(&marker).context("读取运行数据切换标记失败")? {
-            migrate_zones(files, &config.base_directory.join("zones.json"), &config.zones.registry_file)?;
+            migrate_docks(files, &config.base_directory.join("docks.json"), &config.docks.registry_file)?;
             // Terminology migration is explicit and offline. Retain old user data.
             files.write(marker, b"runtime layout v1\n").context("写入运行数据切换标记失败")?;
         }
@@ -155,26 +155,26 @@ fn definition_inventory(files: &FileAccess, root: &Path, directory: bool)
     Ok(Some(inventory))
 }
 
-fn migrate_zones(files: &FileAccess, source: &Path, target: &Path) -> anyhow::Result<()> {
+fn migrate_docks(files: &FileAccess, source: &Path, target: &Path) -> anyhow::Result<()> {
     if std::path::absolute(source)? == std::path::absolute(target)? {
         return Ok(());
     }
-    if !files.try_exists(source).context("读取旧 zone 登记位置失败")? {
+    if !files.try_exists(source).context("读取旧 Dock 登记位置失败")? {
         return Ok(());
     }
     if !files.try_exists(target)
-        .with_context(|| format!("读取 zone 登记目标失败：{}", target.display()))?
+        .with_context(|| format!("读取 Dock 登记目标失败：{}", target.display()))?
     {
         // create_new keeps an existing target authoritative, even if it appeared
         // after the existence check. Only a failed copy's own target is cleaned up.
         files.copy_if_absent(source, target)
-            .with_context(|| format!("迁移 zone 登记失败：{}", target.display()))?;
+            .with_context(|| format!("迁移 Dock 登记失败：{}", target.display()))?;
     }
     anyhow::ensure!(
         files.metadata(target)
-            .with_context(|| format!("读取 zone 登记目标失败：{}", target.display()))?
+            .with_context(|| format!("读取 Dock 登记目标失败：{}", target.display()))?
             .is_file(),
-        "zone 登记目标不是文件：{}；保留旧登记。",
+        "Dock 登记目标不是文件：{}；保留旧登记。",
         target.display()
     );
     // The configured target is authoritative; a different old registry is user data.

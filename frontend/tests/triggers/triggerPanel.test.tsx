@@ -9,7 +9,7 @@ const bot = (id: string, name: string, binding: object) => ({ id, name, visible:
 const task = (id: string, name: string, taskType: 'normal' | 'manager' | 'chief') => ({
   id, name, taskType, harness: taskType === 'normal' ? 'omp' : 'pi-durable', model: 'default', thinking: '', skill: null, prompt: 'TASK FIXED PROMPT',
 })
-const call = (bot_id: string, extra: object = {}) => ({ type: 'call_bot', bot_id, zone_id: 'work', input: '', file_inputs: [], ...extra })
+const call = (bot_id: string, extra: object = {}) => ({ type: 'call_bot', bot_id, dock_id: 'work', input: '', file_inputs: [], ...extra })
 const startup = { type: 'startup' }
 const definition = (id: string, action: unknown, extra: object = {}) => ({ id, enabled: true, condition: startup, action, fallbacks: [], ...extra })
 
@@ -17,10 +17,10 @@ function mockReads(triggers: () => Response | Promise<Response>, overrides: Reco
   const routes: Record<string, () => Response | Promise<Response>> = {
     '/api/triggers': triggers,
     '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
-    '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultZone: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { harnesses: ['omp', 'pi-durable'], models: ['default'], thinking: { omp: { default: [] }, 'pi-durable': { default: [] } }, skills: [], suites: [] } }),
+    '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultDock: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { harnesses: ['omp', 'pi-durable'], models: ['default'], thinking: { omp: { default: [] }, 'pi-durable': { default: [] } }, skills: [], suites: [] } }),
     '/api/scheduler/maps': () => json({ files: ['plan.json'], titles: { 'plan.json': 'Submission flow' } }),
     '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, map_input_rule: { files: [{ id: 'brief', required: true }] } }),
-    '/api/zones': () => json({ zones: [{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }] }),
+    '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }] }),
     ...overrides,
   }
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -40,9 +40,9 @@ describe('Trigger panel', () => {
   it('AH21 Trigger 逐次保留未启动与已发起原生调用，不宣称业务完成', async () => {
     const user = userEvent.setup()
     mockReads(() => json({ revision: 'one', items: [{ ...item(0, definition('daily-launch', call('daily'))), latestAgentLaunches: [
-      { launchId: 'one', name: 'Primary', taskId: 'write', zone: 'C:/work', stage: 'failed', harnessStartOutcome: 'not_started',
+      { launchId: 'one', name: 'Primary', taskId: 'write', dock: 'C:/work', stage: 'failed', harnessStartOutcome: 'not_started',
         inputSubmitted: false, inputOutcome: 'not-submitted', failure: { stage: 'start', code: 'herdr-command-failed', message: '终端忙' } },
-      { launchId: 'two', name: 'Backup', taskId: 'other-task', zone: 'C:/work', stage: 'succeeded', harnessStartOutcome: 'started',
+      { launchId: 'two', name: 'Backup', taskId: 'other-task', dock: 'C:/work', stage: 'succeeded', harnessStartOutcome: 'started',
         agentId: 'admitted', inputSubmitted: true },
     ] }] }))
     render(<TriggerPanel active />)
@@ -176,7 +176,7 @@ describe('Trigger panel', () => {
     const message = screen.getByRole('region', { name: '主动作' })
     expect(message).toHaveTextContent('Agent：agent-123')
     expect(within(message).getByLabelText('消息正文').textContent).toBe('ping')
-    expect(within(message).queryByText('Zone')).not.toBeInTheDocument()
+    expect(within(message).queryByText('Dock')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /返回 Trigger 列表/ }))
     await user.click(row('invalid-cron'))
     let detail = screen.getByRole('region', { name: 'invalid-cron' })
@@ -191,12 +191,12 @@ describe('Trigger panel', () => {
 
   it('shows the configured condition, materials, manager, and each fallback in source order without merging Task prompts', async () => {
     mockReads(() => json({ revision: 'original', items: [item(0, definition('full-review', call('plan', {
-      manager_task_id: 'manager', zone_id: 'review-zone', input: '  review\r\n\tquestion  ',
-      file_inputs: [{ id: 'brief', zone_id: 'source-zone', path: 'docs/brief.md' }, { id: 'chart', zone_id: 'plot-zone', path: 'daily/chart.csv' }],
+      manager_task_id: 'manager', dock_id: 'review-dock', input: '  review\r\n\tquestion  ',
+      file_inputs: [{ id: 'brief', dock_id: 'source-dock', path: 'docs/brief.md' }, { id: 'chart', dock_id: 'plot-dock', path: 'daily/chart.csv' }],
     }), {
       condition: { type: 'cron', expression: '5 8 1 * *', time_zone: 'Asia/Shanghai' },
       fallbacks: [
-        { on: { domain: 'map', error: 'HarnessStartRejected' }, action: call('daily', { input: '  fallback one\n', task_launch: { harness: 'omp', suite: 'saved-tools', skill: null, model: 'default', thinking: 'default', prompt: 'backup prompt' }, zone_id: 'backup-zone', file_inputs: [{ id: 'note', zone_id: 'backup-zone', path: 'backup.txt' }] }) },
+        { on: { domain: 'map', error: 'HarnessStartRejected' }, action: call('daily', { input: '  fallback one\n', task_launch: { harness: 'omp', suite: 'saved-tools', skill: null, model: 'default', thinking: 'default', prompt: 'backup prompt' }, dock_id: 'backup-dock', file_inputs: [{ id: 'note', dock_id: 'backup-dock', path: 'backup.txt' }] }) },
         { on: { domain: 'agent', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: '\tsecond choice ' } },
       ],
     }))] }))
@@ -211,11 +211,11 @@ describe('Trigger panel', () => {
     expect(condition).toHaveTextContent('Asia/Shanghai')
     const primary = within(detail).getByRole('region', { name: '主动作' })
     expect(primary).toHaveTextContent('Lead review')
-    expect(primary).toHaveTextContent('review-zone')
+    expect(primary).toHaveTextContent('review-dock')
     expect(within(primary).getByLabelText('本次要求').textContent).toBe('  review\r\n\tquestion  ')
     const fallbacks = within(within(detail).getByRole('list', { name: '有序降级' })).getAllByRole('listitem').filter(entry => entry.parentElement?.tagName === 'OL')
     expect(fallbacks.map(entry => within(entry).getByRole('heading').textContent)).toEqual(['map / HarnessStartRejected', 'agent / ChiefAbsent'])
-    expect(fallbacks[0]).toHaveTextContent(/Bot：Daily Bot.*Task：Write report.*backup-zone/)
+    expect(fallbacks[0]).toHaveTextContent(/Bot：Daily Bot.*Task：Write report.*backup-dock/)
     expect(fallbacks[0]).toHaveTextContent('saved-tools')
     expect(fallbacks[0]).not.toHaveTextContent('Workspace')
     expect(within(fallbacks[0]).getByLabelText('初始输入').textContent).toBe('  fallback one\n')
@@ -225,7 +225,7 @@ describe('Trigger panel', () => {
   })
 
   it('AH19 keeps same-type edits, resets on type changes, and saves only the confirmed snapshot', async () => {
-    const legacy = { id: 'legacy', zone_id: 'materials', path: 'legacy.txt' }
+    const legacy = { id: 'legacy', dock_id: 'materials', path: 'legacy.txt' }
     const rule = definition('editable', call('daily', { file_inputs: [legacy] }))
     const validations: unknown[] = []
     const saves: unknown[] = []
@@ -280,7 +280,7 @@ describe('Trigger panel', () => {
     expect(dialog.queryByRole('checkbox', { name: '发送初始指示' })).not.toBeInTheDocument()
     await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'daily')
-    expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
+    expect(dialog.getByLabelText('Dock', { exact: true })).toHaveValue('work')
     expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
     await user.clear(dialog.getByLabelText('Task prompt'))
     expect(dialog.queryByLabelText('Herdr Workspace')).not.toBeInTheDocument()
@@ -313,8 +313,8 @@ describe('Trigger panel', () => {
   })
 
   it('keeps Map launch values and compatible materials while exposing new and obsolete file bindings', async () => {
-    const brief = { id: 'brief', zone_id: 'materials', path: 'reports/brief.txt' }
-    const obsolete = { id: 'old', zone_id: 'materials', path: 'old.txt' }
+    const brief = { id: 'brief', dock_id: 'materials', path: 'reports/brief.txt' }
+    const obsolete = { id: 'old', dock_id: 'materials', path: 'old.txt' }
     const rule = definition('uses-map', call('plan', { manager_task_id: 'manager', input: 'original brief', file_inputs: [brief, obsolete] }))
     const validations: unknown[] = []
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
@@ -337,10 +337,10 @@ describe('Trigger panel', () => {
     await user.selectOptions(dialog.getByLabelText('Bot'), 'next')
     expect(await dialog.findByLabelText('文件输入 new（必需）')).toHaveValue('')
     expect(dialog.getByLabelText('管理者 Task')).toHaveValue('manager')
-    expect(dialog.getByLabelText('管理者 zone')).toHaveValue('work')
+    expect(dialog.getByLabelText('管理者 Dock')).toHaveValue('work')
     expect(dialog.getByLabelText('本次要求')).toHaveValue('original brief')
     expect(dialog.getByLabelText('文件输入 brief（必需）')).toHaveValue('reports/brief.txt')
-    expect(dialog.getByLabelText('文件 brief 的 zone')).toHaveValue('materials')
+    expect(dialog.getByLabelText('文件 brief 的 Dock')).toHaveValue('materials')
     expect(dialog.getByText('old.txt')).toBeVisible()
     await user.click(dialog.getByRole('button', { name: '移除 old' }))
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
@@ -349,16 +349,16 @@ describe('Trigger panel', () => {
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
     expect(await screen.findByLabelText('本次要求')).toHaveTextContent('original brief')
     expect(validations[1]).toEqual({ action: call('next', {
-      manager_task_id: 'manager', input: 'original brief', file_inputs: [brief, { id: 'new', zone_id: 'work', path: 'report.txt' }],
+      manager_task_id: 'manager', input: 'original brief', file_inputs: [brief, { id: 'new', dock_id: 'work', path: 'report.txt' }],
     }) })
   })
 
-  it('fills the selected Map defaults without replacing the current draft zone', async () => {
+  it('fills the selected Map defaults without replacing the current draft dock', async () => {
     const rule = definition('map-defaults', call('plan'))
     let validated: unknown
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
       '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {},
-        default_manager_task_id: 'manager', default_zone: 'materials' }),
+        default_manager_task_id: 'manager', default_dock: 'materials' }),
     }, {
       '/api/triggers/validate-action': action => { validated = action; return json({ valid: true }) },
     })
@@ -371,7 +371,7 @@ describe('Trigger panel', () => {
     const confirm = dialog.getByRole('button', { name: '确认发起配置' })
     await screen.findByDisplayValue('Lead review')
     expect(dialog.getByRole('combobox', { name: '管理者 Task' })).toHaveValue('manager')
-    expect(dialog.getByRole('combobox', { name: '管理者 zone' })).toHaveValue('work')
+    expect(dialog.getByRole('combobox', { name: '管理者 Dock' })).toHaveValue('work')
     await user.click(confirm)
     expect(await screen.findByRole('button', { name: '编辑发起配置' })).toBeVisible()
     expect(validated).toEqual({ action: call('plan', { manager_task_id: 'manager' }) })
@@ -494,7 +494,7 @@ describe('Trigger panel', () => {
     const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
     await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
     await user.selectOptions(dialog.getByLabelText('Bot'), 'chief')
-    await user.selectOptions(await dialog.findByLabelText('zone', { exact: true }), 'work')
+    await user.selectOptions(await dialog.findByLabelText('Dock', { exact: true }), 'work')
     expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
     for (const label of ['Suite', '初始 Skill', 'Herdr Workspace']) expect(dialog.queryByLabelText(label)).not.toBeInTheDocument()
     await user.type(dialog.getByLabelText('初始 input（可为空）'), 'Chief Bot input')
@@ -511,7 +511,7 @@ describe('Trigger panel', () => {
     { botId: 'daily', launch: { harness: 'omp', suite: null, skill: 'configured-skill', model: 'default' } },
     { botId: 'chief', launch: { harness: 'pi-durable', model: 'configured-model' } },
   ])('AH19 roundtrips launch-only mode for $launch.harness without losing configured message fields', async ({ botId, launch }) => {
-    const file = { id: 'brief', zone_id: 'materials', path: 'brief.txt' }
+    const file = { id: 'brief', dock_id: 'materials', path: 'brief.txt' }
     const snapshot = { ...launch, thinking: 'default', prompt: '固定指示' }
     const rule = definition('launch-only', call(botId, { input: '已配置输入', file_inputs: [file], task_launch: snapshot }))
     const validate = vi.fn((_body: unknown) => json({ valid: true }))
@@ -543,7 +543,7 @@ describe('Trigger panel', () => {
     expect(dialog.queryByLabelText('Task prompt')).not.toBeInTheDocument()
     expect(dialog.queryByLabelText('初始 input（可为空）')).not.toBeInTheDocument()
     expect(dialog.queryByText(file.path)).not.toBeInTheDocument()
-    expect(dialog.getByLabelText('zone', { exact: true })).toHaveValue('work')
+    expect(dialog.getByLabelText('Dock', { exact: true })).toHaveValue('work')
     await user.click(send)
     expect(dialog.getByLabelText('初始 input（可为空）')).toHaveValue('已配置输入 / 草稿')
     expect(dialog.getByText(file.path)).toBeVisible()

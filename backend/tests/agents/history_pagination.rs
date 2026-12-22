@@ -226,16 +226,16 @@ async fn all_history(server: &TestServer) -> Vec<Value> {
     records
 }
 
-// P07: all 123 old rows are registered through HTTP, then unregister, zone
+// P07: all 123 old rows are registered through HTTP, then unregister, dock
 // removal and controlled expiry run through real handlers/maintenance. Observing
 // SSE proves expiry actually happened; public paginated reads prove no deletion.
 #[tokio::test]
-async fn unregister_zone_removal_expiry_age_and_growth_never_evict_history() {
+async fn unregister_dock_removal_expiry_age_and_growth_never_evict_history() {
     use common::sse::SseConnection;
     use herdr_bot::sessions::{SessionPolicy, SessionsState};
     let root = TempDir::new("history-independent-retention");
     let mut config = seed(&root, 0, false);
-    config.zones.registry_file = root.path().join("zones.json");
+    config.docks.registry_file = root.path().join("docks.json");
     let clock = Arc::new(HistoryClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(SessionPolicy::default(), clock.clone()));
     let (app, state) = herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
@@ -251,8 +251,8 @@ async fn unregister_zone_removal_expiry_age_and_growth_never_evict_history() {
     assert_eq!(before[122]["agentId"], agents[0].agent_id);
     assert_eq!(agents[122].event(server.addr(), "unregister", None).await.status, 200);
     assert_eq!(all_history(&server).await, before);
-    for (method, payload) in [("POST", json!({"id":"history-zone","path":root.path()})), ("DELETE", json!({"id":"history-zone"}))] {
-        let result = common::request_json_over_tcp(server.addr(), method, "/api/zones", Some(&payload.to_string())).await;
+    for (method, payload) in [("POST", json!({"id":"history-dock","path":root.path()})), ("DELETE", json!({"id":"history-dock"}))] {
+        let result = common::request_json_over_tcp(server.addr(), method, "/api/docks", Some(&payload.to_string())).await;
         assert_eq!(result.status, 200, "{}", result.body);
         assert_eq!(all_history(&server).await, before);
     }

@@ -497,7 +497,7 @@ test('saving a shared capability updates all references and tab refresh invalida
   const root = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(root, { recursive: true }); fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(root, 'shared-original.json'), JSON.stringify({ ...content, id: 'shared-audit' }))
-  const node = { title: '核对账目', bot_id: 'shared-audit', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] }
+  const node = { title: '核对账目', bot_id: 'shared-audit', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
   const first = { title: '原 Map', description: '保留元信息', nodes: { A: node, B: { ...node, title: '复核账目' } } }
   const second = { title: '另一 Map', description: '', nodes: { C: { ...node, title: '跨 Map 核对' } } }
   fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify(first))

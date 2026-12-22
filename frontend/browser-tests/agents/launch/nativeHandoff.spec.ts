@@ -25,7 +25,7 @@ test.describe('390px touch', () => {
   test(handoff, async ({ page }, info) => runHandoff(page, info, 'touch'))
 })
 
-// The provider chooses tools; actual CodingTools write the file in the owned zone.
+// The provider chooses tools; actual CodingTools write the file in the owned dock.
 async function runHandoff(page: Page, info: TestInfo, mode: 'desktop' | 'recovery' | 'touch') {
   const touch = mode === 'touch'
   const recovery = mode === 'recovery'
@@ -51,7 +51,7 @@ async function runHandoff(page: Page, info: TestInfo, mode: 'desktop' | 'recover
     const count = messages.reduce((count, message) => count + (message.tool_calls?.length ?? 0), 0)
     const outputs = [{ id: 'result', path: artifact }]
     let commands: { name: string; args: object }[]
-    if (!work) commands = [{ name: 'chief_delegate', args: { botId: 'outer-map', zoneId: 'native-handoff', input: 'Produce and return the nested result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
+    if (!work) commands = [{ name: 'chief_delegate', args: { botId: 'outer-map', dockId: 'native-handoff', input: 'Produce and return the nested result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
     else if (work.role === 'node') commands = [
       { name: 'write', args: { path: artifact, content: 'native nested workflow result\n' } },
       { name: 'report', args: { body: 'The file is written; awaiting manual approval.', can_complete: false, outputs } },
@@ -149,9 +149,9 @@ export function createNativeWorkflow(sdk, context, options) {
 }
 `)
     }
-    const zone = path.join(directory, 'native-handoff')
-    fs.mkdirSync(zone)
-    artifact = path.join(zone, 'result.txt')
+    const dock = path.join(directory, 'native-handoff')
+    fs.mkdirSync(dock)
+    artifact = path.join(dock, 'result.txt')
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-handoff' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
@@ -167,7 +167,7 @@ export function createNativeWorkflow(sdk, context, options) {
     }))
     fs.writeFileSync(path.join(maps, 'inner.json'), JSON.stringify({
       title: 'Inner', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { worker: {
-        title: 'Native fixture leaf', bot_id: 'native-fixture', input: 'Write ' + artifact, zone: 'native-handoff',
+        title: 'Native fixture leaf', bot_id: 'native-fixture', input: 'Write ' + artifact, dock: 'native-handoff',
         blocked_by: [], auto_approved: false, output_rule: [{ id: 'result' }],
       } },
     }))
@@ -176,7 +176,7 @@ export function createNativeWorkflow(sdk, context, options) {
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' +
       JSON.stringify(selectedModule) + '\n')
     await server.restart()
-    const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-handoff', path: zone } })
+    const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-handoff', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native handoff manager', taskType: 'manager', harness: 'pi-durable',
@@ -186,12 +186,12 @@ export function createNativeWorkflow(sdk, context, options) {
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native handoff manager').id
     fs.writeFileSync(path.join(maps, 'outer.json'), JSON.stringify({
       title: 'Outer', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { nested: {
-        title: 'Nested', bot_id: 'inner', manager_task_id: managerTaskId, input: '', zone: 'native-handoff', blocked_by: [],
+        title: 'Nested', bot_id: 'inner', manager_task_id: managerTaskId, input: '', dock: 'native-handoff', blocked_by: [],
         auto_approved: true, output_rule: [{ id: 'result' }],
       } },
     }))
     const task = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native handoff chief', taskType: 'chief', harness: 'pi-durable', defaultZone: 'native-handoff',
+      name: 'Native handoff chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'native-handoff',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(task.ok(), await task.text()).toBe(true)
@@ -200,7 +200,7 @@ export function createNativeWorkflow(sdk, context, options) {
     const dialog = page.getByTestId('agent-launch-dialog')
     const chiefTask = (await task.json()).tasks.find((item: { name: string }) => item.name === 'Native handoff chief')
     await selectAgentOption(dialog.getByTestId('task'), chiefTask.id, touch)
-    await selectAgentOption(dialog.getByTestId('agent-zone'), 'native-handoff', touch)
+    await selectAgentOption(dialog.getByTestId('agent-dock'), 'native-handoff', touch)
     const input = dialog.getByTestId('agent-input')
     if (touch) await input.tap()
     await input.fill('Produce and return the nested result.')

@@ -29,12 +29,12 @@ for (const harness of ['pi', 'omp']) {
     const identity = { native_session: { source: `herdr:${harness}`, agent: harness, kind: 'path', value: native } }
     server.setHerdrBehavior(identity)
     const post = (endpoint: string, body: unknown) => fetch(`${server!.baseURL}${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    expect((await post('/api/zones', { id: 'test/zone', path: cwd })).status).toBe(200)
+    expect((await post('/api/docks', { id: 'test/dock', path: cwd })).status).toBe(200)
     const saved = await post('/api/tasks', { name: `Filter ${harness}`, harness, model: 'default', thinking: 'default', skill: null, prompt: 'ONLY INITIAL' })
     expect(saved.status).toBe(200)
     const taskId = (await saved.json()).tasks[0].id
-    const preview = await (await post('/api/agents/preview', { zone: 'test/zone', taskId: taskId })).json()
-    const launch = await post('/api/agents', { zone: 'test/zone', taskId: taskId, agentNo: preview.agentNo, input: 'seed' })
+    const preview = await (await post('/api/agents/preview', { dock: 'test/dock', taskId: taskId })).json()
+    const launch = await post('/api/agents', { dock: 'test/dock', taskId: taskId, agentNo: preview.agentNo, input: 'seed' })
     expect(launch.status).toBe(202)
     const job = await launch.json()
     await expect.poll(async () => {

@@ -12,12 +12,12 @@ pub(crate) mod chief_reports_controller;
 pub(crate) mod server_controller;
 pub(crate) mod config_controller;
 pub(crate) mod shutdown_controller;
-pub(crate) mod zones_controller;
+pub(crate) mod docks_controller;
 pub(crate) mod tasks_controller;
-pub(crate) mod zone_browser_controller;
-pub(crate) mod zone_reader_controller;
-pub(crate) mod zone_git_controller;
-pub(crate) mod zone_watch_controller;
+pub(crate) mod dock_browser_controller;
+pub(crate) mod dock_reader_controller;
+pub(crate) mod dock_git_controller;
+pub(crate) mod dock_watch_controller;
 
 pub(crate) mod extractors;
 pub(crate) mod responses;
@@ -25,7 +25,7 @@ pub(crate) mod responses;
 use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
 use serde::Serialize;
 const MAX_REQUEST_BODY_BYTES: usize = 8 * 1024;
-const MAX_ZONE_REQUEST_BYTES: usize = 64 * 1024;
+const MAX_DOCK_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_TASK_REQUEST_BYTES: usize = 1024 * 1024;
 /// 被拒绝的请求：只说明“哪一类请求被拒绝”，不改变、也不回显任何执行目标。
 #[derive(Debug, Serialize)]

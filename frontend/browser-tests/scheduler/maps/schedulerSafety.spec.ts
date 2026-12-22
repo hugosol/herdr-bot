@@ -12,7 +12,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 const bot = { id: 'safe', name: 'Inside capability', visible: true, when: 'Preview only', description: 'Do not execute', input_rule: JSON.stringify({ inputs: { target: 'Description only' }, outputs: { result: 'Not a result' } }), output_rule: '' }
 const map = { title: 'Inside plan', description: 'Preview only', nodes: {
-  A: { title: 'Inside node', bot_id: 'safe', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
+  A: { title: 'Inside node', bot_id: 'safe', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
 } }
 
 function directories() {
@@ -187,7 +187,7 @@ test('P27 actual Map and bot readers reject traversal requests and outside junct
     noLeak(text)
   }
   for (const endpoint of ['/api/scheduler/maps', '/api/scheduler/maps/inside.json', '/api/scheduler/bots']) {
-    for (const query of [`path=${encodeURIComponent(outsideMap)}`, `directory=${encodeURIComponent(outside)}`, `filename=..%5Coutside%5Csecret-template.json`, 'zone=outside']) {
+    for (const query of [`path=${encodeURIComponent(outsideMap)}`, `directory=${encodeURIComponent(outside)}`, `filename=..%5Coutside%5Csecret-template.json`, 'dock=outside']) {
       const response = await page.request.get(`${server.baseURL}${endpoint}?${query}`)
       expect(response.status()).toBe(400)
       const text = await response.text()

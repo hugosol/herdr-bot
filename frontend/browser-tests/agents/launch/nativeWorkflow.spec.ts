@@ -26,7 +26,7 @@ test('native candidate approval survives page and execution reopen without a sec
     const lastUser = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('NATIVE-DELEGATE-'))
     const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
     const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
-      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'approval-map', zoneId: 'native-zone', input: 'Owned approval recovery acceptance.', materials: [], managerTaskId }) } }] }
+      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'approval-map', dockId: 'native-dock', input: 'Owned approval recovery acceptance.', materials: [], managerTaskId }) } }] }
       : { role: 'assistant', content: '已处理本次请求。' }
     const frame = (delta: object, finish_reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-approval', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'
@@ -56,8 +56,8 @@ test('native candidate approval survives page and execution reopen without a sec
   })
   try {
     const directory = path.dirname(server.localConfigPath)
-    const zone = path.join(directory, 'native-zone')
-    fs.mkdirSync(zone)
+    const dock = path.join(directory, 'native-dock')
+    fs.mkdirSync(dock)
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-approval' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
@@ -70,7 +70,7 @@ test('native candidate approval survives page and execution reopen without a sec
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'approval.json' }))
     fs.writeFileSync(path.join(maps, 'approval.json'), JSON.stringify({
       title: 'Approval fixture', description: '', nodes: { worker: {
-        title: 'Unused worker', bot_id: 'not-loaded', input: '', zone: 'native-zone', blocked_by: [], auto_approved: false,
+        title: 'Unused worker', bot_id: 'not-loaded', input: '', dock: 'native-dock', blocked_by: [], auto_approved: false,
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -78,8 +78,8 @@ test('native candidate approval survives page and execution reopen without a sec
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' +
       JSON.stringify(module) + '\n')
     await server.restart()
-    const zoneReply = await page.request.post(relay.baseURL + '/api/zones', { data: { id: 'native-zone', path: zone } })
-    expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
+    const dockReply = await page.request.post(relay.baseURL + '/api/docks', { data: { id: 'native-dock', path: dock } })
+    expect(dockReply.ok(), await dockReply.text()).toBe(true)
     const managerReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
       name: 'Native approval manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
@@ -87,7 +87,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native approval manager').id
     const taskReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
-      name: 'Native chief', taskType: 'chief', harness: 'pi-durable', defaultZone: 'native-zone',
+      name: 'Native chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'native-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
@@ -95,7 +95,7 @@ test('native candidate approval survives page and execution reopen without a sec
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
-    await selectAgentOption(page.getByTestId('agent-zone'), 'native-zone')
+    await selectAgentOption(page.getByTestId('agent-dock'), 'native-dock')
     await page.getByTestId('agent-input').fill('NATIVE-DELEGATE-1')
     const launchResponse = page.waitForResponse(response => response.url() === relay.baseURL + agentsPath && response.request().method() === 'POST')
     await page.getByTestId('agent-launch-submit').click()

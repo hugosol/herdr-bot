@@ -10,7 +10,7 @@
 
 ### execution 与节点交接分别表达
 
-- 脚本 execution 在原 `nodes[nodeId].execution` 位置使用 `kind: "typescript"` 和 `script` 相对路径。`id` 仍是真实独立执行 ID，归属由所在 Run／node 确定；保留冻结的 `zone`（真实本机绝对目录）、`inputRule`、`outputRule`、`inputs: [{id,path}]`、`autoApproved: true`、`approved`、`approvalSource`、`autoClose: false`。**不出现** `taskId`、`harness`、`agent`、`childRunId`，不填空白或假身份。没有 Session、Tab 或 Agent 可供恢复、定位或关闭。
+- 脚本 execution 在原 `nodes[nodeId].execution` 位置使用 `kind: "typescript"` 和 `script` 相对路径。`id` 仍是真实独立执行 ID，归属由所在 Run／node 确定；保留冻结的 `dock`（真实本机绝对目录）、`inputRule`、`outputRule`、`inputs: [{id,path}]`、`autoApproved: true`、`approved`、`approvalSource`、`autoClose: false`。**不出现** `taskId`、`harness`、`agent`、`childRunId`，不填空白或假身份。没有 Session、Tab 或 Agent 可供恢复、定位或关闭。
 - `lifecycle` 只描述本次脚本工作：开始为 `{status:"running",startedAt:<Unix毫秒>}`；成功结束为 `{status:"succeeded",startedAt,endedAt}`；失败结束为 `{status:"failed",startedAt,endedAt,failure}`。时间为非负整数，结束时间不得早于开始。成功要求脚本明确返回 success、正常退出，且全部声明输出真实可读。宿主在成功校验后记录 `approved=true`、`approvalSource=auto`，并提交 `canComplete=true` 报告；脚本失败不批准且报告 false。脚本无 `approve` 工具，不伪造 Agent。报告保存与通知反馈独立于业务写入，不能把通知失败当作业务未写入。
 - 外层 `NodeState.status` 仍只有 pending／running／failed／completed，`failure`、`completion`、`previousExecutions` 保持原语义和归属。`lifecycle.status` 结束不会更改 node 状态。典型可观察组合：`node.status=running + lifecycle=succeeded + 当前canComplete=true` 表示等待 manager complete；`running + failed + 当前canComplete=false` 表示失败已报告、等待 manager 决定 fail；manager fail 后为 `failed`，显式 retry 才创建新 execution。不得把 succeeded 画成节点已交接，或从失败直接自动 retry。
 - 脚本结束后 recover 拒绝；没有 Agent 不制造恢复入口。retry 保留旧 execution 和报告，新 execution 不继承旧输出或完成资格。暂停不取消已开始工作，断连不撤销已接受工作；重启旧 Run 保持既有只读语义，不自动修复 `running`、补结束或重跑。
@@ -59,7 +59,7 @@ pause 只拒绝新的 dispatch／retry，不取消已开始的脚本工作；原
 
 ## 流程标题
 
-新 Run 在发起时冻结当前 Map 名称、从根到直接父级的名称路径和当前 Map 的 node 名称。根 Run 默认名称与管理者 Agent 名为 `[M]A`；嵌套为 `[S]B-A`、`[S]C-A/B`。普通及结束节点 Agent 使用 `节点名称-A/B/C`，脚本节点不创建 Agent。chief 委派的 Map 使用相同规则；委派独立 Agent 时，发起名称为 `[Task 名称] zone ID 末段 · Agent 显示编号`。
+新 Run 在发起时冻结当前 Map 名称、从根到直接父级的名称路径和当前 Map 的 node 名称。根 Run 默认名称与管理者 Agent 名为 `[M]A`；嵌套为 `[S]B-A`、`[S]C-A/B`。普通及结束节点 Agent 使用 `节点名称-A/B/C`，脚本节点不创建 Agent。chief 委派的 Map 使用相同规则；委派独立 Agent 时，发起名称为 `[Task 名称] dock ID 末段 · Agent 显示编号`。
 
 每个 Agent 的 Herdr Tab 与历史会话列表保存相同完整名称，不按固定字数裁短；显示空间不足时由各界面处理截断。名称仅供展示，不通过 `-` 或 `/` 解析身份。Map/node 后续改名不追溯改变该 Run 的命名来源；手动 Run 重命名仍可用，但不联动已有或后续 Agent 名称。旧 Run 缺少命名快照时保持原命名行为，不批量改写历史记录。
 
@@ -69,11 +69,11 @@ pause 只拒绝新的 dispatch／retry，不取消已开始的脚本工作；原
 
 以下是公开 HTTP/文件 interface，不要求用户手填请求；日常操作从 scheduler 发起、workflow 查看，再在已关联管理者 Agent 表达意图。静态 Map/Bot 的 snake_case 格式见 [scheduler](scheduler.md#定义职责与唯一格式)；运行 HTTP 与记录使用 **camelCase**，不要混用。
 
-workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`、`approved`、`approvalSource`；未派发时只显示冻结的 `auto_approved` 模式，不显示已批准事实。`inputs` 是已解析的实际地址，`zone` 是本次保存的目录，cwd 不另存。旧执行缺字段时不要从当前定义补造历史值。
+workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`、`approved`、`approvalSource`；未派发时只显示冻结的 `auto_approved` 模式，不显示已批准事实。`inputs` 是已解析的实际地址，`dock` 是本次保存的目录，cwd 不另存。旧执行缺字段时不要从当前定义补造历史值。
 
 | 方法及路径 | 请求与结果 |
 | --- | --- |
-| `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `zone` 是稳定 ID，空要求传 `""`。整图检查成功返回 `{"valid":true}`，不创建 Run/Agent。 |
+| `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`dock`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `dock` 是稳定 ID，空要求传 `""`。整图检查成功返回 `{"valid":true}`，不创建 Run/Agent。 |
 | `POST /api/scheduler/maps/{filename}/prepare` | 保存可不完整的发起参数，分配 ID、创建目录并复制 Map；HTTP 201 返回待启动详情，不启动 Agent 或脚本。 |
 | `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId,title,message,expiresAt`，不启动管理者。调用者填写参数，用户查看完整只读预览后决定是否批准。 |
 | `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
@@ -93,7 +93,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 
 ### GitHub 仓库探索启动输入
 
-GitHub 快捷表单可提供 `githubExploration: {githubUrl, parentDirectory}` 生成克隆请求，选择该方式时两个字符串均须非空白。待启动阶段允许暂未填完，正式启动前校验。通用启动门禁不按来源 Map 文件名限制输入方式；用户可以不使用快捷表单，按最终 Map 声明提供已有文件，必需材料也可遵循通用管理者准备规则。探索方向及其他要求填写通用“本次要求”，请求使用 `userInput`，原样保存为 `mapInput.runInput` 并进入探索 Agent 的 Run 背景；结束节点也接收这段背景。管理者 Agent 后续补充的对话不会自动同步。移除专用探索方向字段和文件中转，不再接受旧 `explorationDirection` 参数或生成 `exploration_brief.txt`。预检不写文件。启动时由服务端在选定的管理者 zone 下分配 `.manager-zone/.workflow/<run_id>/`，用表单参数生成 UTF-8 `clone_request.json`，将实际绝对路径加入 `mapInput.files`；不修改 `mapInput.runInput`，不允许同一个 ID 同时绑定已有文件和生成材料。材料在正式启动接受后生成；写入失败保留启动错误和可能已写入的材料，不启动管理者 Agent，也不退回待启动。`inputsReady` 仍由管理者完成输入审阅后通过 `prepare_inputs` 声明，不自动派发。Run 状态和历史仍保存在 运行目录下的 `workflow-runs/`。
+GitHub 快捷表单可提供 `githubExploration: {githubUrl, parentDirectory}` 生成克隆请求，选择该方式时两个字符串均须非空白。待启动阶段允许暂未填完，正式启动前校验。通用启动门禁不按来源 Map 文件名限制输入方式；用户可以不使用快捷表单，按最终 Map 声明提供已有文件，必需材料也可遵循通用管理者准备规则。探索方向及其他要求填写通用“本次要求”，请求使用 `userInput`，原样保存为 `mapInput.runInput` 并进入探索 Agent 的 Run 背景；结束节点也接收这段背景。管理者 Agent 后续补充的对话不会自动同步。移除专用探索方向字段和文件中转，不再接受旧 `explorationDirection` 参数或生成 `exploration_brief.txt`。预检不写文件。启动时由服务端在选定的管理者 Dock 下分配 `.manager-dock/.workflow/<run_id>/`，用表单参数生成 UTF-8 `clone_request.json`，将实际绝对路径加入 `mapInput.files`；不修改 `mapInput.runInput`，不允许同一个 ID 同时绑定已有文件和生成材料。材料在正式启动接受后生成；写入失败保留启动错误和可能已写入的材料，不启动管理者 Agent，也不退回待启动。`inputsReady` 仍由管理者完成输入审阅后通过 `prepare_inputs` 声明，不自动派发。Run 状态和历史仍保存在 运行目录下的 `workflow-runs/`。
 
 ### 公共角色调用约束
 
@@ -107,10 +107,10 @@ approve 与 context 均只接受同机来源及真实执行关联；结束节点
 
 | 对象 | 序列化字段及意义 |
 | --- | --- |
-| Run | `id`；可选 `name`（仅供人辨识的名称，未命名时省略，旧记录缺少此字段仍可读取）；可选 `naming`（新 Run 的展示名称快照：`mapPath` 为根到当前 Map 的名称数组，`nodeTitles` 为 node ID → 发起时名称；旧记录缺席不补造）；`map`（Map 文件引用）；`createdAt`；`managerTaskId`；管理者实际目录 `zone`、`workspaceName`；新 Run 的 `managerZoneId` 与 `zoneBindings`（ID → 本次本机路径）；`mapInput: {runInput,files}` 保存本次业务原文和调用方或管理者准备的 `[{id,path}]` 文件地址（未提供项不生成条目，无绑定为 `[]`）；`inputsReady` 单独表示管理者是否已确认输入就绪（新 Run 为 false，缺字段也按 false 读取，不视为已验证）；可空 `manager` Agent 引用；`status`；可空 `finished`；`nodes`（node ID → 节点事实）。不是整张 Map 定义快照；旧记录可以没有 managerZoneId 和 zoneBindings，保留本机历史，不从当前登记补造。 |
+| Run | `id`；可选 `name`（仅供人辨识的名称，未命名时省略，旧记录缺少此字段仍可读取）；可选 `naming`（新 Run 的展示名称快照：`mapPath` 为根到当前 Map 的名称数组，`nodeTitles` 为 node ID → 发起时名称；旧记录缺席不补造）；`map`（Map 文件引用）；`createdAt`；`managerTaskId`；管理者实际目录 `dock`、`workspaceName`；新 Run 的 `managerDockId` 与 `dockBindings`（ID → 本次本机路径）；`mapInput: {runInput,files}` 保存本次业务原文和调用方或管理者准备的 `[{id,path}]` 文件地址（未提供项不生成条目，无绑定为 `[]`）；`inputsReady` 单独表示管理者是否已确认输入就绪（新 Run 为 false，缺字段也按 false 读取，不视为已验证）；可空 `manager` Agent 引用；`status`；可空 `finished`；`nodes`（node ID → 节点事实）。不是整张 Map 定义快照；旧记录可以没有 managerDockId 和 dockBindings，保留本机历史，不从当前登记补造。 |
 | Agent 引用 | `agentId`、`workspaceId`、`tabId`、`paneId`、`agentName`；Agent 业务身份与实际宿主关联，不是新 Tab 即独立身份的证明。 |
 | 节点事实 | `status`；可空 `execution`、`failure`、`completion`；`previousExecutions` 各项保留被替代的 `execution` 与 `failure`。可选 `autoCloseFailure: {code,message}` 保存该完成关联的关闭反馈，不是节点 `failure`。 |
-| execution 共用字段 | `id`、执行目录 `zone`、可选 `zoneId`、`autoApproved`、`approved`、`approvalSource`（null、`auto` 或 `manual`）、`autoClose`、`endNode`（缺省 false）。`inputRule`、`outputRule` 是冻结规则，`inputs` 是解析后的 `{id,path}` 数组；新执行保存数组，未知历史值不从当前定义补造。派发和 retry 分别冻结批准模式、关闭与结束节点设置。 |
+| execution 共用字段 | `id`、执行目录 `dock`、可选 `dockId`、`autoApproved`、`approved`、`approvalSource`（null、`auto` 或 `manual`）、`autoClose`、`endNode`（缺省 false）。`inputRule`、`outputRule` 是冻结规则，`inputs` 是解析后的 `{id,path}` 数组；新执行保存数组，未知历史值不从当前定义补造。派发和 retry 分别冻结批准模式、关闭与结束节点设置。 |
 | Task 或 Map execution | `taskId`、`harness`（omp 或 pi）、可空 `agent`。Map execution 可含 `childRunId`，子 Run 可含 `parent: {runId,nodeId,executionId}`。无关联不证明没有外部启动效果。 |
 | TypeScript execution | `kind: "typescript"`、相对 `script` 路径及 `lifecycle`，没有 `taskId`、`harness` 或 Agent。见[无 Agent 的执行](#无-agent-的执行与报告表示契约)。旧 Rust 分支仅作历史读取。 |
 | failure | `stage`、`message`；启动失败可含 `effects`，执行阶段失败不制造启动效果。详细阶段以实际响应为准，不能只看 failed。 |
@@ -126,19 +126,19 @@ approve 与 context 均只接受同机来源及真实执行关联；结束节点
 
 当前事实读取以 `run.json` 为准，`reports` 为全部追加报告，`pendingReports` 为 node ID → 当前适用报告 ID。status/动作使用 `snapshot` 而非详情的 `run` 字段；collect 不带报告正文。HTTP 成功码不能掩盖 `historyError` 或逐项失败，错误码、已生效字段和已发生效果必须一起解释，见[部分提交](../../docs#独立读取与部分提交)。
 
-## 动态 node zone 派发
+## 动态 node Dock 派发
 
-动态 zone 分为人工选址与输入驱动两种，配置和材料格式由[动态执行 zone](scheduler.md#动态执行-zone)维护。固定 `zone` 字符串维持 Run 启动时的绑定快照；动态位置不要求在启动 Run 时已存在。
+动态 Dock 分为人工选址与输入驱动两种，配置和材料格式由[动态执行 Dock](scheduler.md#动态执行-dock)维护。固定 `dock` 字符串维持 Run 启动时的绑定快照；动态位置不要求在启动 Run 时已存在。
 
-`dispatch` 的 `zoneIds` 和 `retry` 的 `zoneId` 仅用于人工动态节点，每次执行重新提供。配置 `input_id` 的节点由后端解析其本次输入并读取 `zone_id`；固定、输入驱动或未选节点均拒绝人工覆盖。系统只消费显式绑定文件，不扫描报告正文、不自动创建或登记 zone，也不自动派发。
+`dispatch` 的 `dockIds` 和 `retry` 的 `dockId` 仅用于人工动态节点，每次执行重新提供。配置 `input_id` 的节点由后端解析其本次输入并读取 `dock_id`；固定、输入驱动或未选节点均拒绝人工覆盖。系统只消费显式绑定文件，不扫描报告正文、不自动创建或登记 Dock，也不自动派发。
 
-公共派发入口校验本次材料、zone ID 和当前登记目录，将同一组输入绑定及位置冻结到 execution，再进入 Task、脚本或子 Map 分支。失败时不启动对应业务；输入驱动 retry 重新读取材料，人工动态 retry 重新指定位置，原 execution 保持不变。动态选择不写回 Map 或 Run 的固定 `zoneBindings`。历史 execution 缺少 `zoneId` 时保持未知。
+公共派发入口校验本次材料、Dock ID 和当前登记目录，将同一组输入绑定及位置冻结到 execution，再进入 Task、脚本或子 Map 分支。失败时不启动对应业务；输入驱动 retry 重新读取材料，人工动态 retry 重新指定位置，原 execution 保持不变。动态选择不写回 Map 或 Run 的固定 `dockBindings`。历史 execution 缺少 `dockId` 时保持未知。
 
-`recover` 仍只恢复原执行跟踪；Run `pause`／`resume` 仍只控制新派发资格，不重选已有执行位置。子 Map 的选址只决定子 manager zone，内部 node 独立遵循自身定义。`input_rule` 文件来源保持原语义，`type:file` 不引用动态 node zone，上游输出依然按报告登记的实际绝对文件地址交接。
+`recover` 仍只恢复原执行跟踪；Run `pause`／`resume` 仍只控制新派发资格，不重选已有执行位置。子 Map 的选址只决定子 manager Dock，内部 node 独立遵循自身定义。`input_rule` 文件来源保持原语义，`type:file` 不引用动态 node Dock，上游输出依然按报告登记的实际绝对文件地址交接。
 
 ## Map 型节点与子 Run
 
-Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager_task_id` 必须引用 manager Task；派发使用该 node 的 `zone` 创建独立子 Run，本次要求按下述逐层规则组合。内部节点仍使用子 Map 各自的 zone，不展开或复制进父图。同一 Map 的每次调用、每次明确 retry 都有独立 Run 和 execution，不能按 Map 名或 node 名猜测归属。
+Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager_task_id` 必须引用 manager Task；派发使用该 node 的 `dock` 创建独立子 Run，本次要求按下述逐层规则组合。内部节点仍使用子 Map 各自的 Dock，不展开或复制进父图。同一 Map 的每次调用、每次明确 retry 都有独立 Run 和 execution，不能按 Map 名或 node 名猜测归属。
 
 父 execution 的可选 `childRunId` 与子 Run 的可选 `parent: {runId,nodeId,executionId}` 保存双向执行关联；普通执行／根 Run 省略它们，旧非嵌套记录仍可读取。两侧真实 Agent 引用相同、来源 Task／harness 一致且关联唯一时，该子 manager 才同时拥有子 Run 的管理者与父 execution 的节点角色。OMP／Pi 启动装配各自的 manager-chat 和 node-agent；没有新增 Task 类型或普遍放宽身份唯一性。`run`／`collect` 只定位子 Run，`context`／`report` 只定位关联的父 execution，包括保留的旧 execution；`approve` 也只批准真实父 execution，但旧子 manager 不能批准 retry 后的新 execution，旧执行的批准请求按陈旧执行拒绝。批准请求的 executionId 只校验已取得上下文，不能选择其他归属。请求不能指定其他 Run／execution／接收者来选择身份；同 Run 混用、缺少／错误／多重关联和复用原生 Session 仍拒绝。
 
@@ -180,9 +180,9 @@ Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager
 
 根 Run 的 Map 文件输入声明与本次实际文件绑定分开维护，操作见 [Map 公开输入与输出规则](scheduler.md#map-公开输入与输出规则)。本次要求只传递业务文字，不编码 Run／execution 身份或文件发现协议；`mapInput.runInput` 和 `mapInput.files` 在运行背景分段显示，重新进入详情及后端重启后仍读持久事实。未提供即缺席，包括必需文件尚缺时也可启动管理者；不会生成占位地址或默认路径。已保存地址不承诺源文件正文不再变化。
 
-在 scheduler 选中 Map，可以直接发起，也可以先预启动。直接发起先展示完整确认预览，批准后连续完成预启动与正式启动，不再等待二次点击；预启动只分配身份和复制 Map，成功后进入 workflow 详情。待启动详情允许保存管理者 Task、zone、本次要求及文件输入，展示副本路径和只读图，并提供刷新、校验与正式启动。用户在外部编辑副本并保存后手动刷新；不提供 Map 编辑器。副本损坏时图区域显示错误，准备信息仍可读取。
+在 scheduler 选中 Map，可以直接发起，也可以先预启动。直接发起先展示完整确认预览，批准后连续完成预启动与正式启动，不再等待二次点击；预启动只分配身份和复制 Map，成功后进入 workflow 详情。待启动详情允许保存管理者 Task、Dock、本次要求及文件输入，展示副本路径和只读图，并提供刷新、校验与正式启动。用户在外部编辑副本并保存后手动刷新；不提供 Map 编辑器。副本损坏时图区域显示错误，准备信息仍可读取。
 
-正式启动要求 manager 类型的 Task 与已登记 zone。Pi/OMP 使用后端 Run，pi-durable 使用独立的 durable Map 调用，不伪造 chief 委派。Workspace 名称来自管理者 zone 的目录名，不退回默认或当前 Workspace。独立校验不执行工作；正式启动重新校验当前副本及参数，失败保留同一待启动记录，通过后才生成节点事实、名称和固定位置绑定并冻结配置。三份 Bot 文档允许空文本，不是业务质量门禁。chief、Trigger 与子 Run 自动连续完成相同阶段，不等待人工编辑。
+正式启动要求 manager 类型的 Task 与已登记 Dock。Pi/OMP 使用后端 Run，pi-durable 使用独立的 durable Map 调用，不伪造 chief 委派。Workspace 名称来自管理者 Dock 的目录名，不退回默认或当前 Workspace。独立校验不执行工作；正式启动重新校验当前副本及参数，失败保留同一待启动记录，通过后才生成节点事实、名称和固定位置绑定并冻结配置。三份 Bot 文档允许空文本，不是业务质量门禁。chief、Trigger 与子 Run 自动连续完成相同阶段，不等待人工编辑。
 
 启动前请确认角色 Task 的固定扩展入口与所选宿主匹配，已在部署的 pi-pidgin 中交付并可加载；各宿主不自动续接其他会话，且管理者能按绝对路径读取 Map、本说明及运行记录。原 Map 的编辑只影响之后预启动复制的 Run；正在使用的 Bot、Task 等引用不是运行环境快照。本服务对已提供的实际文件输入在根启动、输入准备与节点派发前检查存在且可打开；管理者另行负责输入语义核实，服务端不自动探测业务内容正确性或持续可用性，也不修改原生会话目录。缺失扩展入口会明确拒绝启动，不用空扩展代替。
 
@@ -194,9 +194,9 @@ Herdr 确认 `agent start` 不代表已经发布原生身份。对刚启动的�
 
 新启动的 omp 可能已分配原生身份、但尚未创建会话文件。herdr-bot 仅在官方 `herdr:omp` 上报绝对原生路径、实际文件打开为 NotFound、文件名符合 omp 的时间戳与 UUID 约定且有实际进程 cwd 时，接受路径中的身份；文件存在时仍读取文件头，权限、损坏及非标准路径错误不降级。管理者、节点和节点 retry 均先保存身份关联与历史，再提交初始指示；不会为取得身份提前发送任务或创建原生文件。身份及历史中的预期文件路径不代表已经落盘或当前可恢复，信任边界见 [ADR 0014](../../docs/adr/0014-unpersisted-omp-startup-identity.md)。没有后台落盘轮询、自动修复或对旧失败 Run 的补关联。
 
-管理者 Task 的固定 prompt 定义职能与限制；初始 Skill、model/thinking 和固定 prompt 按 Task 原配置生效。本次输入提供 Run ID、该 Run 的 Map 副本路径、本说明、三份记录的路径及管理者 zone 下 `.manager-zone/.workflow/<Run ID>` 的中间资料位置，最后以独立段落附上非空本次要求的原文。空要求不附段落。Bot 文档、完整 Map 正文与 node.input 不隐式注入管理者。
+管理者 Task 的固定 prompt 定义职能与限制；初始 Skill、model/thinking 和固定 prompt 按 Task 原配置生效。本次输入提供 Run ID、该 Run 的 Map 副本路径、本说明、三份记录的路径及管理者 Dock 下 `.manager-dock/.workflow/<Run ID>` 的中间资料位置，最后以独立段落附上非空本次要求的原文。空要求不附段落。Bot 文档、完整 Map 正文与 node.input 不隐式注入管理者。
 
-节点详情的交接字段均只读：当前/旧 execution 显示保存的 `autoApproved`、`autoClose`，并分别读取 `approved` 和 `approvalSource`，不取当前 Map 覆盖执行设置。保存的执行 `zone` 单独显示；实际 cwd 未单独持久化，页面仅显示「未单独记录」，不把当前 Map zone 当成执行事实。新执行保存派发时的 `inputRule`／`outputRule` 和解析后的 `inputs: [{id,path}]`，页面分别展示冻结规则与实际输入，不从当前 Map 或后续报告重建。历史迁移不能恢复的规则或实际输入明确标为未记录；Map 副本的 `input_rule`／`output_rule` 属于冻结定义，不等于某次执行的实际文件。
+节点详情的交接字段均只读：当前/旧 execution 显示保存的 `autoApproved`、`autoClose`，并分别读取 `approved` 和 `approvalSource`，不取当前 Map 覆盖执行设置。保存的执行 `dock` 单独显示；实际 cwd 未单独持久化，页面仅显示「未单独记录」，不把当前 Map Dock 当成执行事实。新执行保存派发时的 `inputRule`／`outputRule` 和解析后的 `inputs: [{id,path}]`，页面分别展示冻结规则与实际输入，不从当前 Map 或后续报告重建。历史迁移不能恢复的规则或实际输入明确标为未记录；Map 副本的 `input_rule`／`output_rule` 属于冻结定义，不等于某次执行的实际文件。
 
 当前执行累计 `outputs` 仅合并同 node、同当前 execution 的报告，遵循 `messages.jsonl` 追加顺序（不是 `at` 时间排序）：同名后报覆盖，省略名字或整个 outputs 保留已有登记，不继承旧 execution 或其他 node 的地址。最新 `canComplete` 只读最后一条适用报告，区分 `true`、`false`、字段缺失及无报告，不回退到较早的 true。每份当前/旧报告单独显示其 `canComplete` 和本次登记的 outputs，不把累计值冒充该报告的值。普通 Task 报告仍可提交地址，子 Map 正式报告由已完成子 Run 的公开成果供给。Run 详情另外独立显示其已保存的 `mapOutput.files`。这里只展示登记地址，不读取文件正文；可交接声明不等于管理者 complete。
 
@@ -216,7 +216,7 @@ Resume 进入 agent 历史入口，以 agentId 选择 Agent，再明确选择其
 
 三份运行记录为：
 
-- `run.json`：当前已提交事实，包含 Map 引用、时间、管理者 Task/zone/Workspace、本次要求、管理者真实 Agent 关联及节点状态。
+- `run.json`：当前已提交事实，包含 Map 引用、时间、管理者 Task/dock/Workspace、本次要求、管理者真实 Agent 关联及节点状态。
 - `history.jsonl`：追加执行/状态历史；新 Run 初始为空。
 - `messages.jsonl`：追加报告；新 Run 初始为空。
 
@@ -284,17 +284,17 @@ Map 的 `map_input_rule.description` 只承载非文件的总体要求，非空�
 {"agentId":"<共享接入上下文取得的 Agent 身份>","nodes":["A","B"]}
 ```
 
-模型业务参数为目标 `nodes` 与可选 `zoneIds`，仅人工动态节点须由调用方指定位置；输入驱动节点由后端解析材料。`agentId` 由工具取得，模型不填 Run ID、角色或归属。后端解析当前管理 Run，重查 `inputsReady`、必需文件、状态与依赖，返回 `results` 和 status 查询字段。目标为 Task 时启动独立 Agent，为 Map 时启动[子 Run](../../docs#map-型节点与子-run)，为脚本时交由 Bun [后台执行](#无-agent-的执行与报告表示契约)。每项包含 `nodeId`、`status`（`rejected`、`failed` 或 `running`）。拒绝项有 `reasons`，启动失败项有 `failure.stage/message/effects`；已发生的 Workspace、Tab、pane、agent、原生身份及指示尝试/确认均如实保留。`persistenceError` 表示失败事实未能落盘，`historyError` 表示当前事实已提交但追加历史失败；调用者不能把它们当作全量成功或自动重试理由。
+模型业务参数为目标 `nodes` 与可选 `dockIds`，仅人工动态节点须由调用方指定位置；输入驱动节点由后端解析材料。`agentId` 由工具取得，模型不填 Run ID、角色或归属。后端解析当前管理 Run，重查 `inputsReady`、必需文件、状态与依赖，返回 `results` 和 status 查询字段。目标为 Task 时启动独立 Agent，为 Map 时启动[子 Run](../../docs#map-型节点与子-run)，为脚本时交由 Bun [后台执行](#无-agent-的执行与报告表示契约)。每项包含 `nodeId`、`status`（`rejected`、`failed` 或 `running`）。拒绝项有 `reasons`，启动失败项有 `failure.stage/message/effects`；已发生的 Workspace、Tab、pane、agent、原生身份及指示尝试/确认均如实保留。`persistenceError` 表示失败事实未能落盘，`historyError` 表示当前事实已提交但追加历史失败；调用者不能把它们当作全量成功或自动重试理由。
 
-普通 Task 型目标沿 node、Bot、normal Task 解析完整 task launch config 和 env config，在本次解析的 zone 创建独立原生 Agent。固定 zone 沿用 Run 快照，动态 zone 按本次人工选择或输入材料解析；位置必须仍安全、可用。目标 Workspace 只取已保存的管理者实际 Workspace ID；目标不存在或查询失败即报错，不按目录名重选，不退回当前/默认 Workspace。新 Agent 的业务身份必须不同于本 Run 的管理者及已有 node Agent，宿主返回的 cwd 必须与本次保存的 zone 实际路径一致。真实关联保存前不提交初始指示；运行文件锁不跨宿主调用。
+普通 Task 型目标沿 node、Bot、normal Task 解析完整 task launch config 和 env config，在本次解析的 Dock 创建独立原生 Agent。固定 Dock 沿用 Run 快照，动态 Dock 按本次人工选择或输入材料解析；位置必须仍安全、可用。目标 Workspace 只取已保存的管理者实际 Workspace ID；目标不存在或查询失败即报错，不按目录名重选，不退回当前/默认 Workspace。新 Agent 的业务身份必须不同于本 Run 的管理者及已有 node Agent，宿主返回的 cwd 必须与本次保存的 Dock 实际路径一致。真实关联保存前不提交初始指示；运行文件锁不跨宿主调用。
 
-节点初始输入按原有 Skill → Task 固定 prompt → 本次 input 组合规则提交。本次 input 包含自身 node 标识/名称、运行说明及三份记录的绝对路径，并在业务原文外提供独立策略控制段，明确本次 `auto_approved: true|false` 及行为定义，另以独立背景段给出 `mapInput.runInput`，命名文件输入段只给地址，最后提供经已加载配置单次替换的 node.input。节点按其中的条件式指引在适用时读取业务资料，后端不展开正文，也不为管理者注入 Map 专属验收要求。Task 固定 prompt 与 node.input 使用同一启动配置快照，不替换本次业务原文、规则 JSON、文件地址、报告或产物；不附 Bot 文档、完整 Map、上游聊天或文件正文。只有替换前的 Task 固定 prompt 含未转义且闭合的 `${key}` 时，系统才追加字典路径，供 agent 直接读取原始定义时使用。`$${key}`、未闭合写法、用户或其他消息段与替换值均不触发。管理者与节点均获知管理者 zone 下 `.manager-zone/.workflow/<Run ID>` 的中间资料位置；该位置按 Run 区分、与 node 执行 zone 解耦，不建立背景副本、每 node 子目录或输出预分配协议，不限制业务产物的地址，也不是输出登记白名单。框架不替节点创建业务文件或读取其正文。node 应主动按需读取说明与记录，在自身 zone 工作；记录路径可以位于 zone 外，不按 cwd 推导替代路径，也不增加可读性门禁。node 不得通过自行退出、停轮或报告假定完成交接，流程推进由管理者显式决定。
+节点初始输入按原有 Skill → Task 固定 prompt → 本次 input 组合规则提交。本次 input 包含自身 node 标识/名称、运行说明及三份记录的绝对路径，并在业务原文外提供独立策略控制段，明确本次 `auto_approved: true|false` 及行为定义，另以独立背景段给出 `mapInput.runInput`，命名文件输入段只给地址，最后提供经已加载配置单次替换的 node.input。节点按其中的条件式指引在适用时读取业务资料，后端不展开正文，也不为管理者注入 Map 专属验收要求。Task 固定 prompt 与 node.input 使用同一启动配置快照，不替换本次业务原文、规则 JSON、文件地址、报告或产物；不附 Bot 文档、完整 Map、上游聊天或文件正文。只有替换前的 Task 固定 prompt 含未转义且闭合的 `${key}` 时，系统才追加字典路径，供 agent 直接读取原始定义时使用。`$${key}`、未闭合写法、用户或其他消息段与替换值均不触发。管理者与节点均获知管理者 Dock 下 `.manager-dock/.workflow/<Run ID>` 的中间资料位置；该位置按 Run 区分、与 node 执行 Dock 解耦，不建立背景副本、每 node 子目录或输出预分配协议，不限制业务产物的地址，也不是输出登记白名单。框架不替节点创建业务文件或读取其正文。node 应主动按需读取说明与记录，在自身 Dock 工作；记录路径可以位于 Dock 外，不按 cwd 推导替代路径，也不增加可读性门禁。node 不得通过自行退出、停轮或报告假定完成交接，流程推进由管理者显式决定。
 
-派发读取 Map 的 `input_rule`／`output_rule` 数组，并固定为本次执行的 `inputRule`／`outputRule`；`type: file` 使用本次 Run 已确定的 zone 绑定解析相对 `path`，可选 `zone_id` 缺省时使用 manager zone，并检查文件存在、可读及 zone 安全边界；`type: run` 只按本 Run 的 `mapInput.files` 解析 `run_file_ref` 引用的本 Map 已声明文件项，用本地 `id` 重命名，未提供可选项明确缺席，不接受其他 Run 选择；`type: node` 按 `source_node_ref` 定位同 Run 的提供方节点，在其当前 execution 的输出中查找 `node_output_ref`。输出 ID 是逻辑交接标识，不是文件名。解析只取 `messages.jsonl` 中适用执行的报告 `outputs: [{id,path}]`，按追加顺序累积覆盖；省略保留，新 execution 不继承，旧执行迟到报告不污染当前执行。不解析报告正文、扫描目录或聊天，也不另存输出 registry。保存报告成功即可解析，不等待通知，通知失败不使地址失效；所有解析出的实际地址在本次派发前仍须存在且可打开，失败不启动对应消费者。
+派发读取 Map 的 `input_rule`／`output_rule` 数组，并固定为本次执行的 `inputRule`／`outputRule`；`type: file` 使用本次 Run 已确定的 Dock 绑定解析相对 `path`，可选 `dock_id` 缺省时使用 manager Dock，并检查文件存在、可读及 Dock 安全边界；`type: run` 只按本 Run 的 `mapInput.files` 解析 `run_file_ref` 引用的本 Map 已声明文件项，用本地 `id` 重命名，未提供可选项明确缺席，不接受其他 Run 选择；`type: node` 按 `source_node_ref` 定位同 Run 的提供方节点，在其当前 execution 的输出中查找 `node_output_ref`。输出 ID 是逻辑交接标识，不是文件名。解析只取 `messages.jsonl` 中适用执行的报告 `outputs: [{id,path}]`，按追加顺序累积覆盖；省略保留，新 execution 不继承，旧执行迟到报告不污染当前执行。不解析报告正文、扫描目录或聊天，也不另存输出 registry。保存报告成功即可解析，不等待通知，通知失败不使地址失效；所有解析出的实际地址在本次派发前仍须存在且可打开，失败不启动对应消费者。
 
-来源节点尚无执行或当前执行未登记所需输出时明确拒绝派发，不创建消费者 Agent、不回退旧执行、不猜路径。规则引用仍不隐式添加 `blocked_by`，也不自动派发。成功解析的实际输入保存为执行的 `inputs: [{id,path}]`，初始化提供这些地址而非正文；后续上游更新登记或 Map 编辑不热更新已派发输入。多个消费者可得到同一地址，业务汇总由明确安排的业务 node 完成，不由框架读取或合并。上游报告产物的地址可以位于所有 zone 外；直接文件规则必须位于其声明或缺省的 zone 内。不复制、移动或重定向业务文件。
+来源节点尚无执行或当前执行未登记所需输出时明确拒绝派发，不创建消费者 Agent、不回退旧执行、不猜路径。规则引用仍不隐式添加 `blocked_by`，也不自动派发。成功解析的实际输入保存为执行的 `inputs: [{id,path}]`，初始化提供这些地址而非正文；后续上游更新登记或 Map 编辑不热更新已派发输入。多个消费者可得到同一地址，业务汇总由明确安排的业务 node 完成，不由框架读取或合并。上游报告产物的地址可以位于所有 Dock 外；直接文件规则必须位于其声明或缺省的 Dock 内。不复制、移动或重定向业务文件。
 
-同批拒绝或启动失败不取消其他合法目标，不关闭或回滚已创建的 Agent。成功派发后 node 为 running；启动失败为 failed，保留执行 ID、来源 Task、zone、可得 Agent 关联及失败阶段/原因，并追加执行历史。正常已记录的 running/failed 再次 dispatch 均拒绝，不增加外部启动、不覆盖首次事实。崩溃或关联保存失败窗口不承诺完整幂等，先核实已发生效果，勿盲目重发。同 Run 派发批次互斥；不同 Run 的身份与事实独立。
+同批拒绝或启动失败不取消其他合法目标，不关闭或回滚已创建的 Agent。成功派发后 node 为 running；启动失败为 failed，保留执行 ID、来源 Task、Dock、可得 Agent 关联及失败阶段/原因，并追加执行历史。正常已记录的 running/failed 再次 dispatch 均拒绝，不增加外部启动、不覆盖首次事实。崩溃或关联保存失败窗口不承诺完整幂等，先核实已发生效果，勿盲目重发。同 Run 派发批次互斥；不同 Run 的身份与事实独立。
 
 manager-chat 需要在独立 toolkit 中通过公共 `PromptDeclaration` 的 `first-enabled-run` 提供 status/prepare_inputs/dispatch 及下文 complete/finish 指引，并将工具接到对应协议。node-agent 同样通过公共 Prompt 能力给出节点职责与稳定路径读取指引。后端协议和页面不是该外部扩展已交付或真实注入已验证的证据。部署缺少 metadata 指定的任一角色扩展入口时先补齐实际扩展，不能用空函数、手填 agentId 或 Tab 代替真实角色工具验收。
 
@@ -400,12 +400,12 @@ Running 或 paused 的 Run 还须全部普通工作节点 completed，且指定�
 | --- | --- | --- |
 | status；无 | 唯一可信管理者；终态仍可查当前快照、ready、blocked、canFinish。 | 读取不是派发授权，后续动作重新检查现场；不修改状态。 |
 | prepare_inputs；fileInputs、confirmed、reason | 真实管理者全量替换本 Run 文件绑定；确认时必需项齐全。 | 先读要求与材料、澄清并语义核实；confirmed=true 才表示输入就绪，不自动派发。 |
-| dispatch；nodes、可选 zoneIds（仅人工动态节点必填） | Run running 且 inputsReady=true，逐项 pending，依赖及结束节点约束均满足。 | 创建独立 execution，按目标启动 Agent、子 Run 或脚本。逐项结果；失败不取消其他项或回滚。 |
+| dispatch；nodes、可选 dockIds（仅人工动态节点必填） | Run running 且 inputsReady=true，逐项 pending，依赖及结束节点约束均满足。 | 创建独立 execution，按目标启动 Agent、子 Run 或脚本。逐项结果；失败不取消其他项或回滚。 |
 | complete；nodeId、reason | Run 未结束，running node 或人工已确认可交接的执行阶段 failed；说明非空，当前 execution 必须 approved=true，最新报告严格 canComplete=true，且约定交付已登记。 | completed 是交接完成并满足依赖，不要求 Agent 退出；不制造报告、传材料或自动派发。 |
 | fail；nodeId、reason | Run 未结束、node running；保存执行失败与首次原因。 | 保留原 Agent；不暂停、重试或终止实际执行。 |
 | reconcile_dispatch；nodeId、finding、reason | 仅派发阶段 failed；已创建／未创建／不确定按核实事实处理，不接受任意目标状态。 | 原派发目标与身份由系统核实，不由模型自报替换；不创建 Agent 或重放输入。 |
 | recover；nodeId、confirmed、reason | 执行阶段 failed、有关联原 Agent、人工确认可继续；paused 也可用。 | 只恢复原执行跟踪，不修复现场、恢复进程、补发指示或撤销失败历史。 |
-| retry；nodeId、confirmed、reason、可选 zoneId（仅人工动态节点必填） | running Run 且 inputsReady=true 的执行阶段 failed；人工核实同意，派发不确定先核实。 | 独立新执行、新 Agent，完整 task launch config 生效；保留旧事实与副作用，不转用旧报告。 |
+| retry；nodeId、confirmed、reason、可选 dockId（仅人工动态节点必填） | running Run 且 inputsReady=true 的执行阶段 failed；人工核实同意，派发不确定先核实。 | 独立新执行、新 Agent，完整 task launch config 生效；保留旧事实与副作用，不转用旧报告。 |
 | pause；无 | running → paused；等待同 Run 在途完整批次结束后生效。 | 只阻止新执行，已有 node 继续工作/report，管理者仍可核实、recover、complete。 |
 | resume；无 | paused → running，只恢复派发资格。 | 不自动 dispatch/retry，也不是普通 Agent Resume。 |
 | finish；`map_output`（没有声明文件时可省略） | running/paused 且全部普通工作节点已交接，结束节点（如有）成功派发，按冻结 Map 一次登记全部公开必交文件并显式结束；重复返回首次事实。 | 不等待或终止 Agent，不向父层自动批准、报告、完成或派发。 |
@@ -427,7 +427,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 {"agentId":"<共享接入上下文取得的管理者 Agent 身份>","nodeId":"A","reason":"已核实：缺少上游源文件，原 Agent 暂不能继续"}
 ```
 
-只有 running node 可首次 fail；`reason` 必须非空。成功保存 `status=failed`、`failure.stage=execution`、`failure.message` 并保留原 execution，不改变 Run 派发资格。Task／Map 保留原 Task、zone 与真实 Agent；脚本保留固定能力、zone、lifecycle 及真实输入，不要求或制造 Agent。执行失败不凭空生成启动效果字段；派发失败的 `failure.effects` 仍保留启动时观察到的实际效果。history 的 `action=fail` 包含首次原因、前后状态、执行引用、管理者 actor、操作 ID 与时间。重复 failed 的 fail 返回 `changed=false`，不覆盖首次失败、当前文件或历史，不调用宿主；它也不能把派发失败改成执行失败。pending/completed 首次 fail 返回 `node-not-failable`，空原因返回 `failure-reason-required`。
+只有 running node 可首次 fail；`reason` 必须非空。成功保存 `status=failed`、`failure.stage=execution`、`failure.message` 并保留原 execution，不改变 Run 派发资格。Task／Map 保留原 Task、Dock 与真实 Agent；脚本保留固定能力、Dock、lifecycle 及真实输入，不要求或制造 Agent。执行失败不凭空生成启动效果字段；派发失败的 `failure.effects` 仍保留启动时观察到的实际效果。history 的 `action=fail` 包含首次原因、前后状态、执行引用、管理者 actor、操作 ID 与时间。重复 failed 的 fail 返回 `changed=false`，不覆盖首次失败、当前文件或历史，不调用宿主；它也不能把派发失败改成执行失败。pending/completed 首次 fail 返回 `node-not-failable`，空原因返回 `failure-reason-required`。
 
 ### 只核实派发失败：reconcile_dispatch
 
@@ -441,7 +441,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 
 - `finding=uncertain`：当前事实完全保持 failed，保留原失败原因与执行。`changed=false`，history 追加这次不确定核实及依据，但不触发宿主调用或派发。
 - `finding=not_created`：人工确认未创建原生 Agent，且没有已登记子 Run，才恢复 pending 并清除当前失败/候选执行；旧执行、原失败与依据仍在 history。已有 `childRunId` 时拒绝 `dispatch-child-already-known`，包括记录初始化失败或 Agent 未启动的子 Run，不能把 Agent 缺席当作 child 不存在。已记录真实 session_id 或 Agent 关联时拒绝 `dispatch-agent-already-known`。pending 只表示再次有资格，不自动 dispatch；已有 Tab 不会被关闭。
-- `finding=created`：后端只对**原派发效果中记录的 agent** 调用只读原生身份查询，按原 execution 的宿主类型核实真实会话与原 zone，不替换已知身份或复用管理者/其他节点身份。嵌套执行核对 child 的父 execution、Task、zone 与已有关联，冲突返回 `dispatch-child-mismatch`；只在原 child 上补存缺失 manager 关联，再保存原父执行的同一 Agent，不新建 child。跨文件写入不是事务，失败不回滚已保存的另一侧，应重读两侧事实。原执行 ID、Task、zone、Workspace/Tab/pane/agent 引用不变，不创建 Agent、不提交初始指示、不补发遗漏材料。缺少原派发现实目标或宿主身份不可确认时返回 `dispatch-agent-unverified`，身份/zone 冲突返回 `dispatch-agent-mismatch`。没有尝试提交或已经收到成功提交确认时可恢复 running；**已尝试但没有成功确认时，单独看到 Agent 不证明提交效果，继续保留 failed、原 failure 和 retry 拒绝**，`inputOutcome=rejected/unknown` 也不因核实而改变。无已知原目标不能猜测或编辑记录强行关联。
+- `finding=created`：后端只对**原派发效果中记录的 agent** 调用只读原生身份查询，按原 execution 的宿主类型核实真实会话与原 Dock，不替换已知身份或复用管理者/其他节点身份。嵌套执行核对 child 的父 execution、Task、Dock 与已有关联，冲突返回 `dispatch-child-mismatch`；只在原 child 上补存缺失 manager 关联，再保存原父执行的同一 Agent，不新建 child。跨文件写入不是事务，失败不回滚已保存的另一侧，应重读两侧事实。原执行 ID、Task、Dock、Workspace/Tab/pane/agent 引用不变，不创建 Agent、不提交初始指示、不补发遗漏材料。缺少原派发现实目标或宿主身份不可确认时返回 `dispatch-agent-unverified`，身份/dock 冲突返回 `dispatch-agent-mismatch`。没有尝试提交或已经收到成功提交确认时可恢复 running；**已尝试但没有成功确认时，单独看到 Agent 不证明提交效果，继续保留 failed、原 failure 和 retry 拒绝**，`inputOutcome=rejected/unknown` 也不因核实而改变。无已知原目标不能猜测或编辑记录强行关联。
 
 每次成功核实的 history `action=reconcile_dispatch` 保留 `finding`、依据、原 failure/执行和当前执行引用；仅确实恢复 running 时清空当前 failure，失败历史不删除。created 查询失败不伪造成功，也不自动再查或启动。
 
@@ -453,7 +453,7 @@ collect 的正常原因分别是 notification、paused、completed、no-running�
 {"agentId":"<当前管理者身份>","nodeId":"A","confirmed":true,"reason":"用户已补齐源文件，确认原 Agent 可继续"}
 ```
 
-业务参数仅 `nodeId`、`confirmed`、`reason`。只有执行阶段 failed 且有关联原 Agent 才能 recover；派发失败返回 `node-not-recoverable`。人工确认 `confirmed=true` 与非空修复依据缺一不可，否则返回 `recovery-confirmation-required`。成功将原执行跟踪恢复 running、清空当前 failure；原执行 ID/Task/zone/Agent 全部不变，history 保留原 failure、修复说明和 `action=recover`。这不是 Agent Resume，不调用宿主、不重新发起或恢复进程、不补发消息；即使 Run paused 也可执行，不恢复派发资格。已恢复 running 后再次 recover 拒绝，不重复追加成功记录。
+业务参数仅 `nodeId`、`confirmed`、`reason`。只有执行阶段 failed 且有关联原 Agent 才能 recover；派发失败返回 `node-not-recoverable`。人工确认 `confirmed=true` 与非空修复依据缺一不可，否则返回 `recovery-confirmation-required`。成功将原执行跟踪恢复 running、清空当前 failure；原执行 ID/Task/dock/Agent 全部不变，history 保留原 failure、修复说明和 `action=recover`。这不是 Agent Resume，不调用宿主、不重新发起或恢复进程、不补发消息；即使 Run paused 也可执行，不恢复派发资格。已恢复 running 后再次 recover 拒绝，不重复追加成功记录。
 
 ### 独立新执行：retry
 
@@ -466,13 +466,13 @@ Content-Type: application/json
 {"agentId":"<共享接入上下文取得的管理者 Agent 身份>","nodeId":"A","confirmed":true,"reason":"用户已检查原 Agent 与部分产物；保留现场，另起独立执行"}
 ```
 
-模型业务参数为 `nodeId`、`confirmed` 和非空 `reason`；人工动态 zone 节点须显式提供 `zoneId`；输入驱动节点重新读取本次材料，与固定节点一样不得提供覆盖。身份仍由 Session 自动取得。仅 **running Run 中的执行阶段 failed** 可以 retry。`confirmed=true` 是人工核实/同意的记录，不是自动安全判断或回滚授权。缺确认或空依据返回 HTTP 409、`retry-confirmation-required`；pending/running/completed node 返回 `node-not-retryable`。paused 明确返回 `run-paused`，必须先显式 resume；resume 本身不创建 Agent。终态优先返回 `run-terminal`。旧 node Agent、无关联身份和额外 Run/执行/角色字段不能调用管理者动作。
+模型业务参数为 `nodeId`、`confirmed` 和非空 `reason`；人工动态 Dock 节点须显式提供 `dockId`；输入驱动节点重新读取本次材料，与固定节点一样不得提供覆盖。身份仍由 Session 自动取得。仅 **running Run 中的执行阶段 failed** 可以 retry。`confirmed=true` 是人工核实/同意的记录，不是自动安全判断或回滚授权。缺确认或空依据返回 HTTP 409、`retry-confirmation-required`；pending/running/completed node 返回 `node-not-retryable`。paused 明确返回 `run-paused`，必须先显式 resume；resume 本身不创建 Agent。终态优先返回 `run-terminal`。旧 node Agent、无关联身份和额外 Run/执行/角色字段不能调用管理者动作。
 
 派发阶段 failed 返回 `dispatch-reconciliation-required`，包括未知原生身份的异常窗口：先 reconcile_dispatch，不以 retry 的 confirmed 代替核实。确认未创建且无已登记 child 才恢复 pending，之后另行 dispatch；确认原 Agent 已创建并满足提交效果条件才恢复原执行 running，若核实该执行无法继续，再 fail 记录执行失败后选择 retry。只有 Agent 已知但输入结果未确认时仍保持派发 failed，不获得 blind retry 资格。不确定保持 failed，不盲目启动另一 Agent。若原执行可继续，使用 recover，不是 retry。
 
-retry 复用首次 dispatch 的完整启动路径：当前 node → Bot → 普通 Task 的 task launch config/env config，并按执行上下文选择角色（普通工作节点加载对应宿主的 node-agent，结束节点不加载）、定义 zone、已保存管理者的实际 Workspace ID，创建独立新原生 Agent。model/thinking、初始 Skill、Task 固定 prompt 与 node.input 按原有组合规则全部生效，不只重放 node.input。实际目标不可用就失败，不回退目录或 Workspace。新身份不得复用管理者、当前执行或任何保留旧执行的身份；真实新关联保存成功前绝不提交初始指示。不会结束旧 Agent、撤销产物、清理现场、转发旧报告或自动派发下游。
+retry 复用首次 dispatch 的完整启动路径：当前 node → Bot → 普通 Task 的 task launch config/env config，并按执行上下文选择角色（普通工作节点加载对应宿主的 node-agent，结束节点不加载）、定义 Dock、已保存管理者的实际 Workspace ID，创建独立新原生 Agent。model/thinking、初始 Skill、Task 固定 prompt 与 node.input 按原有组合规则全部生效，不只重放 node.input。实际目标不可用就失败，不回退目录或 Workspace。新身份不得复用管理者、当前执行或任何保留旧执行的身份；真实新关联保存成功前绝不提交初始指示。不会结束旧 Agent、撤销产物、清理现场、转发旧报告或自动派发下游。
 
-当前 `snapshot.nodes.<nodeId>.execution/failure` 只属于新尝试；`previousExecutions` 依次保留每次被替代执行及当时的 failure，当前事实读取不依赖 history 重放。首次节点的该数组为空。解析目标失败的新尝试仍有独立执行 ID，并保留原来源 Task/zone 引用用于解释失败；它不是可用目标或自动回退。`history.jsonl` 追加 `action=retry`、管理者 actor、依据、`previousExecution/previousFailure` 和新 `execution/failure`，不覆盖既有 dispatch/fail/报告历史。
+当前 `snapshot.nodes.<nodeId>.execution/failure` 只属于新尝试；`previousExecutions` 依次保留每次被替代执行及当时的 failure，当前事实读取不依赖 history 重放。首次节点的该数组为空。解析目标失败的新尝试仍有独立执行 ID，并保留原来源 Task/dock 引用用于解释失败；它不是可用目标或自动回退。`history.jsonl` 追加 `action=retry`、管理者 actor、依据、`previousExecution/previousFailure` 和新 `execution/failure`，不覆盖既有 dispatch/fail/报告历史。
 
 正常返回 HTTP 200，包含 `result` 与 status 相同的 `snapshot/ready/blocked/canFinish/reports/pendingReports`。`result.status` 为 running 或 failed；失败有 `failure.stage/message/effects`，实际新 `execution`、可得新 Agent、`persistenceError`、`historyError`。即使外部新 Agent 已启动而身份查询、关联保存或指示提交失败，也不把错误归到旧执行、不声称外部回滚。关联保存失败且失败事实也未能落盘时，snapshot 保持最后已提交的旧事实，result 与诊断保留新尝试和外部效果；不要因旧快照仍 failed 就盲目 retry。确认新 Agent 与磁盘后，按实际事实处理。普通读取/内部失败返回 `retry-failed` 或 `retry-internal`，不是自动重试许可。状态已提交而 history 追加失败仍是部分生效，不回滚新执行。
 
@@ -552,7 +552,7 @@ Content-Type: application/json
 
 后端按当前后端已管理 Run 的真实 node 执行关联归属，拒绝无关联、没有合法父 execution 节点角色的管理者身份、重复关联及调用方填写的 `runId`、`nodeId`、`from`、`to`、旧 `source`／`target` 等额外字段。系统生成报告 `id`、`at`、`type=report`，保存 `runId`、`nodeId`、`executionId`、真实发送方 `from` 和同 Run 管理者接收方 `to`。agentId 不是模型参数，也不是秘密凭据；同机信任限制与 manager 工具相同。重启后的旧 Run 不接受 report。
 
-节点交接登记来自 `messages.jsonl` 中报告的 `outputs` 数组。普通 Task 同一 Run/node/execution 按追加顺序按 ID 累积覆盖，例如 A=a1/B=b1 → 仅 A=a2 → 省略 outputs，得到 A=a2/B=b1。子 Map 的正式交接地址只从其已保存的 `mapOutput.files` 取得，进度报告既不登记也不覆盖这些地址。新 execution 不继承旧集合，保留的旧执行报告仍归旧 execution。Run 当前事实、背景、目录或状态索引不另存登记副本；派生查询不成为独立权威存储。普通 Task 报告登记仅校验地址表达，不读取或检查文件存在、可读性或业务质量；同卷、异卷及 zone 外地址可登记。Map 公开成果的可读性由 finish 检查。节点下游在派发前仍检查所需文件可读；这些动作均不复制、移动或发布业务文件。历史报告缺 `canComplete`／`outputs` 保持可读，不补出 true 或输出集合，也不因此恢复旧 Run 的写入／管理资格。
+节点交接登记来自 `messages.jsonl` 中报告的 `outputs` 数组。普通 Task 同一 Run/node/execution 按追加顺序按 ID 累积覆盖，例如 A=a1/B=b1 → 仅 A=a2 → 省略 outputs，得到 A=a2/B=b1。子 Map 的正式交接地址只从其已保存的 `mapOutput.files` 取得，进度报告既不登记也不覆盖这些地址。新 execution 不继承旧集合，保留的旧执行报告仍归旧 execution。Run 当前事实、背景、目录或状态索引不另存登记副本；派生查询不成为独立权威存储。普通 Task 报告登记仅校验地址表达，不读取或检查文件存在、可读性或业务质量；同卷、异卷及 Dock 外地址可登记。Map 公开成果的可读性由 finish 检查。节点下游在派发前仍检查所需文件可读；这些动作均不复制、移动或发布业务文件。历史报告缺 `canComplete`／`outputs` 保持可读，不补出 true 或输出集合，也不因此恢复旧 Run 的写入／管理资格。
 
 每次成功提交都在 `messages.jsonl` 追加独立报告，包括同一执行的重复报告；不修改 `run.json` 或执行历史，不自动完成、暂停、重试或派发。暂停或已完成现场的当前关联 node 仍可补充事实，不重新打开已完成工作。报告记录缺失、损坏或尾部没有换行时明确报错，不当空文件重建、不截断后继续写。
 

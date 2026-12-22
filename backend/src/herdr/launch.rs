@@ -20,9 +20,9 @@ pub(crate) struct Bootstrap<'a> {
 
 pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
     fn normal(path: &str) -> std::borrow::Cow<'_, str> {
-        if path.starts_with(r"\\?\") { crate::zones::display_path(Path::new(path)).into() } else { path.into() }
+        if path.starts_with(r"\\?\") { crate::docks::display_path(Path::new(path)).into() } else { path.into() }
     }
-    crate::zones::same_path(&normal(left), &normal(right))
+    crate::docks::same_path(&normal(left), &normal(right))
 }
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);

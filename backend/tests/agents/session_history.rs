@@ -482,7 +482,7 @@ async fn session_identity_fork_groups_keeps_same_id_on_different_harnesses_separ
     assert_eq!(omp["title"], "old group title");
     assert_eq!(native["displayName"], "winning native");
     assert_eq!(omp["harness"], "omp");
-    for obsolete in ["cwd", "sourceTaskId", "launchOptions", "nameFromZone", "originalWorkspaceId", "legacyMetadata"] {
+    for obsolete in ["cwd", "sourceTaskId", "launchOptions", "nameFromDock", "originalWorkspaceId", "legacyMetadata"] {
         assert!(omp.get(obsolete).is_none(), "unexpected {obsolete} in {omp}");
     }
     let pi = row_for(&catalog, "same-id", "pi");

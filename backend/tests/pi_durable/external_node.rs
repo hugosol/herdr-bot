@@ -87,13 +87,13 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
             const slot = JSON.parse(readFileSync('slot'));
             appendFileSync('checks', pid + '\n');
             if (slot.slot !== target.slot || slot.generation !== target.generation || slot.neighbor ||
-                pid !== JSON.parse(readFileSync('zone/agent')).pid) return false;
+                pid !== JSON.parse(readFileSync('dock/agent')).pid) return false;
             appendFileSync('effects', pid + '\n');
             if (slot.interrupt) {
                 writeFileSync('closing', '');
                 return new Promise(() => {});
             }
-            if (slot.exit) writeFileSync('zone/exit', '');
+            if (slot.exit) writeFileSync('dock/exit', '');
             return true;
           }
         };
@@ -110,7 +110,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     let mut definition = setup.definition(WORK);
     definition["nodes"]["work"]["auto_close"] = json!(true);
     fs::write(&setup.map, definition.to_string()).unwrap();
-    fs::write(path("zone/control"), "").unwrap();
+    fs::write(path("dock/control"), "").unwrap();
     let server = setup.start().await;
     let addr = server.addr();
     let preview = post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await;
@@ -131,7 +131,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     let worker = OwnedNode::open(&json!({"pid":slot["generation"]}));
     assert_ne!(unsafe { TerminateProcess(worker.0.as_raw_handle(), 1) }, 0);
     worker.assert_exited().await;
-    fs::write(path("zone/submit"), "").unwrap();
+    fs::write(path("dock/submit"), "").unwrap();
     assert_eq!(receiver.next().await.accept(&registration)["sessionId"], id);
     assert_eq!(script_evidence(&setup, "outcomes.json").await["first"]["ok"], true);
     assert_eq!(fs::read_to_string(path("loads")).unwrap().lines().count(), 1);
@@ -145,7 +145,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     assert_eq!(registration.agent_id, switched.agent_id);
     assert!(registration.token != switched.token);
     assert_eq!(registration.event(addr, "heartbeat", None).await.status, 401);
-    fs::write(path("zone/close-0"), "").unwrap();
+    fs::write(path("dock/close-0"), "").unwrap();
     assert_eq!(script_evidence(&setup, "result-0").await["ok"], false);
     assert!(!path("checks").exists());
     assert_eq!(switched.event(addr, "heartbeat", None).await.status, 200);
@@ -153,7 +153,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     // a newly acknowledged registration for this same PID cannot release
     // an old operation that was still waiting for a Worker.
     fs::write(path("hold"), "").unwrap();
-    fs::write(path("zone/close-1"), "").unwrap();
+    fs::write(path("dock/close-1"), "").unwrap();
     assert!(crate::common::wait_until(WAIT, || path("held").exists()).await);
     assert_eq!(switched.event(addr, "unregister", None).await.status, 200);
     let back = AgentCredentials::register(addr, id, json!({
@@ -179,7 +179,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     exit["exit"] = json!(true);
     for (index, state) in (2..).zip([changed, expanded, interrupted, slot.clone(), exit, slot]) {
         fs::write(path("slot"), state.to_string()).unwrap();
-        fs::write(path(&format!("zone/close-{index}")), "").unwrap();
+        fs::write(path(&format!("dock/close-{index}")), "").unwrap();
         if index == 4 {
             assert!(crate::common::wait_until(WAIT, || path("closing").exists()).await);
             assert_ne!(unsafe { TerminateProcess(replacement.0.as_raw_handle(), 1) }, 0);
@@ -215,11 +215,11 @@ async fn split_dispatch_uses_the_started_attempt_and_current_receiver() {
         assert_eq!(old.event(server.addr(), "unregister", None).await.status, 200);
         let mut receiver = input_receiver::Receiver::start().await;
         let current = AgentCredentials::register(server.addr(), session, json!({
-            "harness":if end {"pi"} else {"omp"}, "cwd":setup.fixture.path("zone"),
+            "harness":if end {"pi"} else {"omp"}, "cwd":setup.fixture.path("dock"),
             "inputPort":receiver.port(), "business":!end,
         })).await;
         assert_eq!(current.agent_id, old.agent_id);
-        fs::write(setup.fixture.path("zone/submit"), "").unwrap();
+        fs::write(setup.fixture.path("dock/submit"), "").unwrap();
         let request = receiver.next().await.accept(&current);
         let result = script_evidence(&setup, "outcomes.json").await;
         for stage in ["first", "replay"] {
@@ -261,7 +261,7 @@ async fn split_dispatch_keeps_rejected_and_unknown_results_without_replay() {
         let started = script_evidence(&setup, "started.json").await;
         assert_eq!(started["ok"], true, "{started}");
         assert!(read_json_lines(&host.path().join("submitted.jsonl")).is_empty());
-        fs::write(setup.fixture.path("zone/submit"), "").unwrap();
+        fs::write(setup.fixture.path("dock/submit"), "").unwrap();
         let result = script_evidence(&setup, "outcomes.json").await;
         assert_eq!(result["wrong"]["error"]["code"], "orchestrate-operation-invalid");
         assert_eq!(result["first"]["ok"], false);
@@ -299,7 +299,7 @@ fn prepare(setup: &SchedulerFixture, host: &HerdrFixture, end: bool, skill: bool
     if end { catalog["tasks"][1]["harness"] = json!("pi"); }
     if skill { catalog["tasks"][1]["skill"] = json!("teach"); }
     fs::write(tasks, catalog.to_string()).unwrap();
-    fs::write(setup.fixture.path("zone/brief.txt"), "owned material").unwrap();
+    fs::write(setup.fixture.path("dock/brief.txt"), "owned material").unwrap();
     let mut map = setup.definition(WORK);
     map["nodes"]["work"]["end_node"] = json!(end);
     if skill { map["nodes"]["work"]["skill_args"] = json!(ARGS); }

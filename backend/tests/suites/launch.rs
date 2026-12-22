@@ -15,8 +15,8 @@ pub async fn post(server: &TestServer, path: &str, value: Value) -> common::Http
 
 pub async fn start(config: &herdr_bot::Config, root: &TempDir) -> TestServer {
     let server = TestServer::start(config).await;
-    let zone = post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await;
-    assert_eq!(zone.status, 200, "{}", zone.body);
+    let dock = post(&server, "/api/docks", json!({"id":"owned", "path":root.path()})).await;
+    assert_eq!(dock.status, 200, "{}", dock.body);
     server
 }
 
@@ -30,10 +30,10 @@ pub async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
 }
 
 pub async fn launch_body(server: &TestServer, id: &Value) -> Value {
-    let preview = post(server, "/api/agents/preview", json!({"zone":"owned", "taskId":id})).await;
+    let preview = post(server, "/api/agents/preview", json!({"dock":"owned", "taskId":id})).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    json!({"zone":"owned", "taskId":id, "agentNo":preview["agentNo"], "input":"observe publication"})
+    json!({"dock":"owned", "taskId":id, "agentNo":preview["agentNo"], "input":"observe publication"})
 }
 
 pub async fn accept(server: &TestServer, body: Value) -> String {

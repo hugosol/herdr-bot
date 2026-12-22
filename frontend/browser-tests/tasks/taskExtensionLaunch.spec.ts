@@ -3,7 +3,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { startServer, type E2EServer } from '../support/support'
-import { openAgentOptions, zoneRowFor } from '../support/ui'
+import { openAgentOptions, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -14,10 +14,10 @@ async function post(endpoint: string, body: unknown) {
 async function setup() {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.metadataFile)
-  const zonePath = path.join(root, 'launch-zone')
-  fs.mkdirSync(zonePath)
-  const response = await post('/api/zones', { id: 'test/zone', path: zonePath })
-  const zone = (await response.json()).zones[0].id as string
+  const dockPath = path.join(root, 'launch-dock')
+  fs.mkdirSync(dockPath)
+  const response = await post('/api/docks', { id: 'test/dock', path: dockPath })
+  const dock = (await response.json()).docks[0].id as string
   const herdr = path.join(root, 'herdr')
   const initialFiles = fs.readdirSync(herdr).sort()
   const expectNoLaunch = () => {
@@ -25,16 +25,16 @@ async function setup() {
     expect(server!.herdrTabs()).toEqual([])
     expect(fs.readdirSync(herdr).sort()).toEqual(initialFiles)
   }
-  return { root, zone, zonePath, original: fs.readFileSync(server.metadataFile, 'utf8'), expectNoLaunch }
+  return { root, dock, dockPath, original: fs.readFileSync(server.metadataFile, 'utf8'), expectNoLaunch }
 }
 async function save(value: Record<string, unknown>) {
   const response = await post('/api/tasks', value)
   expect(response.status).toBe(200)
   return (await response.json()).tasks.at(-1)
 }
-async function launchAgent(zone: string, id: string, extra = {}) {
-  const preview = await (await post('/api/agents/preview', { zone, taskId: id })).json()
-  return post('/api/agents', { zone, taskId: id, agentNo: preview.agentNo, input: '本次输入', ...extra })
+async function launchAgent(dock: string, id: string, extra = {}) {
+  const preview = await (await post('/api/agents/preview', { dock, taskId: id })).json()
+  return post('/api/agents', { dock, taskId: id, agentNo: preview.agentNo, input: '本次输入', ...extra })
 }
 async function finish(response: Response) {
   expect(response.status).toBe(202)
@@ -42,10 +42,10 @@ async function finish(response: Response) {
   await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
   return (await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json())
 }
-async function dialog(page: Page, zone: string) {
+async function dialog(page: Page, dock: string) {
   await page.goto(server!.baseURL)
   await page.getByTestId('tab-files').click()
-  await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+  await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
   return page.getByTestId('agent-launch-dialog')
 }
@@ -53,24 +53,24 @@ async function dialog(page: Page, zone: string) {
 // S1/S2/S3 P16/P21/P22/P24: literal fixed-host expectations, not generated from launch code.
 // Violation: ambient discovery remains on, fixed item is omitted, or unselected entries leak into args.
 test('两宿主固定集合准确显式启动，固定项不可取消，发起页面没有临时扩展选择', async ({ page }, testInfo) => {
-  const { root, zone, zonePath } = await setup()
+  const { root, dock, dockPath } = await setup()
   const ext = path.join(root, 'extensions')
   const cases = [
     { harness: 'omp', entries: ['omp-herdr-agent-state.ts', 'omp-model-cost.ts', 'omp-connect-bot.ts'] },
     { harness: 'pi', entries: ['pi-herdr-agent-state.ts', 'pi-model-cost.ts', 'pi-suite.ts', 'pi-connect-bot.ts'] },
   ]
   // Harness settings are sentinels, never launch configuration output.
-  const settings = ['.omp/config.yml', '.omp/config.yaml', '.omp/settings.json', '.pi/settings.json'].map(relative => path.join(zonePath, relative))
+  const settings = ['.omp/config.yml', '.omp/config.yaml', '.omp/settings.json', '.pi/settings.json'].map(relative => path.join(dockPath, relative))
   for (const file of settings) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '{"extensions":["ambient.ts"]}\n') }
   for (const [index, scenario] of cases.entries()) {
     const saved = await save({ ...task, ...scenario, entries: undefined })
     if (index === 0) {
-      const form = await dialog(page, zone)
+      const form = await dialog(page, dock)
       await openAgentOptions(form)
       await expect(form.getByRole('radio', { name: '启动并发送' })).toBeChecked()
       await expect(form.getByRole('checkbox')).toHaveCount(0)
       for (const override of [{ extensions: [] }, { entrypoint: 'arbitrary.ts' }, { fixedExtensions: [] }]) {
-        const rejected = await launchAgent(zone, saved.id, override)
+        const rejected = await launchAgent(dock, saved.id, override)
         expect(rejected.status).toBe(400)
         expect(server!.herdrCalls()).toEqual([])
         expect(server!.herdrTabs()).toEqual([])
@@ -85,7 +85,7 @@ test('两宿主固定集合准确显式启动，固定项不可取消，发起�
       await expect(launch.getByText('初始指示已提交', { exact: true })).toBeVisible()
       await page.getByTestId('agent-launch-close').click()
     } else {
-      await finish(await launchAgent(zone, saved.id))
+      await finish(await launchAgent(dock, saved.id))
     }
     const start = server!.herdrCalls().filter(call => call.kind === 'agent_start').at(-1)!
     expect(start.agent_kind).toBe(scenario.harness)
@@ -104,17 +104,17 @@ test('两宿主固定集合准确显式启动，固定项不可取消，发起�
 // P25/P26/P34/P39: same stable IDs resolve a fresh mapping, while unselected missing entries stay irrelevant.
 // Violation: stale task path copies, or checking all files in the catalog instead of this launch's set.
 test('同进程相同已保存标识使用新入口且忽略未选缺失入口，不执行扩展', async ({}, testInfo) => {
-  const { root, zone, original } = await setup()
+  const { root, dock, original } = await setup()
   const saved = await save({ ...task })
   const persistedBefore = fs.readFileSync(server!.storageFile, 'utf8')
   fs.unlinkSync(path.join(root, 'extensions', 'pi-model-cost.ts'))
-  await finish(await launchAgent(zone, saved.id))
+  await finish(await launchAgent(dock, saved.id))
   const freshFixed = path.join(root, 'next-fixed.ts')
   fs.writeFileSync(freshFixed, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(root, 'extension-executed'))}, 'EXECUTED'); throw new Error('must not execute during check')`)
   const oldFixed = path.join(root, 'extensions', 'omp-model-cost.ts')
   fs.writeFileSync(server!.metadataFile, original.replace('${core.roots.browser_extensions}/omp-model-cost.ts', freshFixed))
   fs.unlinkSync(oldFixed)
-  await finish(await launchAgent(zone, saved.id))
+  await finish(await launchAgent(dock, saved.id))
   const starts = server!.herdrCalls().filter(call => call.kind === 'agent_start')
   const official = path.join(root, 'extensions', 'omp-herdr-agent-state.ts')
   expect(starts[0].args).toEqual(['--no-extensions', '--extension', official, '--extension', oldFixed, '--extension', path.join(root, 'extensions', 'omp-connect-bot.ts')])
@@ -148,13 +148,13 @@ async function denyRead(file: string) {
 // Readable extension directories are supported; discovery within them belongs to the harness.
 for (const entry of ['omp-model-cost']) {
   test(`目录入口 ${entry} 按原路径交给 harness 且不执行入口内容`, async ({ page }) => {
-    const { root, zone } = await setup()
+    const { root, dock } = await setup()
     await save({ ...task })
     const directory = path.join(root, 'extensions', `${entry}.ts`)
     fs.unlinkSync(directory)
     fs.mkdirSync(directory)
     fs.writeFileSync(path.join(directory, 'index.ts'), `throw new Error('DIRECTORY CHECK MUST NOT EXECUTE')\n`)
-    const form = await dialog(page, zone)
+    const form = await dialog(page, dock)
     await form.getByTestId('agent-input').fill('本次输入')
     await form.getByTestId('agent-launch-submit').click()
     await expect(page.getByTestId('agent-launch-success')).toBeVisible()
@@ -170,15 +170,15 @@ for (const entry of ['omp-model-cost']) {
 for (const entry of ['omp-model-cost']) {
   for (const fault of ['missing', 'unreadable']) {
     test(`自动入口检查 ${entry}/${fault} 在页面及HTTP拒绝且无三个副作用`, async ({ page }) => {
-      const { root, zone, expectNoLaunch } = await setup()
+      const { root, dock, expectNoLaunch } = await setup()
       const saved = await save({ ...task })
-      const form = await dialog(page, zone)
+      const form = await dialog(page, dock)
       const file = path.join(root, 'extensions', `${entry}.ts`)
       let unlock: (() => Promise<void>) | undefined
       if (fault === 'missing') fs.unlinkSync(file)
       if (fault === 'unreadable') unlock = await denyRead(file)
       try {
-        const response = await launchAgent(zone, saved.id)
+        const response = await launchAgent(dock, saved.id)
         expect(response.status).toBe(500)
         const error = await response.json()
         expect(error.code).toBe('extension-entrypoint-invalid')
@@ -200,12 +200,12 @@ for (const entry of ['omp-model-cost']) {
 // P35 metadata and persisted selection categories must be rejected by create itself, even with a dialog already open.
 for (const fault of ['metadata-missing', 'metadata-unreadable', 'metadata-syntax', 'metadata-duplicate', 'metadata-relation', 'task-model', 'task-thinking', 'task-skill', 'task-harness']) {
   test(`前置配置检查 ${fault} 的公开发起和实际页面无外部副作用`, async ({ page }) => {
-    const { zone, original, expectNoLaunch } = await setup()
+    const { dock, original, expectNoLaunch } = await setup()
     const saved = await save({ ...task,
       ...(fault === 'task-model' || fault === 'task-thinking' ? { model: 'gpt-6.1-sol', thinking: 'high' } : {}),
       ...(fault === 'task-skill' ? { skill: 'teach' } : {}),
     })
-    const form = await dialog(page, zone)
+    const form = await dialog(page, dock)
     let unlock: (() => Promise<void>) | undefined
     if (fault === 'metadata-missing') fs.unlinkSync(server!.metadataFile)
     if (fault === 'metadata-unreadable') unlock = await denyRead(server!.metadataFile)
@@ -222,7 +222,7 @@ for (const fault of ['metadata-missing', 'metadata-unreadable', 'metadata-syntax
       fs.writeFileSync(server!.storageFile, JSON.stringify(persisted))
     }
     try {
-      const response = await post('/api/agents', { zone, taskId: saved.id, agentNo: 'abcdef', input: '本次输入' })
+      const response = await post('/api/agents', { dock, taskId: saved.id, agentNo: 'abcdef', input: '本次输入' })
       expect(response.status).toBe(fault.startsWith('metadata-') || fault === 'task-harness' ? 500 : 400)
       const error = await response.json()
       expect(error.code).toBe(fault.startsWith('metadata-') ? 'metadata-invalid' : fault === 'task-harness' ? 'tasks-corrupt' : `${fault}-invalid`)

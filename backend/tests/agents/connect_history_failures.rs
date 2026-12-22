@@ -58,7 +58,7 @@ impl ManagedLaunch {
         host.set_behavior(json!({"manual_launch_events":true}));
         let mut config = config(root);
         config.tasks.storage_file = root.path().join("tasks.json");
-        config.zones.registry_file = root.path().join("zones.json");
+        config.docks.registry_file = root.path().join("docks.json");
         config.agent_host = crate::common::tui(host.executable());
         let clock = Arc::new(herdr_bot::clock::ManualClock::new());
         let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
@@ -72,11 +72,11 @@ impl ManagedLaunch {
         };
         let cwd = root.path().join("work");
         std::fs::create_dir(&cwd).unwrap();
-        post("/api/zones", json!({"path":cwd,"id":"work"}), 200).await;
+        post("/api/docks", json!({"path":cwd,"id":"work"}), 200).await;
         let task = post("/api/tasks", json!({"name":"launch receipt fixture","harness":"omp","model":"default","prompt":"no input before confirmation"}), 200).await;
         let task_id = &task["tasks"][0]["id"];
-        let preview = post("/api/agents/preview", json!({"zone":"work","taskId":task_id}), 200).await;
-        let accepted = post("/api/agents", json!({"zone":"work","taskId":task_id,"agentNo":preview["agentNo"]}), 202).await;
+        let preview = post("/api/agents/preview", json!({"dock":"work","taskId":task_id}), 200).await;
+        let accepted = post("/api/agents", json!({"dock":"work","taskId":task_id,"agentNo":preview["agentNo"]}), 202).await;
         let id = accepted["launchId"].as_str().unwrap().to_owned();
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while Self::read(&server, &id).await["stage"] != "initializing" {

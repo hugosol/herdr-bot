@@ -185,12 +185,12 @@ fn usable(cwd: &str) -> bool {
 
 // A registered repository may still have the deleted linked checkout in its
 // worktree list. Neither a parent directory nor a host label proves ownership.
-fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, mut command: crate::zones::git::runner::GitCommand<'_>) -> Option<String> {
-    use crate::zones::{display_path, same_path};
+fn main_worktree(docks: &[crate::docks::RegisteredDock], checkout: &str, mut command: crate::docks::git::runner::GitCommand<'_>) -> Option<String> {
+    use crate::docks::{display_path, same_path};
     let deadline = std::time::Instant::now() + command.timeout;
     let mut found: Option<String> = None;
-    for zone in zones {
-        let root = Path::new(&zone.path);
+    for dock in docks {
+        let root = Path::new(&dock.path);
         if !root.is_absolute() || !root.join(".git/worktrees").is_dir() { continue; }
         command.timeout = deadline.checked_duration_since(std::time::Instant::now())?;
         let output = command.run(root, &["--git-dir=.git", "worktree", "list", "--porcelain", "-z"]).ok()?;
@@ -198,7 +198,7 @@ fn main_worktree(zones: &[crate::zones::RegisteredZone], checkout: &str, mut com
         let mut records = std::str::from_utf8(&output.stdout).ok()?.split("\0\0");
         let main = records.next()?;
         let path = main.split('\0').next()?.strip_prefix("worktree ")?;
-        if main.split('\0').any(|field| field == "bare") || !same_path(path, &zone.path) { continue; }
+        if main.split('\0').any(|field| field == "bare") || !same_path(path, &dock.path) { continue; }
         if records.any(|entry| entry.split('\0').next().and_then(|line| line.strip_prefix("worktree "))
             .is_some_and(|linked| same_path(linked, checkout))) {
             if found.as_ref().is_some_and(|known| !same_path(known, path)) { return None; }
@@ -218,31 +218,31 @@ async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelect
         return Ok((cwd.into(), Some("原生会话文件头目录")));
     }
     use crate::config::ResumeDefault;
-    let id = selected.launch_options.as_ref().and_then(|options| options.zone_id.as_deref());
+    let id = selected.launch_options.as_ref().and_then(|options| options.dock_id.as_deref());
     let checkout = selected.cwd.as_deref().or(header).filter(|cwd| Path::new(cwd).is_absolute());
-    let default_zone = match &state.resume_default {
-        Some(ResumeDefault::Zone(name)) => Some(name.as_ref()),
+    let default_dock = match &state.resume_default {
+        Some(ResumeDefault::Dock(name)) => Some(name.as_ref()),
         _ => None,
     };
-    if (checkout.is_some() || id.is_some() || default_zone.is_some()) && let Ok(zones) = state.zones.list().await {
-        let find = |id: &str| zones.iter().position(|zone| zone.id == id);
+    if (checkout.is_some() || id.is_some() || default_dock.is_some()) && let Ok(docks) = state.docks.list().await {
+        let find = |id: &str| docks.iter().position(|dock| dock.id == id);
         let original = id.and_then(find);
-        let fallback = default_zone.and_then(|name| find(name).or_else(|| {
+        let fallback = default_dock.and_then(|name| find(name).or_else(|| {
             if name.contains('/') { return None; }
-            zones.iter().position(|zone| zone.id.strip_prefix("default/") == Some(name))
+            docks.iter().position(|dock| dock.id.strip_prefix("default/") == Some(name))
         }));
         let checkout = checkout.map(str::to_owned);
         let timeout = state.git_timeout;
         let sync_state = state.sync_state.clone();
         if let Ok(Some((path, source))) = tokio::task::spawn_blocking(move || {
             if let Some(checkout) = checkout
-                && let Some(root) = main_worktree(&zones, &checkout, sync_state.command(timeout)) {
+                && let Some(root) = main_worktree(&docks, &checkout, sync_state.command(timeout)) {
                 return Some((root, "主工作树"));
             }
-            let mut zones = zones;
-            for (index, source) in [(original, "原 zone 当前绑定目录"), (fallback, "默认 zone 绑定目录")] {
-                if let Some(index) = index && crate::zones::browse::checked_root(&zones[index].path).is_ok() {
-                    return Some((zones.swap_remove(index).path, source));
+            let mut docks = docks;
+            for (index, source) in [(original, "原 Dock 当前绑定目录"), (fallback, "默认 Dock 绑定目录")] {
+                if let Some(index) = index && crate::docks::browse::checked_root(&docks[index].path).is_ok() {
+                    return Some((docks.swap_remove(index).path, source));
                 }
             }
             None
@@ -252,7 +252,7 @@ async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelect
     }
     let default = match &state.resume_default {
         Some(ResumeDefault::Directory(path)) => path,
-        Some(ResumeDefault::Zone(_)) => return Err("未配置全局缺省恢复目录，且没有可用的默认 zone 绑定"),
+        Some(ResumeDefault::Dock(_)) => return Err("未配置全局缺省恢复目录，且没有可用的默认 Dock 绑定"),
         None => return Err("未配置全局缺省恢复目录"),
     };
     let cwd = default.to_str().filter(|cwd| usable(cwd)).ok_or("全局缺省恢复目录不可用")?;
@@ -294,12 +294,12 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         Ok(environment) => environment,
         Err(error) => return feedback.failed("settings", error.code(), &error.message()),
     };
-    if kind == "omp" && header.as_deref().is_some_and(|path| !crate::zones::same_path(path, cwd) && usable(path)) {
+    if kind == "omp" && header.as_deref().is_some_and(|path| !crate::docks::same_path(path, cwd) && usable(path)) {
         // OMP adopts an accessible header even past --cwd. Let the managed
         // entrypoint restore the selected runtime directory before Suite hooks.
         let args = &mut environment.args;
         if let Some(index) = args.windows(2).position(|pair| pair[0] == "--extension"
-            && crate::zones::same_path(&pair[1], &environment.connect_bot_entrypoint)) {
+            && crate::docks::same_path(&pair[1], &environment.connect_bot_entrypoint)) {
             args[..index + 2].rotate_right(2);
         }
         args.push(format!("--cwd={cwd}"));

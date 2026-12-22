@@ -13,7 +13,7 @@ use super::{Agent, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as Runtime
 use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
     runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
-    scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
+    scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeDock, OutputRule, ResolvedFile, WorkflowMap}},
     tasks::{Harness, TaskType},
 };
 
@@ -42,9 +42,9 @@ struct Parent { call_id: String, node_id: String, attempt_id: String }
 struct Target {
     bot_id: String,
     title: String,
-    zone: NodeZone,
+    dock: NodeDock,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    zone_bindings: BTreeMap<String, String>,
+    dock_bindings: BTreeMap<String, String>,
     input_rule: Vec<InputRule>,
     end_node: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,14 +61,14 @@ struct Dependency { node_id: String, outputs: Vec<ResolvedFile> }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PreparedNode { task: PreparedTask, zone_id: String, cwd: String, files: Vec<Binding> }
+struct PreparedNode { task: PreparedTask, dock_id: String, cwd: String, files: Vec<Binding> }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Operation {
     NativeLoadMap { map: String },
     NativeResolveNode {
-        parent: Parent, map: String, zone_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency>,
+        parent: Parent, map: String, dock_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency>,
         #[serde(default)]
         parameters: BTreeMap<String, Value>,
         #[serde(default)]
@@ -99,7 +99,7 @@ enum Operation {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum DefinitionKind { Bots, Tasks, Maps, Zones }
+enum DefinitionKind { Bots, Tasks, Maps, Docks }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,7 +113,7 @@ fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
     String::deserialize(deserializer).map(Some)
 }
 
-pub(crate) fn map_definition(mut map: WorkflowMap, zones: &BTreeMap<String, String>) -> Value {
+pub(crate) fn map_definition(mut map: WorkflowMap, docks: &BTreeMap<String, String>) -> Value {
     let inputs = map.map_input_rule.as_ref().into_iter().flat_map(|rule| &rule.files)
         .filter(|file| file.parameters == Some(MapParameterFormat::Json))
         .map(|file| {
@@ -129,11 +129,11 @@ pub(crate) fn map_definition(mut map: WorkflowMap, zones: &BTreeMap<String, Stri
         let outputs = node.output_rule.iter().map(|output| output.id.clone()).collect::<Vec<_>>();
         let mut bindings = BTreeMap::new();
         let mut formats = BTreeMap::new();
-        // Freeze only the directories referenced by this node. A dynamic zone
+        // Freeze only the directories referenced by this node. A dynamic dock
         // is still resolved when its execution is dispatched.
-        let zone_bindings = node.zone.fixed().into_iter().chain(node.input_rule.iter().filter_map(|rule| match rule {
-            InputRule::File { zone_id: Some(id), .. } => Some(id.as_str()), _ => None,
-        })).filter_map(|id| zones.get_key_value(id)).map(|(id, path)| (id.clone(), path.clone())).collect();
+        let dock_bindings = node.dock.fixed().into_iter().chain(node.input_rule.iter().filter_map(|rule| match rule {
+            InputRule::File { dock_id: Some(id), .. } => Some(id.as_str()), _ => None,
+        })).filter_map(|id| docks.get_key_value(id)).map(|(id, path)| (id.clone(), path.clone())).collect();
         let input_rule = node.input_rule.into_iter().filter_map(|rule| {
             if let InputRule::Run { id, run_file_ref } = &rule
                 && let Some(format) = map.parameter_format(run_file_ref) {
@@ -145,7 +145,7 @@ pub(crate) fn map_definition(mut map: WorkflowMap, zones: &BTreeMap<String, Stri
         }).collect();
         let script_policy = (node.auto_approved && !node.auto_close && !end_node && node.manager_task_id.is_none())
             .then_some(script::Policy { output_rule: node.output_rule, formats });
-        let target = Target { bot_id: node.bot_id, title: node.title, zone: node.zone, zone_bindings, input_rule, end_node,
+        let target = Target { bot_id: node.bot_id, title: node.title, dock: node.dock, dock_bindings, input_rule, end_node,
             skill_args: node.skill_args, manager_task_id: node.manager_task_id, script_policy };
         let approval = if node.auto_approved { "auto" } else { "manual" };
         let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
@@ -169,8 +169,8 @@ fn read_map(state: &AppState, map: &str) -> Result<WorkflowMap, WireError> {
 
 async fn load_map(state: &AppState, map: &str) -> NodeReply {
     let definition = read_map(state, map)?;
-    let zones = state.zones.list().await.map_err(|error| WireError::invalid(error.message()))?;
-    let bindings = zones.into_iter().map(|zone| (zone.id, zone.path)).collect();
+    let docks = state.docks.list().await.map_err(|error| WireError::invalid(error.message()))?;
+    let bindings = docks.into_iter().map(|dock| (dock.id, dock.path)).collect();
     Ok(map_definition(definition, &bindings))
 }
 
@@ -247,40 +247,40 @@ fn check_child_map_files(child: &WorkflowMap, map: &str, files: &[Binding]) -> R
     Ok(())
 }
 
-fn bound_root<'a>(bindings: &'a BTreeMap<String, String>, zone: &str) -> Result<&'a str, WireError> {
-    bindings.get(zone).map(String::as_str).ok_or_else(|| WireError::invalid(format!("zone {zone} 没有固定目录")))
+fn bound_root<'a>(bindings: &'a BTreeMap<String, String>, dock: &str) -> Result<&'a str, WireError> {
+    bindings.get(dock).map(String::as_str).ok_or_else(|| WireError::invalid(format!("dock {dock} 没有固定目录")))
 }
 
-async fn node_files(state: &AppState, root: &Agent, invocation_zone: Option<&str>, bindings: &BTreeMap<String, String>, rules: Vec<InputRule>, dependencies: &[Dependency], invocation_files: &[Binding]) -> Result<Vec<Binding>, WireError> {
+async fn node_files(state: &AppState, root: &Agent, invocation_dock: Option<&str>, bindings: &BTreeMap<String, String>, rules: Vec<InputRule>, dependencies: &[Dependency], invocation_files: &[Binding]) -> Result<Vec<Binding>, WireError> {
     let mut invocation_cwd = None;
     let mut files = Vec::with_capacity(rules.len());
     for rule in rules {
         let binding = match rule {
-            InputRule::File { id, path, zone_id } => {
-                let source = match zone_id.as_deref() {
-                    Some(zone) => bound_root(bindings, zone)?,
+            InputRule::File { id, path, dock_id } => {
+                let source = match dock_id.as_deref() {
+                    Some(dock) => bound_root(bindings, dock)?,
                     None => {
                         if invocation_cwd.is_none() {
-                            if let Some(zone) = invocation_zone {
-                                invocation_cwd = Some(scheduler::registered_dispatch_root(state, zone).await.map_err(WireError::invalid)?);
+                            if let Some(dock) = invocation_dock {
+                                invocation_cwd = Some(scheduler::registered_dispatch_root(state, dock).await.map_err(WireError::invalid)?);
                             }
                         }
                         invocation_cwd.as_deref().unwrap_or(&root.cwd)
                     }
                 };
-                let path = crate::zones::browse::checked_file(source, &path).map_err(|e| WireError::invalid(e.message()))?;
-                Binding { id, path, zone_id: zone_id.or_else(|| Some(invocation_zone.unwrap_or(&root.launch.zone_id).to_owned())) }
+                let path = crate::docks::browse::checked_file(source, &path).map_err(|e| WireError::invalid(e.message()))?;
+                Binding { id, path, dock_id: dock_id.or_else(|| Some(invocation_dock.unwrap_or(&root.launch.dock_id).to_owned())) }
             }
             InputRule::Node { id, source_node_ref, node_output_ref } => {
                 let output = dependencies.iter().find(|dep| dep.node_id == source_node_ref)
                     .and_then(|dep| dep.outputs.iter().find(|output| output.id == node_output_ref))
                     .ok_or_else(|| WireError::invalid(format!("Missing dependency output {source_node_ref}/{node_output_ref} for {id}")))?;
-                Binding { id, path: output.path.clone(), zone_id: None }
+                Binding { id, path: output.path.clone(), dock_id: None }
             }
             InputRule::Run { id, run_file_ref } => {
                 let source = invocation_files.iter().find(|file| file.id == run_file_ref)
                     .ok_or_else(|| WireError::invalid(format!("Missing Map input {run_file_ref} for {id}")))?;
-                Binding { id, path: source.path.clone(), zone_id: source.zone_id.clone() }
+                Binding { id, path: source.path.clone(), dock_id: source.dock_id.clone() }
             }
         };
         check_input_file(&binding.path).map_err(WireError::invalid)?;
@@ -289,7 +289,7 @@ async fn node_files(state: &AppState, root: &Agent, invocation_zone: Option<&str
     Ok(files)
 }
 
-async fn resolve_node(state: &AppState, root: &Agent, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
+async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
     let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
     if bot.script.is_none() && bot.map_file.is_none() && !parameters.is_empty() {
         return Err(WireError::new("native-node-parameters-unsupported", "Task Bot nodes do not accept named parameters"));
@@ -300,14 +300,14 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_zone: Option<&s
     if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
         return Err(WireError::invalid("End node target must be a normal Task Bot"));
     }
-    let files = node_files(state, root, invocation_zone, &target.zone_bindings, target.input_rule, &dependencies, &invocation_files).await?;
+    let files = node_files(state, root, invocation_dock, &target.dock_bindings, target.input_rule, &dependencies, &invocation_files).await?;
     let dispatch_root = async || {
-        if let Some(id) = target.zone.fixed() {
-            let cwd = bound_root(&target.zone_bindings, id)?;
-            crate::zones::browse::checked_root(cwd).map_err(|error| WireError::invalid(error.message()))?;
+        if let Some(id) = target.dock.fixed() {
+            let cwd = bound_root(&target.dock_bindings, id)?;
+            crate::docks::browse::checked_root(cwd).map_err(|error| WireError::invalid(error.message()))?;
             Ok::<_, WireError>((id.to_owned(), cwd.to_owned()))
         } else {
-            let id = invocation_zone.unwrap_or(&root.launch.zone_id);
+            let id = invocation_dock.unwrap_or(&root.launch.dock_id);
             Ok((id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?))
         }
     };
@@ -324,39 +324,39 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_zone: Option<&s
         if task.task_type != TaskType::Manager || task.harness != Harness::PiDurable {
             return Err(WireError::new("native-manager-incompatible", format!("Task {manager_id} 必须是 pi-durable manager。")));
         }
-        let (zone, cwd) = dispatch_root().await?;
+        let (dock, cwd) = dispatch_root().await?;
         let manager = crate::runs::launch::durable_manager(state, &task, cwd.clone())
             .map_err(|error| WireError::new("native-manager-invalid", error.message()))?;
         let (provider, model_id) = manager.model.split_once('/')
             .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
             .ok_or_else(|| WireError::new("native-manager-invalid-model",
                 format!("manager Task {manager_id} 的模型 {} 不是 provider/model 格式。", manager.model)))?;
-        let mut resolved = json!({"kind":"map","map":map,"zoneId":zone,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
+        let mut resolved = json!({"kind":"map","map":map,"dockId":dock,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
             "instructions":manager.prompt,"thinkingLevel":manager.thinking});
         if !files.is_empty() { resolved["files"] = json!(files); }
         if !parameters.is_empty() { resolved["parameters"] = json!(parameters); }
         return Ok(resolved);
     }
-    let (zone_id, cwd) = if let Some(id) = target.zone.input_id() {
-        let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::invalid(format!("Missing zone input {id}")))?;
-        scheduler::input_dispatch_zone(state, &file.resolved()).await.map_err(WireError::invalid)?
+    let (dock_id, cwd) = if let Some(id) = target.dock.input_id() {
+        let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::invalid(format!("Missing dock input {id}")))?;
+        scheduler::input_dispatch_dock(state, &file.resolved()).await.map_err(WireError::invalid)?
     } else {
         dispatch_root().await?
     };
     if target.end_node {
         let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Bot has no execution target"))?;
         let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::EndNode).await.map_err(WireError::invalid)?;
-        return Ok(json!({"kind":"end","input":PreparedNode { task, zone_id, cwd, files }}));
+        return Ok(json!({"kind":"end","input":PreparedNode { task, dock_id, cwd, files }}));
     }
     if let Some(binding) = bot.script {
         let policy = target.script_policy.ok_or_else(|| WireError::invalid("Invalid Script Bot node policy"))?;
-        let material_zone_id = invocation_zone.unwrap_or(&root.launch.zone_id);
-        let prepared = script::Prepared::new(binding, zone_id, material_zone_id.to_owned(), files, parameters, policy)?;
+        let material_dock_id = invocation_dock.unwrap_or(&root.launch.dock_id);
+        let prepared = script::Prepared::new(binding, dock_id, material_dock_id.to_owned(), files, parameters, policy)?;
         return Ok(json!({"kind":"script","input":prepared}));
     }
     let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
     let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::Node).await.map_err(WireError::invalid)?;
-    Ok(json!({"kind":"external","input":PreparedNode { task, zone_id, cwd, files }}))
+    Ok(json!({"kind":"external","input":PreparedNode { task, dock_id, cwd, files }}))
 }
 
 // Only the native root can associate a dispatch with an admitted Agent. This receipt locates the root and prevents repeating an external launch.
@@ -475,12 +475,12 @@ async fn start_node(state: &AppState, root: &Agent, parent: Parent, input: Prepa
     let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
     let key = identity(&(&root.id, &parent.attempt_id));
     if let Some(id) = launches.reserve(&key, &root.id, parent)? { return Ok(json!({"agentId":id})); }
-    let PreparedNode { task, zone_id, cwd, files } = input;
+    let PreparedNode { task, dock_id, cwd, files } = input;
     let request = DurableInput { input: request, files, ..DurableInput::default() };
     let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
     let (started, work) = match task.start(state, external_task::Input {
         purpose: if end { Purpose::EndNode } else { Purpose::Node },
-        zone_id: &zone_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
+        dock_id: &dock_id, cwd: &cwd, background: None, request: &request, output_rule: &output_rule,
     }).await {
         Ok(launch) => launch,
         Err(error) => {
@@ -543,7 +543,7 @@ fn delegation_error(error: chief_delegation::Error) -> WireError {
         Error::Conflict(code, message) | Error::Agent(crate::agents::Error::Invalid(code, message)) => WireError::new(code, message),
         Error::Storage(error) => WireError::new("delegation-storage-failed", error),
         Error::Chief(error) => chief_error(error),
-        Error::Agent(crate::agents::Error::Zone(error)) => WireError::new(error.code(), error.message()),
+        Error::Agent(crate::agents::Error::Dock(error)) => WireError::new(error.code(), error.message()),
         Error::Agent(crate::agents::Error::Browse(error)) => WireError::new(error.code(), error.message()),
         Error::Agent(error) => WireError::invalid(format!("{error:?}")),
         Error::Task(error) => WireError::new(error.code(), error.message()),
@@ -571,11 +571,11 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
         (DefinitionKind::Tasks, Some(id)) => state.tasks.get_validated(&id).await.map(|task| json!({"task":task})).map_err(task),
         (DefinitionKind::Maps, None) => maps::list_maps(state.clone()).await.map(|catalog| json!(catalog)).map_err(directory),
         (DefinitionKind::Maps, Some(id)) => maps::get_map(state.clone(), id).await.map(|map| json!(map)).map_err(directory),
-        (DefinitionKind::Zones, None) => {
-            let zones = state.zones.list().await.map_err(|error| WireError::new(error.code(), error.message()))?;
+        (DefinitionKind::Docks, None) => {
+            let docks = state.docks.list().await.map_err(|error| WireError::new(error.code(), error.message()))?;
             let mut creation = json!({"available":state.create_parent_directory.is_ok()});
             if let Ok(path) = &state.create_parent_directory { creation["parentDirectory"] = json!(path.to_string_lossy()); }
-            Ok(json!({"zones":zones,"creation":creation}))
+            Ok(json!({"docks":docks,"creation":creation}))
         }
         _ => Err(WireError::invalid("Only Tasks and Maps can be read by ID")),
     }
@@ -587,9 +587,9 @@ async fn operation(state: &AppState, root: &Agent, conversation_id: u64, request
     }
     match serde_json::from_value(request).map_err(WireError::invalid)? {
         Operation::NativeLoadMap { map } => load_map(state, &map).await,
-        Operation::NativeResolveNode { parent, map, zone_id, target, request, dependencies, parameters, files } => {
+        Operation::NativeResolveNode { parent, map, dock_id, target, request, dependencies, parameters, files } => {
             let _ = (parent, map, request);
-            resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters, files).await
+            resolve_node(state, root, dock_id.as_deref(), target, dependencies, parameters, files).await
         }
         Operation::NativeStartNode { parent, input, request, expected_outputs, end } => start_node(state, root, parent, input, request, expected_outputs, end).await,
         Operation::NativeSubmitNode { parent, agent_id, .. } => submit_node(state, root, parent, agent_id).await,
@@ -813,11 +813,11 @@ mod tests {
 
     #[test]
     fn auto_close_projects_only_for_ordinary_nodes() {
-        let ordinary = definition(json!({"bot_id":"b","title":"t","input":"","zone":"z","blocked_by":[],"auto_close":true}));
+        let ordinary = definition(json!({"bot_id":"b","title":"t","input":"","dock":"z","blocked_by":[],"auto_close":true}));
         assert_eq!(ordinary["nodes"]["n"]["autoClose"], json!(true));
-        let off = definition(json!({"bot_id":"b","title":"t","input":"","zone":"z","blocked_by":[]}));
+        let off = definition(json!({"bot_id":"b","title":"t","input":"","dock":"z","blocked_by":[]}));
         assert!(off["nodes"]["n"].get("autoClose").is_none());
-        let end = definition(json!({"bot_id":"b","title":"t","input":"","zone":"z","blocked_by":[],"auto_close":true,"end_node":true}));
+        let end = definition(json!({"bot_id":"b","title":"t","input":"","dock":"z","blocked_by":[],"auto_close":true,"end_node":true}));
         assert!(end["nodes"]["n"].get("autoClose").is_none());
     }
 
@@ -839,7 +839,7 @@ mod tests {
             launch_run_id: Some("run".into()), runtime_kind: super::super::RuntimeKind::Native,
             cwd: "C:/tmp".into(),
             launch: super::super::Launch {
-                zone_id: "zone".into(), name: "Manager".into(),
+                dock_id: "dock".into(), name: "Manager".into(),
                 model: "fixture/mechanical".into(), thinking: super::super::Thinking::High,
             },
             source_task_id: None, launch_options: None, purpose: Some(super::super::Purpose::Manager),

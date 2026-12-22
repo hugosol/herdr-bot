@@ -23,7 +23,7 @@ The Suite determines which tools are available. The Task captures how you like t
 
 ### Keep several sessions open
 
-Start a Pi or OMP session in Herdr App or Herdr TUI. Use **agent** to see which sessions are working, find one in its terminal, or resume a past conversation. In **zone**, browse the files and review the Git diff alongside the agent's work.
+Start a Pi or OMP session in Herdr App or Herdr TUI. Use **agent** to see which sessions are working, find one in its terminal, or resume a past conversation. In **dock**, browse the files and review the Git diff alongside the agent's work.
 
 ### Run a routine on demand or on a schedule
 
@@ -49,7 +49,7 @@ Once you've allowed LAN access, open `http://herdr-bot.local:18787/` or use the 
 | Agent | A conversation with a persistent identity. Through `connect-bot`, one Agent can group multiple native sessions. Choose a specific session to resume. |
 | Harness | The software that runs an Agent. Choose Pi, OMP or pi-durable to match the Task. |
 | Suite | Which skills, MCP servers and extensions to load for Pi or OMP. Each Suite targets one of the two. |
-| Zone | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
+| Dock | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
 | Bot | A reusable capability backed by a Task, a TypeScript script or a workflow. Call it on its own or use it as a step. |
 | Scheduler | How Bots work together. Define a workflow as a **Map** of steps, dependencies and handoffs. A Map can call another Map. |
 | Orchestrate | Where you talk to Agents and follow workflows. Ask the **chief** to clarify a request, propose a Bot and delegate the work with your approval. |
@@ -67,13 +67,13 @@ A system bootstraps when you can use its own rules and tools to extend what it c
 - In `meta-task`, **Task 创建者** asks about the job, expected inputs, result and permissions, then saves a reusable Task.
 - In `meta-map`, [创建map](./meta-data/workflow-maps/plan_workflow.json) turns a request into a Map and refines the instructions for its steps. You can review the saved workflow before running it.
 
-You can work on herdr-bot itself, too. Register its checkout as a Zone and run **taste-skill页面重构**. This developer Task uses the [taste-skill Suite](./meta-data/suites/taste-skill-omp/) to inspect and redesign a page for desktop and mobile. Like any code change, you can review the diff before you keep it.
+You can work on herdr-bot itself, too. Register its checkout as a Dock and run **taste-skill页面重构**. This developer Task uses the [taste-skill Suite](./meta-data/suites/taste-skill-omp/) to inspect and redesign a page for desktop and mobile. Like any code change, you can review the diff before you keep it.
 
 ## Share your workflows
 
 To share a Suite, copy its directory, such as [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/), into `meta-data/suites/` on the other machine. Keep the directory name so existing Tasks can find it. The recipient supplies the tools and sets their local paths.
 
-For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Zone IDs and dependencies they'll need to configure.
+For a whole workflow, put the [Map and its supporting files](./meta-data/workflow-maps/), referenced [Bots](./meta-data/bots/), [scripts](./meta-data/scripts/) and Suites in a Git repository or archive. Include entries from the [root Task file](./meta-data/tasks.json) only if they are not already in a Suite’s `tasks.json`. Keep each Task ID in exactly one file. List the Dock IDs and dependencies they'll need to configure.
 
 Review commands, prompts and credentials before sharing. Keep `config.toml`, `config.local.toml`, `.data/` and authentication files private. See [how to copy a Suite](./docs/usage.md#复制一个-suite-到另一台机器).
 
@@ -85,7 +85,7 @@ Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Before starting the new server, upgrade version 1 databases offline with `migrate-orchestrate-history`. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. Then use Python 3.11 or later to preview `python scripts/migrate-agents.py --root PATH` on the installation directory. Review the changes and repeat with `--apply` to convert the retained configuration and definitions and upgrade the database to version 3. Startup does not migrate data or move Tasks. Keep custom hosts in separate files.
+To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Before starting the new server, upgrade version 1 databases offline with `migrate-orchestrate-history`. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. Then use Python 3.11 or later to preview `python scripts/migrate-agents.py --root PATH` on the installation directory. Review the changes and repeat with `--apply` to convert the retained configuration and definitions and upgrade the database to version 3. For version 3, preview `python scripts/migrate-docks.py --root PATH`, then repeat with `--apply` to migrate Dock references and upgrade to version 4. Startup does not migrate data or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 
@@ -150,9 +150,9 @@ If you use another name, set `workspace_name` to match it exactly.
 
 ### Start your first session
 
-1. Open [herdr-bot](http://127.0.0.1:18787/). In **zone**, choose **登记已有目录** to register a project directory.
+1. Open [herdr-bot](http://127.0.0.1:18787/). In **dock**, choose **登记已有目录** to register a project directory.
 2. In **task**, create a normal Task with your harness and an available model. For a first run, leave the Suite and initial skill empty.
-3. Choose **Launch Agent** (**发起 Agent**), select the Zone, enter your request and click **发起**. Open **agent** for Pi or OMP, or **Orchestrate** for pi-durable.
+3. Choose **Launch Agent** (**发起 Agent**), select the Dock, enter your request and click **发起**. Open **agent** for Pi or OMP, or **Orchestrate** for pi-durable.
 
 ### Use a Suite
 

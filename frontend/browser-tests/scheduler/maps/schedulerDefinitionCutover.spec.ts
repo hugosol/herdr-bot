@@ -94,13 +94,13 @@ test('P1.01 P2.01 P3.01 P4.01 Bot rejects malformed or legacy definitions withou
 // P1.01/P3.01/P4.01: a literal A -> B map is retained while editing B.
 // Violation: retaining parameters, auto-binding absent external resources, or
 // committing a malformed node before validating the entire dependency graph.
-test('P1.01 P3.01 P4.01 node input and zone save without external binding and invalid edits preserve the Map', async ({ page }, testInfo) => {
+test('P1.01 P3.01 P4.01 node input and dock save without external binding and invalid edits preserve the Map', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   const root = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(root, { recursive: true })
   const original = { title: '独立合同图', description: '定义不复制 Task 或 Agent', nodes: {
-    A: { title: '准备', bot_id: 'not-created', input: '原文\n**并非 JSON 参数**', zone: 'test/not-registered', blocked_by: [] },
-    B: { title: '核对', bot_id: 'not-created', input: '', zone: '', blocked_by: ['A'] },
+    A: { title: '准备', bot_id: 'not-created', input: '原文\n**并非 JSON 参数**', dock: 'test/not-registered', blocked_by: [] },
+    B: { title: '核对', bot_id: 'not-created', input: '', dock: '', blocked_by: ['A'] },
   } }
   const file = path.join(root, 'contract.json')
   fs.writeFileSync(file, JSON.stringify(original))
@@ -109,9 +109,9 @@ test('P1.01 P3.01 P4.01 node input and zone save without external binding and in
   await page.getByRole('button', { name: original.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '核对 B', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
-  const changed = { title: '核对新定义', bot_id: 'not-created', input: '# 独立工作输入\n不注入 Bot 文档', zone: 'test/does-not-exist', blocked_by: ['A'] }
-  const changedContent = Object.fromEntries(Object.entries(changed).filter(([key]) => !['zone', 'auto_approved', 'auto_close'].includes(key)))
-  await page.getByRole('textbox', { name: 'zone', exact: true }).fill(changed.zone)
+  const changed = { title: '核对新定义', bot_id: 'not-created', input: '# 独立工作输入\n不注入 Bot 文档', dock: 'test/does-not-exist', blocked_by: ['A'] }
+  const changedContent = Object.fromEntries(Object.entries(changed).filter(([key]) => !['dock', 'auto_approved', 'auto_close'].includes(key)))
+  await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(changed.dock)
   await (await openNodeJson(page)).fill(JSON.stringify(changedContent))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -131,8 +131,8 @@ test('P1.01 P3.01 P4.01 node input and zone save without external binding and in
   const edit = await (await page.request.post(`${api}/nodes/edit`, { data: { id: 'B' } })).json()
   const invalid = [
     { ...changed, parameters: {} }, { ...changed, schema_version: 1 }, { ...changed, state: 'running' },
-    { ...changed, typo: true }, { ...changed, input: {} }, { ...changed, zone: null },
-    ...['title', 'bot_id', 'input', 'zone', 'blocked_by'].map(key => Object.fromEntries(Object.entries(changed).filter(([field]) => field !== key))),
+    { ...changed, typo: true }, { ...changed, input: {} }, { ...changed, dock: null },
+    ...['title', 'bot_id', 'input', 'dock', 'blocked_by'].map(key => Object.fromEntries(Object.entries(changed).filter(([field]) => field !== key))),
     { ...changed, blocked_by: ['ghost'] }, { ...changed, blocked_by: ['B'] },
   ]
   for (const value of invalid) {

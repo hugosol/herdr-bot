@@ -13,7 +13,7 @@ const tasks: Task[] = [
   { ...task, id: 'plan', name: '规划', group: 'Analysis' },
   { ...task, id: 'fix', name: '修复', group: 'Dev' },
 ]
-const zones = ['team/one', 'team/two', 'three', 'four'].map(id => ({ id, path: `C:\\private\\${id}` }))
+const docks = ['team/one', 'team/two', 'three', 'four'].map(id => ({ id, path: `C:\\private\\${id}` }))
 const enabled = { disabled: false, prefilled: false }
 
 function choices(group: string) {
@@ -26,7 +26,7 @@ afterEach(() => {
   localStorage.clear()
 })
 
-it('发起记录按 Task 和 zone 分别去重、限三项并过滤不可选项，不移动原分组或改变默认选择', async () => {
+it('发起记录按 Task 和 Dock 分别去重、限三项并过滤不可选项，不移动原分组或改变默认选择', async () => {
   const user = userEvent.setup()
   rememberLaunch('review', 'team/one')
   rememberLaunch('plan', 'team/two')
@@ -37,17 +37,17 @@ it('发起记录按 Task 和 zone 分别去重、限三项并过滤不可选项�
   const change = vi.fn()
   render(<>
     <LaunchPicker {...enabled} kind="task" items={tasks} value="review" onChange={change} />
-    <LaunchPicker {...enabled} kind="zone" items={zones} value="team/one" onChange={change} />
+    <LaunchPicker {...enabled} kind="dock" items={docks} value="team/one" onChange={change} />
   </>)
   await user.click(screen.getByRole('combobox', { name: 'Task' }))
   expect(screen.getAllByRole('group').map(group => group.getAttribute('aria-label'))).toEqual(['最近使用', 'Analysis', 'Dev', '未分组'])
   expect(choices('最近使用')).toEqual([expect.objectContaining({ textContent: '测试pi' }), expect.objectContaining({ textContent: '修复omp' })])
   expect(choices('Dev').map(entry => entry.dataset.value)).toEqual(['test', 'fix'])
   expect(choices('未分组')[0]).toHaveAttribute('aria-selected', 'true')
-  await user.click(screen.getByRole('combobox', { name: 'zone' }))
+  await user.click(screen.getByRole('combobox', { name: 'Dock' }))
   expect(screen.getAllByRole('listbox')).toHaveLength(1)
   expect(choices('最近使用').map(option => option.textContent)).toEqual(['team/two', 'four', 'three'])
-  expect(choices('全部 zone').map(option => option.textContent)).toEqual(zones.map(zone => zone.id))
+  expect(choices('全部 Dock').map(option => option.textContent)).toEqual(docks.map(dock => dock.id))
   expect(change).not.toHaveBeenCalled()
   await user.click(choices('最近使用')[0])
   expect(change).toHaveBeenCalledWith('team/two')
@@ -73,23 +73,23 @@ it('键盘浏览不改选项；Escape 取消，Enter 确认，不误提交发起
   expect(submit).not.toHaveBeenCalled()
 })
 
-it('载入和空列表不允许误选；保留失效的入口 zone ID，允许手动清除', async () => {
+it('载入和空列表不允许误选；保留失效的入口 Dock ID，允许手动清除', async () => {
   const user = userEvent.setup()
   const change = vi.fn()
-  const field = <LaunchPicker {...enabled} kind="zone" items={null} value="removed/zone" prefilled onChange={change} />
+  const field = <LaunchPicker {...enabled} kind="dock" items={null} value="removed/dock" prefilled onChange={change} />
   const { rerender } = render(field)
-  const trigger = screen.getByRole('combobox', { name: 'zone' })
+  const trigger = screen.getByRole('combobox', { name: 'Dock' })
   expect(trigger).toBeDisabled()
   expect(trigger).toHaveAttribute('data-prefilled', 'true')
-  rerender(<LaunchPicker {...enabled} kind="zone" items={zones} value="removed/zone" prefilled onChange={change} />)
-  expect(trigger).toHaveTextContent('removed/zone')
+  rerender(<LaunchPicker {...enabled} kind="dock" items={docks} value="removed/dock" prefilled onChange={change} />)
+  expect(trigger).toHaveTextContent('removed/dock')
   expect(trigger).toHaveAttribute('aria-invalid', 'true')
   await user.click(trigger)
   await user.click(screen.getByRole('option', { name: '清除选择' }))
   expect(change).toHaveBeenCalledExactlyOnceWith('')
-  rerender(<LaunchPicker {...enabled} kind="zone" items={[]} value="" onChange={change} />)
+  rerender(<LaunchPicker {...enabled} kind="dock" items={[]} value="" onChange={change} />)
   expect(trigger).toBeDisabled()
-  expect(trigger).toHaveTextContent('尚未登记 zone')
+  expect(trigger).toHaveTextContent('尚未登记 Dock')
 })
 
 it('禁用浏览器存储时仍能正常选择并发起', async () => {
@@ -99,10 +99,10 @@ it('禁用浏览器存储时仍能正常选择并发起', async () => {
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)
   rememberLaunch('review', 'team/two')
   const change = vi.fn()
-  render(<LaunchPicker {...enabled} kind="zone" items={zones} value="" onChange={change} />)
-  await user.click(screen.getByRole('combobox', { name: 'zone' }))
+  render(<LaunchPicker {...enabled} kind="dock" items={docks} value="" onChange={change} />)
+  await user.click(screen.getByRole('combobox', { name: 'Dock' }))
   expect(screen.queryByRole('group', { name: '最近使用' })).not.toBeInTheDocument()
-  await user.click(choices('全部 zone')[0])
+  await user.click(choices('全部 Dock')[0])
   expect(change).toHaveBeenCalledWith('team/one')
 })
 

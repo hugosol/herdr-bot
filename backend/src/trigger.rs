@@ -79,7 +79,7 @@ struct CallBot {
     bot_id: String,
     manager_task_id: Option<String>,
     #[serde(default)]
-    zone_id: String,
+    dock_id: String,
     input: String,
     file_inputs: Vec<FileInput>,
     task_launch: Option<TaskLaunchSnapshot>,
@@ -99,14 +99,14 @@ enum TaskLaunchSnapshot {
 #[serde(deny_unknown_fields)]
 struct FileInput {
     id: String,
-    zone_id: String,
+    dock_id: String,
     #[serde(deserialize_with = "parse_file_path")]
-    path: crate::zones::browse::RelativeFile,
+    path: crate::docks::browse::RelativeFile,
 }
 
-fn parse_file_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<crate::zones::browse::RelativeFile, D::Error> {
+fn parse_file_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<crate::docks::browse::RelativeFile, D::Error> {
     let path = Cow::<str>::deserialize(deserializer)?;
-    crate::zones::browse::RelativeFile::parse(&path).map_err(|error| serde::de::Error::custom(error.code()))
+    crate::docks::browse::RelativeFile::parse(&path).map_err(|error| serde::de::Error::custom(error.code()))
 }
 
 #[derive(Deserialize)]
@@ -176,7 +176,7 @@ impl Action {
                     if !valid_id(&file.id) || !ids.insert(file.id.as_str()) {
                         return Err("file-input-id-invalid");
                     }
-                    if file.zone_id.trim().is_empty() {
+                    if file.dock_id.trim().is_empty() {
                         return Err("file-input-binding-required");
                     }
                 }
@@ -254,7 +254,7 @@ impl From<agents::AgentPreparationError> for ActionError {
         match error.0 {
             Error::Invalid(code, message) | Error::Internal(code, message) => Self::new(code, message),
             Error::Task(error, _) => Self::new(error.code(), error.message()),
-            Error::Zone(error) => Self::new(error.code(), error.message()),
+            Error::Dock(error) => Self::new(error.code(), error.message()),
             Error::Browse(error) => Self::new(error.code(), error.message()),
             _ => Self::new("agent-preparation-rejected", "无法准备 Trigger Agent。"),
         }
@@ -277,7 +277,7 @@ enum PreparedCall<'a> {
     #[cfg(windows)]
     Chief(crate::pi_durable::PreparedLaunch),
     Map(String, RunPreflightRequest),
-    Script { script: String, zone: String, input: String, files: Vec<ResolvedFile> },
+    Script { script: String, dock: String, input: String, files: Vec<ResolvedFile> },
 }
 
 impl CallBot {
@@ -285,21 +285,21 @@ impl CallBot {
         let bot = bots::resolve_bot(&state.bot_directory, &self.bot_id)
             .map_err(|error| ActionError::new(error.code, error.message))?;
         let mut manager_task_id = self.manager_task_id.as_deref();
-        let mut zone = self.zone_id.as_str();
+        let mut dock = self.dock_id.as_str();
         let defaults;
         if let Some(map) = &bot.map_file {
-            if manager_task_id.is_none() || zone.trim().is_empty() {
+            if manager_task_id.is_none() || dock.trim().is_empty() {
                 defaults = crate::scheduler::maps::launch_defaults(state, map).await
                     .map_err(|error| ActionError::new(error.code, error.message))?;
                 manager_task_id = manager_task_id.or(defaults.0.as_deref());
-                if zone.trim().is_empty() { zone = defaults.1.as_deref().unwrap_or_default(); }
+                if dock.trim().is_empty() { dock = defaults.1.as_deref().unwrap_or_default(); }
             }
             if manager_task_id.is_none() {
                 return Err(ActionError::new("manager-task-id-required", "Map 型 Bot 必须选择管理者 Task。"));
             }
         }
-        if zone.trim().is_empty() {
-            return Err(ActionError::new("zone-id-required", "请选择已登记的 zone。"));
+        if dock.trim().is_empty() {
+            return Err(ActionError::new("dock-id-required", "请选择已登记的 dock。"));
         }
         if bot.map_file.is_none() && manager_task_id.is_some() {
             return Err(ActionError::new("manager-task-id-not-applicable", "只有 Map 型 Bot 接受管理者 Task。"));
@@ -319,7 +319,7 @@ impl CallBot {
         let inputs = if send_initial_message { self.file_inputs.as_slice() } else { &[] };
         let mut files = Vec::with_capacity(inputs.len());
         for file in inputs {
-            let root = state.zones.resolve(file.zone_id.trim()).await
+            let root = state.docks.resolve(file.dock_id.trim()).await
                 .map_err(|error| ActionError::new(error.code(), error.message()))?;
             let path = file.path.resolve(&root).map_err(|error| ActionError::new(error.code(), error.message()))?;
             if bot.map_file.is_none() {
@@ -329,15 +329,15 @@ impl CallBot {
         }
         if let (Some(map), Some(manager_task_id)) = (bot.map_file, manager_task_id) {
             return Ok(PreparedCall::Map(map, RunPreflightRequest {
-                manager_task_id: manager_task_id.to_owned(), zone: zone.to_owned(), user_input: self.input.clone(),
+                manager_task_id: manager_task_id.to_owned(), dock: dock.to_owned(), user_input: self.input.clone(),
                 file_inputs: files, parameters: self.parameters.clone(),
             }));
         }
         if let Some(script) = bot.script {
-            let zone = state.zones.resolve(self.zone_id.trim()).await
+            let dock = state.docks.resolve(self.dock_id.trim()).await
                 .map_err(|error| ActionError::new(error.code(), error.message()))?;
-            crate::zones::browse::checked_root(&zone).map_err(|error| ActionError::new(error.code(), error.message()))?;
-            return Ok(PreparedCall::Script { script, zone, input: self.input.clone(), files });
+            crate::docks::browse::checked_root(&dock).map_err(|error| ActionError::new(error.code(), error.message()))?;
+            return Ok(PreparedCall::Script { script, dock, input: self.input.clone(), files });
         }
         let task_id = bot.task_id.filter(|id| !id.trim().is_empty())
             .ok_or_else(|| ActionError::new("task-bot-required", "Bot 缺少有效的 Task、Map 或脚本目标。"))?;
@@ -348,7 +348,7 @@ impl CallBot {
         let task = state.tasks.get(&task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
         let native_chief = task.task_type == TaskType::Chief && task.harness == Harness::PiDurable;
         let input = if send_initial_message { self.input.clone() } else { String::new() };
-        let agent = agents::BotAgent { task, zone: self.zone_id.clone(), input, files };
+        let agent = agents::BotAgent { task, dock: self.dock_id.clone(), input, files };
         let snapshot_mismatch = || ActionError::new("task-launch-harness-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
         match self.task_launch.as_ref() {
             #[cfg(windows)]
@@ -508,8 +508,8 @@ async fn execute_action(
             }
         },
         PreparedCall::Map(map, input) => return diagnostic.map_result(runs::start_map(state, map, input, id).await),
-        PreparedCall::Script { script, zone, input, files } => {
-            return execute_script(state, diagnostic, script, zone, input, files).await;
+        PreparedCall::Script { script, dock, input, files } => {
+            return execute_script(state, diagnostic, script, dock, input, files).await;
         }
     };
     let launch = match agent.launch(state.clone(), snapshot).await {
@@ -535,10 +535,10 @@ async fn execute_action(
 
 async fn execute_script(
     state: &AppState, diagnostic: ActionDiagnostic<'_>,
-    script: String, zone: String, input: String, files: Vec<ResolvedFile>,
+    script: String, dock: String, input: String, files: Vec<ResolvedFile>,
 ) -> Option<FallbackMatch> {
     let ActionDiagnostic { rule: id, condition, ordinal, target: bot_id, .. } = diagnostic;
-    let (pid, execution) = match scripts::launch_standalone(state.clone(), script, zone, input, files).await {
+    let (pid, execution) = match scripts::launch_standalone(state.clone(), script, dock, input, files).await {
         Ok(started) => started,
         Err(error) => {
             use scripts::ScriptLaunchError;

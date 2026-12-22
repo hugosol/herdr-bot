@@ -45,15 +45,15 @@ export function seedHistory(server: E2EServer, records: HistoryFixture[]) {
 }
 
 export function seedOrchestrateHistory(server: E2EServer, records: {
-  agentId: string; name: string; zoneId: string; firstRecordedAt: number
+  agentId: string; name: string; dockId: string; firstRecordedAt: number
 }[]) {
   usingDatabase(server.dataDirectory, db => {
     const insert = db.prepare(`INSERT INTO inner_agents
-      (agent_id, conversation_id, runtime_kind, purpose, name, zone_id, cwd, model, thinking, first_recorded_at)
+      (agent_id, conversation_id, runtime_kind, purpose, name, dock_id, cwd, model, thinking, first_recorded_at)
       VALUES (?, 1, 'native', 'chief', ?, ?, ?, 'fixture/mechanical', 'off', ?)`)
     db.exec('BEGIN IMMEDIATE')
     for (const record of records) {
-      insert.run(record.agentId, record.name, record.zoneId, server.dataDirectory, record.firstRecordedAt)
+      insert.run(record.agentId, record.name, record.dockId, server.dataDirectory, record.firstRecordedAt)
     }
     db.exec('COMMIT')
   })

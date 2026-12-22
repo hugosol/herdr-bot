@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { startServer, writeSuite, type E2EServer } from '../support/support'
-import { expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, zoneRowFor } from '../support/ui'
+import { expectDialogInsideViewport, jsonPost, openAgentOptions, switchToTaskList, dockRowFor } from '../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -75,7 +75,7 @@ test('P1 browser offers only one compatible Suite or none and never silently cha
   expect(task.suite ?? null).toBeNull()
 })
 
-// pstack P1, approved S2: the built Task/zone page, public HTTP and the
+// pstack P1, approved S2: the built Task/dock page, public HTTP and the
 // external Herdr CLI. The shipped authority must offer pstack to OMP, not Pi.
 // A save-only compatibility check would let the same preview start a Pi Agent
 // after an offline Task edit; compare actual CLI calls and created Tabs.
@@ -110,13 +110,13 @@ typescript_language_server = '${path.join(root, 'typescript-language-server.cmd'
 [features.suite.dap]
 codelldb = '${path.join(root, 'codelldb')}'
 `)
-  const zonePath = path.join(root, 'pstack-zone')
-  fs.mkdirSync(zonePath)
-  execFileSync('git', ['init', '--quiet', zonePath])
+  const dockPath = path.join(root, 'pstack-dock')
+  fs.mkdirSync(dockPath)
+  execFileSync('git', ['init', '--quiet', dockPath])
   await server.restart()
   const baseURL = server.baseURL
-  const zone = 'pstack-p1'
-  const registered = await page.request.post(`${baseURL}/api/zones`, { data: { id: zone, path: zonePath } })
+  const dock = 'pstack-p1'
+  const registered = await page.request.post(`${baseURL}/api/docks`, { data: { id: dock, path: dockPath } })
   expect(registered.ok(), await registered.text()).toBe(true)
 
   await page.goto(baseURL)
@@ -165,7 +165,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   expect(fs.readFileSync(server.storageFile, 'utf8')).toBe(persisted)
 
   await page.getByTestId('tab-files').click()
-  await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+  await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('P1 owned input')
   await dialog.getByTestId('agent-launch-submit').click()
@@ -178,7 +178,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   ])
 
   const previewURL = `${baseURL}/api/agents/preview`
-  const selection = { zone, taskId: id }
+  const selection = { dock, taskId: id }
   const preview = await page.request.post(previewURL, { data: selection })
   expect(preview.ok(), await preview.text()).toBe(true)
   const { agentNo, name } = await preview.json()
@@ -230,11 +230,11 @@ test('P33 previews 20 external references once, cancels without writes and remov
   fs.writeFileSync(path.join(directory, 'setup.toml'), '[features.example.config]\nfeatures.example.value = "sample"\n')
   fs.writeFileSync(path.join(directory, 'setup.md'), '安装说明')
   fs.writeFileSync(path.join(directory, 'entry.ts'), 'user-owned extension')
-  const zone = 'removal'
-  const zonePath = path.join(server.cwd, zone)
-  fs.mkdirSync(zonePath)
-  await jsonPost(baseURL, '/api/zones', { id: zone, path: zonePath })
-  const selection = { zone, taskId: root[0].id }
+  const dock = 'removal'
+  const dockPath = path.join(server.cwd, dock)
+  fs.mkdirSync(dockPath)
+  await jsonPost(baseURL, '/api/docks', { id: dock, path: dockPath })
+  const selection = { dock, taskId: root[0].id }
   const { agentNo, name } = await jsonPost(baseURL, '/api/agents/preview', selection)
   await page.goto(baseURL)
   await page.getByTestId('tab-suite').click()

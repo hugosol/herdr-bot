@@ -8,7 +8,7 @@ import { NierTitleText } from './NierTitleText'
 import { runOperation, type FailureKind, type OperationCall, type OperationName, type OperationResult } from '../controllers/serverController'
 import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
-import { ZonesPanel } from '../zones/ZonesPanel'
+import { DocksPanel } from '../docks/DocksPanel'
 import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
 import { ChiefEntry } from '../agents/ChiefEntry'
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
@@ -21,8 +21,8 @@ import { ConfigPanel } from '../config/ConfigPanel'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
-import type { ZoneWatchFeed } from '../zones/zoneWatch'
-import { selectedReaderLocation } from '../zones/reader/readerLocation'
+import type { DockWatchFeed } from '../docks/dockWatch'
+import { selectedReaderLocation } from '../docks/reader/readerLocation'
 
 type PanelState =
   | { kind: 'idle' }
@@ -50,7 +50,7 @@ const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  orchestrate: 'Orchestrate', agent: 'agent', files: 'zone',
+  orchestrate: 'Orchestrate', agent: 'agent', files: 'dock',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
@@ -81,10 +81,10 @@ type Feedback = {
  */
 export default function App({
   sessionFeed = EMPTY_SESSION_FEED,
-  zoneWatchFeed,
+  dockWatchFeed,
 }: {
   sessionFeed?: SessionFeed
-  zoneWatchFeed?: ZoneWatchFeed
+  dockWatchFeed?: DockWatchFeed
 } = {}) {
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
@@ -439,7 +439,7 @@ export default function App({
           setOrchestrateView(next)
           document.getElementById('orchestrate-view-' + next)?.focus()
         }}>
-          {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="zone-dialog__cancel"
+          {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="dock-dialog__cancel"
             id={'orchestrate-view-' + view} aria-selected={orchestrateView === view} aria-controls={'orchestrate-panel-' + view}
             tabIndex={orchestrateView === view ? 0 : -1} onClick={() => setOrchestrateView(view)}>
             {view === 'conversation' ? '对话' : '历史'}
@@ -455,7 +455,7 @@ export default function App({
         <div id="orchestrate-panel-history" role="tabpanel" aria-labelledby="orchestrate-view-history" hidden={orchestrateView !== 'history'}>
           <OrchestrateAgentHistory active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'history'} onResume={openOrchestrateAgent} />
         </div>
-        {orchestrateLaunchOpen && <AgentLaunchDialog orchestrateOnly useTaskDefaultZone
+        {orchestrateLaunchOpen && <AgentLaunchDialog orchestrateOnly useTaskDefaultDock
           onOrchestrateLaunched={openOrchestrateAgent} onClose={() => setOrchestrateLaunchOpen(false)} />}
       </div>
 
@@ -495,7 +495,7 @@ export default function App({
         data-testid="panel-files"
         hidden={serverOpen || tab !== 'files'}
       >
-        <ZonesPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
+        <DocksPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && tab === 'files'} watchFeed={dockWatchFeed} />
       </div>
 
       <div
@@ -511,7 +511,7 @@ export default function App({
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
           onTask={(id) => { if (selectTab('tasks')) setTaskEditRequest(id ? { id } : null) }}
-          onZones={() => { selectTab('files') }} />
+          onDocks={() => { selectTab('files') }} />
       </div>
 
       <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={serverOpen || tab !== 'trigger'}>

@@ -7,8 +7,8 @@ use std::fs;
 async fn fixture() -> Fixture {
     let fixture = Fixture::new();
     let backend = fixture.start().await;
-    for zone in ["selected", "task-default", "disabled"] {
-        ok(post_json_over_tcp(backend.addr, "/api/zones", &json!({"id":zone,"path":fixture.path().join(zone)}).to_string()).await);
+    for dock in ["selected", "task-default", "disabled"] {
+        ok(post_json_over_tcp(backend.addr, "/api/docks", &json!({"id":dock,"path":fixture.path().join(dock)}).to_string()).await);
     }
     drop(backend);
     fs::create_dir_all(fixture.path().join("meta-data/bots")).unwrap();
@@ -26,8 +26,8 @@ fn source(fixture: &Fixture, script: &str, source: &str) {
     fs::write(fixture.path().join(format!("meta-data/scripts/{script}")), source).unwrap();
 }
 
-fn action(bot: &str, zone: &str, input: &str, files: Value) -> Value {
-    json!({"type":"call_bot","bot_id":bot,"zone_id":zone,"input":input,"file_inputs":files})
+fn action(bot: &str, dock: &str, input: &str, files: Value) -> Value {
+    json!({"type":"call_bot","bot_id":bot,"dock_id":dock,"input":input,"file_inputs":files})
 }
 
 fn rule(id: &str, action: Value, fallbacks: Value) -> Value {
@@ -74,8 +74,8 @@ async fn live_edit_script_validation_reads_bound_source_without_running_it() {
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "script-binding-rejected");
     source(&fixture, "probe.ts", "export default async () => { await Bun.write('script-effect.txt', 'executed'); return {status:'success'}; }");
     assert_eq!(ok(post_json_over_tcp(backend.addr, url, &body).await), json!({"valid":true}));
-    let zone = fixture.path().join("selected");
-    assert!(!wait_until(std::time::Duration::from_millis(350), || zone.join(".trigger").exists() || zone.join("script-effect.txt").exists()).await);
+    let dock = fixture.path().join("selected");
+    assert!(!wait_until(std::time::Duration::from_millis(350), || dock.join(".trigger").exists() || dock.join("script-effect.txt").exists()).await);
 }
 
 // P11/P14/P19: a fake Agent, wrong cwd, or omitted/normalized input cannot
@@ -90,20 +90,20 @@ async fn startup_runs_the_bound_typescript_with_its_own_input_and_no_agent_or_ru
 import { prefix } from './lib/prefix.ts';
 import { realpathSync } from 'node:fs';
 export default async function(context) {
-    if (realpathSync(process.cwd()) !== realpathSync(context.zone)) throw Error('wrong cwd');
+    if (realpathSync(process.cwd()) !== realpathSync(context.dock)) throw Error('wrong cwd');
     if (context.runId !== null || context.outputRule.length !== 0) throw Error('unexpected node context');
     const files = context.inputs.map(({id, path}) => [id, Bun.file(path)]);
     const input = await Promise.all(files.map(async ([id, file]) => id + ':' + await file.text()));
     await Bun.write('report.txt', prefix + '\n' + context.input + '\n' + input.join('\n'));
     return {status:'success'};
 }"#);
-    fs::write(fixture.path().join("task-default/material.txt"), b"owned-by-other-zone\r\n").unwrap();
+    fs::write(fixture.path().join("task-default/material.txt"), b"owned-by-other-dock\r\n").unwrap();
     fixture.definitions(json!([rule("export", action("export", "selected", "  原文\r\n\tinput  ", json!([
-        {"id":"note","zone_id":"task-default","path":"material.txt"}
+        {"id":"note","dock_id":"task-default","path":"material.txt"}
     ])), json!([]))]));
     let backend = fixture.start().await;
     let report = fixture.path().join("selected/report.txt");
-    let expected = "BOUND-BUN\n  原文\r\n\tinput  \nnote:owned-by-other-zone\r\n".as_bytes();
+    let expected = "BOUND-BUN\n  原文\r\n\tinput  \nnote:owned-by-other-dock\r\n".as_bytes();
     assert!(wait_until(DEADLINE, || fs::read(&report).is_ok_and(|bytes| bytes == expected)).await, "{}", log(&fixture));
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-succeeded")).await, "{}", log(&fixture));
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/agents/history").await)["total"], 0);
@@ -164,9 +164,9 @@ async fn lost_bun_start_receipt_is_unknown_even_after_real_partial_effects() {
     }"#);
     bind(&fixture, "backup", "backup.ts");
     source(&fixture, "backup.ts", "export default async () => { await Bun.write('unexpected.txt', 'unexpected'); return {status:'success'}; }");
-    let zone = fixture.path().join("selected");
-    fs::write(zone.join("bunfig.toml"), "preload = ['./lose-start.ts']\n").unwrap();
-    fs::write(zone.join("lose-start.ts"), r#"
+    let dock = fixture.path().join("selected");
+    fs::write(dock.join("bunfig.toml"), "preload = ['./lose-start.ts']\n").unwrap();
+    fs::write(dock.join("lose-start.ts"), r#"
 const write = process.stdout.write.bind(process.stdout);
 process.stdout.write = function (frame, ...args) {
     if (frame === '\x1eherdr-script:{"type":"started"}\n') {
@@ -181,7 +181,7 @@ process.stdout.write = function (frame, ...args) {
     ]))]));
     let _backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-start-unknown")).await, "{}", log(&fixture));
-    assert_eq!(fs::read(zone.join("effect.txt")).unwrap(), b"real script ran before a nonzero exit");
+    assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), b"real script ran before a nonzero exit");
     let diagnostic = log(&fixture);
     assert!(diagnostic.contains("launch_effect=Unknown fallback_candidate=-") && diagnostic.contains("exit_code=Some(37)"), "{diagnostic}");
     assert!(!diagnostic.contains("outcome=script-started") && !diagnostic.contains("action=2"), "{diagnostic}");
@@ -199,7 +199,7 @@ export default async function(context) {
 
 // P23/P19: the primary points to a missing entry, with a runnable decoy of
 // the same basename elsewhere. The only script effect must be the fallback's
-// independent zone, verbatim input and single differently named material.
+// independent dock, verbatim input and single differently named material.
 #[tokio::test]
 async fn rejected_binding_falls_back_to_independent_script_input_before_any_primary_code() {
     let fixture = fixture().await;
@@ -210,10 +210,10 @@ async fn rejected_binding_falls_back_to_independent_script_input_before_any_prim
     fs::write(fixture.path().join("selected/primary.txt"), b"NOT THE BACKUP FILE").unwrap();
     fs::write(fixture.path().join("task-default/backup.txt"), b"only backup bytes").unwrap();
     let primary = action("primary", "selected", "MUST NOT BECOME BACKUP INPUT", json!([
-        {"id":"old","zone_id":"selected","path":"primary.txt"}
+        {"id":"old","dock_id":"selected","path":"primary.txt"}
     ]));
     let backup = action("backup", "disabled", "  独立备用\r\n\t  ", json!([
-        {"id":"new","zone_id":"task-default","path":"backup.txt"}
+        {"id":"new","dock_id":"task-default","path":"backup.txt"}
     ]));
     fixture.definitions(json!([rule("prestart", primary, json!([fallback("script", "BindingRejected", backup)]))]));
     let _backend = fixture.start().await;

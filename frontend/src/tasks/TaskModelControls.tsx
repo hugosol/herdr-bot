@@ -32,8 +32,8 @@ export function TaskModelControls({ value, options, disabled, prefix, onModel, o
 }) {
   const { modelUnavailable, thinkingOptions, thinkingUnavailable } = modelCompatibility(value, options)
   return <>
-    <label className="zone-form__label" htmlFor={`${prefix}-model`}>model</label>
-    <select id={`${prefix}-model`} className="zone-form__input zone-form__select" data-testid={`${prefix}-model`}
+    <label className="dock-form__label" htmlFor={`${prefix}-model`}>model</label>
+    <select id={`${prefix}-model`} className="dock-form__input dock-form__select" data-testid={`${prefix}-model`}
       value={value.model} onChange={event => onModel(event.target.value)} disabled={disabled}>
       {modelUnavailable && <option value={value.model} disabled>{value.model}（不可用）</option>}
       {options.models.filter(model => model in (options.thinking[value.harness] ?? {})).map(model => (
@@ -42,8 +42,8 @@ export function TaskModelControls({ value, options, disabled, prefix, onModel, o
         </option>
       ))}
     </select>
-    <label className="zone-form__label" htmlFor={`${prefix}-thinking`}>thinking</label>
-    <select id={`${prefix}-thinking`} className="zone-form__input zone-form__select" data-testid={`${prefix}-thinking`}
+    <label className="dock-form__label" htmlFor={`${prefix}-thinking`}>thinking</label>
+    <select id={`${prefix}-thinking`} className="dock-form__input dock-form__select" data-testid={`${prefix}-thinking`}
       value={value.thinking} onChange={event => onThinking(event.target.value)} disabled={disabled}>
       <option value="default">沿用 Harness 默认值</option>
       {thinkingUnavailable && <option value={value.thinking} disabled>{value.thinking}（不可用）</option>}

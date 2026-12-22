@@ -108,20 +108,20 @@ metadata_file = '{}'
     pub(super) async fn configure_bots(&self, worker_options: Value) -> (Value, Value) {
         let backend = self.start().await;
         for name in ["selected", "task-default", "disabled"] {
-            ok(post_json_over_tcp(backend.addr, "/api/zones", &json!({"id":name,"path":self.path().join(name)}).to_string()).await);
+            ok(post_json_over_tcp(backend.addr, "/api/docks", &json!({"id":name,"path":self.path().join(name)}).to_string()).await);
         }
         let mut tasks = Vec::new();
         for (harness, bot) in [("omp", "worker"), ("pi", "other-worker")] {
             let mut input = json!({
                 "name":bot,"harness":harness,
-                "model":"default","thinking":"default","prompt":"固定 Task 指示","defaultZone":"task-default"
+                "model":"default","thinking":"default","prompt":"固定 Task 指示","defaultDock":"task-default"
             });
             if bot == "worker" {
                 input.as_object_mut().unwrap().extend(worker_options.as_object().unwrap().clone());
             }
             let response = ok(post_json_over_tcp(backend.addr, "/api/tasks", &input.to_string()).await);
             let task = response["tasks"].as_array().unwrap().iter().find(|task| task["name"] == bot).unwrap().clone();
-            assert_eq!(task["defaultZone"], "task-default");
+            assert_eq!(task["defaultDock"], "task-default");
             let bots = self.path().join("meta-data/bots");
             fs::create_dir_all(&bots).unwrap();
             fs::write(bots.join(format!("{bot}.json")), json!({
@@ -146,14 +146,14 @@ pub(super) fn ok(response: HttpResponse) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
-fn rule(id: &str, enabled: bool, bot: &str, zone: &str, input: &str) -> Value {
+fn rule(id: &str, enabled: bool, bot: &str, dock: &str, input: &str) -> Value {
     json!({"id":id,"enabled":enabled,"condition":{"type":"startup"},
-        "action":{"type":"call_bot","bot_id":bot,"zone_id":zone,"input":input,"file_inputs":[]},"fallbacks":[]})
+        "action":{"type":"call_bot","bot_id":bot,"dock_id":dock,"input":input,"file_inputs":[]},"fallbacks":[]})
 }
 
 // P1/P2/P4/P5/P11/P12/P19. A launch from page activity or before initialization,
 // rereading definitions without restart, an ignored Bot binding, or falling
-// back to the Task's zone would change the external launch/submission records.
+// back to the Task's dock would change the external launch/submission records.
 #[tokio::test]
 async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     let fixture = Fixture::new();
@@ -243,7 +243,7 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     let file = fixture.path().join("task-default").join("brief.txt");
     fs::write(&file, b"independent material bytes\r\n").unwrap();
     let mut configured = rule("boot-material", true, "worker", "selected", FIRST);
-    configured["action"]["file_inputs"] = json!([{"id":"brief","zone_id":"task-default","path":"brief.txt"}]);
+    configured["action"]["file_inputs"] = json!([{"id":"brief","dock_id":"task-default","path":"brief.txt"}]);
     fixture.definitions(json!([configured]));
     let backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await, "{}\n{:?}",
@@ -271,7 +271,7 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     assert_eq!(history["total"], 1);
     let native = &history["sessions"][0]["records"][0];
     assert_eq!(native["sourceTaskId"], source_task);
-    assert_eq!(native["launchOptions"]["zoneId"], "selected");
+    assert_eq!(native["launchOptions"]["dockId"], "selected");
     assert_eq!(native["launchOptions"]["suite"], "startup-omp");
     assert_eq!(native["launchOptions"]["input"], FIRST);
 }
@@ -318,17 +318,17 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     rejected.push(("fallback-action-invalid", "definition-invalid"));
     let mut invalid_file = invalid("fallback-file-invalid");
     let mut action = positive["action"].clone();
-    action["file_inputs"] = json!([{"id":"brief","zone_id":"disabled","path":"../selected/brief.txt"}]);
+    action["file_inputs"] = json!([{"id":"brief","dock_id":"disabled","path":"../selected/brief.txt"}]);
     invalid_file["fallbacks"] = json!([first_fallback,
         {"on":{"domain":"agent","error":"ChiefAbsent"},"action":action}]);
     invalid_fallbacks.push(invalid_file);
     rejected.push(("fallback-file-invalid", "definition-invalid"));
-    let mut no_zone = invalid("no-zone");
-    no_zone["action"].as_object_mut().unwrap().remove("zone_id");
-    let unknown_zone = rule("unknown-zone", true, "worker", "not-registered", "MUST NOT SEND");
+    let mut no_dock = invalid("no-dock");
+    no_dock["action"].as_object_mut().unwrap().remove("dock_id");
+    let unknown_dock = rule("unknown-dock", true, "worker", "not-registered", "MUST NOT SEND");
     let mut outside = invalid("outside-file");
-    fs::write(fixture.path().join("selected/brief.txt"), "real file outside the requested zone").unwrap();
-    outside["action"]["file_inputs"] = json!([{"id":"brief","zone_id":"disabled","path":"../selected/brief.txt"}]);
+    fs::write(fixture.path().join("selected/brief.txt"), "real file outside the requested dock").unwrap();
+    outside["action"]["file_inputs"] = json!([{"id":"brief","dock_id":"disabled","path":"../selected/brief.txt"}]);
     let mut bypasses = Vec::new();
     for (id, field, target) in [
         ("direct-task", "task_id", task),
@@ -341,7 +341,7 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
         action.insert(field.into(), target);
         bypasses.push(direct);
     }
-    let mut rules = vec![positive, no_zone, unknown_zone, outside, invalid("duplicate"), invalid("duplicate")];
+    let mut rules = vec![positive, no_dock, unknown_dock, outside, invalid("duplicate"), invalid("duplicate")];
     rules.extend(bypasses);
     rules.extend(invalid_fallbacks);
     fixture.definitions(json!(rules));
@@ -349,17 +349,17 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
     assert!(wait_until(DEADLINE, || {
         let diagnostic = log();
-        diagnostic.contains("outcome=agent-launch-confirmed") && diagnostic.contains("rule=unknown-zone condition=startup action=1")
-            && diagnostic.contains("rule=no-zone condition=startup action=1")
+        diagnostic.contains("outcome=agent-launch-confirmed") && diagnostic.contains("rule=unknown-dock condition=startup action=1")
+            && diagnostic.contains("rule=no-dock condition=startup action=1")
     }).await, "{}", log());
     let diagnostics = log();
     for (id, detail) in rejected.into_iter().chain([
-        ("no-zone", "outcome=zone-id-required"),
+        ("no-dock", "outcome=dock-id-required"),
         ("direct-task", "definition-invalid"),
         ("direct-map", "definition-invalid"),
         ("direct-script", "definition-invalid"),
         ("duplicate", "duplicate-identity"),
-        ("unknown-zone", "launch_effect=NotStarted"),
+        ("unknown-dock", "launch_effect=NotStarted"),
         ("outside-file", "definition-invalid"),
     ]) {
         assert!(diagnostics.lines().any(|line| line.contains(&format!("rule={id} ")) && line.contains(detail)), "{diagnostics}");
@@ -447,9 +447,9 @@ async fn ah19_migrates_primary_and_fallback_snapshots_before_dispatch() {
 async fn fallback_uses_latest_error_after_a_refused_agent_start() {
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
-    let action = |bot, zone, text, file_id, file_name| {
-        let mut action = rule("", true, bot, zone, text)["action"].clone();
-        action["file_inputs"] = json!([{"id":file_id,"zone_id":zone,"path":file_name}]);
+    let action = |bot, dock, text, file_id, file_name| {
+        let mut action = rule("", true, bot, dock, text)["action"].clone();
+        action["file_inputs"] = json!([{"id":file_id,"dock_id":dock,"path":file_name}]);
         action
     };
     fs::write(fixture.path().join("selected/first.txt"), b"initial file\n").unwrap();
@@ -485,8 +485,8 @@ async fn fallback_uses_latest_error_after_a_refused_agent_start() {
 
     let tabs = fixture.host.tabs();
     assert_eq!(tabs.len(), 2);
-    for (tab, zone) in tabs.iter().zip(["selected", "disabled"]) {
-        assert_eq!(tab["cwd"], json!(fixture.path().join(zone)));
+    for (tab, dock) in tabs.iter().zip(["selected", "disabled"]) {
+        assert_eq!(tab["cwd"], json!(fixture.path().join(dock)));
     }
     let calls = fixture.host.calls();
     let starts: Vec<_> = calls.iter().filter(|call| call["kind"] == "agent_start").collect();

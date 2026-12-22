@@ -89,8 +89,8 @@ async fn main() -> anyhow::Result<()> {
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[herdr-bot] zone 登记文件：{}",
-        config.zones.registry_file.display()
+        "[herdr-bot] Dock 登记文件：{}",
+        config.docks.registry_file.display()
     );
     println!(
         "[herdr-bot] 到期结果：{}",

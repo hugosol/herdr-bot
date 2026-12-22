@@ -40,7 +40,7 @@ fn config_with_operations(
     operations: &Path,
 ) -> herdr_bot::Config {
     let mut config = common::config(script, operations);
-    config.zones.registry_file = storage.path().join("zones.json");
+    config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
@@ -50,19 +50,19 @@ fn config_with_operations(
 async fn register(server: &TestServer, path: &Path) -> String {
     let response = post_json_over_tcp(
         server.addr(),
-        "/api/zones",
+        "/api/docks",
         &json!({ "id": path, "path": path }).to_string(),
     )
     .await;
-    assert_eq!(response.status, 200, "登记 zone 应成功：{}", response.body);
+    assert_eq!(response.status, 200, "登记 Dock 应成功：{}", response.body);
     let body: Value = serde_json::from_str(&response.body).expect("登记响应是 JSON");
-    body["zones"]
+    body["docks"]
         .as_array()
-        .expect("登记响应必须有 zones")
+        .expect("登记响应必须有 docks")
         .iter()
-        .find_map(|zone| {
-            let registered = zone["path"].as_str()?;
-            same_path(Path::new(registered), path).then(|| zone["id"].as_str().unwrap().to_string())
+        .find_map(|dock| {
+            let registered = dock["path"].as_str()?;
+            same_path(Path::new(registered), path).then(|| dock["id"].as_str().unwrap().to_string())
         })
         .expect("登记响应必须包含刚登记的目录")
 }
@@ -99,20 +99,20 @@ async fn update_task(server: &TestServer, id: &str, task: Value) -> Value {
     serde_json::from_str(&response.body).expect("Task响应是 JSON")
 }
 
-async fn preview(server: &TestServer, zone: &str, task_id: &str) -> Value {
+async fn preview(server: &TestServer, dock: &str, task_id: &str) -> Value {
     let response = post_json_over_tcp(
         server.addr(),
         "/api/agents/preview",
-        &json!({ "zone": zone, "taskId": task_id }).to_string(),
+        &json!({ "dock": dock, "taskId": task_id }).to_string(),
     )
     .await;
     assert_eq!(response.status, 200, "预览应成功：{}", response.body);
     serde_json::from_str(&response.body).expect("预览响应是 JSON")
 }
 
-fn launch_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> String {
+fn launch_body(dock: &str, task_id: &str, preview: &Value, input: &str) -> String {
     json!({
-        "zone": zone,
+        "dock": dock,
         "taskId": task_id,
         "agentNo": preview["agentNo"],
         "input": input,
@@ -169,12 +169,12 @@ async fn wait_stage(server: &TestServer, id: &str, expected: &str) -> Value {
 /// 经公开预览与发起入口接受一次创建，返回它的生命周期标识与预览。
 async fn accept_launch(
     server: &TestServer,
-    zone: &str,
+    dock: &str,
     task_id: &str,
     input: &str,
 ) -> (String, Value) {
-    let preview = preview(server, zone, task_id).await;
-    let response = launch_agent(server, &launch_body(zone, task_id, &preview, input)).await;
+    let preview = preview(server, dock, task_id).await;
+    let response = launch_agent(server, &launch_body(dock, task_id, &preview, input)).await;
     assert_eq!(response.status, 202, "创建应被接受：{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).expect("发起回执是 JSON");
     assert_eq!(accepted["stage"], "starting");
@@ -218,10 +218,10 @@ fn default_task(name: &str) -> Value {
     })
 }
 
-fn zone_leaf(path: &str) -> String {
+fn dock_leaf(path: &str) -> String {
     Path::new(path)
         .file_name()
-        .expect("zone 目录必须有末级名称")
+        .expect("Dock 目录必须有末级名称")
         .to_string_lossy()
         .into_owned()
 }
@@ -284,12 +284,12 @@ async fn accepted_launch_continues_after_observation_connections_drop() {
     let storage = TempDir::new("task detach observations storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task("审查")).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let (id, accepted) = accept_launch(&server, &zone_path, task_id, "断线后的任务").await;
+    let (id, accepted) = accept_launch(&server, &dock_path, task_id, "断线后的任务").await;
 
     // 尚未就绪：创建仍处于正在启动，此时断开一条观察连接。
     let starting = launch_view(&server, &id).await;
@@ -338,7 +338,7 @@ async fn accepted_launch_continues_after_observation_connections_drop() {
     let finished = wait_stage(&server, &id, "succeeded").await;
     assert_eq!(finished["launchId"], accepted["launchId"]);
     assert_eq!(finished["name"], accepted["name"]);
-    assert_eq!(finished["zone"], zone_path);
+    assert_eq!(finished["dock"], dock_path);
     assert_eq!(finished["inputSubmitted"], true);
 
     // 独立外部记录：一次 Tab、一次启动、一次提交；没有关闭、重建、重发。
@@ -354,7 +354,7 @@ async fn accepted_launch_continues_after_observation_connections_drop() {
         "断开观察连接后不得产生额外的创建、提交或清理动作"
     );
     let (tab, start, prompt) = external_objects(&herdr, &finished);
-    assert_eq!(tab["cwd"], zone_path);
+    assert_eq!(tab["cwd"], dock_path);
     assert_eq!(tab["label"], accepted["name"]);
     assert_eq!(start["pane"], tab["pane_id"]);
     assert_eq!(common::prompt_body(&prompt), "断线后的任务");
@@ -371,13 +371,13 @@ async fn accepted_launch_continues_when_the_submitting_client_disconnects() {
     let storage = TempDir::new("task detach submit connection storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task("审查")).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview = preview(&server, &zone_path, task_id).await;
-    let body = launch_body(&zone_path, task_id, &preview, "提交连接断开的任务");
+    let preview = preview(&server, &dock_path, task_id).await;
+    let body = launch_body(&dock_path, task_id, &preview, "提交连接断开的任务");
 
     // 只发送发起请求，不读取回执；受控 Herdr 收到 agent start 说明后端已经接手。
     let client = OpenJsonRequest::submit(server.addr(), "/api/agents", &body).await;
@@ -401,7 +401,7 @@ async fn accepted_launch_continues_when_the_submitting_client_disconnects() {
     );
     let tab = herdr.tabs().pop().expect("受控 Herdr 必须记录 Tab");
     assert_eq!(tab["label"], preview["name"]);
-    assert_eq!(tab["cwd"], zone_path);
+    assert_eq!(tab["cwd"], dock_path);
     let prompt = calls_of_kind(&herdr, "connect_input")
         .pop()
         .expect("必须有提交记录");
@@ -421,7 +421,7 @@ async fn accepted_launch_continues_when_the_submitting_client_disconnects() {
     assert_eq!(herdr.tabs().len(), 1);
 }
 
-/// P51：两个独立客户端同时对同一 zone、再同时对不同 zone 提交；每次创建各有对象、输入与目标。
+/// P51：两个独立客户端同时对同一 dock、再同时对不同 Dock 提交；每次创建各有对象、输入与目标。
 #[tokio::test(flavor = "multi_thread")]
 async fn concurrent_clients_get_independent_objects_and_inputs() {
     let herdr = HerdrFixture::new("task concurrent clients");
@@ -437,11 +437,11 @@ async fn concurrent_clients_get_independent_objects_and_inputs() {
     let task = save_task(&server, default_task("并行")).await;
     let task_id = task["id"].as_str().expect("Task标识").to_string();
 
-    // 同一 zone：两个独立客户端同时提交，各自先用独立的预览与字面 input。
+    // 同一 dock：两个独立客户端同时提交，各自先用独立的预览与字面 input。
     let first_preview = preview(&server, &alpha_path, &task_id).await;
     let second_preview = preview(&server, &alpha_path, &task_id).await;
-    let first_body = launch_body(&alpha_path, &task_id, &first_preview, "同 zone 任务甲");
-    let second_body = launch_body(&alpha_path, &task_id, &second_preview, "同 zone 任务乙");
+    let first_body = launch_body(&alpha_path, &task_id, &first_preview, "同 Dock 任务甲");
+    let second_body = launch_body(&alpha_path, &task_id, &second_preview, "同 Dock 任务乙");
     let (first_response, second_response) =
         tokio::join!(launch_agent(&server, &first_body), launch_agent(&server, &second_body));
     assert_eq!(first_response.status, 202, "{}", first_response.body);
@@ -466,22 +466,22 @@ async fn concurrent_clients_get_independent_objects_and_inputs() {
     assert_ne!(first_start["name"], second_start["name"]);
     for view in [&first, &second] {
         let (tab, start, prompt) = external_objects(&herdr, view);
-        assert_eq!(tab["cwd"], alpha_path, "两个创建都必须使用所选 zone 的目录");
+        assert_eq!(tab["cwd"], alpha_path, "两个创建都必须使用所选 Dock 的目录");
         assert_eq!(tab["label"], view["name"]);
         assert_eq!(start["pane"], tab["pane_id"]);
         assert_eq!(prompt["target"], start["name"]);
     }
     let first_prompt = external_objects(&herdr, &first).2;
     let second_prompt = external_objects(&herdr, &second).2;
-    assert_eq!(common::prompt_body(&first_prompt), "同 zone 任务甲");
-    assert_eq!(common::prompt_body(&second_prompt), "同 zone 任务乙");
-    assert_eq!(herdr.tabs().len(), 2, "同一 zone 的两次创建各有独立 Tab");
+    assert_eq!(common::prompt_body(&first_prompt), "同 Dock 任务甲");
+    assert_eq!(common::prompt_body(&second_prompt), "同 Dock 任务乙");
+    assert_eq!(herdr.tabs().len(), 2, "同一 Dock 的两次创建各有独立 Tab");
 
-    // 不同 zone：同时提交后，每次创建使用自己 zone 的目录与字面任务。
+    // 不同 dock：同时提交后，每次创建使用自己 Dock 的目录与字面任务。
     let alpha_preview = preview(&server, &alpha_path, &task_id).await;
     let beta_preview = preview(&server, &beta_path, &task_id).await;
-    let alpha_body = launch_body(&alpha_path, &task_id, &alpha_preview, "跨 zone 任务甲");
-    let beta_body = launch_body(&beta_path, &task_id, &beta_preview, "跨 zone 任务乙");
+    let alpha_body = launch_body(&alpha_path, &task_id, &alpha_preview, "跨 Dock 任务甲");
+    let beta_body = launch_body(&beta_path, &task_id, &beta_preview, "跨 Dock 任务乙");
     let (alpha_response, beta_response) =
         tokio::join!(launch_agent(&server, &alpha_body), launch_agent(&server, &beta_body));
     assert_eq!(alpha_response.status, 202, "{}", alpha_response.body);
@@ -498,11 +498,11 @@ async fn concurrent_clients_get_independent_objects_and_inputs() {
     let (beta_tab, _, beta_prompt) = external_objects(&herdr, &beta_launch);
     assert_eq!(
         alpha_tab["cwd"], alpha_path,
-        "输入与目标必须对应同一个 zone"
+        "输入与目标必须对应同一个 dock"
     );
-    assert_eq!(beta_tab["cwd"], beta_path, "输入与目标必须对应同一个 zone");
-    assert_eq!(common::prompt_body(&alpha_prompt), "跨 zone 任务甲");
-    assert_eq!(common::prompt_body(&beta_prompt), "跨 zone 任务乙");
+    assert_eq!(beta_tab["cwd"], beta_path, "输入与目标必须对应同一个 dock");
+    assert_eq!(common::prompt_body(&alpha_prompt), "跨 Dock 任务甲");
+    assert_eq!(common::prompt_body(&beta_prompt), "跨 Dock 任务乙");
     assert_ne!(alpha_tab["tab_id"], beta_tab["tab_id"]);
     assert_eq!(herdr.tabs().len(), 4, "两次阶段共创建四个独立 Tab");
     assert_eq!(calls_of_kind(&herdr, "connect_input").len(), 4);
@@ -528,12 +528,12 @@ async fn a_launch_blocked_at_submission_does_not_queue_another() {
     let storage = TempDir::new("task concurrent submit barrier storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task("并发")).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let (blocked_id, _) = accept_launch(&server, &zone_path, task_id, "被阻塞的创建").await;
+    let (blocked_id, _) = accept_launch(&server, &dock_path, task_id, "被阻塞的创建").await;
 
     // 受控夹具已经记录这次提交，但屏障让它的响应停在“正在提交”。
     assert!(
@@ -547,7 +547,7 @@ async fn a_launch_blocked_at_submission_does_not_queue_another() {
     assert_eq!(blocked["inputSubmitted"], false);
 
     // 第二个创建在第一个仍受阻时被接受并完整完成。
-    let (free_id, _) = accept_launch(&server, &zone_path, task_id, "率先完成的创建").await;
+    let (free_id, _) = accept_launch(&server, &dock_path, task_id, "率先完成的创建").await;
     let free = wait_stage(&server, &free_id, "succeeded").await;
     let blocked_during = launch_view(&server, &blocked_id).await;
     assert_eq!(
@@ -590,9 +590,9 @@ async fn a_launch_blocked_before_readiness_does_not_queue_another() {
     let storage = TempDir::new("task concurrent start barrier storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let blocked_task = save_task(
         &server,
         json!({
@@ -611,7 +611,7 @@ async fn a_launch_blocked_before_readiness_does_not_queue_another() {
     let free_task_id = free_task["id"].as_str().expect("Task标识");
 
     let (blocked_id, _) =
-        accept_launch(&server, &zone_path, blocked_task_id, "启动被阻塞的任务").await;
+        accept_launch(&server, &dock_path, blocked_task_id, "启动被阻塞的任务").await;
     assert!(
         wait_until(Duration::from_secs(10), || {
             calls_of_kind(&herdr, "agent_start").len() == 1
@@ -623,7 +623,7 @@ async fn a_launch_blocked_before_readiness_does_not_queue_another() {
     assert_eq!(blocked["stage"], "starting");
 
     // 第二个创建在第一个仍未就绪时完成全部阶段。
-    let (free_id, _) = accept_launch(&server, &zone_path, free_task_id, "先完成的任务").await;
+    let (free_id, _) = accept_launch(&server, &dock_path, free_task_id, "先完成的任务").await;
     let free = wait_stage(&server, &free_id, "succeeded").await;
     assert_eq!(
         launch_view(&server, &blocked_id).await["stage"],
@@ -674,9 +674,9 @@ async fn concurrent_launches_keep_their_own_accepted_task_snapshots() {
     let storage = TempDir::new("task concurrent snapshots storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task_a = save_task(
         &server,
         json!({
@@ -707,10 +707,10 @@ async fn concurrent_launches_keep_their_own_accepted_task_snapshots() {
     let task_b_id = task_b["id"].as_str().expect("Task标识").to_string();
 
     // 两个独立客户端同时提交，各自使用不同的已保存版本与字面 input。
-    let preview_a = preview(&server, &zone_path, &task_a_id).await;
-    let preview_b = preview(&server, &zone_path, &task_b_id).await;
-    let body_a = launch_body(&zone_path, &task_a_id, &preview_a, "快照 A 的输入");
-    let body_b = launch_body(&zone_path, &task_b_id, &preview_b, "快照 B 的输入");
+    let preview_a = preview(&server, &dock_path, &task_a_id).await;
+    let preview_b = preview(&server, &dock_path, &task_b_id).await;
+    let body_a = launch_body(&dock_path, &task_a_id, &preview_a, "快照 A 的输入");
+    let body_b = launch_body(&dock_path, &task_b_id, &preview_b, "快照 B 的输入");
     let (response_a, response_b) = tokio::join!(launch_agent(&server, &body_a), launch_agent(&server, &body_b));
     assert_eq!(response_a.status, 202, "{}", response_a.body);
     assert_eq!(response_b.status, 202, "{}", response_b.body);
@@ -930,13 +930,13 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
     let mut config = config_with(&herdr, &storage);
     config.tasks.metadata_file = metadata.clone();
     let server = TestServer::start(&config).await;
-    let zone = storage.path().join("alpha");
-    fs::create_dir(&zone).unwrap();
-    let zone = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir(&dock).unwrap();
+    let dock = register(&server, &dock).await;
     let saved = save_task(&server, snapshot_task("old")).await;
     let task_id = saved["id"].as_str().unwrap();
     let (old_id, old_accepted) =
-        accept_launch(&server, &zone, task_id, "旧本次输入\n保留换行").await;
+        accept_launch(&server, &dock, task_id, "旧本次输入\n保留换行").await;
     assert!(
         wait_until(Duration::from_secs(10), || calls_of_kind(
             &herdr,
@@ -952,7 +952,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
 
     write_snapshot_catalog(&storage, "new");
     update_task(&server, task_id, snapshot_task("new")).await;
-    let (new_id, _) = accept_launch(&server, &zone, task_id, "新本次输入\n保留换行").await;
+    let (new_id, _) = accept_launch(&server, &dock, task_id, "新本次输入\n保留换行").await;
     let new_finished = wait_stage(&server, &new_id, "succeeded").await;
     assert!(!tab_release.exists(), "新创建必须在旧创建释放之前完成");
     let old_blocked = launch_view(&server, &old_id).await;
@@ -966,7 +966,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
             .unwrap()
             .starts_with("[新快照] alpha · ")
     );
-    assert_eq!(new_tab["cwd"], zone);
+    assert_eq!(new_tab["cwd"], dock);
     assert_snapshot_launch(
         &new_start,
         &storage,
@@ -1032,7 +1032,7 @@ async fn p36_accepted_launch_keeps_full_mapping_while_new_launch_finishes_indepe
             .unwrap()
             .starts_with("[旧快照] alpha · ")
     );
-    assert_eq!(old_tab["cwd"], zone);
+    assert_eq!(old_tab["cwd"], dock);
     assert_snapshot_launch(
         &old_start,
         &storage,
@@ -1062,12 +1062,12 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     let mut config = config_with(&herdr, &storage);
     config.tasks.metadata_file = metadata;
     let server = TestServer::start(&config).await;
-    let zone = storage.path().join("alpha");
-    fs::create_dir(&zone).unwrap();
-    let zone = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir(&dock).unwrap();
+    let dock = register(&server, &dock).await;
     let saved = save_task(&server, snapshot_task("old")).await;
     let task_id = saved["id"].as_str().unwrap();
-    let (id, _) = accept_launch(&server, &zone, task_id, "已有 Agent 的输入").await;
+    let (id, _) = accept_launch(&server, &dock, task_id, "已有 Agent 的输入").await;
     let existing = wait_stage(&server, &id, "succeeded").await;
     let original_calls = control_calls(&herdr);
     let original_tabs = herdr.tabs();
@@ -1094,7 +1094,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     assert_eq!(launch_view(&server, &id).await, existing);
 
     // 同一仍有效的来源立即使用新配置，不用重启服务或重新保存映射。
-    let (new_id, _) = accept_launch(&server, &zone, task_id, "后续 Agent 的输入").await;
+    let (new_id, _) = accept_launch(&server, &dock, task_id, "后续 Agent 的输入").await;
     let new_agent = wait_stage(&server, &new_id, "succeeded").await;
     let (_, new_start, new_prompt) = external_objects(&herdr, &new_agent);
     assert_snapshot_launch(
@@ -1117,7 +1117,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     );
     let before_delete_calls = control_calls(&herdr);
     let before_delete_tabs = herdr.tabs();
-    let stale_preview = preview(&server, &zone, task_id).await;
+    let stale_preview = preview(&server, &dock, task_id).await;
     let deleted = request_json_over_tcp(
         server.addr(),
         "DELETE",
@@ -1135,7 +1135,7 @@ async fn p37_task_and_metadata_changes_leave_existing_agents_untouched() {
     );
     let rejected = launch_agent(
         &server,
-        &launch_body(&zone, task_id, &stale_preview, "不能发送的输入"),
+        &launch_body(&dock, task_id, &stale_preview, "不能发送的输入"),
     )
     .await;
     assert_eq!(rejected.status, 404, "{}", rejected.body);
@@ -1175,13 +1175,13 @@ async fn agent_launch_does_not_take_the_fixed_operation_execution_slot() {
     ))
     .await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task("并行")).await;
     let task_id = task["id"].as_str().expect("Task标识");
     let (launch_id, _) =
-        accept_launch(&server, &zone_path, task_id, "与固定操作并行").await;
+        accept_launch(&server, &dock_path, task_id, "与固定操作并行").await;
     assert!(
         wait_until(Duration::from_secs(10), || {
             calls_of_kind(&herdr, "connect_input").len() == 1
@@ -1217,11 +1217,11 @@ async fn agent_launch_does_not_take_the_fixed_operation_execution_slot() {
     assert_eq!(herdr.tabs().len(), 1);
 }
 
-/// 并发创建的名称仍然遵守各自 zone ID 的末段，而不是被另一请求覆盖。
+/// 并发创建的名称仍然遵守各自 Dock ID 的末段，而不是被另一请求覆盖。
 #[tokio::test(flavor = "multi_thread")]
-async fn concurrent_zone_launches_render_their_own_zone_names() {
-    let herdr = HerdrFixture::new("task concurrent zone names");
-    let storage = TempDir::new("task concurrent zone names storage");
+async fn concurrent_dock_launches_render_their_own_dock_names() {
+    let herdr = HerdrFixture::new("task concurrent dock names");
+    let storage = TempDir::new("task concurrent dock names storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
     let one = storage.path().join("one");
@@ -1251,15 +1251,15 @@ async fn concurrent_zone_launches_render_their_own_zone_names() {
     assert_eq!(
         one_finished["name"],
         format!("[命名] one · {one_agent_no}"),
-        "名称必须使用本次 zone ID 的末段"
+        "名称必须使用本次 Dock ID 的末段"
     );
     assert_eq!(
         two_finished["name"],
         format!("[命名] two · {two_agent_no}"),
-        "名称必须使用本次 zone ID 的末段"
+        "名称必须使用本次 Dock ID 的末段"
     );
-    assert_eq!(zone_leaf(&one_path), "one");
-    assert_eq!(zone_leaf(&two_path), "two");
+    assert_eq!(dock_leaf(&one_path), "one");
+    assert_eq!(dock_leaf(&two_path), "two");
     assert_ne!(one_finished["agentId"], two_finished["agentId"]);
     for (view, expected_cwd) in [(&one_finished, &one_path), (&two_finished, &two_path)] {
         let (tab, _, prompt) = external_objects(&herdr, view);

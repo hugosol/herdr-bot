@@ -1,4 +1,4 @@
-//! 从 zone 发起 Agent 的公开接缝（S2 HTTP / S3 Herdr 控制）验收。
+//! 从 Dock 发起 Agent 的公开接缝（S2 HTTP / S3 Herdr 控制）验收。
 //!
 //! 期望值来自独立预写的字面样例、真实的临时目录与受控 Herdr 夹具自己写下的调用记录；不调用
 //! herdr-bot 的命名函数生成页面侧期望，也不把受控记录当作真实 Herdr / harness 已验证。真实 Herdr
@@ -30,7 +30,7 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, storage_dir.path());
-    config.zones.registry_file = storage_dir.path().join("zones.json");
+    config.docks.registry_file = storage_dir.path().join("docks.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
@@ -40,19 +40,19 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
 async fn register(server: &TestServer, path: &Path) -> String {
     let response = post_json_over_tcp(
         server.addr(),
-        "/api/zones",
+        "/api/docks",
         &json!({ "id": path, "path": path }).to_string(),
     )
     .await;
-    assert_eq!(response.status, 200, "登记 zone 应成功：{}", response.body);
+    assert_eq!(response.status, 200, "登记 Dock 应成功：{}", response.body);
     let body: Value = serde_json::from_str(&response.body).expect("登记响应是 JSON");
-    body["zones"]
+    body["docks"]
         .as_array()
-        .expect("登记响应必须有 zones")
+        .expect("登记响应必须有 docks")
         .iter()
-        .find_map(|zone| {
-            let registered = zone["path"].as_str()?;
-            same_path(Path::new(registered), path).then(|| zone["id"].as_str().unwrap().to_string())
+        .find_map(|dock| {
+            let registered = dock["path"].as_str()?;
+            same_path(Path::new(registered), path).then(|| dock["id"].as_str().unwrap().to_string())
         })
         .expect("登记响应必须包含刚登记的目录")
 }
@@ -91,11 +91,11 @@ async fn read_task(server: &TestServer, id: &str) -> Value {
     body["task"].clone()
 }
 
-async fn preview(server: &TestServer, zone: &str, task_id: &str) -> HttpResponse {
+async fn preview(server: &TestServer, dock: &str, task_id: &str) -> HttpResponse {
     post_json_over_tcp(
         server.addr(),
         "/api/agents/preview",
-        &json!({ "zone": zone, "taskId": task_id }).to_string(),
+        &json!({ "dock": dock, "taskId": task_id }).to_string(),
     )
     .await
 }
@@ -161,40 +161,40 @@ fn call_kinds(herdr: &HerdrFixture) -> Vec<String> {
         .collect()
 }
 
-/// 准备一个已登记的真实 zone 与一个已保存的 Task，供故障矩阵用例复用。
-async fn prepare_zone_and_task(server: &TestServer, storage: &TempDir) -> (String, String) {
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(server, &zone).await;
+/// 准备一个已登记的真实 Dock 与一个已保存的 Task，供故障矩阵用例复用。
+async fn prepare_dock_and_task(server: &TestServer, storage: &TempDir) -> (String, String) {
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(server, &dock).await;
     let task = save_task(server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识").to_string();
-    (zone_path, task_id)
+    (dock_path, task_id)
 }
 
 /// 经公开预览与发起入口接受一次创建，返回它的生命周期标识。
 async fn accept_launch(
     server: &TestServer,
-    zone: &str,
+    dock: &str,
     task_id: &str,
     input: &str,
 ) -> String {
-    let preview_response = preview(server, zone, task_id).await;
+    let preview_response = preview(server, dock, task_id).await;
     assert_eq!(
         preview_response.status, 200,
         "预览应成功：{}",
         preview_response.body
     );
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
-    let response = launch_agent(server, launch_body(zone, task_id, &preview, input)).await;
+    let response = launch_agent(server, launch_body(dock, task_id, &preview, input)).await;
     assert_eq!(response.status, 202, "创建应被接受：{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).expect("发起回执是 JSON");
     accepted["launchId"].as_str().expect("发起标识").to_string()
 }
 
-fn zone_leaf(path: &str) -> String {
+fn dock_leaf(path: &str) -> String {
     Path::new(path)
         .file_name()
-        .expect("zone 目录必须有末级名称")
+        .expect("Dock 目录必须有末级名称")
         .to_string_lossy()
         .into_owned()
 }
@@ -213,9 +213,9 @@ fn default_task() -> Value {
 }
 
 /// 发起请求沿用预览的名称与短编号。
-fn launch_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Value {
+fn launch_body(dock: &str, task_id: &str, preview: &Value, input: &str) -> Value {
     json!({
-        "zone": zone,
+        "dock": dock,
         "taskId": task_id,
         "agentNo": preview["agentNo"],
         "input": input,
@@ -233,13 +233,13 @@ const PREWRITTEN_INPUT: &str = "本次任务第一行\n第二行带引号 \"quot
 /// 无 Skill 时的完整正文：prompt 与 input 以空行分段。
 const PREWRITTEN_PLAIN_BODY: &str = "固定指示第一行\n固定指示第二行：保留 /skill:teach 与 /code-review 字面\n\n本次任务第一行\n第二行带引号 \"quoted\" 与 & 符号";
 
-/// 一次初始输入验收使用的独立环境：受控 Herdr、隔离存储、已登记的真实 zone 与真实 HTTP 服务。
+/// 一次初始输入验收使用的独立环境：受控 Herdr、隔离存储、已登记的真实 Dock 与真实 HTTP 服务。
 struct InputFixture {
     herdr: HerdrFixture,
     server: TestServer,
     /// 保持隔离存储存活到用例结束；声明在服务之后，确保先停止服务再删除目录。
     _storage: TempDir,
-    zone: String,
+    dock: String,
 }
 
 async fn input_fixture(label: &str) -> InputFixture {
@@ -253,13 +253,13 @@ async fn input_fixture_with_local(label: &str, local: &str) -> InputFixture {
     let config = if local.is_empty() { config } else { common::load_local_config(config, storage.path(), local) };
     let server = TestServer::start(&config).await;
     let directory = storage.path().join("alpha");
-    fs::create_dir_all(&directory).expect("创建 zone");
-    let zone = register(&server, &directory).await;
+    fs::create_dir_all(&directory).expect("创建 dock");
+    let dock = register(&server, &directory).await;
     InputFixture {
         herdr,
         server,
         _storage: storage,
-        zone,
+        dock,
     }
 }
 
@@ -285,7 +285,7 @@ async fn launch_with(
 ) -> Value {
     let saved = save_task(&inputs.server, task).await;
     let task_id = saved["id"].as_str().expect("Task标识");
-    let preview_response = preview(&inputs.server, &inputs.zone, task_id).await;
+    let preview_response = preview(&inputs.server, &inputs.dock, task_id).await;
     assert_eq!(
         preview_response.status, 200,
         "预览应成功：{}",
@@ -294,7 +294,7 @@ async fn launch_with(
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
     let response = launch_agent(
         &inputs.server,
-        launch_body(&inputs.zone, task_id, &preview, input),
+        launch_body(&inputs.dock, task_id, &preview, input),
     )
     .await;
     assert_eq!(response.status, 202, "创建应被接受：{}", response.body);
@@ -369,8 +369,8 @@ fn initialize_git(directory: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone_cwd() {
-    let herdr = HerdrFixture::new("task launch zones");
+async fn creates_from_normal_and_git_docks_in_the_configured_workspace_with_dock_cwd() {
+    let herdr = HerdrFixture::new("task launch docks");
     let storage = TempDir::new("task launch storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
@@ -385,12 +385,12 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    // 两个 zone 各自创建一次；每次从公开预览取得本次名称与短编号。
-    for (zone, input) in [
+    // 两个 Dock 各自创建一次；每次从公开预览取得本次名称与短编号。
+    for (dock, input) in [
         (normal_path.as_str(), "普通任务：检查登录"),
         (git_path.as_str(), "Git 任务：检查差异"),
     ] {
-        let preview = preview(&server, zone, task_id).await;
+        let preview = preview(&server, dock, task_id).await;
         assert_eq!(preview.status, 200, "预览应成功：{}", preview.body);
         let preview: Value = serde_json::from_str(&preview.body).expect("预览响应是 JSON");
         let agent_no = preview["agentNo"].as_str().expect("预览必须有 agentNo");
@@ -398,13 +398,13 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
             is_six_lowercase_hex_characters(agent_no),
             "短编号必须是六个小写十六进制字符：{agent_no}"
         );
-        let expected_name = format!("[审查] {} · {agent_no}", zone_leaf(zone));
+        let expected_name = format!("[审查] {} · {agent_no}", dock_leaf(dock));
         assert_eq!(
             preview["name"], expected_name,
             "预览名称必须是预写字面样式的实例"
         );
 
-        let response = launch_agent(&server, launch_body(zone, task_id, &preview, input)).await;
+        let response = launch_agent(&server, launch_body(dock, task_id, &preview, input)).await;
         assert_eq!(
             response.status, 202,
             "创建应被接受并返回后端拥有的生命周期：{}",
@@ -413,12 +413,12 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
         let accepted: Value = serde_json::from_str(&response.body).expect("发起回执是 JSON");
         assert_eq!(accepted["stage"], "starting");
         assert_eq!(accepted["name"], expected_name);
-        assert_eq!(accepted["zone"], zone);
+        assert_eq!(accepted["dock"], dock);
         let id = accepted["launchId"].as_str().expect("发起回执必须有生命周期标识");
 
         let finished = wait_stage(&server, id, "succeeded").await;
         assert_eq!(finished["name"], expected_name);
-        assert_eq!(finished["zone"], zone);
+        assert_eq!(finished["dock"], dock);
         assert_eq!(finished["inputSubmitted"], true);
 
         // 外部记录：受控 Herdr 自己写下的 Tab 与调用，不由 herdr-bot 的响应生成。
@@ -431,7 +431,7 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
             last_tab["workspace"], "w-target",
             "必须使用配置名称的目标 Workspace"
         );
-        assert_eq!(last_tab["cwd"], zone, "cwd 必须是所选 zone 的目录");
+        assert_eq!(last_tab["cwd"], dock, "cwd 必须是所选 Dock 的目录");
         assert_eq!(
             last_tab["label"], expected_name,
             "Tab 显示名必须等于预览名称"
@@ -485,29 +485,29 @@ async fn creates_from_normal_and_git_zones_in_the_configured_workspace_with_zone
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn quick_title_is_literal_and_uses_the_zone_id_instead_of_the_directory() {
+async fn quick_title_is_literal_and_uses_the_dock_id_instead_of_the_directory() {
     let herdr = HerdrFixture::new("task launch quick title");
     let storage = TempDir::new("task launch quick title storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
-    let zone_dir = storage.path().join("local-folder");
-    fs::create_dir_all(&zone_dir).unwrap();
-    let zone = "team/projects/review//";
-    let registered = post_json_over_tcp(server.addr(), "/api/zones",
-        &json!({"id":zone,"path":zone_dir}).to_string()).await;
+    let dock_dir = storage.path().join("local-folder");
+    fs::create_dir_all(&dock_dir).unwrap();
+    let dock = "team/projects/review//";
+    let registered = post_json_over_tcp(server.addr(), "/api/docks",
+        &json!({"id":dock,"path":dock_dir}).to_string()).await;
     assert_eq!(registered.status, 200, "{}", registered.body);
     let saved = save_task(&server, default_task()).await;
     let task_id = saved["id"].as_str().expect("Task标识");
-    let response = preview(&server, zone, task_id).await;
+    let response = preview(&server, dock, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).expect("预览 JSON");
     let agent_no = preview["agentNo"].as_str().expect("短编号");
-    assert_eq!(preview["zoneName"], "review");
+    assert_eq!(preview["dockName"], "review");
     assert_eq!(preview["taskName"], "审查");
     assert!(preview.get("agentNameRule").is_none());
     assert_eq!(preview["harness"], "omp");
     assert_eq!(preview["name"], format!("[审查] review · {agent_no}"));
     let expected = "[审查] review · 修复  {agent.no} / {harness}";
-    let mut body = launch_body(zone, task_id, &preview, "检查自定名称");
+    let mut body = launch_body(dock, task_id, &preview, "检查自定名称");
     body["quickTitle"] = json!("  修复  {agent.no} / {harness}\t");
     body["expectedName"] = json!(expected);
     let response = launch_agent(&server, body).await;
@@ -524,14 +524,14 @@ async fn quick_title_is_literal_and_uses_the_zone_id_instead_of_the_directory() 
     assert_eq!(herdr.tabs().last().expect("实际 Tab")["label"], expected);
     assert_eq!(read_task(&server, task_id).await, saved);
 
-    assert_eq!(herdr.tabs()[0]["cwd"], json!(zone_dir));
+    assert_eq!(herdr.tabs()[0]["cwd"], json!(dock_dir));
     let prompts = calls_of_kind(&herdr, "connect_input");
     assert_eq!(common::prompt_body(&prompts[0]), "检查自定名称");
 
-    let response = self::preview(&server, zone, task_id).await;
+    let response = self::preview(&server, dock, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let next_preview: Value = serde_json::from_str(&response.body).expect("预览 JSON");
-    let mut body = launch_body(zone, task_id, &next_preview, "空白标题");
+    let mut body = launch_body(dock, task_id, &next_preview, "空白标题");
     body["quickTitle"] = json!(" \t ");
     let response = launch_agent(&server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
@@ -561,24 +561,24 @@ async fn rejects_legacy_agent_id_and_invalid_agent_no_before_launch() {
     let fixture = input_fixture("agent number contract").await;
     let task = save_task(&fixture.server, default_task()).await;
     let task_id = task["id"].as_str().unwrap();
-    let response = preview(&fixture.server, &fixture.zone, task_id).await;
+    let response = preview(&fixture.server, &fixture.dock, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).unwrap();
     let agent_no = preview["agentNo"].as_str().expect("preview must return agentNo");
     assert!(preview.get("agentId").is_none());
 
-    let zone = &fixture.zone;
+    let dock = &fixture.dock;
     for (body, code) in [
         (
-            json!({"zone":zone,"taskId":task_id,"agentId":agent_no}),
+            json!({"dock":dock,"taskId":task_id,"agentId":agent_no}),
             "invalid-request",
         ),
         (
-            json!({"zone":zone,"taskId":task_id,"agentId":agent_no,"agentNo":agent_no}),
+            json!({"dock":dock,"taskId":task_id,"agentId":agent_no,"agentNo":agent_no}),
             "invalid-request",
         ),
         (
-            json!({"zone":zone,"taskId":task_id,"agentNo":"A7F3C2"}),
+            json!({"dock":dock,"taskId":task_id,"agentNo":"A7F3C2"}),
             "agent-no-invalid",
         ),
     ] {
@@ -595,8 +595,8 @@ async fn rejects_multiline_or_stale_quick_titles_before_herdr_side_effects() {
     let herdr = HerdrFixture::new("task launch invalid title");
     let storage = TempDir::new("task launch invalid title storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
-    let (zone, task_id) = prepare_zone_and_task(&server, &storage).await;
-    let response = preview(&server, &zone, &task_id).await;
+    let (dock, task_id) = prepare_dock_and_task(&server, &storage).await;
+    let response = preview(&server, &dock, &task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).expect("预览 JSON");
     for (title, status, code) in [
@@ -604,7 +604,7 @@ async fn rejects_multiline_or_stale_quick_titles_before_herdr_side_effects() {
         ("first\rsecond", 400, "invalid-quick-title"),
         ("changed", 409, "name-preview-stale"),
     ] {
-        let mut body = launch_body(&zone, &task_id, &preview, "不可提交");
+        let mut body = launch_body(&dock, &task_id, &preview, "不可提交");
         body["quickTitle"] = json!(title);
         let response = launch_agent(&server, body).await;
         assert_eq!(response.status, status, "{title:?}: {}", response.body);
@@ -668,7 +668,7 @@ const EXPLICIT_LAUNCH_CASES: [(&str, &str, &str, [&str; 4]); 6] = [
 async fn assert_launch_from_public_entry(
     server: &TestServer,
     herdr: &HerdrFixture,
-    zone: &str,
+    dock: &str,
     harness: &str,
     model: &str,
     thinking: &str,
@@ -698,7 +698,7 @@ async fn assert_launch_from_public_entry(
     }
 
     let calls_before = herdr.calls().len();
-    let preview_response = preview(server, zone, &task_id).await;
+    let preview_response = preview(server, dock, &task_id).await;
     assert_eq!(
         preview_response.status, 200,
         "预览应成功：{}",
@@ -706,7 +706,7 @@ async fn assert_launch_from_public_entry(
     );
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
 
-    let mut body = launch_body(zone, &task_id, &preview, input);
+    let mut body = launch_body(dock, &task_id, &preview, input);
     if let Some(overrides) = launch_overrides {
         body.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
     }
@@ -785,9 +785,9 @@ async fn explicit_harnesses_and_models_reach_herdr_as_native_launch_arguments() 
     let storage = TempDir::new("task launch explicit storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
 
     for (index, (harness, model, thinking, expected_args)) in EXPLICIT_LAUNCH_CASES.iter().enumerate()
     {
@@ -795,7 +795,7 @@ async fn explicit_harnesses_and_models_reach_herdr_as_native_launch_arguments() 
         assert_launch_from_public_entry(
             &server,
             &herdr,
-            &zone_path,
+            &dock_path,
             harness,
             model,
             thinking,
@@ -815,9 +815,9 @@ async fn defaulted_model_and_thinking_are_absent_from_native_launch_arguments() 
     let storage = TempDir::new("task launch defaults storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
 
     let cases = [
         ("omp", "default", "default", json!([])),
@@ -841,7 +841,7 @@ async fn defaulted_model_and_thinking_are_absent_from_native_launch_arguments() 
         assert_launch_from_public_entry(
             &server,
             &herdr,
-            &zone_path,
+            &dock_path,
             harness,
             model,
             thinking,
@@ -860,9 +860,9 @@ async fn per_launch_model_and_thinking_override_native_arguments_without_saving(
     let herdr = HerdrFixture::new("agent launch overrides");
     let storage = TempDir::new("agent launch overrides storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let cases = [
         (json!({"model": "deepseek-flash", "thinking": "max"}),
          json!(["--model", "deepseek/deepseek-flash", "--thinking", "max"])),
@@ -879,7 +879,7 @@ async fn per_launch_model_and_thinking_override_native_arguments_without_saving(
             assert_launch_from_public_entry(
                 &server,
                 &herdr,
-                &zone_path,
+                &dock_path,
                 harness,
                 "gpt-6.1-sol",
                 "high",
@@ -897,9 +897,9 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
     let storage = TempDir::new("invalid agent launch overrides storage");
     let config = config_with(&herdr, &storage);
     let server = TestServer::start(&config).await;
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     for harness in ["omp", "pi"] {
         let mut task = default_task();
         task["harness"] = json!(harness);
@@ -908,7 +908,7 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
         let saved = save_task(&server, task).await;
         let task_id = saved["id"].as_str().expect("Task标识");
         let persisted = fs::read(&config.tasks.storage_file).expect("读取保存文件");
-        let preview_response = preview(&server, &zone_path, task_id).await;
+        let preview_response = preview(&server, &dock_path, task_id).await;
         assert_eq!(preview_response.status, 200, "{}", preview_response.body);
         let preview: Value = serde_json::from_str(&preview_response.body).unwrap();
         let cases = [
@@ -923,7 +923,7 @@ async fn invalid_launch_overrides_are_rejected_before_side_effects_without_savin
             (json!({"skill": ""}), "task-skill-invalid"),
         ];
         for (overrides, code) in cases {
-            let mut body = launch_body(&zone_path, task_id, &preview, "must not submit");
+            let mut body = launch_body(&dock_path, task_id, &preview, "must not submit");
             body.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
             let response = launch_agent(&server, body).await;
             assert_eq!(response.status, 400, "{}", response.body);
@@ -973,10 +973,10 @@ async fn app_launch_places_only_after_a_valid_inventory_and_ignores_legacy_termi
         let server = TestServer::start(&config).await;
         let cwd = storage.path().join("alpha");
         fs::create_dir(&cwd).unwrap();
-        let zone = register(&server, &cwd).await;
+        let dock = register(&server, &cwd).await;
         let task = save_task(&server, default_task()).await;
-        let preview: Value = serde_json::from_str(&preview(&server, &zone, task["id"].as_str().unwrap()).await.body).unwrap();
-        let request = launch_body(&zone, task["id"].as_str().unwrap(), &preview, "Placement business input");
+        let preview: Value = serde_json::from_str(&preview(&server, &dock, task["id"].as_str().unwrap()).await.body).unwrap();
+        let request = launch_body(&dock, task["id"].as_str().unwrap(), &preview, "Placement business input");
         let response = launch_agent(&server, request).await;
         assert_eq!(response.status, 202, "{scenario}: {}", response.body);
         let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -1034,9 +1034,9 @@ async fn app_rejects_conflicting_launch_binding_without_submitting_input() {
         let server = TestServer::start(&config).await;
         let cwd = storage.path().join("alpha");
         fs::create_dir(&cwd).unwrap();
-        let zone = register(&server, &cwd).await;
+        let dock = register(&server, &cwd).await;
         let task = save_task(&server, default_task()).await;
-        let id = accept_launch(&server, &zone, task["id"].as_str().unwrap(), "Must not submit").await;
+        let id = accept_launch(&server, &dock, task["id"].as_str().unwrap(), "Must not submit").await;
         if fault == "wrong_app_binding_terminal" {
             wait_stage(&server, &id, "initializing").await;
             tokio::time::pause();
@@ -1087,7 +1087,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
     let server = TestServer::start(&config).await;
     let dir = storage.path().join("alpha");
     fs::create_dir(&dir).unwrap();
-    let zone = register(&server, &dir).await;
+    let dock = register(&server, &dir).await;
     for (index, (harness, thinking, space, package)) in [
         ("omp", "high", "space-current", &omp),
         ("pi", "xhigh", "space-current", &pi),
@@ -1095,8 +1095,8 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         let task = save_task(&server, json!({"name":format!("App {harness}"),"harness":harness,
             "model":"gpt-6.1-sol","thinking":thinking,"suite":format!("paired-{harness}"),"skill":"teach","prompt":"Literal {unknown}"})).await;
         let task_id = task["id"].as_str().unwrap();
-        let preview = serde_json::from_str(&preview(&server, &zone, task_id).await.body).unwrap();
-        let mut request = launch_body(&zone, task_id, &preview, "User body\nsecond line");
+        let preview = serde_json::from_str(&preview(&server, &dock, task_id).await.body).unwrap();
+        let mut request = launch_body(&dock, task_id, &preview, "User body\nsecond line");
         request["skillArgs"] = json!(r#"--file "two words" 参数"#);
         let accepted = launch_agent(&server, request).await;
         assert_eq!(accepted.status, 202, "{}", accepted.body);
@@ -1231,7 +1231,7 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
     }}));
     let server = TestServer::start(&config_with(&host, &storage)).await;
     let addr = server.addr();
-    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+    let (dock, task) = prepare_dock_and_task(&server, &storage).await;
     let correlation = || {
         let mut launch = common::read_json_lines(&host.path().join("tab-launches.jsonl")).pop().unwrap();
         launch["pid"] = common::read_json_lines(&host.path().join("started.jsonl")).pop().unwrap()["pid"].clone();
@@ -1249,7 +1249,7 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
         let body = json!({"kind":kind,"sessionId":session,"data":data}).to_string();
         async move { post_json_over_tcp(addr, "/api/sessions/events", &body).await }
     };
-    let first = accept_launch(&server, &zone, &task, "expired").await;
+    let first = accept_launch(&server, &dock, &task, "expired").await;
     wait_stage(&server, &first, "initializing").await;
     let old = correlation();
     // P60: even a matching legacy pair must not identify or admit this live owner.
@@ -1273,7 +1273,7 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
     assert_eq!(expired["harnessStartOutcome"], "started");
     assert_eq!(expired["inputOutcome"], "not-submitted");
 
-    let second = accept_launch(&server, &zone, &task, "current only").await;
+    let second = accept_launch(&server, &dock, &task, "current only").await;
     wait_stage(&server, &second, "initializing").await;
     let current = correlation();
     assert_ne!(current["launch"], old["launch"]);
@@ -1308,8 +1308,8 @@ async fn ah21_ready_timeout_keeps_admission_and_warns_the_session_without_input(
         "source":"herdr:omp","agent":"omp","kind":"id","value":session
     }}));
     let server = TestServer::start(&config_with(&host, &storage)).await;
-    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-    let id = accept_launch(&server, &zone, &task, "do not replay").await;
+    let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+    let id = accept_launch(&server, &dock, &task, "do not replay").await;
     wait_stage(&server, &id, "initializing").await;
     let correlation = &common::read_json_lines(&host.path().join("tab-launches.jsonl"))[0];
     let data = json!({"launchId":correlation["launch"],"cwd":storage.path().join("alpha"),"harness":"omp","pid":common::read_json_lines(&host.path().join("started.jsonl"))[0]["pid"]});
@@ -1348,8 +1348,8 @@ async fn assert_current_launch_ready(child_owner: bool) {
         herdr_bot::sessions::SessionPolicy::from_seconds(1, 30), clock.clone()));
     let app = herdr_bot::app_with_sessions(&config_with(&herdr, &storage), std::sync::Arc::new(NoPowerOff), sessions);
     let server = TestServer::start_app(app.clone()).await;
-    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-    let id = accept_launch(&server, &zone, &task, "/model literal-command").await;
+    let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+    let id = accept_launch(&server, &dock, &task, "/model literal-command").await;
     assert!(wait_until(Duration::from_secs(5), || herdr.path().join("started.jsonl").is_file()).await);
     let invocations = fs::read_to_string(herdr.path().join("invocations.jsonl")).unwrap();
     let export_value = |key: &str| {
@@ -1477,17 +1477,17 @@ async fn stage_progress_waits_for_readiness_and_does_not_wait_for_the_model_turn
     let storage = TempDir::new("task launch stage storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
 
     let response = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &preview, "等待就绪后提交"),
+        launch_body(&dock_path, task_id, &preview, "等待就绪后提交"),
     )
     .await;
     assert_eq!(response.status, 202, "创建应被接受：{}", response.body);
@@ -1565,16 +1565,16 @@ async fn a_generic_submission_error_keeps_the_created_objects_without_claiming_n
     let storage = TempDir::new("task launch prompt failure storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
     let response = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &preview, "会被拒绝的指示"),
+        launch_body(&dock_path, task_id, &preview, "会被拒绝的指示"),
     )
     .await;
     let accepted: Value = serde_json::from_str(&response.body).expect("发起回执是 JSON");
@@ -1620,8 +1620,8 @@ async fn ah07_a_timed_out_submission_is_unconfirmed_and_keeps_the_site_without_r
     herdr.set_behavior(json!({ "prompt_response_delay_ms": 31_000 }));
     let storage = TempDir::new("task launch prompt timeout storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
-    let (zone_path, task_id) = prepare_zone_and_task(&server, &storage).await;
-    let id = accept_launch(&server, &zone_path, &task_id, "超时的指示").await;
+    let (dock_path, task_id) = prepare_dock_and_task(&server, &storage).await;
+    let id = accept_launch(&server, &dock_path, &task_id, "超时的指示").await;
 
     let failed = wait_stage_within(&server, &id, "failed", Duration::from_secs(50)).await;
     assert_eq!(failed["stage"], "failed", "不能显示创建成功");
@@ -1670,16 +1670,16 @@ async fn a_failed_agent_start_never_submits_input() {
     let storage = TempDir::new("task launch start failure storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
     let response = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &preview, "不应被提交"),
+        launch_body(&dock_path, task_id, &preview, "不应被提交"),
     )
     .await;
     let accepted: Value = serde_json::from_str(&response.body).expect("发起回执是 JSON");
@@ -1729,12 +1729,12 @@ async fn launch_boundary_server(config: &herdr_bot::Config, host: &HerdrFixture)
 }
 
 async fn accept_rust_launch(
-    server: &TestServer, state: herdr_bot::AppState, zone: &str, task: &str, input: &str,
+    server: &TestServer, state: herdr_bot::AppState, dock: &str, task: &str, input: &str,
 ) -> herdr_bot::agents::AcceptedAgentLaunch {
-    let preview = preview(server, zone, task).await;
+    let preview = preview(server, dock, task).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview = serde_json::from_str(&preview.body).unwrap();
-    let request = serde_json::from_value(launch_body(zone, task, &preview, input)).unwrap();
+    let request = serde_json::from_value(launch_body(dock, task, &preview, input)).unwrap();
     herdr_bot::agents::launch_agent(state, request).await.unwrap()
 }
 
@@ -1749,8 +1749,8 @@ async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
     host.set_behavior(json!({"fail_agent_start": true}));
     let storage = TempDir::new("agent-launch-storage");
     let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
-    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-    let launch = accept_rust_launch(&server, state, &zone, &task, "must not send").await;
+    let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+    let launch = accept_rust_launch(&server, state, &dock, &task, "must not send").await;
     let id = launch.view.launch_id.clone();
     let error = launch.finish().await.unwrap_err();
 
@@ -1778,8 +1778,8 @@ async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
         host.set_behavior(behavior);
         let storage = TempDir::new("agent-unknown-storage");
         let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
-        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-        let launch = accept_rust_launch(&server, state, &zone, &task, "must not send").await;
+        let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+        let launch = accept_rust_launch(&server, state, &dock, &task, "must not send").await;
         let id = launch.view.launch_id.clone();
         let error = launch.finish().await.unwrap_err();
 
@@ -1811,10 +1811,10 @@ async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
         host.set_behavior(json!({"agent_start_fault":fault}));
         let storage = TempDir::new("verified-start-storage");
         let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
-        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
+        let (dock, task) = prepare_dock_and_task(&server, &storage).await;
         // AH21 S2: the host reply is lost in both runs. Only the first also
         // has verified admission, token acknowledgement and native readiness.
-        let launch = accept_rust_launch(&server, state, &zone, &task, "send once if admitted").await;
+        let launch = accept_rust_launch(&server, state, &dock, &task, "send once if admitted").await;
         let id = launch.view.launch_id.clone();
         let result = launch.finish().await;
         let status = launch_view(&server, &id).await;
@@ -1854,8 +1854,8 @@ async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
     host.set_behavior(json!({"agent_start_fault":"not-ready"}));
     let storage = TempDir::new("agent-host-ready-storage");
     let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
-    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-    let launch = accept_rust_launch(&server, state, &zone, &task, "must not send").await;
+    let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+    let launch = accept_rust_launch(&server, state, &dock, &task, "must not send").await;
     let id = launch.view.launch_id.clone();
     wait_stage(&server, &id, "initializing").await;
     tokio::time::pause();
@@ -1907,8 +1907,8 @@ async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
     let mut config = config_with(&host, &storage);
     config.agent_host = crate::common::official_host("app", "bot-playground", host.executable(), host.executable());
     let (server, state) = launch_boundary_server(&config, &host).await;
-    let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-    let launch = accept_rust_launch(&server, state, &zone, &task, "must not send").await;
+    let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+    let launch = accept_rust_launch(&server, state, &dock, &task, "must not send").await;
     let id = launch.view.launch_id.clone();
     wait_stage(&server, &id, "initializing").await;
     tokio::time::pause();
@@ -1943,8 +1943,8 @@ async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admi
         host.set_behavior(json!({"manual_launch_events": true}));
         let storage = TempDir::new("agent-connection-storage");
         let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
-        let (zone, task) = prepare_zone_and_task(&server, &storage).await;
-        let launch = accept_rust_launch(&server, state, &zone, &task, "no terminal write").await;
+        let (dock, task) = prepare_dock_and_task(&server, &storage).await;
+        let launch = accept_rust_launch(&server, state, &dock, &task, "no terminal write").await;
         let id = launch.view.launch_id.clone();
         wait_stage(&server, &id, "initializing").await;
         let started = common::read_json_lines(&host.path().join("started.jsonl"));
@@ -1996,10 +1996,10 @@ async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
         let (server, state) = launch_boundary_server(&config_with(&host, &storage), &host).await;
         let cwd = storage.path().join("alpha");
         fs::create_dir(&cwd).unwrap();
-        let zone = register(&server, &cwd).await;
+        let dock = register(&server, &cwd).await;
         let task = save_task(&server, input_task(None, task_prompt)).await;
         let input = "business input must not be replayed";
-        let launch = accept_rust_launch(&server, state, &zone, task["id"].as_str().unwrap(), input).await;
+        let launch = accept_rust_launch(&server, state, &dock, task["id"].as_str().unwrap(), input).await;
         let id = launch.view.launch_id.clone();
         let error = launch.finish().await.unwrap_err();
 
@@ -2030,11 +2030,11 @@ async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ah19_zone_name_or_deployment_default_without_a_selector() {
+async fn ah19_dock_name_or_deployment_default_without_a_selector() {
     for (label, entries, expected_error) in [
         (
             "unique",
-            json!([{"workspace_id":"w-zone","label":"alpha"}]),
+            json!([{"workspace_id":"w-dock","label":"alpha"}]),
             None,
         ),
         ("missing", json!([]), None),
@@ -2059,9 +2059,9 @@ async fn ah19_zone_name_or_deployment_default_without_a_selector() {
         fixture.herdr.set_workspaces(json!(workspaces));
         let task = save_task(&fixture.server, default_task()).await;
         let task_id = task["id"].as_str().unwrap();
-        let response = preview(&fixture.server, &fixture.zone, task_id).await;
+        let response = preview(&fixture.server, &fixture.dock, task_id).await;
         let preview: Value = serde_json::from_str(&response.body).unwrap();
-        let body = launch_body(&fixture.zone, task_id, &preview, "测试输入");
+        let body = launch_body(&fixture.dock, task_id, &preview, "测试输入");
         let response = launch_agent(&fixture.server, body).await;
         assert_eq!(response.status, 202, "{}", response.body);
         let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -2085,8 +2085,8 @@ async fn ah19_zone_name_or_deployment_default_without_a_selector() {
         } else {
             let tabs = fixture.herdr.tabs();
             assert_eq!(tabs.len(), 1);
-            assert_eq!(tabs[0]["workspace"], if label == "unique" { "w-zone" } else { "w-default" });
-            assert_eq!(tabs[0]["cwd"], fixture.zone);
+            assert_eq!(tabs[0]["workspace"], if label == "unique" { "w-dock" } else { "w-default" });
+            assert_eq!(tabs[0]["cwd"], fixture.dock);
         }
     }
 }
@@ -2099,10 +2099,10 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_launch_records
     ]));
     let task = save_task(&fixture.server, default_task()).await;
     let task_id = task["id"].as_str().unwrap();
-    let response = preview(&fixture.server, &fixture.zone, task_id).await;
+    let response = preview(&fixture.server, &fixture.dock, task_id).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let preview: Value = serde_json::from_str(&response.body).unwrap();
-    let body = launch_body(&fixture.zone, task_id, &preview, "保留重试输入");
+    let body = launch_body(&fixture.dock, task_id, &preview, "保留重试输入");
     let response = launch_agent(&fixture.server, body.clone()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -2164,15 +2164,15 @@ async fn workspace_retry_reuses_preview_but_preserves_independent_launch_records
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ah19_root_zone_launches_in_deployment_default() {
+async fn ah19_root_dock_launches_in_deployment_default() {
     let fixture = input_fixture("current workspace root").await;
-    let root = Path::new(&fixture.zone).ancestors().last().unwrap();
-    let zone = register(&fixture.server, root).await;
+    let root = Path::new(&fixture.dock).ancestors().last().unwrap();
+    let dock = register(&fixture.server, root).await;
     let task = save_task(&fixture.server, default_task()).await;
     let task_id = task["id"].as_str().unwrap();
-    let response = preview(&fixture.server, &zone, task_id).await;
+    let response = preview(&fixture.server, &dock, task_id).await;
     let preview: Value = serde_json::from_str(&response.body).unwrap();
-    let body = launch_body(&zone, task_id, &preview, "根目录");
+    let body = launch_body(&dock, task_id, &preview, "根目录");
     let response = launch_agent(&fixture.server, body).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -2203,8 +2203,8 @@ async fn workspace_mismatches_fail_without_creating_a_tab() {
         let storage = TempDir::new(&format!("task launch workspace {label} storage"));
         let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-        let (zone_path, task_id) = prepare_zone_and_task(&server, &storage).await;
-        let id = accept_launch(&server, &zone_path, &task_id, "不应被提交").await;
+        let (dock_path, task_id) = prepare_dock_and_task(&server, &storage).await;
+        let id = accept_launch(&server, &dock_path, &task_id, "不应被提交").await;
         let failed = wait_stage(&server, &id, "failed").await;
         assert_eq!(failed["failure"]["stage"], "workspace");
         assert_eq!(failed["failure"]["code"], expected_code);
@@ -2249,8 +2249,8 @@ async fn an_unreachable_herdr_fails_before_any_tab_or_agent_control() {
     // 可执行文件不存在就是生产 adapter 的“无法启动或连接 Herdr”路径；不是命令被拒绝。
     config.agent_host = crate::common::tui(&herdr.path().join("missing-herdr.exe"));
     let server = TestServer::start(&config).await;
-    let (zone_path, task_id) = prepare_zone_and_task(&server, &storage).await;
-    let id = accept_launch(&server, &zone_path, &task_id, "不应被提交").await;
+    let (dock_path, task_id) = prepare_dock_and_task(&server, &storage).await;
+    let id = accept_launch(&server, &dock_path, &task_id, "不应被提交").await;
 
     let failed = wait_stage(&server, &id, "failed").await;
     assert_eq!(failed["failure"]["stage"], "workspace");
@@ -2296,8 +2296,8 @@ async fn workspace_query_and_tab_failures_stop_the_launch_chain() {
         herdr.set_behavior(behavior);
         let storage = TempDir::new(&format!("task launch {label} failure chain storage"));
         let server = TestServer::start(&config_with(&herdr, &storage)).await;
-        let (zone_path, task_id) = prepare_zone_and_task(&server, &storage).await;
-        let id = accept_launch(&server, &zone_path, &task_id, "不应被提交").await;
+        let (dock_path, task_id) = prepare_dock_and_task(&server, &storage).await;
+        let id = accept_launch(&server, &dock_path, &task_id, "不应被提交").await;
 
         let failed = wait_stage(&server, &id, "failed").await;
         assert_eq!(failed["failure"]["stage"], label);
@@ -2337,15 +2337,15 @@ async fn a_public_request_cannot_override_the_configured_workspace() {
     let storage = TempDir::new("task launch override storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
 
-    let mut with_workspace = launch_body(&zone_path, task_id, &preview, "普通任务");
+    let mut with_workspace = launch_body(&dock_path, task_id, &preview, "普通任务");
     with_workspace["workspace"] = json!("w-other");
     let rejected = launch_agent(&server, with_workspace).await;
     assert_eq!(rejected.status, 400, "额外 Workspace 字段必须被拒绝");
@@ -2358,7 +2358,7 @@ async fn a_public_request_cannot_override_the_configured_workspace() {
     let rejected = post_json_over_tcp(
         server.addr(),
         "/api/agents?workspace=w-other",
-        &launch_body(&zone_path, task_id, &preview, "普通任务").to_string(),
+        &launch_body(&dock_path, task_id, &preview, "普通任务").to_string(),
     )
     .await;
     assert_eq!(rejected.status, 400, "查询参数必须被拒绝");
@@ -2367,7 +2367,7 @@ async fn a_public_request_cannot_override_the_configured_workspace() {
     // 正常请求仍只使用服务端配置的目标。
     let accepted = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &preview, "普通任务"),
+        launch_body(&dock_path, task_id, &preview, "普通任务"),
     )
     .await;
     assert_eq!(accepted.status, 202, "正常请求应被接受：{}", accepted.body);
@@ -2386,16 +2386,16 @@ async fn launching_an_agent_registers_the_launch_without_changing_shutdown_state
     let storage = TempDir::new("task launch isolation storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
     let response = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &preview, "独立创建"),
+        launch_body(&dock_path, task_id, &preview, "独立创建"),
     )
     .await;
     let accepted: Value = serde_json::from_str(&response.body).expect("发起回执是 JSON");
@@ -2463,9 +2463,9 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
     let storage = TempDir::new("task launch shell storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
 
     let marker: PathBuf = storage.path().join("shell-marker.txt");
     let task_name = format!(
@@ -2486,7 +2486,7 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
     )
     .await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     assert_eq!(preview_response.status, 200, "{}", preview_response.body);
     let preview: Value = serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
     let agent_no = preview["agentNo"].as_str().expect("预览必须有 agentNo");
@@ -2495,7 +2495,7 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
 
     let response = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &preview, "普通任务"),
+        launch_body(&dock_path, task_id, &preview, "普通任务"),
     )
     .await;
     assert_eq!(response.status, 202, "{}", response.body);
@@ -2534,22 +2534,22 @@ async fn a_name_with_shell_special_characters_reaches_herdr_verbatim() {
 
 /// 未登记的目录不能作为 Agent 的 cwd。
 #[tokio::test(flavor = "multi_thread")]
-async fn an_unregistered_zone_is_rejected_before_any_herdr_call() {
+async fn an_unregistered_dock_is_rejected_before_any_herdr_call() {
     let herdr = HerdrFixture::new("task launch unregistered");
     let storage = TempDir::new("task launch unregistered storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("not-registered");
-    fs::create_dir_all(&zone).expect("创建目录");
+    let dock = storage.path().join("not-registered");
+    fs::create_dir_all(&dock).expect("创建目录");
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let rejected = preview(&server, &zone.display().to_string(), task_id).await;
+    let rejected = preview(&server, &dock.display().to_string(), task_id).await;
     assert_eq!(rejected.status, 404);
     let body: Value = serde_json::from_str(&rejected.body).expect("拒绝是 JSON");
     assert_eq!(body["code"], "not-registered");
     assert!(herdr.calls().is_empty());
 
-    let missing = preview(&server, "missing/zone", task_id).await;
+    let missing = preview(&server, "missing/dock", task_id).await;
     assert_eq!(missing.status, 404);
     assert!(herdr.calls().is_empty());
 }
@@ -2561,12 +2561,12 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
     let storage = TempDir::new("task launch stale preview storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, default_task()).await;
     let task_id = task["id"].as_str().expect("Task标识");
-    let preview_response = preview(&server, &zone_path, task_id).await;
+    let preview_response = preview(&server, &dock_path, task_id).await;
     let stale_preview: Value =
         serde_json::from_str(&preview_response.body).expect("预览响应是 JSON");
 
@@ -2591,7 +2591,7 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
 
     let stale = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &stale_preview, "普通任务"),
+        launch_body(&dock_path, task_id, &stale_preview, "普通任务"),
     )
     .await;
     assert_eq!(stale.status, 409, "过期预览必须被拒绝：{}", stale.body);
@@ -2603,7 +2603,7 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
     );
 
     // 重新预览后，名称来自编辑后的 Task，创建正常继续。
-    let refreshed_response = preview(&server, &zone_path, task_id).await;
+    let refreshed_response = preview(&server, &dock_path, task_id).await;
     let refreshed: Value = serde_json::from_str(&refreshed_response.body).expect("预览响应是 JSON");
     assert!(
         refreshed["name"]
@@ -2613,7 +2613,7 @@ async fn a_stale_preview_is_rejected_instead_of_silently_renaming() {
     );
     let accepted = launch_agent(
         &server,
-        launch_body(&zone_path, task_id, &refreshed, "普通任务"),
+        launch_body(&dock_path, task_id, &refreshed, "普通任务"),
     )
     .await;
     assert_eq!(accepted.status, 202, "{}", accepted.body);
@@ -2652,10 +2652,10 @@ async fn per_launch_skill_override_replaces_clears_and_inherits_without_saving()
             (json!({"skill": null}), json!(PREWRITTEN_PLAIN_BODY)),
             (json!({}), json!({"name":"teach","args":"","instructions":PREWRITTEN_PLAIN_BODY})),
         ] {
-            let response = preview(&inputs.server, &inputs.zone, task_id).await;
+            let response = preview(&inputs.server, &inputs.dock, task_id).await;
             assert_eq!(response.status, 200, "{}", response.body);
             let preview: Value = serde_json::from_str(&response.body).unwrap();
-            let mut body = launch_body(&inputs.zone, task_id, &preview, PREWRITTEN_INPUT);
+            let mut body = launch_body(&inputs.dock, task_id, &preview, PREWRITTEN_INPUT);
             body.as_object_mut().unwrap().extend(overrides.as_object().unwrap().clone());
             let response = launch_agent(&inputs.server, body).await;
             assert_eq!(response.status, 202, "{}", response.body);
@@ -2735,8 +2735,8 @@ async fn ah07_start_only_ignores_initial_actions_but_preserves_launch_options() 
     let inputs = input_fixture("start only").await;
     let task = save_task(&inputs.server, input_task(Some("teach"), "${missing-resource}")).await;
     let task_id = task["id"].as_str().unwrap();
-    let preview = preview(&inputs.server, &inputs.zone, task_id).await;
-    let mut body = launch_body(&inputs.zone, task_id, &serde_json::from_str(&preview.body).unwrap(), "unsent draft");
+    let preview = preview(&inputs.server, &inputs.dock, task_id).await;
+    let mut body = launch_body(&inputs.dock, task_id, &serde_json::from_str(&preview.body).unwrap(), "unsent draft");
     body["sendInitialMessage"] = json!(false);
     body["skill"] = json!("removed-skill");
     body["model"] = json!("gpt-6.1-sol");
@@ -2763,10 +2763,10 @@ async fn launch_prompt_override_is_used_and_recorded_without_changing_task() {
     let task_id = task["id"].as_str().unwrap();
 
     for (prompt, input) in [("重跑固定指示", "本次输入"), ("", "")] {
-        let preview_response = preview(&inputs.server, &inputs.zone, task_id).await;
+        let preview_response = preview(&inputs.server, &inputs.dock, task_id).await;
         assert_eq!(preview_response.status, 200, "{}", preview_response.body);
         let preview: Value = serde_json::from_str(&preview_response.body).unwrap();
-        let mut body = launch_body(&inputs.zone, task_id, &preview, input);
+        let mut body = launch_body(&inputs.dock, task_id, &preview, input);
         body["prompt"] = json!(prompt);
         let response = launch_agent(&inputs.server, body).await;
         assert_eq!(response.status, 202, "{}", response.body);
@@ -2787,7 +2787,7 @@ async fn launch_prompt_override_is_used_and_recorded_without_changing_task() {
         assert_eq!(native["sourceTaskId"], task_id);
         let options = &native["launchOptions"];
         assert_eq!(options["harness"], "omp");
-        assert_eq!(options["zoneId"], inputs.zone);
+        assert_eq!(options["dockId"], inputs.dock);
         assert!(options.get("workspaceTarget").is_none());
         assert_eq!(options["input"], input);
         assert_eq!(options["trigger"], json!({

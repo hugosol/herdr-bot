@@ -49,9 +49,9 @@ export async function openAgentOptions(dialog: Locator) {
   if (!(await summary.evaluate(node => node.parentElement!.hasAttribute('open')))) await summary.click()
 }
 
-/** 按稳定 ID 定位 zone 行，目录路径可重绑。 */
-export function zoneRowFor(page: Page, zoneId: string): Locator {
-  return page.locator(`[data-testid="zone-item"][data-zone-id=${JSON.stringify(zoneId)}]`)
+/** 按稳定 ID 定位 Dock 行，目录路径可重绑。 */
+export function dockRowFor(page: Page, dockId: string): Locator {
+  return page.locator(`[data-testid="dock-item"][data-dock-id=${JSON.stringify(dockId)}]`)
 }
 
 /** 触摸档用 tap，桌面档用 click；两种尺寸的操作路径保持一致。 */

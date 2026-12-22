@@ -401,7 +401,7 @@ async fn native_path_matches_saved_id_and_focuses_only_the_admitted_pane() {
 #[tokio::test]
 async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_default_directory() {
     for kind in ["omp", "pi"] {
-        for scenario in ["missing", "deleted", "file", "unproven-worktree", "wrong-identity", "invalid-actual-cwd", "zone"] {
+        for scenario in ["missing", "deleted", "file", "unproven-worktree", "wrong-identity", "invalid-actual-cwd", "dock"] {
             let root = TempDir::new("resume cwd fallback");
             let herdr = HerdrFixture::new("resume cwd fallback herdr");
             let mut config = config(&root, &herdr);
@@ -413,9 +413,9 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
             if scenario == "file" { std::fs::write(&old, "not a directory").unwrap(); }
             let actual = root.path().join("global resume directory");
             std::fs::create_dir(&actual).unwrap();
-            if scenario == "zone" {
-                config.zones.registry_file = root.path().join("zones.json");
-                std::fs::write(&config.zones.registry_file, json!({"zones":[
+            if scenario == "dock" {
+                config.docks.registry_file = root.path().join("docks.json");
+                std::fs::write(&config.docks.registry_file, json!({"docks":[
                     {"id":"default/Configured default","path":actual},
                     {"id":"default/bot-playground","path":root.path()}
                 ]}).to_string()).unwrap();
@@ -470,7 +470,7 @@ async fn ah20_unavailable_cwd_restores_exact_native_identity_in_configured_defau
                 assert_eq!(herdr.agent_registration("native-fallback-exact").agent_id, "history-agent");
                 let actual_cwd = body["actualCwd"].as_str().unwrap();
                 assert!(common::same_path(Path::new(actual_cwd), &actual));
-                let source = if scenario == "zone" { "默认 zone 绑定目录" } else { "全局缺省恢复目录" };
+                let source = if scenario == "dock" { "默认 Dock 绑定目录" } else { "全局缺省恢复目录" };
                 assert_eq!(body["message"], format!("原工作目录不可用，已在{source} `{actual_cwd}` 恢复。未记录会话环境配置，使用了默认环境。"));
                 let started = common::read_json_lines(&herdr.path().join("started.jsonl"));
                 assert!(common::same_path(Path::new(started[0]["actual_cwd"].as_str().unwrap()), &actual));
@@ -621,8 +621,8 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         ("same-value", "Second configured name", Some("tui:w12"), "configured-space", true),
         ("no-original", "Second configured name", None, "configured-space", true),
         ("no-cwd", "Second configured name", Some("native-app-space"), "configured-space", false),
-        ("default-zone", "bot-playground", None, "configured-space", false),
-        ("named-zone", "custom-name", None, "configured-space", false),
+        ("default-dock", "bot-playground", None, "configured-space", false),
+        ("named-dock", "custom-name", None, "configured-space", false),
         ("focus-refused", "bot-playground", Some("native-app-space"), "configured-space", true),
         ("wrong-focal-pane", "bot-playground", Some("native-app-space"), "configured-space", true),
     ] {
@@ -636,17 +636,17 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let actual = if has_cwd { cwd.clone() } else { root.path().join("App selected cwd") };
         if !has_cwd {
             std::fs::create_dir(&actual).unwrap();
-            let zones = match scenario {
-                "default-zone" => json!([{"id":"default/bot-playground","path":actual}]),
-                "named-zone" => json!([{"id":"default/custom-name","path":root.path()},
+            let docks = match scenario {
+                "default-dock" => json!([{"id":"default/bot-playground","path":actual}]),
+                "named-dock" => json!([{"id":"default/custom-name","path":root.path()},
                     {"id":"bot-playground","path":root.path()}, {"id":"custom-name","path":actual}]),
                 _ => {
                     config.sessions.default_resume_directory = Some(actual.clone());
                     json!([{"id":name,"path":root.path()}])
                 }
             };
-            config.zones.registry_file = root.path().join("zones.json");
-            std::fs::write(&config.zones.registry_file, json!({"zones":zones}).to_string()).unwrap();
+            config.docks.registry_file = root.path().join("docks.json");
+            std::fs::write(&config.docks.registry_file, json!({"docks":docks}).to_string()).unwrap();
             let git = std::process::Command::new("git").args(["init", "--quiet"]).arg(root.path()).output().unwrap();
             assert!(git.status.success(), "{}", String::from_utf8_lossy(&git.stderr));
         }
@@ -708,7 +708,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             assert_eq!(body["actualCwd"], json!(actual));
             let expected_message = match scenario {
                 "no-cwd" => format!("原工作目录不可用，已在全局缺省恢复目录 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
-                "default-zone" | "named-zone" => format!("原工作目录不可用，已在默认 zone 绑定目录 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
+                "default-dock" | "named-dock" => format!("原工作目录不可用，已在默认 Dock 绑定目录 `{}` 恢复。未记录会话环境配置，使用了默认环境。", actual.display()),
                 _ => "未记录会话环境配置，已使用默认环境恢复。".into(),
             };
             assert_eq!(body["message"], expected_message, "{scenario}: {body}");
@@ -1012,14 +1012,14 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         else { add_checkout(&main, &root.path().join("different checkout")); }
         if proof == "ambiguous" { add_checkout(&other, &old); }
         config.sessions.default_resume_directory = Some(fallback.clone());
-        config.zones.registry_file = config.data_directory.join("zones.json");
+        config.docks.registry_file = config.data_directory.join("docks.json");
         std::fs::create_dir_all(&config.data_directory).unwrap();
-        std::fs::write(&config.zones.registry_file, json!({"zones":[
-            {"id":"repo","path":main},{"id":"other","path":other},{"id":"original-zone","path":rebound}
+        std::fs::write(&config.docks.registry_file, json!({"docks":[
+            {"id":"repo","path":main},{"id":"other","path":other},{"id":"original-dock","path":rebound}
         ]}).to_string()).unwrap();
         let file = root.path().join("selected.jsonl");
         std::fs::write(&file, format!("{}\n", json!({"type":"session","id":"selected","cwd":old}))).unwrap();
-        let options = json!({"harness":"pi","taskType":"normal","role":"standalone","zoneId":"original-zone",
+        let options = json!({"harness":"pi","taskType":"normal","role":"standalone","dockId":"original-dock",
             "trigger":{"model":"default","thinking":"default","prompt":"must not replay"},"providerModel":null,"suite":null});
         common::seed_history(&config.data_directory, json!({"version":1,
             "agents":[{"agentId":"history-agent","firstRecordedAt":1}],
@@ -1039,7 +1039,7 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         let (expected, reason) = match proof {
             "unique" => (&main, "主工作树"),
             "no-binding" => (&fallback, "全局缺省恢复目录"),
-            _ => (&rebound, "原 zone"),
+            _ => (&rebound, "原 dock"),
         };
         assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), expected), "{proof}: {body}");
         assert!(body["message"].as_str().unwrap().contains(reason), "{proof}: {body}");
@@ -1101,7 +1101,7 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     let root = TempDir::new("missing resume default");
     let herdr = HerdrFixture::new("unexpected resume host");
     let mut config = config(&root, &herdr);
-    config.zones.registry_file = root.path().join("zones.json");
+    config.docks.registry_file = root.path().join("docks.json");
     let missing = root.path().join("deleted checkout");
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"no-directory","cwd":missing}))).unwrap();
@@ -1124,7 +1124,7 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     assert!(!herdr.path().join("started.jsonl").exists());
 
     let binding = root.path().join("bound directory");
-    std::fs::write(&config.zones.registry_file, json!({"zones":[
+    std::fs::write(&config.docks.registry_file, json!({"docks":[
         {"id":"other/bot-playground","path":root.path()},
         {"id":"default/bot-playground","path":binding}
     ]}).to_string()).unwrap();
@@ -1136,7 +1136,7 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     let rebound = root.path().join("new local path");
     std::fs::create_dir(&rebound).unwrap();
     let update = json!({"id":"default/bot-playground","path":rebound}).to_string();
-    let changed = common::request_json_over_tcp(server.addr(), "PUT", "/api/zones", Some(&update)).await;
+    let changed = common::request_json_over_tcp(server.addr(), "PUT", "/api/docks", Some(&update)).await;
     assert_eq!(changed.status, 200, "{}", changed.body);
     let restored = resume(&server, "no-directory", "pi").await;
     assert_eq!(restored.status, 200, "{}", restored.body);

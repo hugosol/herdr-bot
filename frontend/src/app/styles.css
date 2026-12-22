@@ -83,15 +83,15 @@ h1 {
 /* ---------- agent 当前／历史互斥视图 ---------- */
 .agent-views .nier-toolbar h2 { margin: 0 auto 0 0; color: var(--nier-muted); font-size: 16px; font-weight: 500; }
 
-/* ---------- 文件列表：zone 登记 ---------- */
+/* ---------- 文件列表：Dock 登记 ---------- */
 
-.zones {
+.docks {
   display: flex;
   flex-direction: column;
   gap: 1rem;
 }
 
-.zone-note, .zones--register .watch-warning {
+.dock-note, .docks--register .watch-warning {
   margin: 0;
   padding: 12px 16px;
   border: 0;
@@ -102,7 +102,7 @@ h1 {
   line-height: 1.5;
 }
 
-.zone-dialog {
+.dock-dialog {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -122,12 +122,12 @@ h1 {
   box-shadow: 0 16px 48px rgb(63 61 54 / 18%);
 }
 
-.zone-dialog__title {
+.dock-dialog__title {
   margin: 0;
   font-size: 1.15rem;
 }
 
-.zone-dialog__hint {
+.dock-dialog__hint {
   margin: 0;
   color: var(--nier-muted);
   font-size: 0.92rem;
@@ -135,19 +135,19 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-.zone-dialog__hint code {
+.dock-dialog__hint code {
   color: var(--nier-ink);
   overflow-wrap: anywhere;
 }
 
-.zone-dialog__actions {
+.dock-dialog__actions {
   display: flex;
   justify-content: flex-end;
   gap: 0.75rem;
   margin-top: 0.25rem;
 }
 
-.zone-dialog__cancel {
+.dock-dialog__cancel {
   min-width: 6rem;
   min-height: 2.75rem;
   padding: 0.55rem 1rem;
@@ -159,31 +159,31 @@ h1 {
   cursor: pointer;
 }
 
-.zone-dialog__cancel:disabled {
+.dock-dialog__cancel:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
-.zone-form {
+.dock-form {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
 }
 
-.zone-form__label {
+.dock-form__label {
   font-size: 0.95rem;
   font-weight: 600;
   color: var(--nier-ink);
 }
 
-.zone-form__label:has(> input[type="checkbox"]) {
+.dock-form__label:has(> input[type="checkbox"]) {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   min-height: 44px;
 }
 
-.zone-form__input {
+.dock-form__input {
   flex: 1;
   min-width: 0;
   padding: 0.75rem;
@@ -194,12 +194,12 @@ h1 {
   font-size: 1rem;
 }
 
-.zone-form__input::placeholder {
+.dock-form__input::placeholder {
   color: var(--nier-muted);
 }
 
 /* 发起 Agent 与编辑 Task 共用控件尺寸和箭头，不依赖浏览器原生外观；选项仍使用原生菜单。 */
-.zone-form__select {
+.dock-form__select {
   appearance: none;
   flex: none;
   box-sizing: border-box;
@@ -213,20 +213,20 @@ h1 {
   -webkit-text-fill-color: var(--nier-ink);
 }
 
-.zone-form__select option {
+.dock-form__select option {
   background-color: var(--nier-surface);
   color: var(--nier-ink);
 }
 
-.zone-form__select:disabled {
+.dock-form__select:disabled {
   color: var(--nier-ink);
   -webkit-text-fill-color: var(--nier-ink);
   opacity: 1;
 }
 
-.zone-feedback,
-.zone-error,
-.zones__loading {
+.dock-feedback,
+.dock-error,
+.docks__loading {
   box-sizing: border-box;
   margin: 0;
   padding: 0.75rem 1rem;
@@ -236,22 +236,22 @@ h1 {
   line-height: 1.5;
 }
 
-.zone-feedback[data-kind='success'] {
+.dock-feedback[data-kind='success'] {
   border-left: 0.35rem solid var(--nier-positive);
   color: var(--nier-positive);
 }
 
-.zone-feedback[data-kind='error'],
-.zone-error {
+.dock-feedback[data-kind='error'],
+.dock-error {
   border-left: 0.35rem solid var(--nier-negative);
   color: var(--nier-negative);
 }
 
-.zones__loading {
+.docks__loading {
   color: var(--nier-muted);
 }
 
-.zones__empty {
+.docks__empty {
   margin: 0;
   padding: 1rem;
   border-radius: 0;
@@ -259,20 +259,20 @@ h1 {
   color: var(--nier-muted);
 }
 
-.zone-modal--native::backdrop { background: rgb(63 61 54 / 55%); }
-.zone-dialog.nier-dialog {
+.dock-modal--native::backdrop { background: rgb(63 61 54 / 55%); }
+.dock-dialog.nier-dialog {
   padding: var(--nier-panel-pad);
   gap: 8px;
   border-radius: var(--nier-panel-radius);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.nier-dialog .zone-dialog__title { font-size: 20px; font-weight: 600; }
-.nier-dialog .zone-dialog__hint { font-size: 14px; line-height: 1.55; }
-.nier-dialog .zone-dialog__actions { gap: 8px; }
-.nier-dialog .zone-dialog__actions .nier-button { min-width: min(88px, 100%); }
+.nier-dialog .dock-dialog__title { font-size: 20px; font-weight: 600; }
+.nier-dialog .dock-dialog__hint { font-size: 14px; line-height: 1.55; }
+.nier-dialog .dock-dialog__actions { gap: 8px; }
+.nier-dialog .dock-dialog__actions .nier-button { min-width: min(88px, 100%); }
 @media (max-width: 600px) {
-  .nier-dialog .zone-dialog__actions .nier-button { padding-inline: 6px; }
+  .nier-dialog .dock-dialog__actions .nier-button { padding-inline: 6px; }
 }
 
 /* 已提交但尚未推送，与待提交角标独立；只描述本地已知 upstream。 */
@@ -287,7 +287,7 @@ h1 {
 }
 
 /* 待提交角标：只显示后端确认的项数；读取失败用紧凑警告图标，不伪装成 0。 */
-.zone-badge {
+.dock-badge {
   flex: none;
   min-width: 1.75rem;
   padding: 0.2rem 0.45rem;
@@ -301,26 +301,26 @@ h1 {
   white-space: nowrap;
 }
 
-.zone-badge[data-conflict='true'] {
+.dock-badge[data-conflict='true'] {
   border-color: var(--nier-warning);
   background: var(--nier-surface);
   color: var(--nier-warning);
 }
 
-.zone-badge--error {
+.dock-badge--error {
   border-color: var(--nier-negative);
   background: var(--nier-surface);
   color: var(--nier-negative);
 }
 
-.zone-form__input:focus-visible,
-.zone-dialog__cancel:focus-visible,
-.zone-item__open:focus-visible {
+.dock-form__input:focus-visible,
+.dock-dialog__cancel:focus-visible,
+.dock-item__open:focus-visible {
   outline: 2px solid var(--nier-info);
   outline-offset: 2px;
 }
 
-/* ---------- zone 只读文件浏览 ---------- */
+/* ---------- Dock 只读文件浏览 ---------- */
 
 /* 文件列表比固定操作需要更宽的左右布局；其他 tab 仍保持窄面板。 */
 .panel--wide {
@@ -678,7 +678,7 @@ html:has(.shutdown-takeover[open]) { overflow: hidden; }
   background: rgba(6, 8, 11, 0.88);
 }
 
-.task-delete-dialog .zone-dialog__title {
+.task-delete-dialog .dock-dialog__title {
   overflow-wrap: anywhere;
 }
 
@@ -718,19 +718,19 @@ html:has(.shutdown-takeover[open]) { overflow: hidden; }
 }
 
 @media (max-width: 480px) {
-  .zone-dialog {
+  .dock-dialog {
     max-height: calc(100vh - 1.5rem);
     max-height: calc(100dvh - 1.5rem);
   }
 
   /* 取消/关闭与主操作并排时总宽度可能超过手机内容区，导致前一个按钮被挤到屏幕左侧之外。
      等分两列，两个操作都保留在视口内且仍是触控目标。 */
-  .zone-dialog__actions {
+  .dock-dialog__actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
 
-  .zone-dialog__actions > button {
+  .dock-dialog__actions > button {
     width: 100%;
     min-width: 0;
   }

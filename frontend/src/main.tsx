@@ -6,7 +6,7 @@ import { bindViewport } from './app/viewport'
 import { ConfigPanel } from './config/ConfigPanel'
 import { loadConfigMode } from './controllers/configController'
 import { createSseSessionFeed } from './sessions/sseSessionFeed'
-import { createZoneWatchFeed } from './zones/zoneWatch'
+import { createDockWatchFeed } from './docks/dockWatch'
 import './app/styles.css'
 import './sessions/sessions.css'
 import './tasks/tasks.css'
@@ -25,7 +25,7 @@ page.render(<main className="panel"><p role="status">正在读取启动模式…
 void loadConfigMode().then(mode => {
   page.render(<StrictMode>
     {mode === 'normal'
-      ? <App sessionFeed={createSseSessionFeed()} zoneWatchFeed={createZoneWatchFeed()} />
+      ? <App sessionFeed={createSseSessionFeed()} dockWatchFeed={createDockWatchFeed()} />
       : <main className="panel panel--wide layout-content"><ConfigPanel configOnly /></main>}
   </StrictMode>)
 }, () => {

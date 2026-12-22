@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { retireAgent, startServer, type E2EServer } from '../../support/support'
-import { launchReporter } from '../history/zoneHistoryLaunch'
+import { launchReporter } from '../history/dockHistoryLaunch'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })

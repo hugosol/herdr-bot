@@ -25,14 +25,14 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     const custom = onFetch?.(url, init)
     if (custom) return custom
     if (url === '/api/tasks') return Response.json({
-      tasks: [{ id: 'preset', name: 'Preset', harness: 'pi-durable', taskType: 'normal', defaultZone: 'zone',
+      tasks: [{ id: 'preset', name: 'Preset', harness: 'pi-durable', taskType: 'normal', defaultDock: 'dock',
         model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
-    if (url === '/api/zones') return Response.json({ zones: [{ id: 'zone', path: 'C:\\owned' }] })
-    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Preset] zone · a7f3c2', zone: 'C:\\owned',
-      taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', zoneName: 'zone' })
+    if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }] })
+    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Preset] dock · a7f3c2', dock: 'C:\\owned',
+      taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', dockName: 'dock' })
     if (url === base && !init?.method) return Response.json({ agents: [] })
     if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
     if (url.startsWith('/api/agents/history')) return Response.json({ sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
@@ -44,7 +44,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
 
 async function submitLaunch(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: '发起 Agent' }))
-  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Preset] zone · a7f3c2'))
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Preset] dock · a7f3c2'))
   await user.click(screen.getByTestId('agent-launch-submit'))
 }
 
@@ -125,7 +125,7 @@ function emitSnapshot(agent: typeof alpha, update: object) {
 it('orchestrate:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
   // S1/P18/P22/P25: history must be reachable after release, never
   // show persisted native tool status as active, or reopen a departed run.
-  const released = { agentId: 'alpha', zoneId: 'history-zone', conversationId: 1, name: 'Alpha', status: 'released' }
+  const released = { agentId: 'alpha', dockId: 'history-dock', conversationId: 1, name: 'Alpha', status: 'released' }
   const reopened = { ...alpha, runId: 'run-alpha-reopened' }
   const history = { ...released, working: false, messages: [{ entryId: 5, role: 'assistant', text: 'Committed Alpha reply' }],
     tools: [{ conversationId: 1, entryId: 4, callId: 'archived-tool', name: 'read', path: 'owned.txt', status: 'running' }] }
@@ -156,7 +156,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const section = within(await screen.findByRole('region', { name: 'Orchestrate 历史' }))
-  expect(await section.findByRole('cell', { name: /history-zone/ })).toBeVisible()
+  expect(await section.findByRole('cell', { name: /history-dock/ })).toBeVisible()
   expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
   await user.click(await section.findByRole('button', { name: 'Alpha' }))
   const committed = await section.findByText('Committed Alpha reply')
@@ -192,7 +192,7 @@ it('orchestrate:history_resume reads released history and focuses the right run 
 })
 
 it.each([0, 1, 50])('shows all %i orchestrate records without phantom pagination', async count => {
-  const agents = Array.from({ length: count }, (_, index) => ({ ...alpha, name: 'Report ' + index, zoneId: 'zone', agentId: 'agent-' + index }))
+  const agents = Array.from({ length: count }, (_, index) => ({ ...alpha, name: 'Report ' + index, dockId: 'dock', agentId: 'agent-' + index }))
   const user = openApp(url => url === firstPage ? historyPage(agents) : undefined)
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const history = within(screen.getByRole('region', { name: 'Orchestrate 历史' }))
@@ -209,7 +209,7 @@ it.each([0, 1, 50])('shows all %i orchestrate records without phantom pagination
 
 it('searches the whole orchestrate catalog from the last page and resets paging when cleared', async () => {
   const agents = Array.from({ length: 51 }, (_, index) => ({
-    ...alpha, name: `Report ${index}`, zoneId: `project-${index}`, agentId: `agent-${index}`,
+    ...alpha, name: `Report ${index}`, dockId: `project-${index}`, agentId: `agent-${index}`,
   }))
   const user = openApp(url => {
     if (url === firstPage) return historyPage(agents.slice(0, 50), 1, 51)
@@ -251,9 +251,9 @@ it('orchestrate history waits for composition and 300 ms of idle input and ignor
   const user = openApp(url => {
     if (!url.startsWith(base + '/history?')) return
     reads.push(url)
-    if (url === firstPage) return historyPage([{ ...alpha, zoneId: 'zone' }])
+    if (url === firstPage) return historyPage([{ ...alpha, dockId: 'dock' }])
     if (url === firstPage + '&q=%E6%8A%A5%E5%91%8A') return stale.promise
-    if (url === firstPage + '&q=%25_%2B%26') return historyPage([{ ...beta, name: 'Beta %_+&', zoneId: 'zone' }])
+    if (url === firstPage + '&q=%25_%2B%26') return historyPage([{ ...beta, name: 'Beta %_+&', dockId: 'dock' }])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
   await screen.findByRole('button', { name: 'Alpha' })
@@ -279,7 +279,7 @@ it('orchestrate history waits for composition and 300 ms of idle input and ignor
   expect(reads).toHaveLength(2)
   await advance(1)
   expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
-  await act(async () => { stale.resolve(historyPage([{ ...alpha, name: '报告', zoneId: 'zone' }])) })
+  await act(async () => { stale.resolve(historyPage([{ ...alpha, name: '报告', dockId: 'dock' }])) })
   expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
   expect(screen.queryByRole('button', { name: '报告' })).toBeNull()
   expect(search).toHaveFocus()
@@ -287,8 +287,8 @@ it('orchestrate history waits for composition and 300 ms of idle input and ignor
 
 it('orchestrate history searches names without resuming and keeps only the selected transcript open', async () => {
   const records = [
-    { ...alpha, agentId: 'agent-alpha-123', zoneId: 'Project-One', status: 'released' },
-    { ...beta, agentId: 'agent-beta-456', zoneId: 'Project-Two', status: 'released' },
+    { ...alpha, agentId: 'agent-alpha-123', dockId: 'Project-One', status: 'released' },
+    { ...beta, agentId: 'agent-beta-456', dockId: 'Project-Two', status: 'released' },
   ]
   const calls: string[] = []
   const user = openApp((url) => {
@@ -405,7 +405,7 @@ it('orchestrate:reconnect attaches an active run read-only and fills the SSE gap
     if (init?.method === 'POST') writes.push(url)
     if (url === base && !init?.method) return Response.json({ agents: [alpha] })
     if (url === base + '/history/alpha') return Response.json({
-      ...alpha, zoneId: 'history-zone', messages: disconnectedHistory ? [old, gap] : [old],
+      ...alpha, dockId: 'history-dock', messages: disconnectedHistory ? [old, gap] : [old],
       tools: [{ ...tool, status: disconnectedHistory ? 'done' : 'running', ...(disconnectedHistory ? { isError: true } : {}) }],
     })
   })
@@ -442,7 +442,7 @@ it('orchestrate:reconnect catches up after app switching and page cache restorat
     const user = openApp((url, init) => {
       if (init?.method === 'POST') writes.push(url)
       if (url === base) return Response.json({ agents: [alpha] })
-      if (url === base + '/history/alpha') return Response.json({ ...alpha, zoneId: 'zone',
+      if (url === base + '/history/alpha') return Response.json({ ...alpha, dockId: 'dock',
         messages: [{ entryId: ++reads, role: 'assistant', text: `Missed reply ${reads}` }] })
     })
     const input = await screen.findByRole('textbox', { name: '消息' })
@@ -693,7 +693,7 @@ it('orchestrate:composer sends the selected conversation target while the root k
     }
     if (url.startsWith(base + '/history/alpha')) {
       const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: child ? 2 : 1,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: child ? 2 : 1,
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : rootReply }], working: false })
     }
   })
@@ -741,7 +741,7 @@ it('orchestrate:composer keeps drafts, pending inputs and receipts on their own 
     }
     if (url.startsWith(base + '/history/alpha')) {
       const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: child ? 2 : 1,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: child ? 2 : 1,
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
     }
   })
@@ -816,7 +816,7 @@ it('orchestrate:composer is disabled for a non-ready run and rejects an unknown 
     }
     if (url.startsWith(base + '/history/alpha')) {
       const child = new URL(url, 'http://owned').searchParams.get('conversationId') === '2'
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: child ? 2 : 1,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: child ? 2 : 1,
         messages: [{ entryId: child ? 21 : 11, role: 'assistant', text: child ? 'Child body' : 'Root body' }], working: false })
     }
   })
@@ -1112,7 +1112,7 @@ it('operates conversation branches and focus by keyboard and exposes node facts 
     }
     if (url.startsWith(base + '/history/alpha')) {
       const requested = new URL(url, 'http://owned').searchParams.get('conversationId')
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: Number(requested ?? 1),
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: Number(requested ?? 1),
         messages: [{ entryId: Number(requested ?? 1), role: 'assistant', text: requested === '2' ? 'Child body' : 'Root body' }],
         working: false })
     }
@@ -1458,7 +1458,7 @@ it('locates the first failed Manager in tree order and counts only current failu
     }
     if (url.startsWith(base + '/history/alpha')) {
       const id = Number(new URL(url, 'http://owned').searchParams.get('conversationId'))
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: id, working: false,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: id, working: false,
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
@@ -1639,7 +1639,7 @@ it('keeps node details free of Task metadata and never reads child Agent history
   await launch(user, 'Alpha')
   const rootCall = { callId: 'call-root', mapTitle: '根流程', conversationId: 1, status: 'active', nodes: [
     { nodeId: 'review', status: 'launched', attemptId: 'dispatch:1', execution: { kind: 'external', agentId: 'pi-leaf' },
-      taskName: 'Secret Task', model: 'secret-model', thinking: 'high', zone: 'secret-zone' },
+      taskName: 'Secret Task', model: 'secret-model', thinking: 'high', dock: 'secret-dock' },
   ] }
   const historyReads = requests.filter(url => /\/history([/?]|$)/.test(url))
   emitSnapshot(alpha, { working: false, tools: [{ conversationId: 1, entryId: 2, callId: 'delegation',
@@ -1649,7 +1649,7 @@ it('keeps node details free of Task metadata and never reads child Agent history
   expect(historyReads).toEqual([])
   await user.click(screen.getByLabelText('节点 review 已启动'))
   const details = screen.getByRole('group', { name: '节点 review 的详情' })
-  for (const text of ['Task 名称', 'Secret Task', 'secret-model', 'secret-zone', 'model', 'thinking', 'zone', 'high']) {
+  for (const text of ['Task 名称', 'Secret Task', 'secret-model', 'secret-dock', 'model', 'thinking', 'dock', 'high']) {
     expect(details).not.toHaveTextContent(text)
   }
   expect(details).toHaveTextContent('agentId')
@@ -1683,7 +1683,7 @@ async function openMobileAlpha(focusResponse?: Promise<Response>) {
     }
     if (url.startsWith(base + '/history/alpha')) {
       const id = Number(new URL(url, 'http://owned').searchParams.get('conversationId') ?? alpha.conversationId)
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: id, working: false,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: id, working: false,
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
@@ -1911,7 +1911,7 @@ it('distinguishes same-title Maps and allows a late Manager association without 
     }
     if (url.startsWith(base + '/history/alpha')) {
       const id = Number(new URL(url, 'http://owned').searchParams.get('conversationId') ?? 1)
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: id, working: false,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: id, working: false,
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
@@ -1972,7 +1972,7 @@ it('follows the current attempt through same-title Maps and restores each Manage
       const id = Number(new URL(url, 'http://owned').searchParams.get('conversationId') ?? 1)
       historyReads.push(id)
       if (id === 3) return lateHistory.promise
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: id, working: false,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: id, working: false,
         messages: [{ entryId: id, role: 'assistant', text: `正文 ${id}` }] })
     }
   })
@@ -2023,7 +2023,7 @@ it('follows the current attempt through same-title Maps and restores each Manage
   expect(composer()).toHaveValue('')
   await user.click(back())
   expect(await screen.findByText('正文 2')).toBeVisible()
-  await act(async () => lateHistory.resolve(Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 3,
+  await act(async () => lateHistory.resolve(Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 3,
     working: false, messages: [{ entryId: 31, role: 'assistant', text: '迟到的孙流程正文' }] })))
   expect(screen.queryByText('迟到的孙流程正文')).not.toBeInTheDocument()
   expect(screen.getByText('正文 2')).toBeVisible()
@@ -2114,9 +2114,9 @@ it('orchestrate:focus switches a Map conversation edge, keeps the root path and 
     if (url.startsWith(base + '/history/alpha')) {
       historyCalls.push(url)
       const conversationId = new URL(url, 'http://owned').searchParams.get('conversationId')
-      if (conversationId === '2') return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 2,
+      if (conversationId === '2') return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 2,
         messages: [{ entryId: 21, role: 'assistant', text: childReply }], working: false })
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 1,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 1,
         messages: [{ entryId: 11, role: 'assistant', text: rootReply }], working: false })
     }
   })
@@ -2172,7 +2172,7 @@ it('orchestrate:focus keeps unfocused conversation phases updating without abort
       calls.push({ url, body })
       return Response.json({ agentId: 'alpha', runId: body.runId, conversationId: body.conversationId })
     }
-    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
+    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, dockId: 'history-dock',
       transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'child body' }], working: false })
   })
   await launch(user, 'Alpha')
@@ -2227,7 +2227,7 @@ it('orchestrate:focus is disabled while the Agent is unavailable and abort and r
       return Response.json({ agentId: 'alpha', runId: body.runId,
         outcome: url.endsWith('/abort') ? 'aborted' : 'released' })
     }
-    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
+    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, dockId: 'history-dock',
       transcriptConversationId: focused, messages: [], working: false })
   })
   await launch(user, 'Alpha')
@@ -2266,7 +2266,7 @@ it('orchestrate:focus pending disables the composer and repeated focus stays ide
       focusCalls.push(body)
       return focusResponse.promise
     }
-    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, zoneId: 'history-zone',
+    if (url.startsWith(base + '/history/alpha')) return Response.json({ ...alpha, dockId: 'history-dock',
       transcriptConversationId: 2, messages: [{ entryId: 21, role: 'assistant', text: 'Child body' }], working: false })
   })
   await launch(user, 'Alpha')
@@ -2345,9 +2345,9 @@ it('orchestrate:tree updates keep the selected edge and late frames from the old
     if (url.startsWith(base + '/history/alpha')) {
       historyCalls.push(url)
       const conversationId = new URL(url, 'http://owned').searchParams.get('conversationId')
-      if (conversationId === '2') return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 2,
+      if (conversationId === '2') return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 2,
         messages: [{ entryId: 21, role: 'assistant', text: 'Child body' }], working: false })
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 1,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 1,
         messages: [{ entryId: 11, role: 'assistant', text: 'Root body' }], working: false })
     }
   })
@@ -2404,10 +2404,10 @@ it('orchestrate:page refresh and SSE reconnect restore the focused conversation 
     if (url.startsWith(base + '/history/alpha')) {
       historyCalls.push(url)
       const conversationId = new URL(url, 'http://owned').searchParams.get('conversationId')
-      if (conversationId === '2') return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 2,
+      if (conversationId === '2') return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 2,
         messages: [{ entryId: reconnected ? 31 : 21, role: 'assistant', text: reconnected ? 'Child reconnect tail' : 'Child body' }],
         working: false })
-      return Response.json({ ...alpha, zoneId: 'history-zone', transcriptConversationId: 1,
+      return Response.json({ ...alpha, dockId: 'history-dock', transcriptConversationId: 1,
         messages: [{ entryId: 11, role: 'assistant', text: 'Root body only' }], working: false })
     }
   }
@@ -2508,12 +2508,12 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
   const user = openApp((url, init) => {
     if (url === '/api/chief') return Response.json({ current: null })
     if (url === '/api/tasks') return Response.json({
-      tasks: [{ id: 'durable-chief-bot', name: 'Durable chief', harness: 'pi-durable', taskType: 'chief', defaultZone: 'zone',
+      tasks: [{ id: 'durable-chief-bot', name: 'Durable chief', harness: 'pi-durable', taskType: 'chief', defaultDock: 'dock',
         model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Durable chief] zone · a7f3c2', zone: 'C:\\owned',
-      taskId: 'durable-chief-bot', harness: 'pi-durable', taskName: 'Durable chief', zoneName: 'zone' })
+    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Durable chief] dock · a7f3c2', dock: 'C:\\owned',
+      taskId: 'durable-chief-bot', harness: 'pi-durable', taskName: 'Durable chief', dockName: 'dock' })
     if (url === base && init?.method === 'POST') {
       submitted = JSON.parse(String(init.body))
       return Response.json(alpha, { status: 201 })
@@ -2521,11 +2521,11 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   await pickLaunchOption(user, await screen.findByTestId('task'), 'durable-chief-bot')
-  await pickLaunchOption(user, screen.getByTestId('agent-zone'), 'zone')
-  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Durable chief] zone · a7f3c2'))
+  await pickLaunchOption(user, screen.getByTestId('agent-dock'), 'dock')
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Durable chief] dock · a7f3c2'))
   await user.click(screen.getByTestId('agent-launch-submit'))
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
-  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', zoneId: 'zone' })
+  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', dockId: 'dock' })
 })
 
 it('selects only the pi-durable chief in the shared chief dialog', async () => {

@@ -66,7 +66,7 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
         // Insert the tied rows backwards. The two newest names each lack one literal wildcard.
         let mut db = fixture.history_db(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE);
         let tx = db.transaction().unwrap();
-        let zone = fixture.path("zone");
+        let dock = fixture.path("dock");
         for n in (0..=53).rev() {
             let (name, time) = match n {
                 0 => ("Review 100%x done", 3),
@@ -75,10 +75,10 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
                 _ => ("Review 100%_ done", 1),
             };
             tx.execute(
-                "INSERT INTO inner_agents (agent_id, conversation_id, runtime_kind, name, zone_id,
+                "INSERT INTO inner_agents (agent_id, conversation_id, runtime_kind, name, dock_id,
                     cwd, model, thinking, first_recorded_at)
-                 VALUES (?1, 1, 'legacy', ?2, 'needle-zone', ?3, 'fixture/mechanical', 'off', ?4)",
-                rusqlite::params![id(n), name, zone.to_str().unwrap(), 946684800000_i64 + time],
+                 VALUES (?1, 1, 'legacy', ?2, 'needle-dock', ?3, 'fixture/mechanical', 'off', ?4)",
+                rusqlite::params![id(n), name, dock.to_str().unwrap(), 946684800000_i64 + time],
             ).unwrap();
         }
         tx.commit().unwrap();
@@ -101,7 +101,7 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
     assert_eq!(last["total"], 52);
     assert_eq!(ids(&last), [id(50), id(51)]);
     assert_eq!(body(get_over_tcp(server.addr(), &format!("{search}&page=999")).await, 200), last);
-    for query in ["needle-zone".to_owned(), id(52)] {
+    for query in ["needle-dock".to_owned(), id(52)] {
         let empty = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q={query}&page=999")).await, 200);
         assert_eq!(empty, json!({"agents":[], "page":1, "pageSize":50, "total":0, "totalPages":1}));
     }
@@ -229,7 +229,7 @@ fn users(request: &Value) -> Vec<&str> {
 
 async fn save_task(server: &TestServer, model: &str, thinking: &str, prompt: &str) {
     let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
-        "name":"pi-durable-test", "harness":"pi-durable", "taskType":"normal", "defaultZone":"runtime-zone",
+        "name":"pi-durable-test", "harness":"pi-durable", "taskType":"normal", "defaultDock":"runtime-dock",
         "model":model, "thinking":thinking, "prompt":prompt,
     }).to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
@@ -246,8 +246,8 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
-        "id":"runtime-zone", "path":fixture.path("zone"),
+    body(post_json_over_tcp(server.addr(), "/api/docks", &json!({
+        "id":"runtime-dock", "path":fixture.path("dock"),
     }).to_string()).await, 200);
     save_task(&server, "gpt-6.2-sol", "default", "Saved directive").await;
     let mut request = json!({
@@ -271,7 +271,7 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     process.assert_exited().await;
 
     let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
-    assert_eq!(history["name"], "[pi-durable-test] runtime-zone · Review {agent.no}");
+    assert_eq!(history["name"], "[pi-durable-test] runtime-dock · Review {agent.no}");
     assert_eq!(history["launchOptions"]["quickTitle"], "Review {agent.no}");
     assert_eq!(history["launchOptions"]["sendInitialMessage"], false);
     assert_eq!(history["launchOptions"]["prompt"], "Launch directive");
@@ -300,8 +300,8 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
         ],
     }}}).to_string()).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
-        "id":"runtime-zone", "path":fixture.path("zone"),
+    body(post_json_over_tcp(server.addr(), "/api/docks", &json!({
+        "id":"runtime-dock", "path":fixture.path("dock"),
     }).to_string()).await, 200);
     save_task(&server, "gpt-6.2-astra", "low", "Ignored preset prompt").await;
     let old = body(post_json_over_tcp(server.addr(), CREATE, &json!({
@@ -530,12 +530,12 @@ const WORK: &str = "Run the owned waiting tool";
 async fn waiting_tool(fixture: &Fixture) -> (TestServer, tokio::sync::mpsc::UnboundedReceiver<Value>) {
     // This tool writes one line per actual execution, then waits on an owned
     // gate. Provider requests and tool effects are independent observations.
-    fs::write(fixture.path("zone/waiting.cjs"), r#"
+    fs::write(fixture.path("dock/waiting.cjs"), r#"
         const fs = require('node:fs');
         fs.appendFileSync('tool-effects.txt', String(process.pid) + '\n');
         const gate = setInterval(() => { if (!fs.existsSync('keep-waiting')) clearInterval(gate); }, 25);
     "#).unwrap();
-    fs::write(fixture.path("zone/keep-waiting"), "hold first tool instance").unwrap();
+    fs::write(fixture.path("dock/keep-waiting"), "hold first tool instance").unwrap();
     let node = node().to_str().unwrap().replace('\\', "/").replace('\'', "'\\''");
     let command = format!("'{node}' waiting.cjs");
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -562,9 +562,9 @@ async fn waiting_tool(fixture: &Fixture) -> (TestServer, tokio::sync::mpsc::Unbo
 }
 
 async fn actual_launch(addr: std::net::SocketAddr, fixture: &Fixture) -> Value {
-    body(post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone", "path":fixture.path("zone")}).to_string()).await, 200);
+    body(post_json_over_tcp(addr, "/api/docks", &json!({"id":"runtime-dock", "path":fixture.path("dock")}).to_string()).await, 200);
     body(post_json_over_tcp(addr, CREATE, &json!({
-        "zoneId":"runtime-zone", "name":"Crash and abort fixture", "model":"fixture/mechanical",
+        "dockId":"runtime-dock", "name":"Crash and abort fixture", "model":"fixture/mechanical",
     }).to_string()).await, 201)
 }
 
@@ -586,7 +586,7 @@ async fn actual_view(addr: std::net::SocketAddr, id: &str, matches: impl Fn(&Val
 }
 
 async fn wait_for_tool(fixture: &Fixture) -> (String, OwnedNode) {
-    let marker = fixture.path("zone/tool-effects.txt");
+    let marker = fixture.path("dock/tool-effects.txt");
     timeout(WAIT, async {
         loop {
             let effects = fs::read_to_string(&marker).unwrap_or_default();
@@ -665,7 +665,7 @@ async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pendin
     first.terminate();
     node.assert_exited().await;
     tool.assert_exited().await;
-    fs::remove_file(fixture.path("zone/keep-waiting")).unwrap();
+    fs::remove_file(fixture.path("dock/keep-waiting")).unwrap();
 
     let restarted = Backend::start(&fixture, &source).await;
     let list = body(get_over_tcp(restarted.addr, HISTORY).await, 200);
@@ -675,7 +675,7 @@ async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pendin
     assert_eq!(transcript(&history).last(), Some(&("user", WORK)));
     assert_eq!(history["working"], false);
     assert_eq!(history["tools"][0]["command"], format!("'{}' waiting.cjs", super::node().to_str().unwrap().replace('\\', "/").replace('\'', "'\\''")));
-    assert_eq!(fs::read_to_string(fixture.path("zone/tool-effects.txt")).unwrap(), effects);
+    assert_eq!(fs::read_to_string(fixture.path("dock/tool-effects.txt")).unwrap(), effects);
     assert!(requests.try_recv().is_err());
     assert_eq!(get_over_tcp(restarted.addr, &format!("{CREATE}/{id}")).await.status, 404);
 
@@ -686,7 +686,7 @@ async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pendin
     assert!(continuation["messages"].as_array().unwrap().iter().any(|message| message["role"] == "tool"));
     let done = actual_view(restarted.addr, id, |view| view["messages"].as_array().is_some_and(|messages| messages.len() == 4)).await;
     assert_eq!(transcript(&done), [("user", QUESTION), ("assistant", ANSWER), ("user", WORK), ("assistant", ANSWER)]);
-    let after = fs::read_to_string(fixture.path("zone/tool-effects.txt")).unwrap();
+    let after = fs::read_to_string(fixture.path("dock/tool-effects.txt")).unwrap();
     assert!(after.starts_with(&effects), "previous tool effects must remain on disk");
     assert!(requests.try_recv().is_err());
     drop(restarted);
@@ -716,7 +716,7 @@ async fn confirmed_abort_does_not_rerun_requests_or_tools_after_resume() {
     old.assert_exited().await;
     tool.assert_exited().await;
     drop(server);
-    fs::remove_file(fixture.path("zone/keep-waiting")).unwrap();
+    fs::remove_file(fixture.path("dock/keep-waiting")).unwrap();
 
     let restarted = Backend::start(&fixture, &source).await;
     let resumed = body(post_json_over_tcp(restarted.addr, &format!("{path}/resume"), "{}").await, 201);
@@ -725,7 +725,7 @@ async fn confirmed_abort_does_not_rerun_requests_or_tools_after_resume() {
     let request = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert_eq!(users(&request).last(), Some(&"A fresh question after abort"));
     actual_view(restarted.addr, id, |view| view["inputCompleted"] == "fresh").await;
-    assert_eq!(fs::read_to_string(fixture.path("zone/tool-effects.txt")).unwrap(), effects);
+    assert_eq!(fs::read_to_string(fixture.path("dock/tool-effects.txt")).unwrap(), effects);
     assert!(requests.try_recv().is_err());
     let run = json!({"runId":resumed["runId"]}).to_string();
     body(post_json_over_tcp(restarted.addr, &format!("{path}/release"), &run).await, 200);
@@ -751,14 +751,14 @@ async fn rejects_missing_original_working_directory_but_keeps_committed_history(
     body(operate(&server, &agent, "release").await, 200);
     node.assert_exited().await;
     tool.assert_exited().await;
-    fs::rename(fixture.path("zone"), fixture.path("moved-zone")).unwrap();
+    fs::rename(fixture.path("dock"), fixture.path("moved-dock")).unwrap();
     let refused = body(resume(&server, id).await, 502);
     assert_eq!(refused["failure"]["code"], "cwd-unavailable");
     assert!(refused.get("pid").is_none());
     let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
     assert_eq!(history["status"], "released");
     assert_eq!(transcript(&history), [("user", WORK)]);
-    assert_eq!(fs::read_to_string(fixture.path("moved-zone/tool-effects.txt")).unwrap(), effects);
+    assert_eq!(fs::read_to_string(fixture.path("moved-dock/tool-effects.txt")).unwrap(), effects);
     assert!(!fixture.path("tool-effects.txt").exists());
     assert!(requests.try_recv().is_err());
     drop((server, provider));
@@ -774,12 +774,12 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({
-        "id":"runtime-zone", "path": fixture.path("zone"),
+    body(post_json_over_tcp(server.addr(), "/api/docks", &json!({
+        "id":"runtime-dock", "path": fixture.path("dock"),
     }).to_string()).await, 200);
     for defect in ["missing", "corrupt", "incomplete"] {
         let agent = body(post_json_over_tcp(server.addr(), CREATE, &json!({
-            "zoneId":"runtime-zone", "name":defect, "model":"fixture/mechanical",
+            "dockId":"runtime-dock", "name":defect, "model":"fixture/mechanical",
         }).to_string()).await, 201);
         let id = agent["agentId"].as_str().unwrap();
         let process = OwnedNode::open(&agent);

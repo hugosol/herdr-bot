@@ -46,14 +46,14 @@ async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
         herdr.set_behavior(json!({"agent_start_gate":{"wait_for_file":release,"timeout_ms":15000}}));
         let mut accepted = Vec::new();
         let observation = std::panic::AssertUnwindSafe(async {
-            for zone in ["first", "second"] {
-                let member = root.path().join(zone);
+            for dock in ["first", "second"] {
+                let member = root.path().join(dock);
                 let skills = member.join(".omp/skills");
                 fs::create_dir_all(&skills).unwrap();
-                let reply = post(&server, "/api/zones", json!({"id":zone, "path":member})).await;
+                let reply = post(&server, "/api/docks", json!({"id":dock, "path":member})).await;
                 assert_eq!(reply.status, 200, "{}", reply.body);
                 let mut body = launch_body(&server, &saved["tasks"][0]["id"]).await;
-                body["zone"] = json!(zone);
+                body["dock"] = json!(dock);
                 body["sendInitialMessage"] = json!(false);
                 accepted.push(accept(&server, body).await);
                 let calls = starts(&herdr, accepted.len()).await;

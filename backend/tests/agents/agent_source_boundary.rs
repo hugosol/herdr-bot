@@ -1,6 +1,6 @@
 //! 浏览器侧 Task 管理与创建意图和会话事件写入的来源边界（P45）。
 //!
-//! Task 管理与“从 zone 发起 Agent”不是 connect-bot 会话登记：它们不读取 TCP 来源，局域网设备
+//! Task 管理与“从 Dock 发起 Agent”不是 connect-bot 会话登记：它们不读取 TCP 来源，局域网设备
 //! 可直接使用，不需要 Agent 接入凭据。会话事件写入仍只接受本机来源（ADR 0004、0021）。
 //!
 //! 本文件在同一个公开 HTTP 路由上，用同一个受控来源分别观察两种能力：来源是 RFC 5737 的文档
@@ -75,14 +75,14 @@ fn body_of(status: StatusCode, body: &str) -> Value {
 async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_events() {
     let herdr = common::HerdrFixture::new("task source boundary");
     let storage = common::TempDir::new("task source boundary storage");
-    let zone_root = common::TempDir::new("task source boundary zone");
-    let workspace = zone_root.path().join("alpha");
-    fs::create_dir_all(&workspace).expect("创建 zone 目录");
+    let dock_root = common::TempDir::new("task source boundary dock");
+    let workspace = dock_root.path().join("alpha");
+    fs::create_dir_all(&workspace).expect("创建 Dock 目录");
 
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, storage.path());
-    config.zones.registry_file = storage.path().join("zones.json");
+    config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
 
@@ -100,18 +100,18 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
         "局域网来源应能读取Task与固定选项：{status} {body}"
     );
 
-    let zone_body = json!({ "id": workspace, "path": workspace }).to_string();
-    let (status, body) = send(lan.clone(), "POST", "/api/zones", Some(&zone_body)).await;
+    let dock_body = json!({ "id": workspace, "path": workspace }).to_string();
+    let (status, body) = send(lan.clone(), "POST", "/api/docks", Some(&dock_body)).await;
     assert_eq!(
         status,
         StatusCode::OK,
         "局域网来源应能登记服务器目录：{status} {body}"
     );
     let registered = body_of(status, &body);
-    let zone = registered["zones"]
+    let dock = registered["docks"]
         .as_array()
-        .and_then(|zones| zones.first())
-        .and_then(|zone| zone["id"].as_str())
+        .and_then(|docks| docks.first())
+        .and_then(|dock| dock["id"].as_str())
         .expect("登记响应必须包含刚登记的目录")
         .to_string();
 
@@ -143,7 +143,7 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
         lan.clone(),
         "POST",
         "/api/agents/preview",
-        Some(&json!({ "zone": zone, "taskId": task_id }).to_string()),
+        Some(&json!({ "dock": dock, "taskId": task_id }).to_string()),
     )
     .await;
     assert_eq!(
@@ -156,7 +156,7 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
     let expected_name = preview["name"].as_str().expect("预览应给出名称");
 
     let launch = json!({
-        "zone": zone,
+        "dock": dock,
         "taskId": task_id,
         "agentNo": agent_no,
         "expectedName": expected_name,
@@ -224,7 +224,7 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
     let root = common::TempDir::new("retro selected record");
     let herdr = common::HerdrFixture::new("retro selected record");
     let mut config = common::config(root.path().join("unused.bat").as_path(), root.path());
-    config.zones.registry_file = root.path().join("zones.json");
+    config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     let selected_id = "01a18564-c4a1-700b-81b2-4ffb35f043ed";
@@ -248,16 +248,16 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
         let lan = lan.clone();
         async move { send(lan, "POST", uri, Some(&value.to_string())).await }
     };
-    let (status, response) = post("/api/zones", json!({"id":root.path(),"path":root.path()})).await;
+    let (status, response) = post("/api/docks", json!({"id":root.path(),"path":root.path()})).await;
     assert_eq!(status, StatusCode::OK, "{response}");
-    let zone = body_of(status, &response)["zones"][0]["id"].clone();
+    let dock = body_of(status, &response)["docks"][0]["id"].clone();
     let (status, response) = post("/api/tasks", json!({"name":"Retro ticket fixture","harness":"omp","model":"default","thinking":"default","prompt":""})).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let task = body_of(status, &response)["tasks"][0]["id"].clone();
-    let (status, response) = post("/api/agents/preview", json!({"zone":zone,"taskId":task})).await;
+    let (status, response) = post("/api/agents/preview", json!({"dock":dock,"taskId":task})).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let agent_no = body_of(status, &response)["agentNo"].clone();
-    let request = |agent, harness| json!({"zone":zone,"taskId":task,"agentNo":agent_no,"input":"Review the exact selected session",
+    let request = |agent, harness| json!({"dock":dock,"taskId":task,"agentNo":agent_no,"input":"Review the exact selected session",
         "retro":common::agent_selection(agent, selected_id, harness)});
     for (agent, kind) in [("foreign-group", "omp"), ("retro-group", "pi")] {
         let (status, response) = post("/api/agents", request(agent, kind)).await;

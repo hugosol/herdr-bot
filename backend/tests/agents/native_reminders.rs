@@ -10,9 +10,9 @@ async fn tui_loads_its_pane_state_extension_once_and_does_not_forward_panel_stat
     let host = HerdrFixture::new("tui reminder boundary");
     let storage = TempDir::new("tui reminder storage");
     let server = TestServer::start(&config_with(&host, &storage)).await;
-    let cwd = storage.path().join("reminder-zone");
+    let cwd = storage.path().join("reminder-dock");
     fs::create_dir(&cwd).unwrap();
-    let zone = register(&server, &cwd).await;
+    let dock = register(&server, &cwd).await;
 
     for (harness, own_extension) in [
         ("omp", "omp-herdr-agent-state.ts"),
@@ -30,7 +30,7 @@ async fn tui_loads_its_pane_state_extension_once_and_does_not_forward_panel_stat
             }),
         ).await;
         let task_id = task["id"].as_str().unwrap();
-        let id = accept_launch(&server, &zone, task_id, "Start one owned turn").await;
+        let id = accept_launch(&server, &dock, task_id, "Start one owned turn").await;
         let view = wait_stage(&server, &id, "succeeded").await;
         let tabs = host.tabs();
         let tab = tabs.last().unwrap();

@@ -61,7 +61,7 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
     let core = settings["core"].as_table_mut().unwrap();
-    assert_eq!(core["roots"]["zone_parent"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["roots"]["dock_parent"].as_str(), Some("/*unset*/"));
     assert_eq!(core["agent"]["toolkit"].as_str(), Some("/*unset*/"));
     assert_eq!(core["operations"]["streaming"].as_str(), Some("/*unset*/"));
     assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));

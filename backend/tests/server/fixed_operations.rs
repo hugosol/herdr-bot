@@ -39,7 +39,7 @@ fn config_with_operations(
         mdns: herdr_bot::MdnsConfig::default(),
         shutdown: herdr_bot::ShutdownConfig::default(),
         sessions: herdr_bot::SessionsConfig::default(),
-        zones: herdr_bot::ZonesConfig::default(),
+        docks: herdr_bot::DocksConfig::default(),
         tasks: herdr_bot::TasksConfig::default(),
         git: herdr_bot::GitConfig::default(),
         scheduler: herdr_bot::SchedulerConfig::default(),

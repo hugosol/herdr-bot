@@ -37,7 +37,7 @@ use super::{
 };
 use crate::{
     files::{FileStore, PublishMode},
-    zones::browse::is_link_like,
+    docks::browse::is_link_like,
 };
 
 #[derive(Debug)]

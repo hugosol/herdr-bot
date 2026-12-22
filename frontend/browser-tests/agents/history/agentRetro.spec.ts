@@ -25,8 +25,8 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
       harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '', suite: null,
     }] }))
     await server.restart()
-    const zones = await post('/api/zones', { id: 'test/history', path: root })
-    const cwd = zones.zones[0].path as string
+    const docks = await post('/api/docks', { id: 'test/history', path: root })
+    const cwd = docks.docks[0].path as string
     const id = `same-native-prefix-original-${harness}`
     const fork = `same-native-prefix-fork-${harness}`
     const sourceFile = path.join(root, `${id}.jsonl`)
@@ -58,7 +58,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
     const dialog = page.getByTestId('agent-launch-dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog.getByTestId('task')).toHaveJSProperty('value', 'task-retro')
-    await expect(dialog.getByTestId('agent-zone')).toHaveJSProperty('value', 'test/history')
+    await expect(dialog.getByTestId('agent-dock')).toHaveJSProperty('value', 'test/history')
     const source = dialog.getByLabel('复盘记录')
     await expect(source.getByText(id, { exact: true })).toBeVisible()
     await expect(source.getByText(cwd, { exact: true })).toBeVisible()
@@ -154,7 +154,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
   })
 }
 
-test('Retro leaves missing Task and missing or ambiguous zone unselected', async ({ page }) => {
+test('Retro leaves missing Task and missing or ambiguous dock unselected', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const root = path.dirname(server.configPath)
   const saved = await post('/api/tasks', { name: 'Other task', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' })
@@ -166,18 +166,18 @@ test('Retro leaves missing Task and missing or ambiguous zone unselected', async
   await retro.click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog.getByTestId('task')).toHaveJSProperty('value', '')
-  await expect(dialog.getByTestId('agent-zone')).toHaveJSProperty('value', '')
+  await expect(dialog.getByTestId('agent-dock')).toHaveJSProperty('value', '')
   await expect(dialog.getByText('missing-defaults', { exact: true })).toBeVisible()
   await expect(dialog.getByTestId('agent-input')).toHaveValue('')
   await expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
   await dialog.getByTestId('agent-launch-close').click()
-  await post('/api/zones', { id: 'test/one', path: root })
-  await post('/api/zones', { id: 'test/two', path: root })
+  await post('/api/docks', { id: 'test/one', path: root })
+  await post('/api/docks', { id: 'test/two', path: root })
   await retro.click()
-  await expect(dialog.getByText('历史目录未唯一匹配已登记 zone，请选择。')).toBeVisible()
-  await expect(dialog.getByTestId('agent-zone')).toHaveJSProperty('value', '')
+  await expect(dialog.getByText('历史目录未唯一匹配已登记 Dock，请选择。')).toBeVisible()
+  await expect(dialog.getByTestId('agent-dock')).toHaveJSProperty('value', '')
   await selectAgentOption(dialog.getByTestId('task'), saved.tasks[0].id)
-  await selectAgentOption(dialog.getByTestId('agent-zone'), 'test/two')
+  await selectAgentOption(dialog.getByTestId('agent-dock'), 'test/two')
   await expect(dialog.getByTestId('agent-launch-submit')).toBeEnabled()
   expect(server.herdrTabs()).toEqual([])
 })

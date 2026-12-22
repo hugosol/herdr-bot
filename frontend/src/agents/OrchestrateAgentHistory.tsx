@@ -92,7 +92,7 @@ export function OrchestrateAgentHistory({ active, onResume }: { active: boolean;
       {list && <>
         {list.agents.length === 0 ? <p role="status">{selection.q ? '没有匹配的历史。试试其他名称。' : '暂无 Orchestrate 历史。'}</p> :
           <table className="history-table history-table--orchestrate" aria-label="历史 Agent">
-            <thead><tr><th scope="col">名称</th><th scope="col">zone</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">名称</th><th scope="col">Dock</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
             <tbody>{list.agents.map(item => {
               const selected = selectedId === item.agentId
               const detailId = `orchestrate-history-detail-${item.agentId}`
@@ -110,7 +110,7 @@ export function OrchestrateAgentHistory({ active, onResume }: { active: boolean;
                         <dt>Conversation ID</dt><dd>{item.conversationId}</dd></dl>
                     </details>
                   </div></td>
-                  <td className="orchestrate-history-zone" data-label="zone">{item.zoneId}</td>
+                  <td className="orchestrate-history-dock" data-label="Dock">{item.dockId}</td>
                   <td className="orchestrate-history-status" data-label="状态"><span data-status={item.status}>{STATUS[item.status]}</span></td>
                   <td className="orchestrate-history-action">
                     <NierButton className="history-resume" aria-label={`Resume ${item.name}`}

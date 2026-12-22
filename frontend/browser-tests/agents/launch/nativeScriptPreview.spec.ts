@@ -18,11 +18,11 @@ function write(stream, text) {
   stream.write(text, error => error ? reject(error) : resolve());
   return promise;
 }
-export default async ({ input, zone }) => {
+export default async ({ input, dock }) => {
   if (input === 'silent') return { status: 'success' };
   const marker = 'preview-out-' + input;
   const wait = async name => {
-    while (!(await Bun.file(join(zone, input + '-' + name)).exists())) await Bun.sleep(20);
+    while (!(await Bun.file(join(dock, input + '-' + name)).exists())) await Bun.sleep(20);
   };
   if (input === 'crash') {
     await write(process.stderr, marker + '-last-saved');
@@ -77,16 +77,16 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     server = await startServer({ herdr: {} })
     const endpoint = server.baseURL
     const directory = path.dirname(server.localConfigPath)
-    const zone = path.join(directory, 'preview-zone')
-    fs.mkdirSync(zone)
-    const gate = (mode: Mode, step: string) => fs.writeFileSync(path.join(zone, `${mode}-${step}`), '')
+    const dock = path.join(directory, 'preview-dock')
+    fs.mkdirSync(dock)
+    const gate = (mode: Mode, step: string) => fs.writeFileSync(path.join(dock, `${mode}-${step}`), '')
     const definitions = path.join(server.cwd, 'meta-data')
     for (const folder of ['scripts', 'bots', 'workflow-maps']) fs.mkdirSync(path.join(definitions, folder), { recursive: true })
     fs.writeFileSync(path.join(definitions, 'scripts', 'preview.ts'), source)
     fs.writeFileSync(path.join(definitions, 'bots', 'preview.json'), JSON.stringify({ id: 'preview', name: 'Preview Script Bot',
       when: '', description: '', input_rule: '', output_rule: '', script: 'preview.ts' }))
     for (const mode of modes) fs.writeFileSync(path.join(definitions, 'workflow-maps', `${mode}.json`), JSON.stringify({
-      title: mapName(mode), description: '', nodes: { work: { title: 'Work', bot_id: 'preview', input: '', zone: 'preview-zone',
+      title: mapName(mode), description: '', nodes: { work: { title: 'Work', bot_id: 'preview', input: '', dock: 'preview-dock',
         blocked_by: [], auto_approved: true } },
     }))
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
@@ -98,13 +98,13 @@ test('shows bounded live Script Bot output and recovers saved previews without e
       '\n[core.agent.pi-durable]' +
       '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(bundle) + '\n')
     await server.restart()
-    await json(await page.request.post(endpoint + '/api/zones', { data: { id: 'preview-zone', path: zone } }))
+    await json(await page.request.post(endpoint + '/api/docks', { data: { id: 'preview-dock', path: dock } }))
     const task = await json(await page.request.post(endpoint + '/api/tasks', { data: { name: 'Preview manager', taskType: 'manager', harness: 'pi-durable',
       model: 'script-preview', thinking: 'off', skill: null, prompt: '' } }))
     const managerTaskId = task.tasks.find((entry: { name: string }) => entry.name === 'Preview manager').id
     async function launch(mode: Mode) {
       const { previewId } = await json(await page.request.post(`${endpoint}/api/scheduler/maps/${mode}.json/launch-preview`, {
-        data: { managerTaskId, zone: 'preview-zone', userInput: mode },
+        data: { managerTaskId, dock: 'preview-dock', userInput: mode },
       }))
       const { agent } = await json(await page.request.post(`${endpoint}/api/workflow/launches/${previewId}/commit`, { data: { approved: true } }))
       return agent as { agentId: string; name: string }

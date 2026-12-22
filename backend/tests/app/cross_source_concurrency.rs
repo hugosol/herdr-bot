@@ -41,10 +41,10 @@ async fn launch_view(server: &TestServer, path: &str) -> Value {
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-async fn launch_pending(server: &TestServer, fixture: &HerdrFixture, zone: &str, task: &str) -> String {
-    let preview = post(server, "/api/agents/preview", json!({"zone":zone,"taskId":task})).await;
+async fn launch_pending(server: &TestServer, fixture: &HerdrFixture, dock: &str, task: &str) -> String {
+    let preview = post(server, "/api/agents/preview", json!({"dock":dock,"taskId":task})).await;
     let offset = fixture.calls().len();
-    let accepted = post(server, "/api/agents", json!({"zone":zone,"taskId":task,"agentNo":preview["agentNo"],"quickTitle":"Cross-source launch","input":"/settings"})).await;
+    let accepted = post(server, "/api/agents", json!({"dock":dock,"taskId":task,"agentNo":preview["agentNo"],"quickTitle":"Cross-source launch","input":"/settings"})).await;
     let path = format!("/api/agents/{}", accepted["launchId"].as_str().unwrap());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -87,9 +87,9 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let power = Arc::new(RecordingPowerOff::default());
         let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, power.clone(), sessions)).await;
         fs::write(fixture.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
-        let zone = root.path().join("zone"); fs::create_dir(&zone).unwrap();
-        let zones = post(&server, "/api/zones", json!({"id": zone, "path":zone})).await;
-        let zone = zones["zones"][0]["id"].as_str().unwrap();
+        let dock = root.path().join("dock"); fs::create_dir(&dock).unwrap();
+        let docks = post(&server, "/api/docks", json!({"id": dock, "path":dock})).await;
+        let dock = docks["docks"][0]["id"].as_str().unwrap();
         let tasks = post(&server, "/api/tasks", json!({"name":"Cross source", "harness":harness,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
         let first = tasks["tasks"][0]["id"].as_str().unwrap();
         let renamed = post(&server, "/api/tasks", json!({"name":"Cross source renamed", "harness":harness,"model":"default","thinking":"default","skill":null,"prompt":""})).await;
@@ -99,12 +99,12 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         event(&server, &agent, "state", Some(json!({"value":"working"}))).await;
         post(&server, "/api/shutdown/monitor", json!({"agentId":agent.agent_id,"selected":true})).await;
         let mut managed_ids = Vec::new();
-        for (round, task, name) in [(1,first,"[Cross source] zone · Cross-source launch"),
-            (2,renamed,"[Cross source renamed] zone · Cross-source launch")] {
+        for (round, task, name) in [(1,first,"[Cross source] dock · Cross-source launch"),
+            (2,renamed,"[Cross source renamed] dock · Cross-source launch")] {
             let release = root.path().join(format!("release-{round}"));
             let managed_native = format!("{id}-managed-{round}");
             fixture.set_behavior(json!({"native_session":{"source":format!("herdr:{harness}"),"agent":harness,"kind":"id","value":managed_native},"native_session_gate":{"wait_for_file":release,"timeout_ms":40000}}));
-            let pending = launch_pending(&server,&fixture,zone,task).await;
+            let pending = launch_pending(&server,&fixture,dock,task).await;
             clock.advance(Duration::from_secs(9));
             event(&server, &agent, "heartbeat", None).await;
             let intent_before_failure = snapshot(&server).await;

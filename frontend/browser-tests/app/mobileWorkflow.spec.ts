@@ -16,14 +16,14 @@ import {
   scrollToDialogAction,
   selectAgentOption,
   switchToTaskList,
-  zoneRowFor,
+  dockRowFor,
 } from '../support/ui'
 
 /**
  * 电脑与手机尺寸下的真实浏览器工作流（P45 / H2 的自动部分）。
  *
  * 桌面与移动各用一份独立服务、独立目录和真实浏览器完成同一组操作：Task 新增、读取、编辑、删除，
- * 以及从 zone 打开发起弹窗、选择 Task、键盘输入、提交、观察两个阶段和成功/失败结果。移动尺寸另外
+ * 以及从 Dock 打开发起弹窗、选择 Task、键盘输入、提交、观察两个阶段和成功/失败结果。移动尺寸另外
  * 检查没有横向溢出、弹窗在视口内可滚动、关键控件保持触控目标，并用触摸事件点按。
  *
  * 手机实机体验（H2）仍需用户确认；本文件只证明窄屏真实浏览器的可用性，不冒充真机结论。
@@ -76,26 +76,26 @@ skill: null, prompt: '' }
 const MULTILINE_INPUT = '第一行任务：检查登录\n第二行任务：保留缩进\n第三行任务：完成'
 
 let server: E2EServer | null = null
-let zoneRoot: string | null = null
+let dockRoot: string | null = null
 
 test.afterEach(async () => {
   try { await server?.cleanup() }
   finally {
     server = null
-    if (zoneRoot !== null) {
-      fs.rmSync(zoneRoot, { recursive: true, force: true })
-      zoneRoot = null
+    if (dockRoot !== null) {
+      fs.rmSync(dockRoot, { recursive: true, force: true })
+      dockRoot = null
     }
   }
 })
 
 /** 预建一个普通目录并登记到真实服务。 */
-async function prepareZone(baseURL: string) {
-  zoneRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot mobile workflow '))
-  const directory = path.join(zoneRoot, 'alpha')
+async function prepareDock(baseURL: string) {
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot mobile workflow '))
+  const directory = path.join(dockRoot, 'alpha')
   fs.mkdirSync(directory)
-  const listed = await jsonPost(baseURL, '/api/zones', { id: 'test/zone', path: directory })
-  return { zone: listed.zones[0].id as string, cwd: directory }
+  const listed = await jsonPost(baseURL, '/api/docks', { id: 'test/dock', path: directory })
+  return { dock: listed.docks[0].id as string, cwd: directory }
 }
 
 function taskFields(view: TaskView) {
@@ -211,7 +211,7 @@ for (const profile of PROFILES) {
 
     test(`${profile.label}发起 Agent 的各入口隔离背景、恢复焦点并使用一致的表单和按钮`, async ({ page }) => {
       server = await startServer({ herdr: {} })
-      const { zone, cwd } = await prepareZone(server.baseURL)
+      const { dock, cwd } = await prepareDock(server.baseURL)
       await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
       await registerAgent(server, 'modal-history', { harness: 'omp', cwd, sessionName: '历史来源' })
       await page.goto(server.baseURL)
@@ -220,8 +220,8 @@ for (const profile of PROFILES) {
         await opener.press('Enter')
         const dialog = page.getByRole('dialog', { name: /发起 Agent/ })
         await expect(dialog.getByRole('heading')).toBeFocused()
-        const zoneField = dialog.getByRole('combobox', { name: 'zone', exact: true })
-        await expect(zoneField).toBeEnabled()
+        const dockField = dialog.getByRole('combobox', { name: 'Dock', exact: true })
+        await expect(dockField).toBeEnabled()
         const task = dialog.getByTestId('task')
         if (empty) {
           await expect(task).toHaveText('没有可用的 Task')
@@ -231,7 +231,7 @@ for (const profile of PROFILES) {
         const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
         await expect(title).toBeFocused()
         await page.keyboard.press('Tab')
-        await expect(zoneField).toBeFocused()
+        await expect(dockField).toBeFocused()
         await page.keyboard.press('Shift+Tab')
         await expect(title).toBeFocused()
         // Even a direct focus request cannot move focus behind a native modal.
@@ -265,17 +265,17 @@ for (const profile of PROFILES) {
       await expect(page.getByTestId('agent-input')).toBeEditable()
       await page.getByTestId('agent-launch-close').click()
       await openFiles(page, profile.hasTouch)
-      expect(await checkEntry(zoneRowFor(page, zone).getByTestId('zone-launch-agent'))).toEqual(standard)
+      expect(await checkEntry(dockRowFor(page, dock).getByTestId('dock-launch-agent'))).toEqual(standard)
       expect(server.herdrTabs()).toEqual([])
     })
 
-    test(`${profile.label}浏览器完成 Task 管理与从 zone 发起 Agent`, { tag: '@time-contract' }, async ({ page }) => {
+    test(`${profile.label}浏览器完成 Task 管理与从 Dock 发起 Agent`, { tag: '@time-contract' }, async ({ page }) => {
       server = await startServer({
         herdr: {
           behavior: { agent_start_delay_ms: 2_000, prompt_delay_ms: 1_500 },
         },
       })
-      const { zone, cwd } = await prepareZone(server.baseURL)
+      const { dock, cwd } = await prepareDock(server.baseURL)
       await page.goto(server.baseURL)
       await expectNoHorizontalOverflow(page)
 
@@ -335,14 +335,14 @@ for (const profile of PROFILES) {
         literal: LAUNCH_TASK,
       })
 
-      // 从 zone 行打开发起弹窗：绑定正确 zone，Task 可选，名称由后端预览。
+      // 从 Dock 行打开发起弹窗：绑定正确 Dock，Task 可选，名称由后端预览。
       await openFiles(page, profile.hasTouch)
-      const zoneRow = zoneRowFor(page, zone)
-      await expect(zoneRow).toHaveCount(1)
-      await activate(zoneRow.getByTestId('zone-launch-agent'), profile.hasTouch)
+      const dockRow = dockRowFor(page, dock)
+      await expect(dockRow).toHaveCount(1)
+      await activate(dockRow.getByTestId('dock-launch-agent'), profile.hasTouch)
       const dialog = page.getByTestId('agent-launch-dialog')
       await expect(dialog).toBeVisible()
-      await expect(dialog.getByTestId('agent-zone')).toContainText(zone)
+      await expect(dialog.getByTestId('agent-dock')).toContainText(dock)
       await expectDialogInsideViewport(dialog)
       if (profile.isMobile) await expectTouchTargets(dialog)
 
@@ -354,7 +354,7 @@ for (const profile of PROFILES) {
       await expect(task).toContainText(LAUNCH_TASK.name)
       await selectAgentOption(task, (await server.getTasks()).tasks[0].id, profile.hasTouch)
       await expect(preview).toHaveText(automaticName ?? '')
-      await expect(preview).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
+      await expect(preview).toHaveText(/^\[创建用\] dock · [0-9a-f]{6}$/)
       const previewName = (await preview.textContent()) ?? ''
       expect(previewName.length).toBeGreaterThan(0)
 
@@ -425,7 +425,7 @@ for (const profile of PROFILES) {
         { timeout: 10_000 },
       )
       await expect(dialog.getByTestId('agent-result-name')).toHaveText(previewName)
-      await expect(dialog.getByTestId('agent-result-zone')).toHaveText(cwd)
+      await expect(dialog.getByTestId('agent-result-dock')).toHaveText(cwd)
 
       // 外部记录独立证明名称、目录与一次多行投递。
       const tabs = server.herdrTabs()
@@ -445,7 +445,7 @@ for (const profile of PROFILES) {
       await scrollToDialogAction(dialog, close)
       await activate(close, profile.hasTouch)
       await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
-      await expect(zoneRow.getByTestId('zone-launch-agent')).toBeFocused()
+      await expect(dockRow.getByTestId('dock-launch-agent')).toBeFocused()
       await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
 
       // 关闭弹窗不等于取消后端已接受的创建：外部没有额外创建或重发。
@@ -463,16 +463,16 @@ test.describe('移动尺寸失败结果', () => {
     server = await startServer({
       herdr: { behavior: { agent_start_delay_ms: 500, prompt_delay_ms: 1_200, reject_input: 'controlled refusal' } },
     })
-    const { zone, cwd } = await prepareZone(server.baseURL)
+    const { dock, cwd } = await prepareDock(server.baseURL)
     await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
 
     await page.goto(server.baseURL)
     await openFiles(page, true)
-    const zoneRow = zoneRowFor(page, zone)
-    await zoneRow.getByTestId('zone-launch-agent').tap()
+    const dockRow = dockRowFor(page, dock)
+    await dockRow.getByTestId('dock-launch-agent').tap()
     const dialog = page.getByTestId('agent-launch-dialog')
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
+    await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[创建用\] dock · [0-9a-f]{6}$/)
 
     await dialog.getByTestId('agent-input').fill('会被拒绝的指示')
     await page.setViewportSize({ width: 320, height: 360 })
@@ -494,7 +494,7 @@ test.describe('移动尺寸失败结果', () => {
     await expect(failure).toContainText('不会自动重发')
     await expect(failure).toContainText('controlled refusal')
     await expect(dialog.getByTestId('agent-result-name')).toBeVisible()
-    await expect(dialog.getByTestId('agent-result-zone')).toHaveText(cwd)
+    await expect(dialog.getByTestId('agent-result-dock')).toHaveText(cwd)
 
     // 长失败结果与定位信息之后，弹窗仍可滚动、关闭按钮可达。
     await expectDialogInsideViewport(dialog)

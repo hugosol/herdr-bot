@@ -6,15 +6,15 @@ import { startServer, type E2EServer } from '../support/support'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-test('unset core paths explain disabled Zone creation and rejected operations without blocking registration', async ({ page }, info) => {
+test('unset core paths explain disabled Dock creation and rejected operations without blocking registration', async ({ page }, info) => {
   server = await startServer({ safeShutdown: true })
   await server.stop()
   fs.appendFileSync(server.localConfigPath, `
-zone_parent = '/*unset*/'
+dock_parent = '/*unset*/'
 [operations.start]
 script = '\${core.operations.streaming}/start-all.bat'
-[zones]
-create_parent_directory = '\${core.roots.zone_parent}'
+[docks]
+create_parent_directory = '\${core.roots.dock_parent}'
 [core.operations]
 streaming = '/*unset*/'
 `)
@@ -27,10 +27,10 @@ streaming = '/*unset*/'
   await page.screenshot({ path: info.outputPath('missing-streaming.png') })
   await page.getByTestId('server-back').click()
   await page.getByTestId('tab-files').click()
-  await expect(page.getByTestId('create-unavailable')).toContainText('core.roots.zone_parent')
+  await expect(page.getByTestId('create-unavailable')).toContainText('core.roots.dock_parent')
   await expect(page.getByTestId('create-open')).toBeDisabled()
   await expect(page.getByTestId('register-open')).toBeEnabled()
-  await page.screenshot({ path: info.outputPath('missing-zone-parent.png') })
+  await page.screenshot({ path: info.outputPath('missing-dock-parent.png') })
 })
 
 test('P51: App fixed scripts return script receipts even with no App running', async ({ page }) => {

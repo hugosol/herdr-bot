@@ -8,13 +8,13 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
 
-/// Reject links, reparse points and streams; the file need not be in a zone.
+/// Reject links, reparse points and streams; the file need not be in a dock.
 pub(super) fn check_input_path(path: &str) -> Result<(), String> {
     let file = Path::new(path);
     if !file.is_absolute() { return Err("文件输入必须是绝对地址".into()); }
     let parent = file.parent().and_then(Path::to_str).ok_or("文件输入缺少有效父目录")?;
     let name = file.file_name().and_then(|name| name.to_str()).ok_or("文件输入缺少有效文件名")?;
-    crate::zones::browse::checked_file(parent, name).map(drop).map_err(|error| error.message())
+    crate::docks::browse::checked_file(parent, name).map(drop).map_err(|error| error.message())
 }
 
 /// Check readability without reading bytes or retaining a handle.
@@ -30,7 +30,7 @@ pub(crate) struct RunPreflightRequest {
     #[serde(default)]
     pub manager_task_id: String,
     #[serde(default)]
-    pub zone: String,
+    pub dock: String,
     #[serde(default)]
     pub user_input: String,
     #[serde(default, deserialize_with = "object_array")]
@@ -47,7 +47,7 @@ pub(crate) struct RunPreflight {
     #[serde(skip)]
     pub(crate) map: WorkflowMap,
     #[serde(skip)]
-    pub zone_bindings: BTreeMap<String, String>,
+    pub dock_bindings: BTreeMap<String, String>,
     #[serde(skip)]
     pub(crate) map_source: String,
 }
@@ -123,34 +123,34 @@ fn check_role(tasks: &crate::tasks::Snapshot, id: &str, role: TaskType, durable:
 
 // Root checks belong to this preflight only. Keep diagnostics per reference,
 // even when several nodes or file rules share an unavailable directory.
-struct ZoneChecks<'a> {
-    registered: &'a [crate::zones::RegisteredZone],
-    roots: BTreeMap<&'a str, Result<&'a str, crate::zones::browse::BrowseError>>,
+struct DockChecks<'a> {
+    registered: &'a [crate::docks::RegisteredDock],
+    roots: BTreeMap<&'a str, Result<&'a str, crate::docks::browse::BrowseError>>,
 }
 
-impl ZoneChecks<'_> {
+impl DockChecks<'_> {
     fn check(&mut self, requested: &str, target: &'static str) -> Result<(), PreflightIssue> {
         if requested.trim().is_empty() {
-            return Err(PreflightIssue::new("zone-required", target, "请选择或填写已登记的 zone ID；请回到 zone 登记或 node 定义修正。"));
+            return Err(PreflightIssue::new("dock-required", target, "请选择或填写已登记的 Dock ID；请回到 Dock 登记或 node 定义修正。"));
         }
         if !self.roots.contains_key(requested) {
-            let zone = self.registered.iter().find(|zone| zone.id == requested)
-                .ok_or_else(|| PreflightIssue::new("zone-not-registered", target, format!("zone ID {requested} 未在本机绑定；请在 zone 登记中绑定目录。旧 Map 路径请先显式迁移。")))?;
-            self.roots.insert(&zone.id, crate::zones::browse::checked_root(&zone.path).map(|_| zone.path.as_str()));
+            let dock = self.registered.iter().find(|dock| dock.id == requested)
+                .ok_or_else(|| PreflightIssue::new("dock-not-registered", target, format!("Dock ID {requested} 未在本机绑定；请在 Dock 登记中绑定目录。旧 Map 路径请先显式迁移。")))?;
+            self.roots.insert(&dock.id, crate::docks::browse::checked_root(&dock.path).map(|_| dock.path.as_str()));
         }
         self.roots[requested].as_ref().map(|_| ())
             .map_err(|error| PreflightIssue::new(error.code(), target, error.message()))
     }
 }
 
-fn check_node_zones(zones: &mut ZoneChecks<'_>, node: &crate::scheduler::maps::MapNode, manager_zone: Option<&str>, issues: &mut Vec<PreflightIssue>) {
-    if let Some(zone) = node.zone.fixed() {
-        if let Err(issue) = zones.check(zone, "node") { issues.push(issue); }
+fn check_node_docks(docks: &mut DockChecks<'_>, node: &crate::scheduler::maps::MapNode, manager_dock: Option<&str>, issues: &mut Vec<PreflightIssue>) {
+    if let Some(dock) = node.dock.fixed() {
+        if let Err(issue) = docks.check(dock, "node") { issues.push(issue); }
     }
     for rule in &node.input_rule {
-        if let InputRule::File { zone_id, .. } = rule {
-            if let Some(zone) = zone_id.as_deref().or(manager_zone) {
-                if let Err(issue) = zones.check(zone, "file") { issues.push(issue); }
+        if let InputRule::File { dock_id, .. } = rule {
+            if let Some(dock) = dock_id.as_deref().or(manager_dock) {
+                if let Err(issue) = docks.check(dock, "file") { issues.push(issue); }
             }
         }
     }
@@ -158,8 +158,8 @@ fn check_node_zones(zones: &mut ZoneChecks<'_>, node: &crate::scheduler::maps::M
 
 fn check_map_calls(
     state: &crate::AppState, access: &FileAccess, directory: &Path, map: &WorkflowMap, bots: &BotCatalog,
-    tasks: &crate::tasks::Snapshot, zones: &mut ZoneChecks<'_>,
-    manager_zone: Option<&str>, durable: bool, path: &mut Vec<String>, issues: &mut Vec<PreflightIssue>,
+    tasks: &crate::tasks::Snapshot, docks: &mut DockChecks<'_>,
+    manager_dock: Option<&str>, durable: bool, path: &mut Vec<String>, issues: &mut Vec<PreflightIssue>,
 ) {
     for (id, node) in &map.nodes {
         let node = &node.0;
@@ -212,7 +212,7 @@ fn check_map_calls(
                                     issues.push(PreflightIssue::new(error.code, "node", error.message));
                                 }
                                 path.push(target.clone());
-                                check_map_calls(state, access, directory, &child, bots, tasks, zones, node.zone.fixed(), durable, path, issues);
+                                check_map_calls(state, access, directory, &child, bots, tasks, docks, node.dock.fixed(), durable, path, issues);
                                 path.pop();
                             }
                             Err(error) => issues.push(PreflightIssue::new(error.code, "map", format!("目标 Map {target} 无法读取：{}", error.message))),
@@ -222,7 +222,7 @@ fn check_map_calls(
                 _ => issues.push(PreflightIssue::new("bot-task-required", "bot", format!("Bot {} 尚未绑定唯一的 Task 或 Map 执行目标。", bot.id))),
             },
         }
-        check_node_zones(zones, node, manager_zone, issues);
+        check_node_docks(docks, node, manager_dock, issues);
         for issue in &mut issues[first_issue..] {
             if issue.node_id.is_none() {
                 issue.node_id = Some(id.clone());
@@ -290,17 +290,17 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     if map.nodes.is_empty() {
         return Err(PreflightFailure(vec![PreflightIssue::new("map-empty", "map", "空 Map 不能启动；请返回 Map 新增 node。")]));
     }
-    let registered = state.zones.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "zone", error.message())]))?;
-    let mut zones = ZoneChecks { registered: &registered, roots: BTreeMap::new() };
+    let registered = state.docks.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "dock", error.message())]))?;
+    let mut docks = DockChecks { registered: &registered, roots: BTreeMap::new() };
     let mut issues = Vec::new();
     issues.extend(input_issues(map_name, map.input_files(), &input.file_inputs, false));
     if let Some(issue) = check_role(tasks, &input.manager_task_id, TaskType::Manager, durable, "manager") { issues.push(issue); }
-    if let Err(issue) = zones.check(&input.zone, "manager") { issues.push(issue); }
+    if let Err(issue) = docks.check(&input.dock, "manager") { issues.push(issue); }
     if durable && crate::pi_durable::native_map_runtime(state) {
         for (id, node) in &map.nodes {
             let first_issue = issues.len();
             if id.is_empty() { issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。")); }
-            check_node_zones(&mut zones, &node.0, Some(&input.zone), &mut issues);
+            check_node_docks(&mut docks, &node.0, Some(&input.dock), &mut issues);
             for issue in &mut issues[first_issue..] {
                 issue.node_id = Some(id.clone());
                 issue.bot_id = Some(node.0.bot_id.clone());
@@ -309,7 +309,7 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     } else {
         with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
             let bots = read_bots(access, &state.bot_directory)?;
-            check_map_calls(state, access, &state.map_directory, &map, &bots, tasks, &mut zones, Some(&input.zone), durable, &mut path, &mut issues);
+            check_map_calls(state, access, &state.map_directory, &map, &bots, tasks, &mut docks, Some(&input.dock), durable, &mut path, &mut issues);
             Ok(())
         }).map_err(PreflightFailure::directory)?;
     }
@@ -318,22 +318,22 @@ pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'
     }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     // Only the root Map's bindings are frozen, not its nested calls.
-    let mut zone_bindings = BTreeMap::new();
+    let mut dock_bindings = BTreeMap::new();
     let mut bind = |id: &str| {
-        if let Some(Ok(path)) = zones.roots.remove(id) {
-            zone_bindings.insert(id.to_owned(), path.to_owned());
+        if let Some(Ok(path)) = docks.roots.remove(id) {
+            dock_bindings.insert(id.to_owned(), path.to_owned());
         }
     };
-    bind(&input.zone);
+    bind(&input.dock);
     for node in map.nodes.values() {
-        if let Some(id) = node.0.zone.fixed() { bind(id); }
+        if let Some(id) = node.0.dock.fixed() { bind(id); }
         for rule in &node.0.input_rule {
-            if let InputRule::File { zone_id: Some(id), .. } = rule { bind(id); }
+            if let InputRule::File { dock_id: Some(id), .. } = rule { bind(id); }
         }
     }
     let naming = super::RunNaming {
         map_path: vec![map.title.clone()],
         node_titles: map.nodes.iter().map(|(id, node)| (id.clone(), node.0.title.clone())).collect(),
     };
-    Ok(RunPreflight { naming, map, zone_bindings, map_source })
+    Ok(RunPreflight { naming, map, dock_bindings, map_source })
 }

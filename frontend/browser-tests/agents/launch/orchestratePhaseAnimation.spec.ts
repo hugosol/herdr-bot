@@ -16,7 +16,7 @@ function phaseFrames(rootPhase: string, runningPhase: string, waitingPhase: stri
     conversationId: 2, status: 'active', nodes: [] }
   const waitingCall = { callId: 'waiting-call', parentCallId: 'root-call', mapTitle: '等待流程',
     conversationId: 3, status: 'active', nodes: [] }
-  const agent = { agentId, runId, zoneId: 'phase-zone', name: 'Phase Agent', model: 'fixture/mechanical', thinking: 'medium',
+  const agent = { agentId, runId, dockId: 'phase-dock', name: 'Phase Agent', model: 'fixture/mechanical', thinking: 'medium',
     conversationId: 1, status: 'ready' }
   const snapshot = { ...agent, focusedConversationId: focused, messages: [], working: false,
     workflow: { calls: [rootCall, runningCall, waitingCall] },
@@ -59,7 +59,7 @@ test('orchestrate:phase locates the first failed branch only on request and keep
   const server = await startServer()
   const allowFailures = Promise.withResolvers<void>()
   const allowRefresh = Promise.withResolvers<void>()
-  const agent = { agentId, runId, zoneId: 'phase-zone', name: 'Chief', model: 'fixture/mechanical', thinking: 'medium',
+  const agent = { agentId, runId, dockId: 'phase-dock', name: 'Chief', model: 'fixture/mechanical', thinking: 'medium',
     conversationId: 1, status: 'ready' }
   function frame(status: 'launched' | 'failed', focusedConversationId = 1) {
     // The first failed call in the feed belongs to the second branch in the tree.

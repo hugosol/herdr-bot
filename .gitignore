@@ -54,12 +54,12 @@ __pycache__/
 
 # 集中运行数据（含临时写入、会话与一次性切换标记）；可由 UI 或手工编辑的定义数据 meta-data 不忽略。
 .data/
-.manager-zone/
+.manager-dock/
 
 # 旧根目录运行数据仍忽略，首次切换前后均不应被误加入 Git。
-# zone 登记列表的旧运行时文件
-/zones.json
-/zones.json.tmp
+# Dock 登记列表的旧运行时文件
+/docks.json
+/docks.json.tmp
 
 # Bot 的旧根目录运行文件与一次性迁移备份（旧路径仍不能入库）
 /bot-templates.json

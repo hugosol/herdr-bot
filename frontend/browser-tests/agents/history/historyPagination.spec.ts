@@ -139,7 +139,7 @@ for (const width of [1280, 390]) {
     await server.restart()
     const records = Array.from({ length: 101 }, (_, index) => ({
       agentId: index.toString(16).padStart(32, '0'), name: `Report ${index} Review ${index % 2 ? 'AX' : '%_'}`,
-      zoneId: 'zone-only', firstRecordedAt: 946684800000 - index * 1000,
+      dockId: 'dock-only', firstRecordedAt: 946684800000 - index * 1000,
     }))
     seedOrchestrateHistory(server, records)
     const reads: URL[] = []
@@ -179,7 +179,7 @@ for (const width of [1280, 390]) {
     await pager(page).getByRole('button', { name: '上一页' }).click()
     await expect(rows.first()).toHaveAccessibleName('Report 0 Review %_')
     await expect(rows.first()).toBeInViewport()
-    for (const excluded of [records[100].zoneId, records[100].agentId]) {
+    for (const excluded of [records[100].dockId, records[100].agentId]) {
       await search.fill(excluded)
       await expect(history.getByText('没有匹配的历史。试试其他名称。')).toBeVisible()
       await expect(history.getByRole('navigation')).toHaveCount(0)

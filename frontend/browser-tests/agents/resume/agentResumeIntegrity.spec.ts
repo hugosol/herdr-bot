@@ -42,11 +42,11 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
   const name = `Integrity ${harness}`
   if (policy === 'filtered') {
     server.setHerdrBehavior({ native_session: { agent: harness, source: `herdr:${harness}`, kind: 'path', value: native } })
-    await accepted('/api/zones', { id: 'test/zone', path: cwd })
+    await accepted('/api/docks', { id: 'test/dock', path: cwd })
     const saved = await accepted('/api/tasks', { name, harness, model: 'default', thinking: 'default', prompt: 'INITIAL ONLY' })
     const taskId = saved.tasks[0].id
-    const preview = await accepted('/api/agents/preview', { zone: 'test/zone', taskId: taskId })
-    const job = await accepted('/api/agents', { zone: 'test/zone', taskId: taskId, agentNo: preview.agentNo, input: 'SEED ONLY' })
+    const preview = await accepted('/api/agents/preview', { dock: 'test/dock', taskId: taskId })
+    const job = await accepted('/api/agents', { dock: 'test/dock', taskId: taskId, agentNo: preview.agentNo, input: 'SEED ONLY' })
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
     await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
     fs.unlinkSync(optional)

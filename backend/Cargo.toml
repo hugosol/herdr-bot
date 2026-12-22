@@ -215,8 +215,8 @@ name = "no_auto_termination"
 path = "tests/server/no_auto_termination.rs"
 
 [[test]]
-name = "omp_zone_history"
-path = "tests/agents/omp_zone_history.rs"
+name = "omp_dock_history"
+path = "tests/agents/omp_dock_history.rs"
 
 [[test]]
 name = "path_config"
@@ -227,8 +227,8 @@ name = "persistence"
 path = "tests/app/persistence.rs"
 
 [[test]]
-name = "pi_zone_history"
-path = "tests/agents/pi_zone_history.rs"
+name = "pi_dock_history"
+path = "tests/agents/pi_dock_history.rs"
 
 [[test]]
 name = "recovery"
@@ -311,46 +311,46 @@ name = "tasks"
 path = "tests/tasks/tasks.rs"
 
 [[test]]
-name = "zone_browse"
-path = "tests/zones/zone_browse.rs"
+name = "dock_browse"
+path = "tests/docks/dock_browse.rs"
 
 [[test]]
-name = "zone_commit"
-path = "tests/zones/git/zone_commit.rs"
+name = "dock_commit"
+path = "tests/docks/git/dock_commit.rs"
 
 [[test]]
-name = "zone_create"
-path = "tests/zones/zone_create.rs"
+name = "dock_create"
+path = "tests/docks/dock_create.rs"
 
 [[test]]
-name = "zone_diff"
-path = "tests/zones/git/zone_diff.rs"
+name = "dock_diff"
+path = "tests/docks/git/dock_diff.rs"
 
 [[test]]
-name = "zone_git_status"
-path = "tests/zones/git/zone_git_status.rs"
+name = "dock_git_status"
+path = "tests/docks/git/dock_git_status.rs"
 
 [[test]]
-name = "zone_integration"
-path = "tests/app/zone_integration.rs"
+name = "dock_integration"
+path = "tests/app/dock_integration.rs"
 
 [[test]]
-name = "zone_portability"
-path = "tests/zones/zone_portability.rs"
+name = "dock_portability"
+path = "tests/docks/dock_portability.rs"
 
 [[test]]
-name = "zone_reader"
-path = "tests/zones/zone_reader.rs"
+name = "dock_reader"
+path = "tests/docks/dock_reader.rs"
 
 [[test]]
-name = "zone_registry"
-path = "tests/zones/zone_registry.rs"
+name = "dock_registry"
+path = "tests/docks/dock_registry.rs"
 
 [[test]]
-name = "zone_sync"
-path = "tests/zones/git/zone_sync.rs"
+name = "dock_sync"
+path = "tests/docks/git/dock_sync.rs"
 
 [[test]]
-name = "zone_watch"
-path = "tests/zones/zone_watch.rs"
+name = "dock_watch"
+path = "tests/docks/dock_watch.rs"
 

@@ -37,8 +37,8 @@ test('standalone Windows install and in-place upgrade', async t => {
         'GETTING-STARTED.md', 'agent-host', 'backend', 'herdr-bot.exe', 'herdr-bot.toml', 'lib',
         'meta-data', 'migrate-chat-names.exe', 'migrate-config.exe', 'migrate-orchestrate-history.exe', 'scripts', 'setup.md', 'setup.toml', 'static',
     ]);
-    assert.deepEqual(files(join(dir, 'scripts')), ['migrate-agents.py']);
-    assert.deepEqual(files(join(dir, 'backend')), [join('database', '002_to_003_agents.sql')]);
+    assert.deepEqual(files(join(dir, 'scripts')), ['migrate-agents.py', 'migrate-docks.py']);
+    assert.deepEqual(files(join(dir, 'backend')), [join('database', '002_to_003_agents.sql'), join('database', '003_to_004_docks.sql')]);
     const system = read('herdr-bot.toml');
     assert.match(system, /^local_file = "config\.toml"$/m);
     assert.match(system, /^static_directory = "\$\{core\.roots\.project\}\/static"/m);
@@ -72,7 +72,7 @@ test('standalone Windows install and in-place upgrade', async t => {
     const product = files(dir).filter(file => !file.startsWith('meta-data' + sep));
     const upgrade = join(temp, 'upgrade');
     for (const folder of ['.data', 'meta-data', 'agent-host']) mkdirSync(join(upgrade, folder), { recursive: true });
-    const user = ['config.toml', 'meta-data/tasks.json', 'meta-data/task-options.toml', 'agent-host/custom.mts', '.data/zones.json'];
+    const user = ['config.toml', 'meta-data/tasks.json', 'meta-data/task-options.toml', 'agent-host/custom.mts', '.data/docks.json'];
     for (const file of user) writeFileSync(join(upgrade, file), 'user edit');
     writeFileSync(join(upgrade, 'herdr-bot.toml'), 'old product');
     execFileSync(tar, ['-xf', archive('-update')], { cwd: upgrade });

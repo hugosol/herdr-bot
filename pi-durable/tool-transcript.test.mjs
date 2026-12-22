@@ -57,21 +57,21 @@ test('projects unknown tools, bounds all three details, and leaves native record
 
 test('emits the same recorded error and business payload for incremental live and replay views', () => {
   const entries = [calls(1, [
-    ['d', 'chief_delegate', { botId: 'map-bot', zoneId: 'work', input: 'first line\nsecond line', managerTaskId: 'manager' }],
+    ['d', 'chief_delegate', { botId: 'map-bot', dockId: 'work', input: 'first line\nsecond line', managerTaskId: 'manager' }],
     ['f', 'chief_definitions', { kind: 'maps', id: 'sample' }],
     ['r', 'run', { action: 'dispatch', nodes: ['review'] }],
     ['s', 'chief_report', { body: { summary: 'Needs review', result: 'blocked' } }],
     ['u', 'chief_resend_report', { id: 'saved-1' }],
     ['v', 'chief_read_report', { id: 'saved-2' }],
-    ['l', 'chief_delegate', { botId: 'unknown-bot', zoneId: 'work' }],
-    ['t', 'chief_delegate', { botId: 'task-bot', zoneId: 'work' }],
+    ['l', 'chief_delegate', { botId: 'unknown-bot', dockId: 'work' }],
+    ['t', 'chief_delegate', { botId: 'task-bot', dockId: 'work' }],
   ]), result(2, 'f', { map: { title: 'Example' } }), result(3, 'd', { targetKind: 'map', status: 'accepted', callId: 'map-42' }),
   result(4, 'r', { status: 'accepted', mapTitle: 'Example', attempts: [{ nodeId: 'review', attemptId: 'attempt-1' }] }),
   result(5, 's', { saved: true, report: { id: 'saved-1' }, notification: { status: 'uncertain' } }),
   result(6, 'u', { code: 'confirmation-refused', message: 'Operator declined' }, true),
   result(7, 'v', { report: { id: 'saved-2', body: { summary: 'Read\nthis report', result: 'blocked' } } }),
   result(8, 'l', { code: 'launch-unknown', message: 'Receipt lost' }, true),
-  result(9, 't', { launchId: 'native-task-1', name: 'Delegated agent', zone: 'work', taskId: 'leaf-task',
+  result(9, 't', { launchId: 'native-task-1', name: 'Delegated agent', dock: 'work', taskId: 'leaf-task',
     agentId: 'child-agent', stage: 'starting', inputSubmitted: false })];
   const live = toolTranscript(42);
   const pending = live([entries[0]], { tools: [{ callId: 'd', status: 'waiting' }] }).tools;

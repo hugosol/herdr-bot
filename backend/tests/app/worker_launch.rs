@@ -48,17 +48,17 @@ fn stop(panel: Panel, worker: OwnedHandle) -> String {
 }
 
 async fn prepare(panel: &Panel, root: &Path) -> Value {
-    let zone = root.join("zone");
-    fs::create_dir(&zone).unwrap();
-    body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id":"owned", "path":zone}).to_string()).await);
+    let dock = root.join("dock");
+    fs::create_dir(&dock).unwrap();
+    body(post_json_over_tcp(panel.addr, "/api/docks", &json!({"id":"owned", "path":dock}).to_string()).await);
     save(panel).await
 }
 
 async fn start_agent(panel: &Panel, task: &Value) -> String {
     let preview = body(post_json_over_tcp(panel.addr, "/api/agents/preview",
-        &json!({"zone":"owned", "taskId":task["id"]}).to_string()).await);
+        &json!({"dock":"owned", "taskId":task["id"]}).to_string()).await);
     let response = post_json_over_tcp(panel.addr, "/api/agents", &json!({
-        "zone":"owned", "taskId":task["id"], "agentNo":preview["agentNo"], "sendInitialMessage":false
+        "dock":"owned", "taskId":task["id"], "agentNo":preview["agentNo"], "sendInitialMessage":false
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -413,7 +413,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
-    let observed = root.join("zone/observed");
+    let observed = root.join("dock/observed");
     let deadline = Instant::now() + Duration::from_secs(8);
     while !observed.exists() {
         assert!(Instant::now() < deadline, "terminal did not report its process");
@@ -474,10 +474,10 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
-    let done = root.join("zone/done");
+    let done = root.join("dock/done");
     assert!(common::wait_until(Duration::from_secs(8), || done.exists()).await, "Direct did not launch the owned OMP CLI");
     panel.finish();
-    assert_eq!(fs::read_to_string(root.join("zone/tool")).unwrap(), "409");
+    assert_eq!(fs::read_to_string(root.join("dock/tool")).unwrap(), "409");
     assert_eq!(fs::read_to_string(done).unwrap(), "200");
 }
 
@@ -520,7 +520,7 @@ async fn p50_built_js_client_can_bind_a_new_agent_process() {
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
-    let response = root.join("zone/response");
+    let response = root.join("dock/response");
     let deadline = Instant::now() + Duration::from_secs(8);
     while !response.exists() {
         assert!(Instant::now() < deadline, "custom launch never acquired process proof");
@@ -559,7 +559,7 @@ async fn p48_only_selected_host_and_private_settings_change_on_restart() {
     launch(&panel, &task).await;
     stop(panel, worker);
     assert_eq!(fs::read_to_string(root.join("loads")).unwrap(), format!("one.mts {first}\ntwo.mts {second}\n"));
-    assert_eq!(fs::read_to_string(root.join("zone/effects")).unwrap(),
+    assert_eq!(fs::read_to_string(root.join("dock/effects")).unwrap(),
         format!("one.mts {first} 1 old omp\none.mts {first} 2 old omp\ntwo.mts {second} 1 new omp\n"));
 }
 
@@ -652,7 +652,7 @@ async fn p54_public_node_allows_durable_and_worker_together() {
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
     stop(panel, worker);
-    assert_eq!(fs::read_to_string(root.join("zone/effects")).unwrap(), format!("one.mts {pid} 1 shared omp\n"));
+    assert_eq!(fs::read_to_string(root.join("dock/effects")).unwrap(), format!("one.mts {pid} 1 shared omp\n"));
 }
 
 #[tokio::test]
@@ -672,6 +672,6 @@ async fn p54_public_node_loads_once_and_reuses_worker_without_durable() {
     launch(&panel, &task).await;
     stop(panel, worker);
     assert_eq!(fs::read_to_string(root.join("loads")).unwrap(), format!("one.mts {pid}\n"));
-    assert_eq!(fs::read_to_string(root.join("zone/effects")).unwrap(),
+    assert_eq!(fs::read_to_string(root.join("dock/effects")).unwrap(),
         format!("one.mts {pid} 1 first omp\none.mts {pid} 2 first omp\n"));
 }

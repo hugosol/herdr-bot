@@ -192,7 +192,7 @@ fn protected_setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     std::fs::write(config.data_directory.join("session-history.delegations.json"), json!({
         "version":1,"records":[{"id":"delegated","agentId":"agent-one",
             "facts":{"chiefAgentId":"chief","taskId":"report-task","invocationDigest":"digest","outputRule":[]},
-            "launch":{"launchId":"launch","name":"Report","zone":"work","taskId":"report-task","stage":"succeeded","inputSubmitted":true}
+            "launch":{"launchId":"launch","name":"Report","dock":"work","taskId":"report-task","stage":"succeeded","inputSubmitted":true}
         }]
     }).to_string()).unwrap();
     config

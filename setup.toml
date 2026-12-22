@@ -58,8 +58,8 @@ core.agent.pi-durable.native_workflow.module = "/*unset*/"
 [core.streaming.config]
 core.operations.streaming = "/*unset*/"
 
-[core.zone_parent.config]
-core.roots.zone_parent = "/*unset*/"
+[core.dock_parent.config]
+core.roots.dock_parent = "/*unset*/"
 
 [core.proxy.config]
 core.server.proxy = "/*unset*/"

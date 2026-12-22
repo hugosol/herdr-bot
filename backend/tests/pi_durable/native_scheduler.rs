@@ -150,19 +150,19 @@ impl SchedulerFixture {
 
     fn definition(&self, node_request: &str) -> Value {
         json!({"title":"Scheduler map","description":"","nodes":{
-            "work":{"title":"Work","bot_id":"worker","input":node_request,"zone":"runtime-zone","blocked_by":[]}
+            "work":{"title":"Work","bot_id":"worker","input":node_request,"dock":"runtime-dock","blocked_by":[]}
         }})
     }
 
     async fn start(&self) -> Backend {
         let server = Backend::start(&self.fixture, &self.source).await;
-        body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":self.fixture.path("zone")}).to_string()).await, 200);
+        body(post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":"runtime-dock","path":self.fixture.path("dock")}).to_string()).await, 200);
         server
     }
 }
 
 fn options(request: &str) -> Value {
-    json!({"managerTaskId":"manager","zone":"runtime-zone","userInput":request})
+    json!({"managerTaskId":"manager","dock":"runtime-dock","userInput":request})
 }
 
 async fn approve(server: &Backend, commit: &str) -> Value {
@@ -182,9 +182,9 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     fs::write(&setup.map, map.to_string()).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
-    let zone = setup.fixture.path("zone");
+    let dock = setup.fixture.path("dock");
     let material = setup.fixture.path("clone.json");
-    let expected = json!({"github_url":"https://github.com/example/repo","parent_directory":zone});
+    let expected = json!({"github_url":"https://github.com/example/repo","parent_directory":dock});
     let parameters = json!({"clone_request":expected});
     let mut form = options(REQUEST);
     form["parameters"] = parameters.clone();
@@ -228,7 +228,7 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["agents"].as_array().unwrap().len(), 1);
-    let entries: Vec<_> = fs::read_dir(zone).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    let entries: Vec<_> = fs::read_dir(dock).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert!(entries.iter().all(|name| name == "scheduler-chief-authority.json"), "{entries:?}");
     drop(server);
     setup.fixture.close().await;
@@ -279,9 +279,9 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
 }
 
 #[tokio::test]
-async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_preview() {
+async fn native_scheduler_rechecks_current_definitions_and_shared_dock_after_preview() {
     let setup = SchedulerFixture::new();
-    fs::write(&setup.map, setup.definition("Shared manager and node zone").to_string()).unwrap();
+    fs::write(&setup.map, setup.definition("Shared manager and node dock").to_string()).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
     let request = options(REQUEST).to_string();
@@ -305,11 +305,11 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_zone_after_pre
     fs::write(&tasks, original).unwrap();
 
     let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &request).await);
-    fs::rename(setup.fixture.path("zone"), setup.fixture.path("moved")).unwrap();
+    fs::rename(setup.fixture.path("dock"), setup.fixture.path("moved")).unwrap();
     let rejected = body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 400);
     let issues = rejected["issues"].as_array().unwrap();
     assert_eq!(issues.len(), 2);
-    assert!(issues.iter().all(|issue| issue["code"] == "zone-unavailable"));
+    assert!(issues.iter().all(|issue| issue["code"] == "dock-unavailable"));
     assert_eq!(issues[0]["target"], "manager");
     assert_eq!(issues[1]["target"], "node");
     assert_eq!(issues[1]["nodeId"], "work");
@@ -335,7 +335,7 @@ async fn native_scheduler_reports_missing_workflow_file_before_launch() {
 }
 
 #[tokio::test]
-async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zones() {
+async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_docks() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Resolve this Bot only when dispatched");
     map["nodes"]["work"]["bot_id"] = "not-created-yet".into();
@@ -352,10 +352,10 @@ async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_zo
     fs::write(&setup.map, map.to_string()).unwrap();
     body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
     map["nodes"]["work"]["blocked_by"] = json!([]);
-    map["nodes"]["work"]["zone"] = "missing-zone".into();
+    map["nodes"]["work"]["dock"] = "missing-dock".into();
     fs::write(&setup.map, map.to_string()).unwrap();
     let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
-    assert_eq!(rejection["issues"][0]["code"], "zone-not-registered");
+    assert_eq!(rejection["issues"][0]["code"], "dock-not-registered");
     assert_empty_history(addr).await;
     drop(server);
     setup.fixture.close().await;
@@ -551,11 +551,11 @@ const SCRIPT_PROBE: &str = r#"
 import { appendFileSync, existsSync, watch } from 'node:fs';
 import { join } from 'node:path';
 export default async function(ctx) {
-  appendFileSync(join(ctx.zone, `starts-${ctx.input}`), 'started\n');
+  appendFileSync(join(ctx.dock, `starts-${ctx.input}`), 'started\n');
   if (ctx.input === 'gated' || ctx.input === 'stopped') {
-    const gate = join(ctx.zone, `gate-${ctx.input}`);
+    const gate = join(ctx.dock, `gate-${ctx.input}`);
     if (!existsSync(gate)) await new Promise(resolve => {
-      const watcher = watch(ctx.zone, check);
+      const watcher = watch(ctx.dock, check);
       function check() { if (existsSync(gate)) { watcher.close(); resolve(); } }
       check();
     });
@@ -584,11 +584,11 @@ fn script_fixture() -> SchedulerFixture {
     fs::write(&setup.map, json!({"title":"Native script probes","description":"",
         "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json"}]},
         "nodes":{
-            "W1":{"title":"W1","bot_id":"script","auto_approved":true,"input":"","zone":"runtime-zone","blocked_by":[],
+            "W1":{"title":"W1","bot_id":"script","auto_approved":true,"input":"","dock":"runtime-dock","blocked_by":[],
                 "input_rule":[{"type":"run","id":"clone_request","run_file_ref":"clone_request"}],"output_rule":[{"id":"cloned_repository"}]},
-            "W2":{"title":"W2","bot_id":"script","auto_approved":true,"input":"","zone":"runtime-zone","blocked_by":["W1"],
+            "W2":{"title":"W2","bot_id":"script","auto_approved":true,"input":"","dock":"runtime-dock","blocked_by":["W1"],
                 "input_rule":[{"type":"node","id":"cloned_repository","source_node_ref":"W1","node_output_ref":"cloned_repository"}],
-                "output_rule":[{"id":"registered_zone"}]}
+                "output_rule":[{"id":"registered_dock"}]}
         }
     }).to_string()).unwrap();
     setup
@@ -596,14 +596,14 @@ fn script_fixture() -> SchedulerFixture {
 
 async fn start_script_map(setup: &SchedulerFixture, server: &Backend, mode: &str) -> Value {
     let mut input = options(mode);
-    input["parameters"] = json!({"clone_request":{"github_url":"https://github.com/fixture/native","parent_directory":setup.fixture.path("zone")}});
+    input["parameters"] = json!({"clone_request":{"github_url":"https://github.com/fixture/native","parent_directory":setup.fixture.path("dock")}});
     let preview = post_json_over_tcp(server.addr(), PREVIEW, &input.to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     approve(server, &launch_commit_path(&preview)).await["agent"].clone()
 }
 
 async fn script_evidence(setup: &SchedulerFixture, name: &str) -> Value {
-    let path = setup.fixture.path(&format!("zone/{name}"));
+    let path = setup.fixture.path(&format!("dock/{name}"));
     timeout(WAIT, async {
         loop {
             if let Some(value) = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) { return value; }
@@ -629,7 +629,7 @@ async fn native_script_results_replay_but_failed_or_invalid_outputs_never_escape
     let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
     let process = OwnedNode::open(&resumed);
     assert_eq!(script_evidence(&setup, "script-resumed.json").await, settled);
-    assert_eq!(fs::read_to_string(setup.fixture.path("zone/starts-gated")).unwrap(), "started\n");
+    assert_eq!(fs::read_to_string(setup.fixture.path("dock/starts-gated")).unwrap(), "started\n");
     body(post_json_over_tcp(server.addr(), &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
@@ -651,7 +651,7 @@ async fn native_script_host_stop_replays_startup_without_inventing_an_outcome() 
     let process = OwnedNode::open(&resumed);
     let outcome = script_evidence(&setup, "script-resumed.json").await;
     assert_eq!(outcome["canComplete"], false);
-    assert_eq!(fs::read_to_string(setup.fixture.path("zone/starts-stopped")).unwrap(), "started\n");
+    assert_eq!(fs::read_to_string(setup.fixture.path("dock/starts-stopped")).unwrap(), "started\n");
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
@@ -663,21 +663,21 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     let setup = SchedulerFixture::new();
     let map_dir = setup.map.parent().unwrap();
     let bot_dir = setup.fixture.path("meta-data/bots");
-    let zone = setup.fixture.path("zone");
+    let dock = setup.fixture.path("dock");
     fs::write(map_dir.join("trigger.json"), json!({
         "title": "Trigger map", "description": "",
         "map_input_rule": {"files": [{"id": "clone_request", "required": true, "parameters": "json",
             "schema": {"type": "object", "properties": {"github_url": {"type": "string", "minLength": 1}, "parent_directory": {"type": "string", "minLength": 1}},
                 "required": ["github_url", "parent_directory"], "additionalProperties": false}}]},
-        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "zone": "runtime-zone", "blocked_by": [],
+        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "dock": "runtime-dock", "blocked_by": [],
             "input_rule": [{"type": "run", "id": "clone_request", "run_file_ref": "clone_request"}]}}
     }).to_string()).unwrap();
     fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "trigger.json"}).to_string()).unwrap();
     let server = setup.start().await;
-    let action = json!({"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "zone_id": "runtime-zone",
+    let action = json!({"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "dock_id": "runtime-dock",
         "input": "Trigger input", "file_inputs": [],
-        "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": zone}}});
+        "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": dock}}});
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
     assert_eq!(response.status, 200, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"valid": true}));
@@ -702,13 +702,13 @@ async fn trigger_validation_accepts_durable_map_parameters() {
 async fn durable_trigger_starts_a_manager_map() {
     let setup = SchedulerFixture::new();
     let bot_dir = setup.fixture.path("meta-data/bots");
-    let zone = setup.fixture.path("zone");
+    let dock = setup.fixture.path("dock");
     fs::write(&setup.map, json!({
         "title": "Trigger map", "description": "",
         "map_input_rule": {"files": [{"id": "clone_request", "required": true, "parameters": "json",
             "schema": {"type": "object", "properties": {"github_url": {"type": "string", "minLength": 1}, "parent_directory": {"type": "string", "minLength": 1}},
                 "required": ["github_url", "parent_directory"], "additionalProperties": false}}]},
-        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "zone": "runtime-zone", "blocked_by": [],
+        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "dock": "runtime-dock", "blocked_by": [],
             "input_rule": [{"type": "run", "id": "clone_request", "run_file_ref": "clone_request"}]}}
     }).to_string()).unwrap();
     fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
@@ -717,9 +717,9 @@ async fn durable_trigger_starts_a_manager_map() {
     let at = chrono::DateTime::<chrono::Utc>::from_timestamp((now + 4) as i64, 0).unwrap().to_rfc3339();
     fs::write(setup.fixture.path("meta-data/triggers.json"), json!([{
         "id": "durable-trigger", "enabled": true, "condition": {"type": "once", "at": at},
-        "action": {"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "zone_id": "runtime-zone",
+        "action": {"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "dock_id": "runtime-dock",
             "input": "Trigger input", "file_inputs": [],
-            "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": zone}}},
+            "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": dock}}},
         "fallbacks": []
     }]).to_string()).unwrap();
     let server = setup.start().await;
@@ -742,7 +742,7 @@ async fn durable_trigger_starts_a_manager_map() {
     let manager_view = body(get_over_tcp(server.addr(), &manager_url).await, 200);
     assert_eq!(manager_view["purpose"], "manager");
     assert_eq!(manager_view["sourceTaskId"], "manager");
-    assert_eq!(manager_view["zoneId"], "runtime-zone");
+    assert_eq!(manager_view["dockId"], "runtime-dock");
     let process = OwnedNode::open(&manager);
     body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
@@ -752,7 +752,7 @@ async fn durable_trigger_starts_a_manager_map() {
     assert_eq!(resumed["messages"][0]["text"], "Trigger input");
     assert_eq!(resumed["messages"][1]["text"], "Read the parameter");
     let parameters: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(parameters, json!({"clone_request":{"github_url":"https://github.com/example/repo","parent_directory":zone}}));
+    assert_eq!(parameters, json!({"clone_request":{"github_url":"https://github.com/example/repo","parent_directory":dock}}));
     body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
@@ -807,17 +807,17 @@ for await (const line of lines) {
     let (app, state) = herdr_bot::app_with_state(&config, Arc::new(herdr_bot::SystemPowerOff), sessions);
     let server = TestServer::start_with_state(app, &state).await;
     let addr = server.addr();
-    body(post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone", "path":fixture.path("zone")}).to_string()).await, 200);
+    body(post_json_over_tcp(addr, "/api/docks", &json!({"id":"runtime-dock", "path":fixture.path("dock")}).to_string()).await, 200);
     let tasks = body(post_json_over_tcp(addr, "/api/tasks", &json!({"name":"Fixture Chief", "taskType":"chief",
         "harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"not the snapshotted prompt"}).to_string()).await, 200);
     let task = tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "Fixture Chief").unwrap();
     fs::write(config.scheduler.bot_directory.join("chief.json"), json!({"id":"chief", "name":"Chief", "when":"",
         "description":"", "input_rule":"", "output_rule":"", "task_id":task["id"]}).to_string()).unwrap();
-    let manual = json!({"taskId":task["id"], "zoneId":"runtime-zone", "purpose":"chief"}).to_string();
-    let brief = fixture.path("zone").join("brief.txt");
+    let manual = json!({"taskId":task["id"], "dockId":"runtime-dock", "purpose":"chief"}).to_string();
+    let brief = fixture.path("dock").join("brief.txt");
     fs::write(&brief, "real named material").unwrap();
-    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "zone_id":"runtime-zone", "input":text,
-        "file_inputs":[{"id":"brief", "zone_id":"runtime-zone", "path":"brief.txt"}],
+    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "dock_id":"runtime-dock", "input":text,
+        "file_inputs":[{"id":"brief", "dock_id":"runtime-dock", "path":"brief.txt"}],
         "task_launch":{"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions"}});
     let current = |text| json!({"type":"send_message", "target":{"type":"current_chief"}, "input":text});
     let fallback = |error, action| json!({"on":{"domain":"agent", "error":error}, "action":action});
@@ -858,20 +858,20 @@ for await (const line of lines) {
     let claim = || async { body(get_over_tcp(addr, "/api/chief").await, 200)["current"].clone() };
 
     tick(1);
-    let starts = wait_records("zone/chief-starts.jsonl", 1).await;
+    let starts = wait_records("dock/chief-starts.jsonl", 1).await;
     let id = starts[0]["agentId"].as_str().unwrap();
     let run_id = &starts[0]["runId"];
     let url = format!("{CREATE}/{id}");
     assert_eq!(claim().await["phase"], "starting");
     body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
-    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
-    let initial = wait_records("zone/chief-input.jsonl", 1).await;
+    fs::write(fixture.path("dock/chief-ready"), "").unwrap();
+    let initial = wait_records("dock/chief-input.jsonl", 1).await;
     assert_eq!(initial[0]["text"], format!("Scheduled instructions\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  first input\nkeep whitespace  ", brief.display()));
     let active = body(get_over_tcp(addr, &url).await, 200);
     let process = OwnedNode::open(&active);
     assert_eq!(active["purpose"], "chief");
     assert_eq!(active["sourceTaskId"], task["id"]);
-    let number = active["name"].as_str().unwrap().strip_prefix("[Fixture Chief] runtime-zone · ").unwrap();
+    let number = active["name"].as_str().unwrap().strip_prefix("[Fixture Chief] runtime-dock · ").unwrap();
     assert_eq!(number.len(), 6);
     assert!(number.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
     assert_eq!(claim().await["target"]["agentId"], id);
@@ -880,9 +880,9 @@ for await (const line of lines) {
     fixed["action"]["target"] = json!({"type":"agent", "agent_id":id});
     body(post_json_over_tcp(addr, "/api/triggers/save", &json!({"revision":doc["revision"],"index":2,"definition":fixed}).to_string()).await, 200);
     tick(2);
-    assert_eq!(wait_records("zone/chief-input.jsonl", 2).await[1]["text"], "occupied fallback input");
+    assert_eq!(wait_records("dock/chief-input.jsonl", 2).await[1]["text"], "occupied fallback input");
     tick(3);
-    let records = wait_records("zone/chief-input.jsonl", 3).await;
+    let records = wait_records("dock/chief-input.jsonl", 3).await;
     assert_eq!(records.iter().map(|input| input["text"].as_str().unwrap()).collect::<Vec<_>>(), [
         initial[0]["text"].as_str().unwrap(), "occupied fallback input", "send once to the explicit Agent",
     ]);
@@ -894,15 +894,15 @@ for await (const line of lines) {
     body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
     process.assert_exited().await;
     assert!(claim().await.is_null());
-    fs::remove_file(fixture.path("zone/chief-ready")).unwrap();
+    fs::remove_file(fixture.path("dock/chief-ready")).unwrap();
     let resume_url = format!("{url}/resume");
     let restore = tokio::spawn(async move { post_json_over_tcp(addr, &resume_url, "{}").await });
-    let starts = wait_records("zone/chief-starts.jsonl", 2).await;
+    let starts = wait_records("dock/chief-starts.jsonl", 2).await;
     assert_eq!(starts[1]["agentId"], id);
     assert_ne!(starts[1]["runId"], *run_id);
     assert_eq!(claim().await["phase"], "resuming");
     body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
-    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    fs::write(fixture.path("dock/chief-ready"), "").unwrap();
     let resumed = body(timeout(WAIT, restore).await.unwrap().unwrap(), 201);
     let previous = OwnedNode::open(&resumed);
     assert_eq!(resumed["agentId"], id);
@@ -911,8 +911,8 @@ for await (const line of lines) {
     // P43 / S2: release authority only. The original recipient must still
     // be able to observe a message misrouted through a stale chief claim.
     body(post_json_over_tcp(addr, "/api/chief/release", &json!({"claimId":old_claim["claimId"]}).to_string()).await, 200);
-    assert_eq!(wait_records("zone/chief-input.jsonl", 3).await, records);
-    assert_eq!(wait_records("zone/chief-starts.jsonl", 2).await, starts);
+    assert_eq!(wait_records("dock/chief-input.jsonl", 3).await, records);
+    assert_eq!(wait_records("dock/chief-starts.jsonl", 2).await, starts);
 
     let mut silent: Value = serde_json::from_str(&manual).unwrap();
     silent["sendInitialMessage"] = json!(false);
@@ -926,26 +926,26 @@ for await (const line of lines) {
     let control = rule("control", 5, direct("still the fixed recipient"), json!([]));
     fs::write(fixture.path("meta-data/triggers.json"), json!([pending, control, replacement]).to_string()).unwrap();
     body(post_json_over_tcp(addr, "/api/triggers/reload", "{}").await, 200);
-    fs::remove_file(fixture.path("zone/chief-ready")).unwrap();
+    fs::remove_file(fixture.path("dock/chief-ready")).unwrap();
     let launch = tokio::spawn(async move { post_json_over_tcp(addr, CREATE, &silent.to_string()).await });
-    let starts = wait_records("zone/chief-starts.jsonl", 3).await;
+    let starts = wait_records("dock/chief-starts.jsonl", 3).await;
     assert_eq!(claim().await["phase"], "starting");
     tick(4);
     tick(5);
-    let before_ready = wait_records("zone/chief-input.jsonl", 4).await;
+    let before_ready = wait_records("dock/chief-input.jsonl", 4).await;
     assert_eq!(&before_ready[..3], records.as_slice());
     assert_eq!(before_ready[3]["text"], "still the fixed recipient");
     assert_eq!(before_ready[3]["agentId"], id);
     assert_eq!(before_ready[3]["runId"], resumed["runId"]);
-    fs::write(fixture.path("zone/chief-ready"), "").unwrap();
+    fs::write(fixture.path("dock/chief-ready"), "").unwrap();
     let chief = body(timeout(WAIT, launch).await.unwrap().unwrap(), 201);
     let process = OwnedNode::open(&chief);
     assert_ne!(chief["agentId"], id);
     assert_eq!(claim().await["target"]["agentId"], chief["agentId"]);
     assert_eq!(body(get_over_tcp(addr, &url).await, 200)["status"], "ready");
-    assert_eq!(wait_records("zone/chief-input.jsonl", 4).await, before_ready);
+    assert_eq!(wait_records("dock/chief-input.jsonl", 4).await, before_ready);
     tick(6);
-    let received = wait_records("zone/chief-input.jsonl", 5).await;
+    let received = wait_records("dock/chief-input.jsonl", 5).await;
     assert_eq!(&received[..4], before_ready.as_slice());
     assert_eq!(received[4]["agentId"], chief["agentId"]);
     assert_eq!(received[4]["runId"], chief["runId"]);
@@ -956,8 +956,8 @@ for await (const line of lines) {
     let release = format!("{CREATE}/{}/release", chief["agentId"].as_str().unwrap());
     body(post_json_over_tcp(addr, &release, &json!({"runId":chief["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
-    assert_eq!(wait_records("zone/chief-input.jsonl", 5).await.len(), 5);
-    assert_eq!(wait_records("zone/chief-starts.jsonl", 3).await, starts);
+    assert_eq!(wait_records("dock/chief-input.jsonl", 5).await.len(), 5);
+    assert_eq!(wait_records("dock/chief-starts.jsonl", 3).await, starts);
     drop(stop);
     scheduler.await.unwrap();
     drop(server);
@@ -988,7 +988,7 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
     let manager = approve(&server, &commit).await["agent"].clone();
     let manager_id = manager["agentId"].as_str().unwrap();
     let config = Config::load(&setup.source).unwrap();
-    let node = AgentCredentials::register(server.addr(), "fake-node", json!({"cwd": setup.fixture.path("zone"), "harness":"omp", "business":true})).await;
+    let node = AgentCredentials::register(server.addr(), "fake-node", json!({"cwd": setup.fixture.path("dock"), "harness":"omp", "business":true})).await;
     let node_agent = node.agent_id.clone();
     let data = config.pi_durable.as_ref().unwrap().data_directory.clone();
     fs::create_dir_all(&data).unwrap();
@@ -1164,7 +1164,7 @@ async fn native_scheduler_focus_switches_one_conversation_watch_and_reads_only_i
     assert_eq!(message_texts(&unchanged), ["Child manager question", "Child manager answer"],
         "a repeated focus must not reset the body");
 
-    let commands: Value = serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap();
+    let commands: Value = serde_json::from_str(&fs::read_to_string(setup.fixture.path("dock/focus-commands.json")).unwrap()).unwrap();
     let focus_commands: Vec<_> = commands.as_array().unwrap().iter().filter(|command| command["type"] == "focus").collect();
     assert_eq!(focus_commands.len(), 1);
     assert_eq!(focus_commands[0].get("conversationId").and_then(Value::as_u64), Some(23));
@@ -1266,7 +1266,7 @@ async fn native_scheduler_input_forwards_an_optional_conversation_target_inside_
     assert_eq!(message_texts(&ready), ["Root manager question", "Root manager answer"]);
     let pid = ready["pid"].clone();
     let commands = || -> Value {
-        serde_json::from_str(&fs::read_to_string(setup.fixture.path("zone/focus-commands.json")).unwrap()).unwrap()
+        serde_json::from_str(&fs::read_to_string(setup.fixture.path("dock/focus-commands.json")).unwrap()).unwrap()
     };
     let input_frame = |request_id: &str| commands().as_array().unwrap().iter()
         .find(|frame| frame["requestId"] == request_id).cloned();

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { configureScheduler, startServer, type E2EServer } from '../../support/support'
-import { zoneRowFor } from '../../support/ui'
+import { dockRowFor } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -137,10 +137,10 @@ test('Map titles display and filter independently of filenames with duplicate se
   }
 })
 
-// P5/P6/P9: literal whitelist, with distinct cwd/config, bots, zone and docs
-// decoys. Resolving relative to cwd, recursing, or using zone-local files
+// P5/P6/P9: literal whitelist, with distinct cwd/config, bots, dock and docs
+// decoys. Resolving relative to cwd, recursing, or using dock-local files
 // would each produce a different list from ['alpha.json', 'beta.JSON'].
-test('P5 P6 P9 two browsers share only configured top-level Maps regardless of zone', async ({ browser }) => {
+test('P5 P6 P9 two browsers share only configured top-level Maps regardless of dock', async ({ browser }) => {
   server = await startServer({ separateCwd: true })
   const root = path.dirname(server.configPath)
   const maps = path.join(root, 'selected-maps')
@@ -173,18 +173,18 @@ test('P5 P6 P9 two browsers share only configured top-level Maps regardless of z
       const response = await page.request.get(`${server.baseURL}/api/scheduler/maps`)
       expect(await response.json()).toEqual({ files: ['alpha.json', 'beta.JSON'], groups: {} })
     }
-    for (const name of ['zone-one', 'zone-two']) {
-      const zone = path.join(server.cwd, name)
-      fs.mkdirSync(zone)
-      fs.writeFileSync(path.join(zone, 'zone-only.json'), '{}')
-      const registered = await a.request.post(`${server.baseURL}/api/zones`, { data: { id: `test/${name}`, path: zone } })
+    for (const name of ['dock-one', 'dock-two']) {
+      const dock = path.join(server.cwd, name)
+      fs.mkdirSync(dock)
+      fs.writeFileSync(path.join(dock, 'dock-only.json'), '{}')
+      const registered = await a.request.post(`${server.baseURL}/api/docks`, { data: { id: `test/${name}`, path: dock } })
       expect(registered.status()).toBe(200)
       await a.getByTestId('tab-files').click()
-      await zoneRowFor(a, `test/${name}`).getByTestId('open-zone').click()
+      await dockRowFor(a, `test/${name}`).getByTestId('open-dock').click()
       await a.getByTestId('tab-scheduler').click()
       await expect(a.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['alpha.json', 'beta.JSON'])
       await a.getByTestId('tab-files').click()
-      await a.getByRole('button', { name: '返回 zone 列表' }).click()
+      await a.getByRole('button', { name: '返回 Dock 列表' }).click()
       await a.getByTestId('tab-scheduler').click()
     }
     for (const [name, bytes] of originals) expect(fs.readFileSync(path.join(maps, name), 'utf8')).toBe(bytes)
@@ -272,7 +272,7 @@ test('Map listing rejects path injection and real directory junctions without wr
   fs.symlinkSync(outside, path.join(maps, 'linked.json'), 'junction')
   await page.getByRole('button', { name: '刷新全部' }).click()
   await expect(page.getByTestId('scheduler-map-list').getByRole('listitem')).toHaveText(['inside.json'])
-  for (const query of [`path=${encodeURIComponent(outside)}`, 'zone=anything', 'path=..%2Foutside', 'path=C%3A%5CWindows']) {
+  for (const query of [`path=${encodeURIComponent(outside)}`, 'dock=anything', 'path=..%2Foutside', 'path=C%3A%5CWindows']) {
     const rejected = await page.request.get(`${server.baseURL}/api/scheduler/maps?${query}`)
     expect(rejected.status()).toBe(400)
     expect(await rejected.json()).toMatchObject({ code: 'invalid-request' })

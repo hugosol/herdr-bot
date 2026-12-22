@@ -22,7 +22,7 @@
 `herdr-bot.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
 
 - 服务默认从 `PATH` 查找 `node`。要指定文件，在 `config.toml` 的 `[environment.core.node.executable]` 下分两行填写 `type = 'file'` 和 `entry = 'C:/Program Files/nodejs/node.exe'`。也可改用 `type = 'command'` 和 `command = 'node-dev'`。两种写法只选一种，换成本机实际入口。无效时不会回退。
-- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Zone 登记、对话历史和运行记录保存在 `.data/`。把 `[core.roots]` 下的 `zone_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Zone。
+- `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Dock 登记、对话历史和运行记录保存在 `.data/`。把 `[core.roots]` 下的 `dock_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Dock。
 - `[core.server]` 的 `listen_addr` 默认是 `'127.0.0.1:18787'`。提示词中的 `${core.values.api_url}` 自动使用实际监听地址和端口。
 - `[core.agent_host]` 的 `active` 默认是 `'direct'`。Pi 和 OMP 共用这个入口，各自在独立的 Windows 终端中运行，不需要 Herdr。
 
@@ -30,7 +30,7 @@
 
 ## 3. 按使用方式准备工具
 
-查看示例定义无需安装全部可选工具。要在 Zone 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
+查看示例定义无需安装全部可选工具。要在 Dock 中查看 Git 变更或操作仓库，安装 [Git for Windows](https://git-scm.com/download/win)，让服务能从 `PATH` 找到 `git`。
 
 ### 在终端中使用 Pi 或 OMP
 
@@ -79,10 +79,10 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 
 1. 双击 `herdr-bot.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\herdr-bot.exe`。默认先读取 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\herdr-bot\herdr-bot.exe --config D:\Apps\herdr-bot\herdr-bot.toml`。
 2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
-3. 在 **zone** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
-4. 点击 **发起 Agent**，选中 Zone，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Orchestrate** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
+3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
+4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Orchestrate** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
 
-使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Zone ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
+使用自带 Task、Trigger、Bot、Map 或 Suite 前，先检查 **Task prompt** 中的示例绝对路径、模型、Dock ID、脚本命令和外部依赖。按本机情况修改 `meta-data/` 中的定义与 `config.toml` 中的 `[features.suite.*]` 路径。安装包不提供第三方技能、MCP 服务或语言服务器。使用 **server** 的固定操作前，先核对 `[core.operations]` 的 `streaming` 目录及其中的批处理文件。
 
 ## 管理 Suite 和 Task
 
@@ -157,12 +157,12 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
-使用 chief 或 Map 时，请停服备份数据和原有模块，并同时更新 herdr-bot 的 pi-durable 宿主与上文的 `durable-workflow.mjs`。新版只支持原生 Workflow deployment v4。旧版记录仍在历史目录中，但不能查看正文或恢复；请重新发起 chief 或 Map。要查看旧工作流，请在隔离副本中使用配套的旧宿主和旧模块。此限制不影响普通 Agent 和未启用工作流的裸连对话，`herdr-bot.db` 仍为版本 3。
+使用 chief 或 Map 时，请停服备份数据和原有模块，并同时更新 herdr-bot 的 pi-durable 宿主与上文的 `durable-workflow.mjs`。新版只支持原生 Workflow deployment v4。旧版记录仍在历史目录中，但不能查看正文或恢复；请重新发起 chief 或 Map。要查看旧工作流，请在隔离副本中使用配套的旧宿主和旧模块。此限制不影响普通 Agent 和未启用工作流的裸连对话，`herdr-bot.db` 的版本 4 升级独立于 Workflow deployment。
 
 新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Agent 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。
-2. 从新升级包单独解压 `migrate-orchestrate-history.exe`、`migrate-chat-names.exe`、`migrate-config.exe`、`scripts/migrate-agents.py` 和 `backend/database/002_to_003_agents.sql`，保留目录结构。在安装目录用 PowerShell 预览历史迁移。若修改过 `core.roots.data`，使用实际目录代替 `.data`。没有数据库和 Orchestrate 历史的新安装不需要迁移。
+2. 从新升级包单独解压 `migrate-orchestrate-history.exe`、`migrate-chat-names.exe`、`migrate-config.exe`、`scripts/migrate-agents.py`、`scripts/migrate-docks.py`、`backend/database/002_to_003_agents.sql` 和 `backend/database/003_to_004_docks.sql`，保留目录结构。在安装目录用 PowerShell 预览历史迁移。若修改过 `core.roots.data`，使用实际目录代替 `.data`。没有数据库和 Orchestrate 历史的新安装不需要迁移。
 
    ```powershell
    .\migrate-orchestrate-history.exe --data .data
@@ -185,7 +185,7 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
    默认只预览。核对归属、路径和引用，解决冲突后在同一命令末尾加 `--apply` 写入。工具把旧声明按依赖重组，把本机 `environment.<依赖键>.path` 转为 `executable` 下的 `type = 'file'` 和 `entry`。Suite 中的 `${environment.…}` 入口引用不改。更早的 `core.node`、`core.chat.pi-durable.node` 若仍存在，按 `setup.md` 核对并合并为一个 Node.js 入口，移除旧键。
 
-   工具仍将 streaming、Zone 父目录、代理和 pi-durable 原生工作流模块移至 `core`，更新对应引用，把 `requires` 改为 `dependencies`。不要把整个 `features` 表改为 `core`。
+   工具仍将 streaming、Dock 父目录、代理和 pi-durable 原生工作流模块移至 `core`，更新对应引用，把 `requires` 改为 `dependencies`。不要把整个 `features` 表改为 `core`。
 
 3. 保持停服。在安装目录中用 Python 3.11 或更高版本预览 Agent 迁移。`--root` 指向安装根目录，不是 `.data` 或数据库文件。即使数据库已是版本 2，也要迁移。
 
@@ -198,6 +198,7 @@ python scripts/migrate-agents.py --root . --apply
 
 核对第一条命令列出的配置、定义、业务记录和数据库。确认目标无误后再执行第二条。脚本在运行数据目录的 `pre-adr0032-<唯一标识>/` 下备份原库和待改文件。脚本转换结构化引用，将版本 2 的数据库升至版本 3，保留已有标识、备忘、历史、委派关联和用户文本。数据库升级失败时事务回滚。服务启动不会自动迁移。
 
-4. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
-5. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。自定义终端宿主请按[新版接口](#自定义终端宿主)更新，选择程序的字段为 `harness`。
-6. 同步更新 pi-pidgin 和接入工具，再重启服务。核对 **Config**、Task、Bot 引用、Zone 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。
+4. 数据库为版本 3 时，保持停服，先运行 `python scripts/migrate-docks.py --root .`。核对清单，解决冲突后再追加 `--apply`。脚本备份到运行数据目录的 `pre-adr0033-<唯一标识>/`，转换配置、定义、脚本、登记和本安装目录中的业务材料，将数据库升至版本 4。其他仓库的内容不改。同步更新旧阅读器书签中的 `readerZone` 为 `readerDock`。
+5. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
+6. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。自定义终端宿主请按[新版接口](#自定义终端宿主)更新，选择程序的字段为 `harness`。
+7. 同步更新 pi-pidgin 和接入工具，再重启服务。核对 **Config**、Task、Bot 引用、Dock 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。

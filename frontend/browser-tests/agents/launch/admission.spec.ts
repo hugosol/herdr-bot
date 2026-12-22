@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { confirmAgentAdmission, registerAgent, startServer } from '../../support/support'
-import { currentSnapshot, readLaunch } from '../history/zoneHistoryLaunch'
+import { currentSnapshot, readLaunch } from '../history/dockHistoryLaunch'
 
 // P40, S1/S2/S3/S5/S6: lose the SDK receipt *after* an independent process
 // binding and authenticated admission. Missing controls are only a fault if
@@ -38,10 +38,10 @@ for (const controls of [true, false]) {
         expect(reply.ok(), await reply.text()).toBe(true)
         return reply.json()
       }
-      await post('/api/zones', { id: 'owned', path: cwd })
+      await post('/api/docks', { id: 'owned', path: cwd })
       const { tasks } = await post('/api/tasks', { name: 'Review', harness: 'pi',
         model: 'default', thinking: 'default', skill: null, prompt: '' })
-      const selection = { zone: 'owned', taskId: tasks[0].id }
+      const selection = { dock: 'owned', taskId: tasks[0].id }
       const { agentNo } = await post('/api/agents/preview', selection)
       await page.goto(server.baseURL)
       const input = 'Keep this conversation'

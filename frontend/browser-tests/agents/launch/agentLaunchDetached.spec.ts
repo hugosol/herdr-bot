@@ -7,7 +7,7 @@ import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
 import { startServer, writeSuite, type E2EServer } from '../../support/support'
-import { openAgentOptions, zoneRowFor } from '../../support/ui'
+import { openAgentOptions, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -26,15 +26,15 @@ type LaunchView = {
 }
 
 let server: E2EServer | null = null
-let zoneRoot: string | null = null
+let dockRoot: string | null = null
 
 test.afterEach(async () => {
   try { await server?.cleanup() }
   finally {
     server = null
-    if (zoneRoot !== null) {
-      fs.rmSync(zoneRoot, { recursive: true, force: true })
-      zoneRoot = null
+    if (dockRoot !== null) {
+      fs.rmSync(dockRoot, { recursive: true, force: true })
+      dockRoot = null
     }
   }
 })
@@ -52,12 +52,12 @@ async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
 }
 
 /** 预建普通目录并登记到真实服务。 */
-async function prepareZone(baseURL: string) {
-  zoneRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot detach zones '))
-  const zone = path.join(zoneRoot, 'alpha')
-  fs.mkdirSync(zone)
-  const registered = await jsonPost(baseURL, '/api/zones', { id: 'test/zone', path: zone })
-  return registered.zones.find((entry: { id: string }) => entry.id === 'test/zone').id as string
+async function prepareDock(baseURL: string) {
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot detach docks '))
+  const dock = path.join(dockRoot, 'alpha')
+  fs.mkdirSync(dock)
+  const registered = await jsonPost(baseURL, '/api/docks', { id: 'test/dock', path: dock })
+  return registered.docks.find((entry: { id: string }) => entry.id === 'test/dock').id as string
 }
 
 async function prepareTask(baseURL: string) {
@@ -65,11 +65,11 @@ async function prepareTask(baseURL: string) {
   return saved.tasks[0] as { id: string }
 }
 
-async function openAgentDialog(page: Page, zonePath: string) {
+async function openAgentDialog(page: Page, dockPath: string) {
   await page.getByTestId('tab-files').click()
-  const row = zoneRowFor(page, zonePath)
+  const row = dockRowFor(page, dockPath)
   await expect(row).toHaveCount(1)
-  await row.getByTestId('zone-launch-agent').click()
+  await row.getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()
   return dialog
@@ -123,7 +123,7 @@ async function submitAndCapture(page: Page, dialog: Locator, input: string) {
 
 test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才提交初始 Skill', async ({ page }, testInfo) => {
   server = await startServer({ herdr: {} })
-  const zone = await prepareZone(server.baseURL)
+  const dock = await prepareDock(server.baseURL)
   const meta = path.join(path.dirname(server.configPath), 'meta-data')
   fs.mkdirSync(meta, { recursive: true })
   const extension = path.join(meta, 'launch-only.ts')
@@ -133,7 +133,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
     ...TASK, suite: 'review', model: 'deepseek-flash', thinking: 'high', prompt: '不会发送的固定指示', skill: 'teach',
   })
   await page.goto(server.baseURL)
-  const dialog = await openAgentDialog(page, zone)
+  const dialog = await openAgentDialog(page, dock)
   const send = dialog.getByRole('radio', { name: '启动并发送', exact: true })
   const startOnly = dialog.getByRole('radio', { name: '仅启动', exact: true })
   await expect(send).toBeChecked()
@@ -160,7 +160,7 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   })])
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await dialog.getByTestId('agent-launch-close').click()
-  const again = await openAgentDialog(page, zone)
+  const again = await openAgentDialog(page, dock)
   await openAgentOptions(again)
   await again.locator('summary').filter({ hasText: 'Skill 参数' }).click()
   await again.getByRole('textbox', { name: 'Skill 参数' }).fill(args)
@@ -187,10 +187,10 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
 
 test('已受理的发起按 Esc 保持打开，点击关闭只结束观察，不取消或重复投递', async ({ page }) => {
   server = await startServer({ herdr: { behavior: { agent_start_delay_ms: 1_500 } } })
-  const zone = await prepareZone(server.baseURL)
+  const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
-  const dialog = await openAgentDialog(page, zone)
+  const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '关闭弹窗后继续的任务')
   await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
   await page.keyboard.press('Escape')
@@ -198,7 +198,7 @@ test('已受理的发起按 Esc 保持打开，点击关闭只结束观察，不
   await expect(dialog).toBeVisible()
   await dialog.getByTestId('agent-launch-close').click()
   await expect(dialog).toHaveCount(0)
-  await expect(zoneRowFor(page, zone).getByTestId('zone-launch-agent')).toBeFocused()
+  await expect(dockRowFor(page, dock).getByTestId('dock-launch-agent')).toBeFocused()
   const finished = await waitForLaunchStage(server.baseURL, accepted.launchId, 'succeeded')
   expect(finished.inputSubmitted).toBe(true)
   expect(tabs()).toHaveLength(1)
@@ -210,11 +210,11 @@ test('浏览器断线后，已接受的发起继续完成且页面不假报成�
   server = await startServer({
     herdr: { behavior: { agent_start_delay_ms: 2_500, prompt_delay_ms: 500 } },
   })
-  const zone = await prepareZone(server.baseURL)
+  const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
 
-  const dialog = await openAgentDialog(page, zone)
+  const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '断线后继续的任务')
   await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
   await expect
@@ -250,11 +250,11 @@ test('AH07 刷新页面只失去观察，不取消发起，也不承诺找回结
   server = await startServer({
     herdr: { behavior: { agent_start_delay_ms: 200, prompt_delay_ms: 2_500 } },
   })
-  const zone = await prepareZone(server.baseURL)
+  const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
 
-  const dialog = await openAgentDialog(page, zone)
+  const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '刷新后继续的任务')
   await expect(dialog.getByTestId('agent-launch-stage')).toHaveText(
     '正在提交初始指示',
@@ -284,11 +284,11 @@ test('关闭页面只失去观察，已接受的发起仍在后端完成', async
   server = await startServer({
     herdr: { behavior: { agent_start_delay_ms: 2_000, prompt_delay_ms: 400 } },
   })
-  const zone = await prepareZone(server.baseURL)
+  const dock = await prepareDock(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
 
-  const dialog = await openAgentDialog(page, zone)
+  const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '关闭页面后继续的任务')
   await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
   await expect

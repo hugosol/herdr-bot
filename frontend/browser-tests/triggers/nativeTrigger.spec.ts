@@ -29,9 +29,9 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
   const server = await startServer({ herdr: {} })
   try {
     const directory = path.dirname(server.configPath)
-    const zone = path.join(directory, 'native-trigger-zone')
-    fs.mkdirSync(zone)
-    const brief = path.join(zone, 'brief.txt')
+    const dock = path.join(directory, 'native-trigger-dock')
+    fs.mkdirSync(dock)
+    const brief = path.join(dock, 'brief.txt')
     fs.writeFileSync(brief, 'owned trigger material\n')
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-trigger' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
@@ -41,7 +41,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../', import.meta.url))) +
       '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     await server.restart()
-    const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-trigger', path: zone } })
+    const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-trigger', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function task(name: string, taskType: 'chief' | 'manager' | 'normal', prompt: string) {
       const response = await page.request.post(server.baseURL + '/api/tasks', { data: {
@@ -67,17 +67,17 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     bot('trigger-worker', { task_id: workerTask })
     fs.writeFileSync(path.join(maps, 'trigger-native.json'), JSON.stringify({
       title: 'Trigger native Map', description: '', map_input_rule: { files: [{ id: 'brief', required: true }] },
-      nodes: { work: { title: 'Deferred work', bot_id: 'trigger-worker', zone: 'native-trigger',
+      nodes: { work: { title: 'Deferred work', bot_id: 'trigger-worker', dock: 'native-trigger',
         input: 'Do not dispatch until requested.', blocked_by: [], input_rule: [{ type: 'run', id: 'brief', run_file_ref: 'brief' }] } },
     }))
-    const files = [{ id: 'brief', zone_id: 'native-trigger', path: 'brief.txt' }]
-    const chiefAction = { type: 'call_bot', bot_id: 'trigger-chief', zone_id: 'native-trigger', input: 'CHIEF-TRIGGER-INPUT', file_inputs: files }
+    const files = [{ id: 'brief', dock_id: 'native-trigger', path: 'brief.txt' }]
+    const chiefAction = { type: 'call_bot', bot_id: 'trigger-chief', dock_id: 'native-trigger', input: 'CHIEF-TRIGGER-INPUT', file_inputs: files }
     const triggerFile = path.join(directory, 'meta-data', 'triggers.json')
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
     fs.writeFileSync(triggerFile, JSON.stringify([
       { id: 'native-chief', enabled: true, condition: { type: 'startup' }, action: chiefAction, fallbacks: [] },
       { id: 'native-manager', enabled: true, condition: { type: 'startup' }, action: {
-        type: 'call_bot', bot_id: 'trigger-map', manager_task_id: managerTask, zone_id: 'native-trigger',
+        type: 'call_bot', bot_id: 'trigger-map', manager_task_id: managerTask, dock_id: 'native-trigger',
         input: 'MAP-TRIGGER-INPUT', file_inputs: files,
       }, fallbacks: [] },
     ]))

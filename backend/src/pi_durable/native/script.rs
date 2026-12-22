@@ -18,8 +18,8 @@ pub(super) struct Policy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Prepared {
     binding: String,
-    zone_id: String,
-    material_zone_id: String,
+    dock_id: String,
+    material_dock_id: String,
     files: Vec<Binding>,
     parameters: BTreeMap<String, Value>,
     text_parameters: BTreeSet<String>,
@@ -27,7 +27,7 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub(super) fn new(binding: String, zone_id: String, material_zone_id: String, files: Vec<Binding>, parameters: BTreeMap<String, Value>, policy: Policy) -> Result<Self, WireError> {
+    pub(super) fn new(binding: String, dock_id: String, material_dock_id: String, files: Vec<Binding>, parameters: BTreeMap<String, Value>, policy: Policy) -> Result<Self, WireError> {
         let Policy { formats, output_rule } = policy;
         if !formats.keys().eq(parameters.keys()) {
             return Err(WireError::invalid("Script parameters do not match the frozen node input rules"));
@@ -39,13 +39,13 @@ impl Prepared {
                 text_parameters.insert(id);
             }
         }
-        Ok(Self { binding, zone_id, material_zone_id, files, parameters, text_parameters, output_rule })
+        Ok(Self { binding, dock_id, material_dock_id, files, parameters, text_parameters, output_rule })
     }
 
     async fn start(self, state: &AppState, call_id: String, key: String, request: String) -> Result<scripts::DurableScript, String> {
-        let cwd = scheduler::registered_dispatch_root(state, &self.zone_id).await?;
-        let material_zone = if self.material_zone_id == self.zone_id { cwd.clone() }
-            else { scheduler::registered_dispatch_root(state, &self.material_zone_id).await? };
+        let cwd = scheduler::registered_dispatch_root(state, &self.dock_id).await?;
+        let material_dock = if self.material_dock_id == self.dock_id { cwd.clone() }
+            else { scheduler::registered_dispatch_root(state, &self.material_dock_id).await? };
         let mut inputs = Vec::with_capacity(self.files.len());
         for file in self.files {
             if !Path::new(&file.path).is_absolute() { return Err(format!("Script input {} requires an absolute path", file.id)); }
@@ -54,7 +54,7 @@ impl Prepared {
         }
         let prepared = scripts::prepare_script(state, &self.binding).map_err(|error| error.to_string())?;
         Ok(scripts::run_durable(state.clone(), scripts::DurableInvocation {
-            call_id: Some(call_id), attempt_id: key, cwd, material_zone, input: request, inputs,
+            call_id: Some(call_id), attempt_id: key, cwd, material_dock, input: request, inputs,
             parameters: self.parameters, text_parameters: self.text_parameters, output_rule: self.output_rule,
         }, prepared))
     }

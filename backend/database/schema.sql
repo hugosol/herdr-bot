@@ -36,7 +36,7 @@ CREATE TABLE inner_agents (
     runtime_kind TEXT NOT NULL,
     purpose TEXT,
     name TEXT NOT NULL,
-    zone_id TEXT NOT NULL,
+    dock_id TEXT NOT NULL,
     cwd TEXT NOT NULL,
     model TEXT NOT NULL,
     thinking TEXT NOT NULL,
@@ -48,4 +48,4 @@ CREATE TABLE inner_agents (
 
 CREATE INDEX inner_agents_by_time ON inner_agents(first_recorded_at DESC, agent_id);
 
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;

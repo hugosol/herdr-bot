@@ -15,11 +15,11 @@ export type HarnessStartOutcome = 'started' | 'not_started' | 'unknown'
 export type AgentPreview = {
   agentNo: string
   name: string
-  zone: string
+  dock: string
   taskId: string
   harness: string
   taskName: string
-  zoneName: string
+  dockName: string
 }
 
 export type AgentLaunchFailure = {
@@ -32,7 +32,7 @@ export type AgentLaunch = {
   launchId: string
   agentId?: string
   name: string
-  zone: string
+  dock: string
   taskId: string
   stage: AgentLaunchStage
   harnessStartOutcome?: HarnessStartOutcome
@@ -72,11 +72,11 @@ function isPreview(value: unknown): value is AgentPreview {
   return (
     isString(preview.agentNo) && /^[0-9a-f]{6}$/.test(preview.agentNo) &&
     isString(preview.name) &&
-    isString(preview.zone) &&
+    isString(preview.dock) &&
     isString(preview.taskId) &&
     isString(preview.harness) &&
     isString(preview.taskName) &&
-    isString(preview.zoneName)
+    isString(preview.dockName)
   )
 }
 
@@ -99,7 +99,7 @@ export function isAgentLaunch(value: unknown): value is AgentLaunch {
     isString(launch.launchId) &&
     isNullableString(launch.agentId) &&
     isString(launch.name) &&
-    isString(launch.zone) &&
+    isString(launch.dock) &&
     isString(launch.taskId) &&
     isString(launch.stage) &&
     STAGES.includes(launch.stage as AgentLaunchStage) &&
@@ -153,14 +153,14 @@ function jsonInit(method: string, body: unknown): RequestInit {
   }
 }
 
-/** zone 为稳定 ID；预览与发起结果中的 zone 仍为启动时解析的实际目录。读取预览不创建 Tab 或启动 harness。 */
-export function previewAgent(input: { zone: string; taskId: string } & Partial<Pick<TaskSelection, 'harness' | 'suite'>>): Promise<AgentResult<AgentPreview>> {
+/** Dock 为稳定 ID；预览与发起结果中的 Dock 仍为启动时解析的实际目录。读取预览不创建 Tab 或启动 harness。 */
+export function previewAgent(input: { dock: string; taskId: string } & Partial<Pick<TaskSelection, 'harness' | 'suite'>>): Promise<AgentResult<AgentPreview>> {
   return request('/api/agents/preview', jsonInit('POST', input), isPreview)
 }
 
 /** 接受一次发起；响应只表示后端已经接手，后续阶段由 `fetchAgentLaunch` 观察。 */
 export function launchAgent(input: {
-  zone: string
+  dock: string
   taskId: string
   agentNo: string
   expectedName: string
@@ -187,7 +187,7 @@ export type OrchestrateAgent = {
 }
 
 export async function launchOrchestrateAgent(input: {
-  zoneId: string
+  dockId: string
   taskId: string
   purpose?: 'chief'
   agentNo: string
@@ -444,7 +444,7 @@ const orchestrateAgentUrl = (agentId: string) => orchestrateBase + '/' + encodeU
 const orchestrateHistoryUrl = orchestrateBase + '/history'
 
 export type OrchestrateHistoryItem = {
-  zoneId: string
+  dockId: string
   agentId: string
   name: string
   conversationId: number
@@ -454,7 +454,7 @@ export type OrchestrateHistoryItem = {
 export type OrchestrateTranscript = Pick<OrchestrateSnapshot, 'messages' | 'tools'>
 export type OrchestrateHistoryTranscript = OrchestrateHistoryItem & OrchestrateTranscript & { transcriptConversationId?: number }
 
-function isHistoryItem(value: unknown): value is Omit<OrchestrateHistoryItem, 'zoneId'> {
+function isHistoryItem(value: unknown): value is Omit<OrchestrateHistoryItem, 'dockId'> {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.agentId) && isString(item.name) && typeof item.conversationId === 'number' &&
@@ -487,14 +487,14 @@ export function fetchOrchestrateHistory({ page, q }: { page: number; q: string }
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
       isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.agents) &&
-      body.agents.every(agent => isHistoryItem(agent) && 'zoneId' in agent && isString(agent.zoneId))
+      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId))
   })
 }
 
 export function fetchOrchestrateTranscript(agentId: string, conversationId?: number) {
   const query = conversationId === undefined ? '' : '?conversationId=' + conversationId
   return request(orchestrateHistoryUrl + '/' + encodeURIComponent(agentId) + query, { cache: 'no-store' }, (value): value is OrchestrateHistoryTranscript => {
-    if (!isHistoryItem(value) || !('zoneId' in value) || !isString(value.zoneId) || value.agentId !== agentId) return false
+    if (!isHistoryItem(value) || !('dockId' in value) || !isString(value.dockId) || value.agentId !== agentId) return false
     const transcriptConversationId = (value as Record<string, unknown>).transcriptConversationId
     return (transcriptConversationId === undefined || isPositiveInteger(transcriptConversationId)) &&
       (conversationId === undefined || transcriptConversationId === conversationId) && isTranscript(value)
@@ -654,7 +654,7 @@ export type HistoryLaunchOptions = {
     skill?: TaskSelection['skill']
     prompt?: string | null
   } | null
-  zoneId?: string | null
+  dockId?: string | null
   quickTitle?: string | null
   input?: string | null
   skillArgs?: string

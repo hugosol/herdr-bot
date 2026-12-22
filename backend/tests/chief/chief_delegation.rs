@@ -54,8 +54,8 @@ impl Fixture {
         for dir in ["bots", "work", "materials"] { fs::create_dir(root.path().join(dir)).unwrap(); }
         fs::write(root.path().join("materials/brief.txt"), "Independent source material 731").unwrap();
         let server = TestServer::start(&config).await;
-        for (id, dir) in [("work-zone", "work"), ("material-zone", "materials")] {
-            post(&server, "/api/zones", json!({"id":id,"path":root.path().join(dir)})).await;
+        for (id, dir) in [("work-dock", "work"), ("material-dock", "materials")] {
+            post(&server, "/api/docks", json!({"id":id,"path":root.path().join(dir)})).await;
         }
         let worker = post(&server, "/api/tasks", json!({"name":"worker","taskType":"normal",
             "harness":"pi","model":"default","prompt":"Worker preset"})).await;

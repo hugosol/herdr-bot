@@ -74,8 +74,8 @@ pub struct NodeExecution {
     #[serde(flatten)]
     pub target: ExecutionTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zone_id: Option<String>,
-    pub zone: String,
+    pub dock_id: Option<String>,
+    pub dock: String,
     #[serde(default)]
     pub input_rule: Option<Vec<crate::scheduler::maps::InputRule>>,
     #[serde(default, deserialize_with = "crate::scheduler::optional_object_array")]
@@ -142,10 +142,10 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub manager_zone_id: Option<String>,
+    pub manager_dock_id: Option<String>,
     #[serde(default)]
-    pub zone_bindings: BTreeMap<String, String>,
-    pub zone: String,
+    pub dock_bindings: BTreeMap<String, String>,
+    pub dock: String,
     pub workspace_name: String,
     pub map_input: MapInput,
     #[serde(default, deserialize_with = "map_output_object")]
@@ -313,7 +313,7 @@ impl Runs {
             Box::pin(async move {
                 for ancestor in path.ancestors() {
                     let metadata = access.symlink_metadata(ancestor)?;
-                    if crate::zones::browse::is_link_like(&metadata)
+                    if crate::docks::browse::is_link_like(&metadata)
                         || !(if ancestor == path { metadata.is_file() } else { metadata.is_dir() }) {
                         return Err(std::io::Error::other(format!("Map 路径不能经过链接或不匹配的文件类型：{}", ancestor.display())));
                     }

@@ -39,11 +39,11 @@ impl LaunchFixture {
         let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NoPowerOff), sessions)).await;
         let cwd = storage.path().join("alpha");
         fs::create_dir(&cwd).unwrap();
-        let zone = register(&server, &cwd).await;
+        let dock = register(&server, &cwd).await;
         let mut task = default_task();
         task["harness"] = json!(harness);
         let task = save_task(&server, task).await;
-        let id = accept_launch(&server, &zone, task["id"].as_str().unwrap(), INPUT).await;
+        let id = accept_launch(&server, &dock, task["id"].as_str().unwrap(), INPUT).await;
         let init = wait_stage(&server, &id, "initializing").await;
         assert_eq!(init["inputSubmitted"], false);
         let (launch, pid) = if app {

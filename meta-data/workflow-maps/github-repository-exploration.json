@@ -1,8 +1,8 @@
 {
   "title": "GitHub 仓库拉取与探索",
-  "description": "SSH 浅克隆 GitHub 仓库，登记 zone，并在该仓库发起探索 Chat。",
+  "description": "SSH 浅克隆 GitHub 仓库，登记 dock，并在该仓库发起探索 Chat。",
   "default_manager_task_id": "task-18ee08eb121a3bd4-0",
-  "default_zone": "default/bot-playground",
+  "default_dock": "default/bot-playground",
   "map_input_rule": {
     "description": "- **GitHub 仓库链接**：指定本次要克隆并探索的仓库。\n- **克隆父目录**：指定服务器上已有的目录，仓库将克隆到该目录下以仓库名命名的直接子目录；它不是最终仓库目录。\n- **本次要求**：说明希望了解的问题、探索方向、关注范围及本次操作限制，作为探索 Chat 的初始业务要求。",
     "files": [
@@ -57,12 +57,12 @@
       "auto_approved": true,
       "auto_close": false,
       "end_node": false,
-      "zone": "default/bot-playground",
+      "dock": "default/bot-playground",
       "blocked_by": []
     },
     "W2": {
-      "title": "登记仓库 zone",
-      "bot_id": "register-zone",
+      "title": "登记仓库 dock",
+      "bot_id": "register-dock",
       "input": "",
       "input_rule": [
         {
@@ -74,13 +74,13 @@
       ],
       "output_rule": [
         {
-          "id": "registered_zone"
+          "id": "registered_dock"
         }
       ],
       "auto_approved": true,
       "auto_close": false,
       "end_node": false,
-      "zone": "default/bot-playground",
+      "dock": "default/bot-playground",
       "blocked_by": [
         "W1"
       ]
@@ -92,18 +92,18 @@
       "input_rule": [
         {
           "type": "node",
-          "id": "registered_zone",
+          "id": "registered_dock",
           "source_node_ref": "W2",
-          "node_output_ref": "registered_zone"
+          "node_output_ref": "registered_dock"
         }
       ],
       "output_rule": [],
       "auto_approved": true,
       "auto_close": false,
       "end_node": true,
-      "zone": {
+      "dock": {
         "type": "dynamic",
-        "input_id": "registered_zone"
+        "input_id": "registered_dock"
       },
       "blocked_by": [
         "W2"

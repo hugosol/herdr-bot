@@ -31,8 +31,8 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
   const server = await startServer({ herdr: {} })
   const directory = path.dirname(server.localConfigPath)
-  const zone = path.join(directory, 'scheduler-zone')
-  const artifact = path.join(zone, 'result.txt')
+  const dock = path.join(directory, 'scheduler-dock')
+  const artifact = path.join(dock, 'result.txt')
   const outputs = [{ id: 'result', path: artifact }]
   const requests: ProviderRequest[] = []
   const followUpInput = `Child manager follow-up ${harness}.`
@@ -73,7 +73,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     response.end(frame(delta, null) + frame({}, command ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
   })
   try {
-    fs.mkdirSync(zone)
+    fs.mkdirSync(dock)
     const definitions = path.join(server.cwd, 'meta-data')
     const maps = path.join(definitions, 'workflow-maps')
     const bots = path.join(definitions, 'bots')
@@ -93,11 +93,11 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       '\n[core.agent.pi-durable]' +
       '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-scheduler-' + harness
-    const sessionFile = path.join(zone, 'session.jsonl')
-    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
+    const sessionFile = path.join(dock, 'session.jsonl')
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')
     server.setHerdrBehavior({ native_session: harness === 'pi'
       ? { source: 'herdr:pi', agent: harness, kind: 'path', value: sessionFile }
-      : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: zone })
+      : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: dock })
     await server.restart()
     const endpoint = server.baseURL
     const historyReads: string[] = []
@@ -110,7 +110,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
         conversationWrites.push({ url: request.url(), runId, conversationId })
       }
     })
-    const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'scheduler-zone', path: zone } })
+    const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'scheduler-dock', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function createTask(data: { name: string } & Record<string, unknown>) {
       const response = await page.request.post(endpoint + '/api/tasks', { data })
@@ -126,7 +126,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     }
     function writeMap(file: string, title: string, nodeId: string, nodeTitle: string, botId: string, input: string, managerTaskId?: string) {
       fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', map_output_rule: { files: [{ id: 'result' }] },
-        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input, zone: 'scheduler-zone', blocked_by: [],
+        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input, dock: 'scheduler-dock', blocked_by: [],
           auto_approved: true, output_rule: [{ id: 'result' }], ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
     writeBot('scheduler-nested', { map_file: childMap })
@@ -139,7 +139,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await page.getByRole('button', { name: mapTitle, exact: true }).click()
     await page.getByRole('button', { name: '开始', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
-    await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('scheduler-zone')
+    await page.getByRole('combobox', { name: '管理者 Dock' }).selectOption('scheduler-dock')
     await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(requestText)
     await page.getByRole('button', { name: '校验启动配置', exact: true }).click()
     await expect(page.getByText(/配置校验通过/)).toBeVisible()

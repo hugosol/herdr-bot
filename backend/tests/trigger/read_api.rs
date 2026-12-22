@@ -9,7 +9,7 @@ use super::startup::{Fixture, ok};
 const API: &str = "/api/triggers";
 
 fn bot_action(bot: &str, input: &str) -> Value {
-    json!({"type":"call_bot","bot_id":bot,"zone_id":"selected","input":input,"file_inputs":[]})
+    json!({"type":"call_bot","bot_id":bot,"dock_id":"selected","input":input,"file_inputs":[]})
 }
 
 fn definition(id: &str, enabled: bool, condition: Value, action: Value) -> Value {
@@ -38,8 +38,8 @@ async fn preserves_configured_actions_input_files_and_fallback_order() {
     let backend = fixture.start().await;
     let mut task = bot_action("task-bot", "  指示\r\n\tkeep literal whitespace  ");
     task["file_inputs"] = json!([
-        {"id":"brief","zone_id":"materials","path":"reports/Brief draft.txt"},
-        {"id":"notes","zone_id":"selected","path":"notes.txt"}
+        {"id":"brief","dock_id":"materials","path":"reports/Brief draft.txt"},
+        {"id":"notes","dock_id":"selected","path":"notes.txt"}
     ]);
     let mut map = bot_action("map-bot", "map input");
     map["manager_task_id"] = json!("manager-task");
@@ -73,7 +73,7 @@ async fn keeps_invalid_and_duplicate_definitions_in_source_order() {
     let action = bot_action("worker", "");
     let first = definition("duplicate", true, startup.clone(), action.clone());
     let invalid_duplicate = json!({"id":"duplicate","enabled":"no","other":{"raw":[true,42]}});
-    let disabled = definition("disabled-invalid", false, json!({"type":"cron","expression":"0 0 * * *","time_zone":"not-a-zone"}), action.clone());
+    let disabled = definition("disabled-invalid", false, json!({"type":"cron","expression":"0 0 * * *","time_zone":"not-a-dock"}), action.clone());
     let mut unknown_field = definition("unknown-field", false, startup.clone(), action.clone());
     unknown_field["action"]["extra"] = json!({"unknown":["still here"]});
     let mut bad_fallback = definition("bad-fallback", true, startup, action.clone());
@@ -99,7 +99,7 @@ async fn ah19_migration_cannot_make_a_duplicate_action_field_executable() {
     fixture.configure_bots(json!({})).await;
     let file = fixture.path().join("meta-data/triggers.json");
     let raw = r#"[{"id":"duplicate","enabled":true,"condition":{"type":"startup"},"fallbacks":[],
-        "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","zone_id":"selected",
+        "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","dock_id":"selected",
         "input":"must not run","file_inputs":[],"task_launch":{"harness":"omp","suite":null,"model":"default",
         "thinking":"default","skill":null,"prompt":"","workspaceTarget":"current"}}}]"#;
     fs::write(&file, raw).unwrap();
@@ -331,7 +331,7 @@ async fn ah19_live_edit_action_validation_checks_live_suite_resources_without_as
 
     action["task_launch"]["sendInitialMessage"] = json!(false);
     action["task_launch"]["skill"] = json!("retired-skill");
-    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    action["file_inputs"] = json!([{"id":"brief","dock_id":"selected","path":"missing.txt"}]);
     let silent = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await), json!({"valid":true}));
     fs::remove_file(extension).unwrap();

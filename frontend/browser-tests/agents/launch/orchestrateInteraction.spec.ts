@@ -55,8 +55,8 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
     const server = await startServer()
     try {
       const directory = path.dirname(server.localConfigPath)
-      const zone = path.join(directory, 'owned-history-zone')
-      fs.mkdirSync(zone)
+      const dock = path.join(directory, 'owned-history-dock')
+      fs.mkdirSync(dock)
       fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
       fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
         baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
@@ -64,9 +64,9 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       const project = fileURLToPath(new URL('../../../../', import.meta.url))
       fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]' + "\nauth_file = 'auth.json'\n")
       await server.restart()
-      await jsonPost(server.baseURL, '/api/zones', { id: 'history-zone', path: zone })
+      await jsonPost(server.baseURL, '/api/docks', { id: 'history-dock', path: dock })
       const launch = await page.request.post(server.baseURL + AGENTS, { data: {
-        zoneId: 'history-zone', name: 'Browser history Agent', model: 'fixture/mechanical',
+        dockId: 'history-dock', name: 'Browser history Agent', model: 'fixture/mechanical',
       } })
       expect(launch.status(), await launch.text()).toBe(201)
       const original = await launch.json() as { agentId: string; conversationId: number; runId: string; pid: number }
@@ -94,7 +94,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.locator('summary').click()
       await expect(history.getByText(original.agentId, { exact: true })).toBeVisible()
-      await expect(history.getByRole('cell', { name: 'history-zone', exact: true })).toBeVisible()
+      await expect(history.getByRole('cell', { name: 'history-dock', exact: true })).toBeVisible()
       expect(await resume(200)).toMatchObject(original)
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
@@ -159,7 +159,7 @@ test('orchestrate:history_resume opens persisted history, restores the same conv
       await release()
       await held.shift()!()
 
-      fs.renameSync(zone, path.join(directory, 'moved-history-zone'))
+      fs.renameSync(dock, path.join(directory, 'moved-history-dock'))
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await resume(502)
       await expect(history.getByRole('alert')).toContainText('原工作目录不可用')
@@ -241,10 +241,10 @@ test('orchestrate:interaction follows two real Agents across tab switches, strea
       fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]' + "\nauth_file = 'auth.json'\n")
       fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
       await server.restart()
-      const zone = 'owned-browser-parallel'
-      await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
+      const dock = 'owned-browser-parallel'
+      await jsonPost(server.baseURL, '/api/docks', { id: dock, path: directory })
       for (const name of ['Alpha', 'Beta', ...OTHER_AGENTS]) await jsonPost(server.baseURL, '/api/tasks', {
-        name, harness: 'pi-durable', defaultZone: zone, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
+        name, harness: 'pi-durable', defaultDock: dock, model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
@@ -416,9 +416,9 @@ test('orchestrate:reconnect refreshes, reconnects and reopens a real page withou
       fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]' + "\nauth_file = 'auth.json'\n")
       fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
       await server.restart()
-      await jsonPost(server.baseURL, '/api/zones', { id: 'owned-reconnect', path: directory })
+      await jsonPost(server.baseURL, '/api/docks', { id: 'owned-reconnect', path: directory })
       await jsonPost(server.baseURL, '/api/tasks', {
-        name, harness: 'pi-durable', defaultZone: 'owned-reconnect',
+        name, harness: 'pi-durable', defaultDock: 'owned-reconnect',
         model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: initial,
       })
       const { tasks } = await server.getTasks()

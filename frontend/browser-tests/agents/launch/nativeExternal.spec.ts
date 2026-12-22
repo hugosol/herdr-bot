@@ -43,7 +43,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId: 'nested', reason: 'Accepted the native nested handoff.' } },
       { name: 'run', args: { action: 'finish', outputs } },
-    ] : [{ name: 'chief_delegate', args: { botId: 'external-root', zoneId: 'external-zone', input: 'Deliver the external node result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
+    ] : [{ name: 'chief_delegate', args: { botId: 'external-root', dockId: 'external-dock', input: 'Deliver the external node result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
     const command = finished ? undefined : commands[count]
     const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: 'external-' + requests.length, type: 'function',
       function: { name: command.name, arguments: JSON.stringify(command.args) } }] }
@@ -56,9 +56,9 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
   const server = await startServer({ herdr: {} })
   try {
     const directory = path.dirname(server.localConfigPath)
-    const zone = path.join(directory, 'external-zone')
-    fs.mkdirSync(zone)
-    artifact = path.join(zone, 'result.txt')
+    const dock = path.join(directory, 'external-dock')
+    fs.mkdirSync(dock)
+    artifact = path.join(dock, 'result.txt')
     const definitions = path.join(server.cwd, 'meta-data')
     const maps = path.join(definitions, 'workflow-maps')
     const bots = path.join(definitions, 'bots')
@@ -77,13 +77,13 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     const project = fileURLToPath(new URL('../../../../', import.meta.url))
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-' + harness + '-leaf'
-    const sessionFile = path.join(zone, 'session.jsonl')
-    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
+    const sessionFile = path.join(dock, 'session.jsonl')
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')
     server.setHerdrBehavior({ native_session: harness === 'pi'
       ? { source: 'herdr:pi', agent: harness, kind: 'path', value: sessionFile }
-      : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: zone })
+      : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: dock })
     await server.restart()
-    const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'external-zone', path: zone } })
+    const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'external-dock', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     const leafReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Original leaf', taskType: 'normal', harness, model: 'default', thinking: 'default',
@@ -96,7 +96,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     fs.writeFileSync(path.join(bots, 'external-map.json'), JSON.stringify({ id: 'external-map', name: 'Native child Map', when: '', description: '',
       input_rule: '', output_rule: '', map_file: 'external-child.json' }))
     fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', map_output_rule: { files: [{ id: 'result' }] },
-      nodes: { worker: { title: 'Original leaf', bot_id: 'external', input: 'EXTERNAL-WORK-INPUT', zone: 'external-zone',
+      nodes: { worker: { title: 'Original leaf', bot_id: 'external', input: 'EXTERNAL-WORK-INPUT', dock: 'external-dock',
         blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external manager', taskType: 'manager', harness: 'pi-durable',
@@ -105,10 +105,10 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native external manager').id
     fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', map_output_rule: { files: [{ id: 'result' }] },
-      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input: '', zone: 'external-zone',
+      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input: '', dock: 'external-dock',
         blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native external chief', taskType: 'chief', harness: 'pi-durable', defaultZone: 'external-zone',
+      name: 'Native external chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'external-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
@@ -116,7 +116,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Native external chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
-    await selectAgentOption(page.getByTestId('agent-zone'), 'external-zone')
+    await selectAgentOption(page.getByTestId('agent-dock'), 'external-dock')
     await page.getByTestId('agent-input').fill('Run external.json and return its result.')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('agent-launch-submit').click()

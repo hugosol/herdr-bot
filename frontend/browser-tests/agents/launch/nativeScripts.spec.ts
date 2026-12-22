@@ -12,7 +12,7 @@ const commit = '0123456789012345678901234567890123456789'
 const fixtureKey = 'owned-native-g2'
 const project = fileURLToPath(new URL('../../../../', import.meta.url))
 
-// Actual product scripts, Rust script host and zone registration. Only Git/SSH and model decisions are controlled.
+// Actual product scripts, Rust script host and dock registration. Only Git/SSH and model decisions are controlled.
 test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent', async ({ page }, info) => {
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
@@ -53,15 +53,15 @@ test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent
   try {
     server = await startServer({ herdr: {} })
     const directory = path.dirname(server.localConfigPath)
-    const zone = path.join(directory, 'g2-zone')
+    const dock = path.join(directory, 'g2-dock')
     const bin = path.join(directory, 'g2-tools')
     const trace = path.join(directory, 'git-calls.jsonl')
     const source = path.join(bin, 'fixture.ts')
-    fs.mkdirSync(zone)
+    fs.mkdirSync(dock)
     fs.mkdirSync(bin)
     const sessionId = 'g3-end-agent'
-    const sessionFile = path.join(zone, 'session.jsonl')
-    const repositoryDirectory = path.join(zone, 'owned-native-g2')
+    const sessionFile = path.join(dock, 'session.jsonl')
+    const repositoryDirectory = path.join(dock, 'owned-native-g2')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: repositoryDirectory }) + '\n')
     server.setHerdrBehavior({ native_session: { source: 'herdr:pi', agent: 'pi', kind: 'path', value: sessionFile }, native_cwd: repositoryDirectory })
     fs.writeFileSync(source, `
@@ -91,7 +91,7 @@ else process.exit(97);
 
     const definitions = path.join(server.cwd, 'meta-data')
     const files = [
-      `workflow-maps/${map}`, 'scripts/github-clone.ts', 'scripts/register-zone.ts',
+      `workflow-maps/${map}`, 'scripts/github-clone.ts', 'scripts/register-dock.ts',
       'bots/bot-1795076297417918500-2236-0.json', 'bots/bot-1795076713839930400-2236-1.json',
       'bots/bot-1795076981245555700-2236-2.json',
     ]
@@ -110,7 +110,7 @@ else process.exit(97);
       '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     await server.restart()
     const endpoint = server.baseURL
-    const registered = await page.request.post(endpoint + '/api/zones', { data: { id: 'default/bot-playground', path: zone } })
+    const registered = await page.request.post(endpoint + '/api/docks', { data: { id: 'default/bot-playground', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
     const created = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G2 manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
@@ -128,10 +128,10 @@ else process.exit(97);
     await page.getByRole('button', { name: 'GitHub 仓库拉取与探索', exact: true }).click()
     await page.getByRole('button', { name: '开始', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
-    await page.getByRole('combobox', { name: '管理者 zone' }).selectOption('default/bot-playground')
+    await page.getByRole('combobox', { name: '管理者 Dock' }).selectOption('default/bot-playground')
     await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(request)
     await page.getByRole('textbox', { name: 'GitHub 仓库链接' }).fill(`https://github.com/${repository}`)
-    await page.getByRole('textbox', { name: '克隆父目录' }).fill(zone)
+    await page.getByRole('textbox', { name: '克隆父目录' }).fill(dock)
     await page.getByRole('button', { name: '校验启动配置', exact: true }).click()
     await expect(page.getByText(/配置校验通过/)).toBeVisible()
     await page.getByRole('button', { name: '发起流程', exact: true }).click()
@@ -156,7 +156,7 @@ else process.exit(97);
     expect(state.confirmations).toEqual([])
     expect(state.workflow.calls).toEqual([expect.objectContaining({ mapTitle: map, status: 'finished', nodes: [
       expect.objectContaining({ nodeId: 'W1', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'cloned_repository', path: expect.any(String) }] }),
-      expect.objectContaining({ nodeId: 'W2', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'registered_zone', path: expect.any(String) }] }),
+      expect.objectContaining({ nodeId: 'W2', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'registered_dock', path: expect.any(String) }] }),
       expect.objectContaining({ nodeId: 'W3', status: 'completed' }),
     ] })])
     const endAgentId = fixtureAgentId(server, sessionId)
@@ -165,16 +165,16 @@ else process.exit(97);
     expect(calls.filter(call => call.kind === 'agent_start')).toMatchObject([{ agent_kind: 'pi' }])
     const inputs = calls.filter(call => call.kind === 'connect_input')
     expect(inputs).toMatchObject([{ agentId: endAgentId, sessionId, input: expect.stringContaining(request) }])
-    expect(inputs[0].input).toContain('registered_zone')
+    expect(inputs[0].input).toContain('registered_dock')
     expect(calls.some(call => call.kind === 'agent_prompt' || call.kind === 'tab_close')).toBe(false)
     const [w1, w2] = state.workflow.calls[0].nodes
     const clone = JSON.parse(fs.readFileSync(w1.outputs[0].path, 'utf8'))
     const result = JSON.parse(fs.readFileSync(w2.outputs[0].path, 'utf8'))
     expect(clone).toMatchObject({ repository_id: repository, ssh_url: remote, head_commit: commit, checks: { is_shallow: true } })
-    expect(result).toMatchObject({ zone_id: repository, repository_directory: clone.repository_directory,
+    expect(result).toMatchObject({ dock_id: repository, repository_directory: clone.repository_directory,
       head_commit: commit, checks: { repository_verified: true, read_back_matches: true } })
-    const zones = await page.request.get(endpoint + '/api/zones')
-    expect((await zones.json()).zones).toContainEqual({ id: repository, path: clone.repository_directory })
+    const docks = await page.request.get(endpoint + '/api/docks')
+    expect((await docks.json()).docks).toContainEqual({ id: repository, path: clone.repository_directory })
     const gitCalls: string[][] = fs.readFileSync(trace, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line))
     expect(gitCalls.filter(args => args.includes('clone'))).toEqual([expect.arrayContaining(['--depth=1', remote])])
     expect(gitCalls.filter(args => args.includes('--no-includes'))).toEqual([expect.arrayContaining(['--get-all', 'remote.origin.url'])])

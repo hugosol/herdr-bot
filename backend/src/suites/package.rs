@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 mod removal;
 
 use super::{BrokenSuite, Definition, Native, Suite, SuiteError, SuiteErrorKind, Suites};
-use crate::{files::{FileAccess, PublishMode}, zones::browse::is_link_like};
+use crate::{files::{FileAccess, PublishMode}, docks::browse::is_link_like};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 enum Part {

@@ -3,22 +3,22 @@ import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
 import type { AgentLaunchOptions } from '../agents/AgentLaunchFields'
-import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
+import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 
 export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string } | { type: 'cron'; expression: string; time_zone: string }
 export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
-export type TriggerFile = { id: string; zone_id: string; path: string }
+export type TriggerFile = { id: string; dock_id: string; path: string }
 export type TaskLaunchSnapshot = (AgentLaunchOptions & { harness: 'omp' | 'pi' }) |
   (Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { harness: 'pi-durable' })
 export type MessageTarget = { type: 'current_chief' } | { type: 'agent'; agent_id: string }
 export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
-export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>> }
+export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; dock?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>> }
 export type TriggerAction = BotAction | { kind: 'message'; target?: MessageTarget; input?: string }
 export type BotKind = 'task' | 'map' | 'script'
 export const BOT_KIND_NAMES = { task: 'Task', map: 'Map', script: 'Script' }
 
 export type CallBot = {
-  type: 'call_bot'; bot_id: string; zone_id: string; input: string; file_inputs: TriggerFile[];
+  type: 'call_bot'; bot_id: string; dock_id: string; input: string; file_inputs: TriggerFile[];
   manager_task_id?: string; task_launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>>;
 }
 
@@ -84,12 +84,12 @@ export function readAction(value: unknown): TriggerAction | null {
     if (Array.isArray(action.file_inputs)) {
       for (const raw of action.file_inputs) {
         const file = object(raw)
-        if (typeof file?.id === 'string' && typeof file.zone_id === 'string' && typeof file.path === 'string') {
-          files.push({ id: file.id, zone_id: file.zone_id, path: file.path })
+        if (typeof file?.id === 'string' && typeof file.dock_id === 'string' && typeof file.path === 'string') {
+          files.push({ id: file.id, dock_id: file.dock_id, path: file.path })
         }
       }
     }
-    return { kind: 'bot', botId: string(action.bot_id), managerId: string(action.manager_task_id), zone: string(action.zone_id), input: string(action.input), files,
+    return { kind: 'bot', botId: string(action.bot_id), managerId: string(action.manager_task_id), dock: string(action.dock_id), input: string(action.input), files,
       launch: readLaunch(action.task_launch), parameters: readParameters(action.parameters) }
   }
   if (action?.type === 'send_message') {
@@ -126,7 +126,7 @@ export type TriggerMetadata = {
   tasks: ReadonlyMap<string, Task>
   maps: MapCatalog | null
   taskOptions: TaskOptions | null
-  zones: ZoneRegistration[] | null
+  docks: DockRegistration[] | null
   errors: string[]
 }
 
@@ -162,15 +162,15 @@ export async function readTriggerMetadata(triggers: Trigger[], editableBots: boo
     }
     if (signal.aborted) return null
   }
-  const [taskResult, maps, zones] = await Promise.all([needsTask ? fetchTasks() : null, (needsMap ? listMaps(signal) : Promise.resolve(null)).catch(error => {
+  const [taskResult, maps, docks] = await Promise.all([needsTask ? fetchTasks() : null, (needsMap ? listMaps(signal) : Promise.resolve(null)).catch(error => {
     errors.push(error instanceof Error ? error.message : 'Map 目录读取失败。')
     return null
-  }), needsMap ? fetchZones() : null])
+  }), needsMap ? fetchDocks() : null])
   if (taskResult?.kind === 'ok') {
     taskOptions = taskResult.options
     for (const task of taskResult.tasks) tasks.set(task.id, task)
   } else if (taskResult !== null) errors.push(taskResult.kind === 'rejected' ? taskResult.message : 'Task 列表读取失败。')
-  return { bots, tasks, maps, taskOptions, zones: zones?.kind === 'ok' ? zones.zones : null, errors }
+  return { bots, tasks, maps, taskOptions, docks: docks?.kind === 'ok' ? docks.docks : null, errors }
 }
 
 export function botKind(bot: Bot | undefined): BotKind | undefined {

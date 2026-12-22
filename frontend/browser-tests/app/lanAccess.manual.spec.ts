@@ -14,7 +14,7 @@ import {
   scrollToDialogAction,
   selectAgentOption,
   switchToTaskList,
-  zoneRowFor,
+  dockRowFor,
 } from '../support/ui'
 
 /**
@@ -46,16 +46,16 @@ skill: 'teach', prompt: '局域网编辑后的第一行\n局域网编辑后的�
 const INPUT = '局域网任务第一行\n局域网任务第二行'
 
 let server: E2EServer | null = null
-let zoneRoot: string | null = null
+let dockRoot: string | null = null
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
 test.afterEach(async () => {
   await server?.cleanup()
   server = null
-  if (zoneRoot !== null) {
-    fs.rmSync(zoneRoot, { recursive: true, force: true })
-    zoneRoot = null
+  if (dockRoot !== null) {
+    fs.rmSync(dockRoot, { recursive: true, force: true })
+    dockRoot = null
   }
 })
 
@@ -64,7 +64,7 @@ function taskFields(view: TaskView) {
   return fields
 }
 
-test('局域网地址可管理共享 Task 并从 zone 发起 Agent，不额外要求账号或令牌', async ({ page }) => {
+test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外要求账号或令牌', async ({ page }) => {
   test.skip(HOST === null, '本机没有可用的非回环 IPv4，无法构造真实局域网地址')
   if (HOST === null) return
 
@@ -96,11 +96,11 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Agent，不额外�
   await expectNoHorizontalOverflow(page)
 
   // 登记一个真实服务器目录；浏览器与接口都经局域网地址访问同一进程。
-  zoneRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot lan workflow '))
-  const directory = path.join(zoneRoot, 'alpha')
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot lan workflow '))
+  const directory = path.join(dockRoot, 'alpha')
   fs.mkdirSync(directory)
-  const listed = await jsonPost(lanURL, '/api/zones', { id: 'test/zone', path: directory })
-  const zone = listed.zones[0].id as string
+  const listed = await jsonPost(lanURL, '/api/docks', { id: 'test/dock', path: directory })
+  const dock = listed.docks[0].id as string
 
   // Task 新增：经局域网浏览器完成，独立客户端经同一地址读到相同字面值。
   await activate(page.getByRole('button', { name: '展开导航' }), true)
@@ -154,18 +154,18 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Agent，不额外�
   await saveTask(page, true)
   await expect(page.getByTestId('task-item')).toHaveCount(2)
 
-  // 从 zone 发起 Agent：预览、提交、阶段、成功与定位都在局域网页面完成。
+  // 从 Dock 发起 Agent：预览、提交、阶段、成功与定位都在局域网页面完成。
   await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-files'), true)
-  const zoneRow = zoneRowFor(page, zone)
-  await activate(zoneRow.getByTestId('zone-launch-agent'), true)
+  const dockRow = dockRowFor(page, dock)
+  await activate(dockRow.getByTestId('dock-launch-agent'), true)
   const launch = page.getByTestId('agent-launch-dialog')
   await expect(launch).toBeVisible()
-  await expect(launch.getByTestId('agent-zone')).toContainText(zone)
+  await expect(launch.getByTestId('agent-dock')).toContainText(dock)
   const launchTask = (await (await fetch(`${lanURL}/api/tasks`)).json()).tasks.find((task: TaskView) => task.name === '局域网创建')!
   await selectAgentOption(launch.getByTestId('task'), launchTask.id, true)
   const preview = launch.getByTestId('agent-name-preview')
-  await expect(preview).toHaveText(/^\[局域网创建\] zone · [0-9a-f]{6}$/)
+  await expect(preview).toHaveText(/^\[局域网创建\] dock · [0-9a-f]{6}$/)
   const previewName = (await preview.textContent()) ?? ''
 
   await launch.getByTestId('agent-input').fill(INPUT)
@@ -185,7 +185,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Agent，不额外�
   const tabs = server.herdrTabs()
   expect(tabs).toHaveLength(1)
   expect(tabs[0].label).toBe(previewName)
-  expect(tabs[0].cwd).toBe(listed.zones[0].path)
+  expect(tabs[0].cwd).toBe(listed.docks[0].path)
   const prompts = server.herdrCalls().filter((call) => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toBe(INPUT)

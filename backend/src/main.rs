@@ -61,8 +61,8 @@ async fn main() -> anyhow::Result<()> {
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[herdr-bot] zone 登记文件：{}",
-        config.zones.registry_file.display()
+        "[herdr-bot] Dock 登记文件：{}",
+        config.docks.registry_file.display()
     );
     println!(
         "[herdr-bot] Task 存储文件：{}",
@@ -74,7 +74,7 @@ async fn main() -> anyhow::Result<()> {
     );
     println!(
         "[herdr-bot] 单文件预览上限：{} 字节",
-        config.zones.preview_limit_bytes.get()
+        config.docks.preview_limit_bytes.get()
     );
     println!(
         "[herdr-bot] Git 命令执行上限：{} 秒/条",

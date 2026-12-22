@@ -55,7 +55,7 @@ impl Work {
 
 pub(super) struct Input<'a> {
     pub(super) purpose: Purpose,
-    pub(super) zone_id: &'a str,
+    pub(super) dock_id: &'a str,
     pub(super) cwd: &'a str,
     pub(super) background: Option<&'a str>,
     pub(super) request: &'a DurableInput,
@@ -100,15 +100,15 @@ impl PreparedTask {
 
     pub(super) async fn start(self, state: &AppState, input: Input<'_>) -> Result<(StartedTask, Work), StartFailure> {
         let before = |message| StartFailure { message, agent_id: None };
-        let Input { purpose, zone_id, cwd, background, request, output_rule } = input;
-        crate::zones::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
+        let Input { purpose, dock_id, cwd, background, request, output_rule } = input;
+        crate::docks::browse::checked_root(cwd).map_err(|e| before(e.message()))?;
         self.preset.env.check_entrypoints().map_err(before)?;
         let text = self.text(purpose, background, request, output_rule);
-        let name = crate::agents::render_agent_name(&self.task.name, zone_id, &crate::agents::new_agent_no(), None);
+        let name = crate::agents::render_agent_name(&self.task.name, dock_id, &crate::agents::new_agent_no(), None);
         let started = startup::start_task(state.herdr.agent_host(), &state.launches,
             Destination { cwd: Some(cwd), title: &name, kind: self.task.harness.label() }, &self.preset, &self.task,
             LaunchSelection { role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
-                zone_id: Some(zone_id),
+                dock_id: Some(dock_id),
                 quick_title: None, input: Some(request.input.clone()), retro: None,
                 send_initial_message: true, skill_args: self.skill_args.clone(), origin: None },
             |_| std::future::ready(())).await.map_err(|error| {

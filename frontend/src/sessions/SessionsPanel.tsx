@@ -102,10 +102,10 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
           </span>
         ) : null}
       </div>
-      {session.initialInputWarning && <p className="zone-feedback" data-kind="error" role="status">
+      {session.initialInputWarning && <p className="dock-feedback" data-kind="error" role="status">
         {session.initialInputWarning}
       </p>}
-      {session.hostControlWarning && <p className="zone-feedback" data-kind="error" role="status">
+      {session.hostControlWarning && <p className="dock-feedback" data-kind="error" role="status">
         {session.hostControlWarning}
       </p>}
       <dl className="session-card__meta">

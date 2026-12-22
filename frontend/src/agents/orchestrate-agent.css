@@ -227,7 +227,7 @@
 }
 #panel-orchestrate .orchestrate-composer button { width: auto; min-width: 72px; min-height: 44px; margin: 0; padding: 8px 16px; font-size: 14px; }
 .orchestrate-input-receipt { margin: 0; color: var(--nier-muted); font-size: 12px; line-height: 1.5; }
-.orchestrate-composer .zone-feedback { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.orchestrate-composer .dock-feedback { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .orchestrate-workspace-empty { overflow-y: auto; }
 @media (max-width: 1100px) {
   .panel.panel--orchestrate { padding: 12px 16px 16px; }
@@ -302,12 +302,12 @@
     display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px;
     width: auto; padding: 0 7px; border: 0; white-space: nowrap;
   }
-  #panel-orchestrate .orchestrate-agent-actions .zone-dialog__cancel { width: 44px; }
+  #panel-orchestrate .orchestrate-agent-actions .dock-dialog__cancel { width: 44px; }
   #panel-orchestrate .orchestrate-agent-actions .orchestrate-abort { margin-left: auto; }
   #panel-orchestrate .orchestrate-agent-actions .orchestrate-release { color: var(--nier-negative); }
   #panel-orchestrate .orchestrate-agent-actions button:disabled { color: var(--nier-muted); }
   .orchestrate-agent-actions svg { flex: none; }
-  .orchestrate-agent-actions:has(.orchestrate-failure-count) button:not(.zone-dialog__cancel) svg { display: none; }
+  .orchestrate-agent-actions:has(.orchestrate-failure-count) button:not(.dock-dialog__cancel) svg { display: none; }
   #panel-orchestrate .orchestrate-agent-actions:has(.orchestrate-failure-count) button { padding-inline: 4px; }
   .orchestrate-agent-list [aria-selected="true"] .orchestrate-tab-status[data-kind="working"] { color: var(--nier-ink); }
   .orchestrate-agent-list[popover] {
@@ -336,12 +336,12 @@
 }
 @container orchestrate-viewport (max-width: 420px) {
   #panel-orchestrate .orchestrate-agent-actions button { padding-inline: 4px; }
-  .orchestrate-agent-actions:has(.orchestrate-tool-toggle) button:not(.zone-dialog__cancel) svg { display: none; }
+  .orchestrate-agent-actions:has(.orchestrate-tool-toggle) button:not(.dock-dialog__cancel) svg { display: none; }
 }
 @container orchestrate-viewport (max-width: 359px) {
   #panel-orchestrate .orchestrate-page-heading h1 { font-size: 16px; }
   #panel-orchestrate .orchestrate-launch { padding-inline: 4px; }
-  .orchestrate-agent-actions button:not(.zone-dialog__cancel) svg { display: none; }
+  .orchestrate-agent-actions button:not(.dock-dialog__cancel) svg { display: none; }
 }
 @container orchestrate-viewport (max-height: 600px) and (max-width: 700px) {
   .panel--orchestrate .orchestrate-page-heading { position: static; }

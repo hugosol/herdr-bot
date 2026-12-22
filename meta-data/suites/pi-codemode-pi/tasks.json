@@ -6,7 +6,7 @@
       "cardStyle": {
         "front": "lights"
       },
-      "defaultZone": "default/bot-playground",
+      "defaultDock": "default/bot-playground",
       "harness": "pi",
       "taskType": "normal",
       "model": "gpt-6.1-sol",

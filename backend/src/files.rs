@@ -283,7 +283,7 @@ impl FileAccess {
         self.authorize(&path, true)?;
         for ancestor in path.ancestors().filter(|p| p.is_absolute()) {
             match fs::symlink_metadata(ancestor) {
-                Ok(meta) if meta.is_dir() && !crate::zones::browse::is_link_like(&meta) => {},
+                Ok(meta) if meta.is_dir() && !crate::docks::browse::is_link_like(&meta) => {},
                 Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput,
                     format!("目录不能是链接、重解析点或普通文件：{}", ancestor.display()))),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {},

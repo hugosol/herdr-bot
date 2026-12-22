@@ -64,7 +64,7 @@ async fn abort_withdraws_queued_input_and_the_same_node_answers_again() {
 async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_sibling() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    fs::write(fixture.path("zone/owned-tool.cjs"), "require('node:fs').writeFileSync('owned-tool.pid', String(process.pid)); setTimeout(() => {}, 20000)").unwrap();
+    fs::write(fixture.path("dock/owned-tool.cjs"), "require('node:fs').writeFileSync('owned-tool.pid', String(process.pid)); setTimeout(() => {}, 20000)").unwrap();
     let executable = node().to_str().unwrap().replace('\\', "/").replace('\'', "'\\''");
     let command = format!("'{executable}' owned-tool.cjs");
     let (captured, mut requests) = mpsc::unbounded_channel();
@@ -77,7 +77,7 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     let node_a = OwnedNode::open(&a);
     let a_id = a["agentId"].as_str().unwrap();
     let open_b = post_json_over_tcp(server.addr(), CREATE, &json!({
-        "zoneId":"runtime-zone", "name":"Surviving sibling", "model":"fixture/mechanical"
+        "dockId":"runtime-dock", "name":"Surviving sibling", "model":"fixture/mechanical"
     }).to_string()).await;
     assert_eq!(open_b.status, 201, "{}", open_b.body);
     let b: Value = serde_json::from_str(&open_b.body).unwrap();
@@ -91,7 +91,7 @@ async fn releases_real_tool_tree_after_unconfirmed_abort_without_stopping_siblin
     snapshot(&mut events, &a, |view| view["inputCompleted"] == "save").await;
     assert_eq!(submit(&server, a_id, &a["runId"], "tool", "Run an owned tool").await.status, 202);
     assert_eq!(next_request(&mut requests).await, json!(["Persist this first", "Run an owned tool"]));
-    let marker = fixture.path("zone/owned-tool.pid");
+    let marker = fixture.path("dock/owned-tool.pid");
     let tool_pid = timeout(WAIT, async {
         loop {
             if let Ok(pid) = fs::read_to_string(&marker).and_then(|pid| pid.parse::<u32>().map_err(std::io::Error::other)) { break pid; }

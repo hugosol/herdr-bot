@@ -43,7 +43,7 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
             bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.executable");
         }
     }
-    for key in ["operations.streaming", "roots.zone_parent", "agent.pi-durable.native_workflow.module", "server.proxy"] {
+    for key in ["operations.streaming", "roots.dock_parent", "agent.pi-durable.native_workflow.module", "server.proxy"] {
         if table.get("features").and_then(|v| key.split('.').try_fold(v, |v, part| v.get(part))).is_some() {
             bail!("配置键 features.{key} 已迁移到 core.{key}，请先离线迁移配置和引用");
         }
@@ -51,7 +51,7 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
     for key in [
         "data_directory",
         "sessions.history_file",
-        "zones.registry_file",
+        "docks.registry_file",
         "scheduler.run_directory",
         "core.roots.suite_resources",
         "suites.generated_directory",
@@ -103,11 +103,11 @@ pub(super) fn service_input(key: &str) -> bool {
     GROUPS.contains(&key)
         || matches!(key, "core.server.listen_addr" | "core.roots.data" | "static_directory" | "local_file")
         || key.starts_with("core.agent_host.")
-        || matches!(key.split('.').next(), Some("mdns" | "shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "zones"))
+        || matches!(key.split('.').next(), Some("mdns" | "shutdown" | "sessions" | "tasks" | "suites" | "toolchain" | "git" | "scheduler" | "docks"))
 }
 
 fn binding_path(key: &str) -> bool {
-    if key == "zones.create_parent_directory" { return true; }
+    if key == "docks.create_parent_directory" { return true; }
     let Some(operation) = key.strip_prefix("operations.") else { return false; };
     matches!(operation.strip_prefix("app.").unwrap_or(operation),
         "start.script" | "start.working_directory" | "stop.script" | "stop.working_directory")

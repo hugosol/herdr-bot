@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { currentSnapshot } from '../history/zoneHistoryLaunch'
+import { currentSnapshot } from '../history/dockHistoryLaunch'
 import path from 'node:path'
 import { registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
@@ -128,7 +128,7 @@ for (const [harness, tier, reason] of [
   ['pi', 'original', null],
   ['pi', 'header', '原生会话文件头目录'],
   ['pi', 'main', '主工作树'],
-  ['pi', 'zone', '原 zone 当前绑定目录'],
+  ['pi', 'dock', '原 Dock 当前绑定目录'],
   ['pi', 'global', '全局缺省恢复目录'],
   ['omp', 'global', '全局缺省恢复目录'],
 ] as const) {
@@ -140,10 +140,10 @@ for (const [harness, tier, reason] of [
     ] } })
     const root = path.dirname(server.configPath)
     const dirs = { original: path.join(root, 'historical checkout'), header: path.join(root, 'native cwd'),
-      main: path.join(root, 'main'), zone: path.join(root, 'rebound'), global: path.join(root, 'global resume directory') }
+      main: path.join(root, 'main'), dock: path.join(root, 'rebound'), global: path.join(root, 'global resume directory') }
     const actual = dirs[tier]
     fs.mkdirSync(dirs.global)
-    if (tier !== 'global') fs.mkdirSync(dirs.zone)
+    if (tier !== 'global') fs.mkdirSync(dirs.dock)
     if (tier === 'original' || tier === 'header') fs.mkdirSync(dirs.header)
     if (tier === 'original') fs.mkdirSync(dirs.original)
     if (tier === 'main') {
@@ -154,8 +154,8 @@ for (const [harness, tier, reason] of [
       git('worktree', 'add', '--detach', dirs.original)
       fs.rmSync(dirs.original, { recursive: true })
     }
-    fs.writeFileSync(path.join(server.dataDirectory, 'zones.json'), JSON.stringify({ zones: [
-      { id: 'repo', path: dirs.main }, { id: 'original-zone', path: dirs.zone },
+    fs.writeFileSync(path.join(server.dataDirectory, 'docks.json'), JSON.stringify({ docks: [
+      { id: 'repo', path: dirs.main }, { id: 'original-dock', path: dirs.dock },
     ] }))
     fs.writeFileSync(server.localConfigPath, `sessions.default_resume_directory = '${dirs.global}'\n` + fs.readFileSync(server.localConfigPath, 'utf8'))
     const native = path.join(root, 'preserved native conversation.jsonl')
@@ -164,7 +164,7 @@ for (const [harness, tier, reason] of [
     fs.writeFileSync(native, nativeBytes)
     const record = historyAgent({ sessionId: id, sessionName: 'Deleted cwd history', harness, cwd: dirs.original,
       sessionFile: native, firstRecordedAt: 123 }, { memo: 'Keep exact memo' })
-    const launchOptions = { harness, taskType: 'normal', role: 'standalone', zoneId: 'original-zone',
+    const launchOptions = { harness, taskType: 'normal', role: 'standalone', dockId: 'original-dock',
       trigger: { model: 'default', thinking: 'default', prompt: 'never replay' }, providerModel: null, suite: null }
     seedHistory(server, [{ ...record, launchOptions }])
     const before = historySnapshot(server)

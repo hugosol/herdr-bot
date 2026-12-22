@@ -143,7 +143,7 @@ struct Agent {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Launch {
-    zone_id: String,
+    dock_id: String,
     name: String,
     model: String,
     #[serde(default)]
@@ -158,7 +158,7 @@ enum LaunchRequest { Task(TaskRequest), Direct(Launch) }
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TaskRequest {
     task_id: String,
-    zone_id: Option<String>,
+    dock_id: Option<String>,
     agent_no: Option<String>,
     expected_name: Option<String>,
     #[serde(default, deserialize_with = "crate::agents::present_value")]
@@ -214,7 +214,7 @@ impl LaunchRequest {
         use agents::Error;
         let (mut launch, cwd, source_task_id, launch_options, initial_input, purpose) = match self {
             Self::Direct(launch) => {
-                let cwd = agents::agent_zone(state, &launch.zone_id).await?;
+                let cwd = agents::agent_dock(state, &launch.dock_id).await?;
                 (launch, cwd, None, None, String::new(), None)
             }
             Self::Task(input) => {
@@ -234,9 +234,9 @@ impl LaunchRequest {
                 if task.env.suite.is_some() || (send_initial_message && task.trigger.skill.is_some()) {
                     return Err(Error::Invalid("durable-options-unsupported", "pi-durable 不支持 Suite、扩展或初始 Skill；请修正来源 Task。".into()));
                 }
-                let zone_id = input.zone_id.as_deref().or(task.default_zone.as_deref()).unwrap_or_default();
-                let cwd = agents::agent_zone(state, zone_id).await?;
-                let zone_id = zone_id.trim().to_owned();
+                let dock_id = input.dock_id.as_deref().or(task.default_dock.as_deref()).unwrap_or_default();
+                let cwd = agents::agent_dock(state, dock_id).await?;
+                let dock_id = dock_id.trim().to_owned();
                 if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
                 if let Some(model) = input.model { task.trigger.model = model; }
                 if let Some(thinking) = input.thinking { task.trigger.thinking = thinking; }
@@ -245,7 +245,7 @@ impl LaunchRequest {
                 if !agents::is_valid_agent_no(&agent_no) {
                     return Err(Error::Invalid("agent-no-invalid", "短编号必须为 6 个小写十六进制字符。".into()));
                 }
-                let name = agents::render_agent_name(&task.name, &zone_id, &agent_no, quick_title.as_deref());
+                let name = agents::render_agent_name(&task.name, &dock_id, &agent_no, quick_title.as_deref());
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }
@@ -266,7 +266,7 @@ impl LaunchRequest {
                 };
                 let options = TaskLaunchOptions { harness: task.harness, trigger: task.trigger, quick_title,
                     input: user_input, send_initial_message };
-                (Launch { zone_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
+                (Launch { dock_id, name, model, thinking }, cwd, Some(task.id), Some(options), initial, input.purpose)
             }
         };
         if launch.name.trim().is_empty() || launch.name.contains(['\r', '\n']) {
@@ -275,15 +275,15 @@ impl LaunchRequest {
         if !launch.model.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()) {
             return Err(Error::Invalid("invalid-model", "请选择 provider/model 格式的模型。".into()));
         }
-        launch.zone_id = launch.zone_id.trim().to_owned();
+        launch.dock_id = launch.dock_id.trim().to_owned();
         Ok(PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose })
     }
 }
 
 pub(crate) async fn prepare_chief_bot(state: &AppState, agent: agents::BotAgent, snapshot: Option<&ChiefLaunchSnapshot>) -> Result<PreparedLaunch, agents::AgentPreparationError> {
-    let agents::BotAgent { task, zone, input, files } = agent;
+    let agents::BotAgent { task, dock, input, files } = agent;
     let request = LaunchRequest::Task(TaskRequest {
-        task_id: String::new(), zone_id: Some(zone), agent_no: None, expected_name: None,
+        task_id: String::new(), dock_id: Some(dock), agent_no: None, expected_name: None,
         quick_title: None,
         model: snapshot.map(|selection| selection.model.clone()),
         thinking: snapshot.map(|selection| selection.thinking.clone()),
@@ -334,7 +334,7 @@ struct View {
     #[serde(skip_serializing)]
     anchor_conversation_id: Option<u64>,
     name: String,
-    zone_id: String,
+    dock_id: String,
     model: String,
     thinking: Thinking,
     status: Status,
@@ -1317,7 +1317,7 @@ impl Agent {
             agent_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
             focused_conversation_id: resume_conversation.map(|_| conversation_id),
             anchor_conversation_id: resume_conversation,
-            name: launch.name.clone(), zone_id: launch.zone_id.clone(), status: Status::Starting,
+            name: launch.name.clone(), dock_id: launch.dock_id.clone(), status: Status::Starting,
             model: launch.model.clone(), thinking: launch.thinking,
             pid: None, failure: None, messages: VecDeque::new(), tools: Vec::new(), streaming_text: String::new(),
             working: false, input_completed: None, input_failure: None,

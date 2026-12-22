@@ -270,13 +270,13 @@ fn check_logs(fixture: &Fixture, secrets: &[&str]) {
 }
 
 async fn register(addr: std::net::SocketAddr, fixture: &Fixture) {
-    let result = post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await;
+    let result = post_json_over_tcp(addr, "/api/docks", &json!({"id":"runtime-dock","path":fixture.path("dock")}).to_string()).await;
     assert_eq!(result.status, 200, "{}", result.body);
 }
 
 async fn open_agent(addr: std::net::SocketAddr, secrets: &[&str]) -> Value {
     let result = timeout(WAIT, post_json_over_tcp(addr, CREATE, &json!({
-        "zoneId":"runtime-zone","name":"Owned authenticated Agent","model":"fixture/mechanical"
+        "dockId":"runtime-dock","name":"Owned authenticated Agent","model":"fixture/mechanical"
     }).to_string())).await.unwrap();
     assert_no_secret(&result.body, secrets);
     assert_eq!(result.status, 201, "{}", result.body);
@@ -374,9 +374,9 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
     register(server.addr(), &fixture).await;
     let addr = server.addr();
     let launch = tokio::spawn(async move {
-        post_json_over_tcp(addr, CREATE, r#"{"zoneId":"runtime-zone","name":"Unconfirmed Agent","model":"fixture/mechanical"}"#).await
+        post_json_over_tcp(addr, CREATE, r#"{"dockId":"runtime-dock","name":"Unconfirmed Agent","model":"fixture/mechanical"}"#).await
     });
-    let marker = fixture.path("zone/partial-effect");
+    let marker = fixture.path("dock/partial-effect");
     let pid = timeout(WAIT, async {
         loop {
             if let Ok(raw) = fs::read_to_string(&marker) {
@@ -386,7 +386,7 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
         }
     }).await.unwrap();
     let process = OwnedNode::open(&json!({"pid":pid}));
-    fs::write(fixture.path("zone/send-ready"), b"now").unwrap();
+    fs::write(fixture.path("dock/send-ready"), b"now").unwrap();
     let response = timeout(WAIT, launch).await.unwrap().unwrap();
     assert_eq!(response.status, 502, "{}", response.body);
     let failed: Value = serde_json::from_str(&response.body).unwrap();

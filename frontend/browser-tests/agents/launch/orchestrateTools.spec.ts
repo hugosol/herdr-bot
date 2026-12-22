@@ -72,12 +72,12 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
     const held: (() => Promise<void>)[] = []
     try {
       const directory = path.dirname(server.localConfigPath)
-      const zone = path.join(directory, 'zone')
-      for (const side of ['left', 'right']) fs.mkdirSync(path.join(zone, side), { recursive: true })
-      fs.writeFileSync(path.join(zone, 'source.txt'), `skip\n${READ}\nstop\n`)
-      fs.writeFileSync(path.join(zone, 'right/same.txt'), `keep\n${OLD}\n`)
-      fs.writeFileSync(path.join(zone, 'stdout.txt'), STDOUT)
-      fs.writeFileSync(path.join(zone, 'stderr.txt'), STDERR)
+      const dock = path.join(directory, 'dock')
+      for (const side of ['left', 'right']) fs.mkdirSync(path.join(dock, side), { recursive: true })
+      fs.writeFileSync(path.join(dock, 'source.txt'), `skip\n${READ}\nstop\n`)
+      fs.writeFileSync(path.join(dock, 'right/same.txt'), `keep\n${OLD}\n`)
+      fs.writeFileSync(path.join(dock, 'stdout.txt'), STDOUT)
+      fs.writeFileSync(path.join(dock, 'stderr.txt'), STDERR)
       fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: FIXTURE_KEY } }))
       fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
         baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
@@ -86,9 +86,9 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]' + "\nauth_file = 'auth.json'\n")
       fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8').replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
       await server.restart()
-      await jsonPost(server.baseURL, '/api/zones', { id: 'tools-zone', path: zone })
+      await jsonPost(server.baseURL, '/api/docks', { id: 'tools-dock', path: dock })
       await jsonPost(server.baseURL, '/api/tasks', {
-        name: 'Owned tools', harness: 'pi-durable', defaultZone: 'tools-zone',
+        name: 'Owned tools', harness: 'pi-durable', defaultDock: 'tools-dock',
         model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
       })
       const { tasks } = await server.getTasks()
@@ -112,15 +112,15 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       const bash = transcript.getByRole('listitem').filter({ has: page.getByText('bash', { exact: true }) })
       await expect(bash.getByText('running', { exact: true })).toBeVisible()
       await expect.poll(() => {
-        const file = path.join(zone, 'bash.pid')
+        const file = path.join(dock, 'bash.pid')
         return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
       }, { timeout: 3000 }).toMatch(/^\d+\r?\n$/)
-      held.push(await holdProcess(Number(fs.readFileSync(path.join(zone, 'bash.pid'), 'utf8'))))
+      held.push(await holdProcess(Number(fs.readFileSync(path.join(dock, 'bash.pid'), 'utf8'))))
       await expect(bash.locator('code')).toHaveText(/^cat stdout\.txt \| tee \.\.\/effect\.txt; cat stderr\.txt >&2 read p .*sleep \.05; done$/)
       const running = testInfo.outputPath('tools-running.png')
       await page.screenshot({ path: running })
       await testInfo.attach('tools-running', { path: running, contentType: 'image/png' })
-      fs.writeFileSync(path.join(zone, 'gate'), 'go')
+      fs.writeFileSync(path.join(dock, 'gate'), 'go')
       await expect(transcript.getByText('Controlled browser turn finished.')).toBeVisible()
       await expect(bash.getByText('done', { exact: true })).toBeVisible()
       await expect(transcript.getByText('done', { exact: true })).toHaveCount(5)
@@ -147,8 +147,8 @@ test('orchestrate:tools displays compact real tool calls with expandable paramet
       await expect(bash.getByRole('region', { name: '参数', exact: true })).toContainText('"timeout":10')
       await expect(bash.getByRole('region', { name: '结果', exact: true })).toContainText(STDOUT)
       await expect(bash.getByRole('region', { name: '结果', exact: true })).toContainText(STDERR)
-      expect(fs.readFileSync(path.join(zone, 'left/same.txt'), 'utf8')).toBe(WRITE)
-      expect(fs.readFileSync(path.join(zone, 'right/same.txt'), 'utf8')).toBe(`keep\n${NEW}\n`)
+      expect(fs.readFileSync(path.join(dock, 'left/same.txt'), 'utf8')).toBe(WRITE)
+      expect(fs.readFileSync(path.join(dock, 'right/same.txt'), 'utf8')).toBe(`keep\n${NEW}\n`)
       expect(fs.readFileSync(path.join(directory, 'effect.txt'), 'utf8')).toBe(STDOUT)
       await page.setViewportSize({ width: 460, height: 900 })
       const geometry = await bash.evaluate(row => {

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import { fixtureAgentConnection, postAsAgent, registerAgent, retireAgent, startServer } from '../../support/support'
-import { currentSnapshot } from '../history/zoneHistoryLaunch'
+import { currentSnapshot } from '../history/dockHistoryLaunch'
 
 // AH21 / P38 S1+S2: same historical record; only the external launcher or
 // focus response varies. Terminal failures must not manufacture or erase admission.

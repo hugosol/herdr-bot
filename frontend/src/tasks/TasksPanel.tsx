@@ -23,7 +23,7 @@ import {
     type TaskOptions,
     type TaskResult,
 } from '../controllers/taskController'
-import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
+import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
@@ -78,7 +78,7 @@ function emptyDraft(): TaskInput {
     skill: null,
     prompt: '',
     suite: null,
-    defaultZone: null,
+    defaultDock: null,
   }
 }
 
@@ -93,7 +93,7 @@ function draftFrom(task: Task): TaskInput {
     skill: task.skill,
     prompt: task.prompt,
     suite: task.suite ?? null,
-    defaultZone: task.defaultZone ?? null,
+    defaultDock: task.defaultDock ?? null,
     ...(task.cardStyle && { cardStyle: task.cardStyle }),
   }
 }
@@ -121,8 +121,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [draft, setDraft] = useState<TaskInput>(emptyDraft)
   const [previewFace, setPreviewFace] = useState<typeof cardFaces[number]>(cardFaces[0])
-  const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
-  const [zoneError, setZoneError] = useState<string | null>(null)
+  const [docks, setDocks] = useState<DockRegistration[] | null>(null)
+  const [dockError, setDockError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -151,12 +151,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   useEffect(() => {
     if (dialog === null) return
     let cancelled = false
-    setZones(null)
-    setZoneError(null)
-    void fetchZones().then(result => {
+    setDocks(null)
+    setDockError(null)
+    void fetchDocks().then(result => {
       if (cancelled) return
-      if (result.kind === 'ok') setZones(result.zones)
-      else setZoneError(result.kind === 'rejected' ? result.message : '无法读取已登记 zone：请求没有得到可用响应。')
+      if (result.kind === 'ok') setDocks(result.docks)
+      else setDockError(result.kind === 'rejected' ? result.message : '无法读取已登记 Dock：请求没有得到可用响应。')
     })
     return () => { cancelled = true }
   }, [dialog])
@@ -467,7 +467,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
       {feedback !== null && (
         <p
-          className="zone-feedback"
+          className="dock-feedback"
           data-testid="task-feedback"
           data-kind={feedback.kind}
           role={feedback.kind === 'error' ? 'alert' : 'status'}
@@ -477,24 +477,24 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       )}
 
       {loading && data === null && (
-        <p className="zones__loading" data-testid="task-loading" role="status">
+        <p className="docks__loading" data-testid="task-loading" role="status">
           正在读取 Task……
         </p>
       )}
 
-      {botFailure !== null && <p className="zone-error" role="alert" data-testid="task-bot-error">
-        无法读取关联 Bot：{botFailure} <button type="button" className="zone-dialog__cancel" onClick={() => setBotRefresh(value => value + 1)}>重试</button>
+      {botFailure !== null && <p className="dock-error" role="alert" data-testid="task-bot-error">
+        无法读取关联 Bot：{botFailure} <button type="button" className="dock-dialog__cancel" onClick={() => setBotRefresh(value => value + 1)}>重试</button>
       </p>}
 
       {listFailure !== null && (
-        <p className="zone-error" data-testid="task-list-error" role="alert">
+        <p className="dock-error" data-testid="task-list-error" role="alert">
           {listFailure}
         </p>
       )}
 
       {data !== null &&
         (data.tasks.length === 0 ? (
-          <p className="zones__empty" data-testid="task-empty">
+          <p className="docks__empty" data-testid="task-empty">
             {data.issues?.length ? '暂无可用的 Task。' : '尚未保存任何 Task。'}
           </p>
         ) : (
@@ -559,7 +559,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     {actions}
                   </div>
                 </div>
-                {issue && <p className="zone-error" role="alert">{issue}</p>}
+                {issue && <p className="dock-error" role="alert">{issue}</p>}
                 <details className="task-item__details" ref={detailId === task.id ? targetDetail : undefined}>
                   <summary>查看配置与提示词<span aria-hidden="true" /></summary>
                 <dl className="task-item__fields">
@@ -591,12 +591,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <AgentLaunchDialog useTaskDefaultZone initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <AgentLaunchDialog useTaskDefaultDock initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog
           ref={deleteDialog}
-          className="zone-dialog task-delete-dialog"
+          className="dock-dialog task-delete-dialog"
           data-testid="task-delete-dialog"
           aria-labelledby="task-delete-question"
           onCancel={(event) => {
@@ -604,10 +604,10 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             closeDeleteDialog()
           }}
         >
-          <h2 id="task-delete-question" className="zone-dialog__title">
+          <h2 id="task-delete-question" className="dock-dialog__title">
             是否删除 Task「{deleteTarget.name}」？
           </h2>
-          <div className="zone-dialog__actions">
+          <div className="dock-dialog__actions">
             <NierButton data-testid="task-delete-cancel" onClick={closeDeleteDialog}>取消</NierButton>
             <NierButton variant="danger-confirm" data-testid="task-delete-confirm" onClick={() => void remove(deleteTarget)}>删除</NierButton>
           </div>
@@ -619,12 +619,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           aria-label={dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}
           onCancel={event => event.preventDefault()}>
           <form
-            className="zone-dialog task-dialog"
+            className="dock-dialog task-dialog"
             data-testid="task-dialog"
             onSubmit={(event) => void submit(event)}
           >
             <div className="task-dialog-heading">
-              <h2 className="zone-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
+              <h2 className="dock-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
               {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={groups} disabled={saving} onSave={group => changeGroup(task.id, group)} /> })()}
               <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}</p>
             </div>
@@ -635,7 +635,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             </ol>
 
             {selectionErrors.length > 0 && (
-              <p className="zone-error" data-testid="task-selection-error" role="alert">
+              <p className="dock-error" data-testid="task-selection-error" role="alert">
                 {selectionErrors.join('；')}；请显式修正选择后再保存或发起。仅查看或切换步骤不会修正已保存 Task。
               </p>
             )}
@@ -645,12 +645,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               <legend className="nier-title-readable">Harness 与 Task 设置</legend>
               <div className="task-card-styles">
                 <div className="task-field task-display-name">
-                  <label className="zone-form__label" htmlFor="task-name">
+                  <label className="dock-form__label" htmlFor="task-name">
                     Task 显示名
                   </label>
                   <input
                     id="task-name"
-                    className="zone-form__input"
+                    className="dock-form__input"
                     data-testid="task-name"
                     type="text"
                     value={draft.name}
@@ -666,9 +666,9 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 </div>
                 {cardFaces.map(face => {
                   const selected = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
-                  return <label key={face.id} className="zone-form__label">
+                  return <label key={face.id} className="dock-form__label">
                     {face.label}样式
-                    <select className="zone-form__input zone-form__select" disabled={saving} value={selected}
+                    <select className="dock-form__input dock-form__select" disabled={saving} value={selected}
                       onFocus={() => setPreviewFace(face)}
                       onChange={event => {
                         const id = event.currentTarget.value
@@ -689,22 +689,22 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
               <div className="task-defaults">
                 <div className="task-field">
-                  <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
-                  <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
-                    value={draft.defaultZone ?? ''} disabled={saving}
-                    onChange={event => setDraft(current => ({ ...current, defaultZone: event.target.value || null }))}>
+                  <label className="dock-form__label" htmlFor="task-default-dock">默认 Dock</label>
+                  <select id="task-default-dock" data-testid="task-default-dock" className="dock-form__input dock-form__select"
+                    value={draft.defaultDock ?? ''} disabled={saving}
+                    onChange={event => setDraft(current => ({ ...current, defaultDock: event.target.value || null }))}>
                     <option value="">未配置</option>
-                    {draft.defaultZone && !zones?.some(zone => zone.id === draft.defaultZone) &&
-                      <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
-                    {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
+                    {draft.defaultDock && !docks?.some(dock => dock.id === draft.defaultDock) &&
+                      <option value={draft.defaultDock}>{draft.defaultDock}{docks !== null ? '（未登记）' : ''}</option>}
+                    {(docks ?? []).map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}
                   </select>
-                  <p className="task-hint">仅从 Task 列表发起 Agent 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
-                  {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
-                  {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
+                  <p className="task-hint">仅从 Task 列表发起 Agent 时预选，可在弹窗中更改。未登记的默认 Dock 不会被自动清除。</p>
+                  {docks === null && dockError === null && <p role="status">正在读取已登记 Dock……</p>}
+                  {dockError !== null && <p className="dock-error" role="alert">{dockError}</p>}
                 </div>
                 <div className="task-field">
-                  <label className="zone-form__label" htmlFor="task-type">Task 类型</label>
-                  <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
+                  <label className="dock-form__label" htmlFor="task-type">Task 类型</label>
+                  <select id="task-type" data-testid="task-type" className="dock-form__input dock-form__select"
                     value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
                     <option value="normal">普通（normal）</option>
                     <option value="manager" disabled={draft.harness !== 'pi-durable'}>流程管理者（manager）</option>
@@ -719,12 +719,12 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
               </div>
 
-              <label className="zone-form__label" htmlFor="task-prompt">
+              <label className="dock-form__label" htmlFor="task-prompt">
                 固定 prompt（可多行、可为空）
               </label>
               <textarea
                 id="task-prompt"
-                className="zone-form__input task-prompt"
+                className="dock-form__input task-prompt"
                 data-testid="task-prompt"
                 value={draft.prompt}
                 onChange={(event) =>
@@ -752,7 +752,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   const id = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
                   return <div key={face.id}><dt>{face.label}样式</dt><dd>{cardStyles.find(style => style.id === id)?.label ?? `${id}（不可用）`}</dd></div>
                 })}
-                <div><dt>默认 zone</dt><dd data-testid="summary-defaultZone">{draft.defaultZone ?? '未配置'}</dd></div>
+                <div><dt>默认 Dock</dt><dd data-testid="summary-defaultDock">{draft.defaultDock ?? '未配置'}</dd></div>
                 <div><dt>Suite</dt><dd data-testid="summary-suite">{suiteLabel(draft, data.options)}</dd></div>
                 <div><dt>harness</dt><dd data-testid="summary-harness">{data.options.labels?.harnesses?.[draft.harness] ?? draft.harness}</dd></div>
                 <div><dt>model</dt><dd data-testid="summary-model">{data.options.labels?.models?.[draft.model] ?? modelLabel(draft)}</dd></div>
@@ -767,7 +767,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
             {formError !== null && (
               <p
-                className="zone-feedback"
+                className="dock-feedback"
                 data-testid="task-form-error"
                 data-kind="error"
                 role="alert"
@@ -776,7 +776,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               </p>
             )}
 
-            <div className="zone-dialog__actions work-actions">
+            <div className="dock-dialog__actions work-actions">
               <NierButton variant="quiet" data-testid="task-cancel" disabled={saving} onClick={closeDialog}>取消</NierButton>
               {step !== 1 && <NierButton data-testid="task-back" disabled={saving}
                 onClick={() => setStep(step === 3 ? 2 : 1)}>上一步</NierButton>}

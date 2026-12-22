@@ -1,4 +1,4 @@
-//! 从 zone 创建一个 Agent：命名、单次输入合成、后端拥有的发起生命周期。
+//! 从 Dock 创建一个 Agent：命名、单次输入合成、后端拥有的发起生命周期。
 //!
 //! 一次创建只属于它自己：显示名可以重复，对象身份来自 Herdr 返回的 Tab / Pane 标识，harness 的
 //! 控制别名由后端单独生成，不拿可能重名、含中文或空格的 Tab 名当唯一身份。创建任务在后端运行，
@@ -18,14 +18,14 @@ use crate::{AppState, tasks, herdr};
 #[derive(Debug)]
 pub(crate) enum Error {
     Invalid(&'static str, String), Conflict(&'static str, String), NotFound(&'static str, String), Internal(&'static str, String),
-    Task(crate::tasks::TaskError, &'static str), Zone(crate::zones::ZoneError), Browse(crate::zones::browse::BrowseError), Chief(crate::chief::Error),
+    Task(crate::tasks::TaskError, &'static str), Dock(crate::docks::DockError), Browse(crate::docks::browse::BrowseError), Chief(crate::chief::Error),
     ResumeFailure(serde_json::Value),
 }
-/// Agent 名称预览请求：指定已登记 zone、Task 和本次可选的 harness／Suite。
+/// Agent 名称预览请求：指定已登记 dock、Task 和本次可选的 harness／Suite。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AgentPreviewRequest {
-    zone: String,
+    dock: String,
     task_id: String,
     #[serde(default, deserialize_with = "present_value")]
     harness: Option<tasks::Harness>,
@@ -43,7 +43,7 @@ pub(crate) mod placement_migration;
 pub struct LaunchAgentRequest {
     #[serde(default = "default_send_initial_message")]
     send_initial_message: bool,
-    zone: String,
+    dock: String,
     task_id: String,
     agent_no: String,
     #[serde(default, deserialize_with = "present_value")]
@@ -91,27 +91,27 @@ fn apply_environment_overrides(task: &mut Task, harness: Option<tasks::Harness>,
 pub(crate) struct AgentPreviewResponse {
     agent_no: String,
     name: String,
-    zone: String,
-    zone_name: String,
+    dock: String,
+    dock_name: String,
     task_id: String,
     task_name: String,
     harness: &'static str,
 }
 
 pub(crate) async fn preview_agent(state: &AppState, input: AgentPreviewRequest) -> Result<AgentPreviewResponse, Error> {
-    let zone = agent_zone(state, &input.zone).await?;
+    let dock = agent_dock(state, &input.dock).await?;
     let mut task = state.tasks.get(&input.task_id).await.map_err(|error| Error::Task(error, ""))?;
     apply_environment_overrides(&mut task, input.harness, input.suite);
     if let Err(error) = state.tasks.validate_suite(&task) {
         return Err(Error::Task(error, ""));
     }
     let agent_no = new_agent_no();
-    let name = render_agent_name(&task.name, &input.zone, &agent_no, None);
+    let name = render_agent_name(&task.name, &input.dock, &agent_no, None);
     Ok(AgentPreviewResponse {
         agent_no,
         name,
-        zone_name: launch_zone_name(&input.zone).to_owned(),
-        zone,
+        dock_name: launch_dock_name(&input.dock).to_owned(),
+        dock,
         task_id: task.id,
         task_name: task.name,
         harness: task.harness.label(),
@@ -253,7 +253,7 @@ pub async fn launch_agent(state: AppState, input: LaunchAgentRequest) -> Result<
 
 pub(crate) struct BotAgent {
     pub(crate) task: Task,
-    pub(crate) zone: String,
+    pub(crate) dock: String,
     pub(crate) input: String,
     pub(crate) files: Vec<crate::scheduler::maps::ResolvedFile>,
 }
@@ -262,7 +262,7 @@ impl BotAgent {
     async fn prepare(self, state: &AppState, snapshot: Option<&AgentLaunchSnapshot>, agent_no: String) -> Result<PreparedLaunch, AgentPreparationError> {
         let input = LaunchAgentRequest {
             send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
-            zone: self.zone, task_id: String::new(), agent_no,
+            dock: self.dock, task_id: String::new(), agent_no,
             input: Some(self.input), retro: None, expected_name: None,
             harness: snapshot.map(|selection| selection.harness),
             suite: snapshot.map(|selection| selection.suite.clone()),
@@ -294,7 +294,7 @@ enum LaunchSource {
 }
 
 struct PreparedLaunch {
-    zone: String,
+    dock: String,
     task: Task,
     name: String,
     preset: tasks::catalog::ResolvedPreset,
@@ -316,7 +316,7 @@ async fn prepare_launch(
             "Agent 名称预览的短编号 agentNo 必须是 6 个小写十六进制字符。".to_string(),
         ).into());
     }
-    let zone = agent_zone(state, &input.zone).await?;
+    let dock = agent_dock(state, &input.dock).await?;
     let (mut task, file_inputs) = match source {
         LaunchSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
         LaunchSource::Bot { task, files } => (task, files),
@@ -338,7 +338,7 @@ async fn prepare_launch(
     }
     if let Some(prompt) = input.prompt { task.trigger.prompt = prompt; }
     let quick_title = normalize_quick_title(input.quick_title)?;
-    let name = render_agent_name(&task.name, &input.zone, &input.agent_no, quick_title.as_deref());
+    let name = render_agent_name(&task.name, &input.dock, &input.agent_no, quick_title.as_deref());
     if let Some(expected) = input.expected_name {
         if expected != name {
             return Err(Error::Conflict(
@@ -362,7 +362,7 @@ async fn prepare_launch(
         None => None,
     };
     let selection = AgentLaunchSelection {
-        zone_id: input.zone.trim().to_owned(),
+        dock_id: input.dock.trim().to_owned(),
         quick_title,
         send_initial_message: input.send_initial_message,
         skill_args: input.skill_args,
@@ -371,18 +371,18 @@ async fn prepare_launch(
         retro_input,
         retro: input.retro,
     };
-    Ok(PreparedLaunch { zone, task, name, preset, selection })
+    Ok(PreparedLaunch { dock, task, name, preset, selection })
 }
 
 async fn accept_launch(state: AppState, prepared: PreparedLaunch) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
-    let PreparedLaunch { zone, task, name, mut preset, selection } = prepared;
-    preset.env.suite_args = state.tasks.prepare_environment(&task, Path::new(&zone)).map_err(task_preparation_error)?;
+    let PreparedLaunch { dock, task, name, mut preset, selection } = prepared;
+    preset.env.suite_args = state.tasks.prepare_environment(&task, Path::new(&dock)).map_err(task_preparation_error)?;
     let launch_id = new_launch_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {
         chief.reserve_launch(&launch_id).map_err(Error::Chief)?;
     }
-    let view = AgentLaunch::starting(launch_id, name, zone.clone(), task.id.clone());
+    let view = AgentLaunch::starting(launch_id, name, dock.clone(), task.id.clone());
     let job = state.agent_launches.insert(view.clone()).await;
     let herdr = Arc::clone(&state.herdr);
     let prompts = state.prompts.clone();
@@ -394,7 +394,7 @@ async fn accept_launch(state: AppState, prepared: PreparedLaunch) -> Result<Acce
             Arc::clone(&job),
             task,
             preset,
-            &zone,
+            &dock,
             selection,
             &state.chief,
             Arc::clone(&state.topology),
@@ -405,16 +405,16 @@ async fn accept_launch(state: AppState, prepared: PreparedLaunch) -> Result<Acce
     Ok(AcceptedAgentLaunch { view, completion })
 }
 
-pub(crate) async fn agent_zone(state: &AppState, requested: &str) -> Result<String, Error> {
+pub(crate) async fn agent_dock(state: &AppState, requested: &str) -> Result<String, Error> {
     let trimmed = requested.trim();
     if trimmed.is_empty() {
         return Err(Error::Invalid(
-            "zone-required",
-            "请选择已登记的 zone。".to_string(),
+            "dock-required",
+            "请选择已登记的 dock。".to_string(),
         ));
     }
-    let path = state.zones.resolve(trimmed).await.map_err(Error::Zone)?;
-    crate::zones::browse::checked_root(&path).map_err(Error::Browse)?;
+    let path = state.docks.resolve(trimmed).await.map_err(Error::Dock)?;
+    crate::docks::browse::checked_root(&path).map_err(Error::Browse)?;
     Ok(path)
 }
 
@@ -497,8 +497,8 @@ pub struct AgentLaunch {
     pub agent_id: Option<String>,
     /// 本次发起名称，也是新建 Herdr Tab 的标题。
     pub name: String,
-    /// 发起的已登记 zone 目录。
-    pub zone: String,
+    /// 发起的已登记 Dock 目录。
+    pub dock: String,
     /// 发起被接受时使用的 Task 标识。
     pub task_id: String,
     pub stage: Stage,
@@ -517,12 +517,12 @@ pub struct AgentLaunch {
 }
 
 impl AgentLaunch {
-    pub fn starting(launch_id: String, name: String, zone: String, task_id: String) -> Self {
+    pub fn starting(launch_id: String, name: String, dock: String, task_id: String) -> Self {
         Self {
             launch_id,
             agent_id: None,
             name,
-            zone,
+            dock,
             task_id,
             stage: Stage::Starting,
             harness_start_outcome: None,
@@ -591,8 +591,8 @@ pub fn is_valid_agent_no(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn launch_zone_name(zone_id: &str) -> &str {
-    let id = zone_id.trim();
+fn launch_dock_name(dock_id: &str) -> &str {
+    let id = dock_id.trim();
     id.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(id)
 }
 
@@ -606,11 +606,11 @@ pub(crate) fn normalize_quick_title(input: Option<String>) -> Result<Option<Stri
     Ok(Some(if trimmed.len() == title.len() { title } else { trimmed.to_owned() }))
 }
 
-/// 使用 zone ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。
-pub(crate) fn render_agent_name(task_name: &str, zone_id: &str, agent_no: &str, quick_title: Option<&str>) -> String {
-    let zone_name = launch_zone_name(zone_id);
+/// 使用 Dock ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。
+pub(crate) fn render_agent_name(task_name: &str, dock_id: &str, agent_no: &str, quick_title: Option<&str>) -> String {
+    let dock_name = launch_dock_name(dock_id);
     let suffix = quick_title.unwrap_or(agent_no);
-    format!("[{task_name}] {zone_name} · {suffix}")
+    format!("[{task_name}] {dock_name} · {suffix}")
 }
 
 /// 目标 harness 的原生启动参数：只有显式配置时才传 `--model` / `--thinking`。
@@ -636,7 +636,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
         let entry = extension.entrypoint.to_string_lossy();
         let mut canonical = None;
         if args.windows(2).any(|pair| pair[0] == "--extension" && (
-            crate::zones::same_path(&pair[1], &entry) || extension.is_connect_bot() && canonical
+            crate::docks::same_path(&pair[1], &entry) || extension.is_connect_bot() && canonical
                 .get_or_insert_with(|| extension.entrypoint.canonicalize().ok()).as_ref()
                 .is_some_and(|path| Path::new(&pair[1]).canonicalize().is_ok_and(|candidate| &candidate == path))
         )) { continue; }
@@ -648,7 +648,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
 
 pub(crate) struct AgentLaunchSelection {
     pub(crate) send_initial_message: bool,
-    pub(crate) zone_id: String,
+    pub(crate) dock_id: String,
     pub(crate) quick_title: Option<String>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
@@ -657,7 +657,7 @@ pub(crate) struct AgentLaunchSelection {
     pub(crate) retro: Option<history::RecordSelector>,
 }
 
-/// 执行一次已接受的创建；调用方已经固定了 Task 与 zone 的当时取值。
+/// 执行一次已接受的创建；调用方已经固定了 Task 与 Dock 的当时取值。
 ///
 /// 两种宿主都要求核验原生身份与本次 ready 上报；仅宿主的启动回执不能授权输入。
 /// 提交初始输入前也必须确认 connect-bot 已接入；不等待模型轮次或 Skill 执行。
@@ -668,7 +668,7 @@ pub(crate) async fn run_launch(
     job: Arc<Mutex<AgentLaunch>>,
     task: Task,
     preset: crate::tasks::catalog::ResolvedPreset,
-    zone: &str,
+    dock: &str,
     selection: AgentLaunchSelection,
     role_authority: &crate::chief::Authority,
     topology: Arc<crate::chief_topology::Topology>,
@@ -686,12 +686,12 @@ pub(crate) async fn run_launch(
         view.harness_start_outcome = Some(effect);
         view.stage = Stage::Initializing;
     };
-    let AgentLaunchSelection { zone_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
+    let AgentLaunchSelection { dock_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
             else if delegation.is_some() { herdr::launch::LaunchRole::Business }
             else { herdr::launch::LaunchRole::Standalone },
-        zone_id: Some(&zone_id),
+        dock_id: Some(&dock_id),
         quick_title, send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
             Some(launch) => history::LaunchOrigin::Delegation { id: launch.id.clone() },
@@ -699,7 +699,7 @@ pub(crate) async fn run_launch(
         }),
     };
     let started = match startup::start_task(herdr.agent_host(), &launches,
-        Destination { cwd: Some(zone), title: &name, kind }, &preset, &task, launch_selection, progress).await
+        Destination { cwd: Some(dock), title: &name, kind }, &preset, &task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {
@@ -733,8 +733,8 @@ pub(crate) async fn run_launch(
             } else { Ok(()) };
             let delegated = if let Some(delegation) = &delegation {
                 if let Err(error) = admission { Err(std::io::Error::other(error.message())) }
-                else if !crate::zones::same_path(&started.cwd,&zone) {
-                    Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",started.cwd,zone)))
+                else if !crate::docks::same_path(&started.cwd,&dock) {
+                    Err(std::io::Error::other(format!("实际 cwd {} 与批准目录 {} 不同",started.cwd,dock)))
                 } else { delegation.store.bind(&delegation.id, agent_id) }
             } else { Ok(None) };
             (bound, delegated)
@@ -944,9 +944,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn launch_name_uses_the_last_nonempty_zone_id_segment() {
-        for zone in ["alpha", "team/alpha//", r" team/work\alpha\/ "] {
-            assert_eq!(render_agent_name("审查", zone, "a7f3c2", None), "[审查] alpha · a7f3c2");
+    fn launch_name_uses_the_last_nonempty_dock_id_segment() {
+        for dock in ["alpha", "team/alpha//", r" team/work\alpha\/ "] {
+            assert_eq!(render_agent_name("审查", dock, "a7f3c2", None), "[审查] alpha · a7f3c2");
         }
         assert_eq!(render_agent_name("审查", "///", "a7f3c2", None), "[审查] /// · a7f3c2");
     }

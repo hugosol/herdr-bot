@@ -12,7 +12,7 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
-    config.zones.registry_file = root.path().join("zones.json");
+    config.docks.registry_file = root.path().join("docks.json");
     config.tasks.metadata_file = root.path().join("catalog.toml");
     let integration = root.path().join("required-pi.ts");
     std::fs::write(&integration, "// Controlled mandatory integration entrypoint").unwrap();
@@ -48,9 +48,9 @@ async fn clear(server: &TestServer, credentials: &AgentCredentials) {
 fn native(herdr: &HerdrFixture, root: &TempDir, id: &str) {
     herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"id","value":id},"native_cwd":root.path()}));
 }
-async fn launch_agent(server: &TestServer, zone: &str, task: &str) {
-    let preview = post(server, "/api/agents/preview", json!({"zone":zone,"taskId":task})).await;
-    let accepted = post(server, "/api/agents", json!({"zone":zone,"taskId":task,"agentNo":preview["agentNo"],"expectedName":SHARED_TITLE,"quickTitle":"  Same name  ","input":"test"})).await;
+async fn launch_agent(server: &TestServer, dock: &str, task: &str) {
+    let preview = post(server, "/api/agents/preview", json!({"dock":dock,"taskId":task})).await;
+    let accepted = post(server, "/api/agents", json!({"dock":dock,"taskId":task,"agentNo":preview["agentNo"],"expectedName":SHARED_TITLE,"quickTitle":"  Same name  ","input":"test"})).await;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let view = get(server, &format!("/api/agents/{}", accepted["launchId"].as_str().unwrap())).await;
@@ -77,11 +77,11 @@ async fn tab_uses_the_selected_name_at_open_and_resume_refreshes_the_same_sessio
     let herdr = HerdrFixture::new("name-sync");
     let config = config(&root, &herdr);
     let server = start(&config).await;
-    let zones = post(&server, "/api/zones", json!({"id":"team/shared","path":root.path()})).await;
+    let docks = post(&server, "/api/docks", json!({"id":"team/shared","path":root.path()})).await;
     let tasks = post(&server, "/api/tasks", json!({"name":"Demo","harness":"pi","model":"default","thinking":"default","prompt":""})).await;
     let id = "native-named";
     native(&herdr, &root, id);
-    launch_agent(&server, zones["zones"][0]["id"].as_str().unwrap(), tasks["tasks"][0]["id"].as_str().unwrap()).await;
+    launch_agent(&server, docks["docks"][0]["id"].as_str().unwrap(), tasks["tasks"][0]["id"].as_str().unwrap()).await;
     let agent = herdr.agent_registration(id);
     let mut feed = common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     assert_eq!(feed.next_event("snapshot").await.json()["sessions"][0]["displayName"], SHARED_TITLE);
@@ -115,31 +115,31 @@ async fn ah19_normal_launch_and_connect_keep_identity_without_location() {
     config.agent_host.implementations.get_mut("tui").unwrap().config.insert("workspace_name".into(), "other".into());
     let server = start(&config).await;
     std::fs::write(herdr.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
-    let zones = post(&server, "/api/zones", json!({"id":"team/shared", "path":root.path()})).await;
-    let zone = zones["zones"][0]["id"].as_str().unwrap();
+    let docks = post(&server, "/api/docks", json!({"id":"team/shared", "path":root.path()})).await;
+    let dock = docks["docks"][0]["id"].as_str().unwrap();
     let tasks = post(&server, "/api/tasks", json!({"name":"Demo","harness":"pi","model":"default","thinking":"default","prompt":""})).await;
     let task = tasks["tasks"][0]["id"].as_str().unwrap();
     native(&herdr, &root, "native-full-001");
-    launch_agent(&server, zone, task).await;
+    launch_agent(&server, dock, task).await;
     let first = herdr.agent_registration("native-full-001");
     let history = wait_identities(&server, &[&first.agent_id]).await;
     let group = &history["sessions"][0];
     assert_eq!(group["title"], SHARED_TITLE);
-    for key in ["cwd", "sourceTaskId", "launchOptions", "nameFromZone", "originalWorkspaceId"] {
+    for key in ["cwd", "sourceTaskId", "launchOptions", "nameFromDock", "originalWorkspaceId"] {
         assert!(group.get(key).is_none(), "unexpected group field {key}");
     }
     assert_eq!(group["records"].as_array().unwrap().len(), 1);
     let record = &group["records"][0];
     assert_eq!(record["sourceTaskId"], task);
     assert_eq!(record["launchOptions"]["quickTitle"], "Same name");
-    assert_eq!(record["launchOptions"]["zoneId"], zone);
+    assert_eq!(record["launchOptions"]["dockId"], dock);
     assert_eq!(record["launchOptions"]["input"], "test");
     let memo = common::request_json_over_tcp(server.addr(), "PUT", "/api/agents/history/memo",
         Some(&json!({"agentId":first.agent_id,"memo":"  shared note\n第二行  "}).to_string())).await;
     assert_eq!(memo.status, 200, "{}", memo.body);
     let external = register(&server, &root, "other-native-same-title").await;
     native(&herdr, &root, "native-full-002");
-    launch_agent(&server, zone, task).await;
+    launch_agent(&server, dock, task).await;
     let second = herdr.agent_registration("native-full-002");
     let mut ids = [&*first.agent_id, &*second.agent_id, &*external.agent_id];
     ids.sort_unstable();
@@ -212,7 +212,7 @@ async fn ah19_restart_preserves_native_launch_facts_and_suite_selection() {
         "root":{"harness":"pi","sessionId":"root"}}],"sessions":[{
         "harness":"pi","sessionId":"child","agentId":"group","firstRecordedAt":2,"cwd":root.path(),
         "sessionName":"child title","sourceTaskId":"task-id","launchOptions":{
-            "harness":"pi","taskType":"normal","role":"standalone","zoneId":"test/zone","suite":"chosen",
+            "harness":"pi","taskType":"normal","role":"standalone","dockId":"test/dock","suite":"chosen",
             "sendInitialMessage":false,"input":"  original\ninput  ","origin":{"kind":"delegation","id":"link"},
             "trigger":{"model":"default","thinking":"default","prompt":"fixed prompt"}}}]});
     common::seed_history(&config.data_directory, clean.clone());
@@ -264,7 +264,7 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
     assert_eq!(group["title"], "Independent group name");
     assert_eq!(group["harness"], "omp");
     assert_eq!(group["root"]["sessionId"], "unregistered-root");
-    for key in ["cwd", "sourceTaskId", "launchOptions", "nameFromZone"] {
+    for key in ["cwd", "sourceTaskId", "launchOptions", "nameFromDock"] {
         assert!(group.get(key).is_none(), "unexpected group field {key}");
     }
     assert_eq!(group["records"].as_array().unwrap().len(), 2);

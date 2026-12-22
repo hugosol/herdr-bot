@@ -68,9 +68,9 @@ pub struct Task {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_style: Option<TaskCardStyle>,
-    /// Task 列表发起 Agent 时的初始 zone ID；允许保留未登记的 ID。
+    /// Task 列表发起 Agent 时的初始 Dock ID；允许保留未登记的 ID。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_zone: Option<String>,
+    pub default_dock: Option<String>,
     pub harness: Harness,
     pub task_type: TaskType,
     // Flattening preserves the existing HTTP and persisted Task format; these
@@ -122,7 +122,7 @@ pub struct TaskInput {
     #[serde(default, deserialize_with = "nullable_change")]
     group: Option<Option<String>>,
     card_style: Option<TaskCardStyle>,
-    default_zone: Option<String>,
+    default_dock: Option<String>,
     harness: Option<String>,
     task_type: Option<String>,
     model: Option<String>,
@@ -139,7 +139,7 @@ struct TaskFields {
     name: String,
     group: Option<Option<String>>,
     card_style: Option<TaskCardStyle>,
-    default_zone: Option<String>,
+    default_dock: Option<String>,
     harness: Harness,
     task_type: TaskType,
     model: String,
@@ -222,7 +222,7 @@ impl TaskInput {
             name,
             group: self.group,
             card_style: self.card_style,
-            default_zone: self.default_zone,
+            default_dock: self.default_dock,
             harness,
             task_type,
             model,
@@ -464,7 +464,7 @@ impl Tasks {
                 name: fields.name,
                 group: fields.group.flatten(),
                 card_style: fields.card_style,
-                default_zone: fields.default_zone,
+                default_dock: fields.default_dock,
                 harness: fields.harness,
                 task_type: fields.task_type,
                 trigger: TriggerConfig {
@@ -497,7 +497,7 @@ impl Tasks {
             target.name = fields.name;
             if let Some(group) = fields.group { target.group = group; }
             if let Some(style) = fields.card_style { target.card_style = Some(style); }
-            target.default_zone = fields.default_zone;
+            target.default_dock = fields.default_dock;
             target.harness = fields.harness;
             target.task_type = fields.task_type;
             target.trigger = TriggerConfig {

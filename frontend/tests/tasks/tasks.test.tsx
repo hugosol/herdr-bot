@@ -20,7 +20,7 @@ type RecordedCall = { url: string; method: string; body: string | null }
 /** 记录 Task 请求并按用例给定的答复返回。 */
 function mockTaskFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
-  loadZones: () => Promise<Response> | Response = () => jsonResponse(200, { zones: [] }),
+  loadDocks: () => Promise<Response> | Response = () => jsonResponse(200, { docks: [] }),
   loadBots: () => Promise<Response> | Response = () => jsonResponse(200, { bots: [] }),
 ) {
   const calls: RecordedCall[] = []
@@ -31,7 +31,7 @@ function mockTaskFetch(
     calls.push({ url, method, body })
     if (url === '/api/agents/orchestrate' && method === 'GET') return jsonResponse(200, { agents: [] })
     if (url === '/api/scheduler/bots') return loadBots()
-    return url === '/api/zones' && method === 'GET' ? loadZones() : reply(url, method, body)
+    return url === '/api/docks' && method === 'GET' ? loadDocks() : reply(url, method, body)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -60,8 +60,8 @@ const TASK = {
   id: 'tpl-review', name: '审查',
   harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '',
 }
-const SECOND_TASK = { ...TASK, id: 'tpl-release', name: '发布', defaultZone: 'test/beta' }
-const REGISTERED_ZONES = [
+const SECOND_TASK = { ...TASK, id: 'tpl-release', name: '发布', defaultDock: 'test/beta' }
+const REGISTERED_DOCKS = [
   { id: 'test/alpha', path: 'C:\\work\\alpha' },
   { id: 'test/beta', path: 'C:\\work\\beta' },
   { id: 'test/gamma', path: 'C:\\work\\gamma' },
@@ -245,12 +245,12 @@ async function openTasks(user: UserEvent) {
 
 async function openTaskLaunch(
   user: UserEvent,
-  preference: { defaultZone?: string | null },
-  delayed?: 'tasks' | 'zones',
+  preference: { defaultDock?: string | null },
+  delayed?: 'tasks' | 'docks',
 ) {
   const tasks = [{ ...TASK, ...preference }, SECOND_TASK]
   const tasksReply = jsonResponse(200, { tasks, options: OPTIONS })
-  const zonesReply = jsonResponse(200, { zones: REGISTERED_ZONES })
+  const docksReply = jsonResponse(200, { docks: REGISTERED_DOCKS })
   let settle!: (response: Response) => void
   const pending = new Promise<Response>(resolve => { settle = resolve })
   let listLoaded = false
@@ -261,22 +261,22 @@ async function openTaskLaunch(
       return tasksReply
     }
     if (url === '/api/agents/preview' && method === 'POST') {
-      const { zone, taskId } = JSON.parse(body!) as { zone: string; taskId: string }
+      const { dock, taskId } = JSON.parse(body!) as { dock: string; taskId: string }
       const task = tasks.find(entry => entry.id === taskId)!
-      const zoneName = zone.split('/').at(-1)
+      const dockName = dock.split('/').at(-1)
       return jsonResponse(200, {
-        agentNo: 'a7f3c2', taskName: task.name, zoneName,
-        name: `[${task.name}] ${zoneName} · a7f3c2`, zone, taskId, harness: task.harness,
+        agentNo: 'a7f3c2', taskName: task.name, dockName,
+        name: `[${task.name}] ${dockName} · a7f3c2`, dock, taskId, harness: task.harness,
       })
     }
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-  }, () => delayed === 'zones' ? pending : zonesReply)
+  }, () => delayed === 'docks' ? pending : docksReply)
 
   render(<App />)
   await openTasks(user)
   await user.click(await screen.findByRole('button', { name: `发起 Agent：${TASK.name}` }))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
-  return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : zonesReply) }
+  return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : docksReply) }
 }
 
 async function saveTask(user: UserEvent, dialog: HTMLElement) {
@@ -289,86 +289,86 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('从 Task 卡片发起 Agent：默认 zone', () => {
+describe('从 Task 卡片发起 Agent：默认 Dock', () => {
   it.each([
-    { name: 'Task 先返回', delayed: 'zones', manual: false },
-    { name: 'zone 先返回', delayed: 'tasks', manual: false },
-    { name: 'Task 未返回时手动选择 zone', delayed: 'tasks', manual: true },
+    { name: 'Task 先返回', delayed: 'docks', manual: false },
+    { name: 'Dock 先返回', delayed: 'tasks', manual: false },
+    { name: 'Task 未返回时手动选择 Dock', delayed: 'tasks', manual: true },
   ] as const)('$name 时初始化一次且尊重手动选择', async ({ delayed, manual }) => {
     const user = userEvent.setup()
-    const { dialog, calls, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, delayed)
+    const { dialog, calls, release } = await openTaskLaunch(user, { defaultDock: 'test/alpha' }, delayed)
     const task = dialog.getByTestId('task')
-    const zone = dialog.getByTestId('agent-zone')
+    const dock = dialog.getByTestId('agent-dock')
     if (delayed === 'tasks') {
-      expect(zone).toBeEnabled()
+      expect(dock).toBeEnabled()
       expect(task).toBeDisabled()
     } else {
       expect(task).toBeEnabled()
       expect(task).toHaveValue(TASK.id)
-      expect(zone).toBeDisabled()
+      expect(dock).toBeDisabled()
     }
-    expect(zone).toHaveValue('')
-    if (manual) await pickLaunchOption(user, zone, 'test/gamma')
+    expect(dock).toHaveValue('')
+    if (manual) await pickLaunchOption(user, dock, 'test/gamma')
     expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
 
     await act(async () => release())
 
-    const expectedZone = manual ? 'test/gamma' : 'test/alpha'
+    const expectedDock = manual ? 'test/gamma' : 'test/alpha'
     expect(task).toHaveValue(TASK.id)
-    expect(zone).toHaveValue(expectedZone)
+    expect(dock).toHaveValue(expectedDock)
     expect(dialog.getByTestId('agent-launch-submit')).toBeEnabled()
     const preview = calls.find(call => call.url === '/api/agents/preview')
-    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ zone: expectedZone, taskId: TASK.id, harness: 'omp', suite: null })
+    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ dock: expectedDock, taskId: TASK.id, harness: 'omp', suite: null })
   })
 
   it.each([
     { name: '省略', preference: {} },
-    { name: '为空', preference: { defaultZone: null } },
-    { name: '未登记', preference: { defaultZone: 'test/retired' } },
-  ])('默认 zone $name 时留空且不提示错误', async ({ preference }) => {
+    { name: '为空', preference: { defaultDock: null } },
+    { name: '未登记', preference: { defaultDock: 'test/retired' } },
+  ])('默认 Dock $name 时留空且不提示错误', async ({ preference }) => {
     const { dialog, calls } = await openTaskLaunch(userEvent.setup(), preference)
-    const zone = dialog.getByTestId('agent-zone')
+    const dock = dialog.getByTestId('agent-dock')
     expect(dialog.getByTestId('task')).toHaveValue(TASK.id)
-    expect(zone).toBeEnabled()
-    expect(zone).toHaveValue('')
+    expect(dock).toBeEnabled()
+    expect(dock).toHaveValue('')
     expect(dialog.queryByRole('alert')).toBeNull()
     expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
     expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
   })
 
-  it('zone 未返回时切换 Task 不会在返回后选中任何默认 zone', async () => {
+  it('Dock 未返回时切换 Task 不会在返回后选中任何默认 Dock', async () => {
     const user = userEvent.setup()
-    const { dialog, calls, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, 'zones')
+    const { dialog, calls, release } = await openTaskLaunch(user, { defaultDock: 'test/alpha' }, 'docks')
     const task = dialog.getByTestId('task')
-    const zone = dialog.getByTestId('agent-zone')
-    expect(zone).toBeDisabled()
+    const dock = dialog.getByTestId('agent-dock')
+    expect(dock).toBeDisabled()
     await pickLaunchOption(user, task, SECOND_TASK.id)
 
     await act(async () => release())
 
     expect(task).toHaveValue(SECOND_TASK.id)
-    expect(zone).toBeEnabled()
-    expect(zone).toHaveValue('')
+    expect(dock).toBeEnabled()
+    expect(dock).toHaveValue('')
     expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
   })
 
-  it('手动覆盖或清空后切换 Task 不会重选默认 zone', async () => {
+  it('手动覆盖或清空后切换 Task 不会重选默认 Dock', async () => {
     const user = userEvent.setup()
-    const { dialog, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, 'zones')
-    const zone = dialog.getByTestId('agent-zone')
+    const { dialog, release } = await openTaskLaunch(user, { defaultDock: 'test/alpha' }, 'docks')
+    const dock = dialog.getByTestId('agent-dock')
     const task = dialog.getByTestId('task')
     await act(async () => release())
-    expect(zone).toHaveValue('test/alpha')
+    expect(dock).toHaveValue('test/alpha')
 
-    await pickLaunchOption(user, zone, 'test/gamma')
+    await pickLaunchOption(user, dock, 'test/gamma')
     await pickLaunchOption(user, task, SECOND_TASK.id)
     expect(task).toHaveValue(SECOND_TASK.id)
-    expect(zone).toHaveValue('test/gamma')
+    expect(dock).toHaveValue('test/gamma')
 
-    await pickLaunchOption(user, zone, '')
+    await pickLaunchOption(user, dock, '')
     await pickLaunchOption(user, task, TASK.id)
     expect(task).toHaveValue(TASK.id)
-    expect(zone).toHaveValue('')
+    expect(dock).toHaveValue('')
     expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
   })
 })
@@ -406,22 +406,22 @@ describe('Task tab：读取与展示', () => {
     })
   })
 
-  it('编辑其他字段时保留未登记的默认 zone', async () => {
+  it('编辑其他字段时保留未登记的默认 Dock', async () => {
     const user = userEvent.setup()
-    const original = { ...TASK, defaultZone: 'test/retired' }
+    const original = { ...TASK, defaultDock: 'test/retired' }
     const { calls } = mockTaskFetch((url, method, body) => {
       if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: [original], options: OPTIONS })
       if (url === `/api/tasks/${TASK.id}` && method === 'PUT') {
         return jsonResponse(200, { tasks: [{ id: TASK.id, ...JSON.parse(body!) }], options: OPTIONS })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    }, () => jsonResponse(200, { zones: REGISTERED_ZONES }))
+    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
 
     render(<App />)
     await openTasks(user)
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
-    const select = within(dialog).getByRole('combobox', { name: '默认 zone' })
+    const select = within(dialog).getByRole('combobox', { name: '默认 Dock' })
     await within(select).findByRole('option', { name: /test\/alpha/ })
     expect(select).toHaveValue('test/retired')
     await user.type(within(dialog).getByTestId('task-name'), '（修订）')
@@ -429,7 +429,7 @@ describe('Task tab：读取与展示', () => {
 
     expect(await screen.findByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
     expect(JSON.parse(calls.find(call => call.method === 'PUT')?.body ?? 'null')).toMatchObject({
-      name: '审查（修订）', defaultZone: 'test/retired',
+      name: '审查（修订）', defaultDock: 'test/retired',
     })
   })
   it('默认显示 Task 卡片，切换列表可查看共享字段，离开再返回仍显示列表', async () => {
@@ -686,7 +686,7 @@ describe('Task tab：读取与展示', () => {
     taskType: 'normal',
     model: 'deepseek-flash',
     thinking: 'max',
-    skill: 'code-review', prompt, suite: null, defaultZone: null })
+    skill: 'code-review', prompt, suite: null, defaultDock: null })
     await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
     const row = screen.getByTestId('task-item')
     expect(row).toHaveTextContent('审查')
@@ -760,7 +760,7 @@ describe('Task tab：读取与展示', () => {
     taskType: 'normal',
     model: 'gpt-6.1-sol',
     thinking: 'medium',
-    skill: 'code-review', prompt: '第一行\n第二行', suite: null, defaultZone: null })
+    skill: 'code-review', prompt: '第一行\n第二行', suite: null, defaultDock: null })
     expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent('新名字')
   })
 

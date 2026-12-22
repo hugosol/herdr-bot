@@ -60,10 +60,10 @@ export default async function(context) {
     return {status:context.input === 'failure' ? 'failure' : 'success'};
 }"#;
 
-async fn processes(zone: &Path) -> (Process, Process, u32) {
+async fn processes(dock: &Path) -> (Process, Process, u32) {
     let mut ids = None;
     assert!(wait_until(DEADLINE, || {
-        let Ok(text) = fs::read_to_string(zone.join("owned-pids")) else { return false; };
+        let Ok(text) = fs::read_to_string(dock.join("owned-pids")) else { return false; };
         let Some((bun, subordinate)) = text.split_once(' ') else { return false; };
         ids = bun.parse::<u32>().ok().zip(subordinate.parse::<u32>().ok());
         ids.is_some()
@@ -92,18 +92,18 @@ async fn owns_normal_and_failed_processes_after_the_launch_decision() {
         let fixture = fixture().await;
         deploy(&fixture, input);
         let _backend = fixture.start().await;
-        let zone = fixture.path().join("selected");
-        let (bun, subordinate, pid) = processes(&zone).await;
+        let dock = fixture.path().join("selected");
+        let (bun, subordinate, pid) = processes(&dock).await;
         assert!(wait_until(DEADLINE, || log(&fixture).contains(&format!("outcome=script-started launch_effect=Started fallback_candidate=- pid={pid}"))).await, "{}", log(&fixture));
-        assert_eq!(fs::read(zone.join("effect.txt")).unwrap(), format!("unique-owned-effect:{input}").as_bytes());
-        assert!(!zone.join("finished.txt").exists());
+        assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), format!("unique-owned-effect:{input}").as_bytes());
+        assert!(!dock.join("finished.txt").exists());
         assert!(!log(&fixture).contains(&format!("outcome={expected}")));
-        fs::write(zone.join("release"), "go").unwrap();
+        fs::write(dock.join("release"), "go").unwrap();
         assert_eq!(bun.exit().await, native_code);
         subordinate.exit().await;
         assert!(wait_until(DEADLINE, || log(&fixture).contains(&format!("outcome={expected} pid={pid} exit=Some"))).await, "{}", log(&fixture));
-        assert_eq!(fs::read(zone.join("finished.txt")).unwrap(), b"only when released");
-        assert_eq!(fs::read(zone.join("effect.txt")).unwrap(), format!("unique-owned-effect:{input}").as_bytes());
+        assert_eq!(fs::read(dock.join("finished.txt")).unwrap(), b"only when released");
+        assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), format!("unique-owned-effect:{input}").as_bytes());
         assert!(!fixture.path().join("disabled/backup.txt").exists());
         assert!(!log(&fixture).contains("action=2"));
         assert!(fixture.host.calls().is_empty());
@@ -117,14 +117,14 @@ async fn backend_exit_stops_its_script_tree_without_fabricating_a_business_resul
     let fixture = fixture().await;
     deploy(&fixture, "interrupted");
     let mut backend = fixture.start().await;
-    let zone = fixture.path().join("selected");
-    let (bun, subordinate, pid) = processes(&zone).await;
+    let dock = fixture.path().join("selected");
+    let (bun, subordinate, pid) = processes(&dock).await;
     assert!(wait_until(DEADLINE, || log(&fixture).contains(&format!("pid={pid}"))).await, "{}", log(&fixture));
     let _observed_backend_exit = backend.stop();
     bun.exit().await;
     subordinate.exit().await;
-    assert_eq!(fs::read(zone.join("effect.txt")).unwrap(), b"unique-owned-effect:interrupted");
-    assert!(!zone.join("finished.txt").exists());
+    assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), b"unique-owned-effect:interrupted");
+    assert!(!dock.join("finished.txt").exists());
     assert!(!fixture.path().join("disabled/backup.txt").exists());
     let diagnostic = log(&fixture);
     assert!(diagnostic.contains("outcome=script-started"), "{diagnostic}");

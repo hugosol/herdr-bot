@@ -100,7 +100,7 @@
 .trigger-detail-heading h2 { flex: 1 1 16rem; min-width: 0; font-size: 20px; line-height: 1.35; font-weight: 600; }
 .trigger-detail-heading[data-creating] h2 { font: 14px/1.5 var(--nier-code-font); color: var(--nier-muted); }
 .trigger-detail-heading .nier-button { margin-left: auto; }
-.triggers > .zone-error { margin-bottom: 16px; border-radius: var(--nier-inset-radius); }
+.triggers > .dock-error { margin-bottom: 16px; border-radius: var(--nier-inset-radius); }
 .trigger-detail-grid { align-items: start; gap: var(--nier-panel-pad); }
 .trigger-detail h3 { font-size: 16px; font-weight: 600; }
 .trigger-detail h4 { font-size: 14px; margin-bottom: 8px; }
@@ -141,8 +141,8 @@
 .trigger-message-input, .trigger-run-fields textarea { resize: vertical; }
 .nier-form .trigger-run-fields textarea { min-height: 6rem; }
 .trigger-save-actions { border-top: var(--nier-panel-edge); padding-top: 16px; justify-content: flex-end; }
-.trigger-save-actions p:not(.zone-error) { margin-right: auto; color: var(--nier-muted); font-size: 14px; }
-.trigger-save-actions .zone-error { box-sizing: border-box; flex-basis: 100%; border-radius: var(--nier-inset-radius); }
+.trigger-save-actions p:not(.dock-error) { margin-right: auto; color: var(--nier-muted); font-size: 14px; }
+.trigger-save-actions .dock-error { box-sizing: border-box; flex-basis: 100%; border-radius: var(--nier-inset-radius); }
 
 .triggers .trigger-launch-dialog {
   position: fixed;
@@ -172,7 +172,7 @@
 @media (max-width: 600px) {
   .trigger-detail-heading h2, .trigger-save-actions p { flex-basis: 100%; }
   .trigger-save-actions > button { flex: 1; }
-  .trigger-launch-form .zone-dialog__actions { grid-template-columns: 1fr auto; }
+  .trigger-launch-form .dock-dialog__actions { grid-template-columns: 1fr auto; }
 }
 @media (max-width: 359px) {
   .trigger-toolbar svg { display: none; }

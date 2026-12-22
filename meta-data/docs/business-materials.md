@@ -33,7 +33,7 @@ V1 request 不接受 `authorization`、`confirmation`、`approved` 或其他批�
 
 ### 脚本空白创建的材料落点与隔离实例
 
-`create-blank-bot.ts` 只接受命名 `request` 和可选参考 `materials` 输入；不沿参考内容寻找隐藏参数，也不从 node.input 补项。输出必须声明 `baseline` 和 `handoff`。材料实际新建在本 Run 的 `<manager zone>/.manager-zone/.workflow/<run ID>/<execution ID>/baseline.json` 与 `handoff.json`，沿用现有文件协调、祖先／junction 检查及 create-only 发布；不覆盖已有文件。仅完整读回成功的文件进入所属 execution 的报告 outputs，没有第二份输出登记表。
+`create-blank-bot.ts` 只接受命名 `request` 和可选参考 `materials` 输入；不沿参考内容寻找隐藏参数，也不从 node.input 补项。输出必须声明 `baseline` 和 `handoff`。材料实际新建在本 Run 的 `<manager dock>/.manager-dock/.workflow/<run ID>/<execution ID>/baseline.json` 与 `handoff.json`，沿用现有文件协调、祖先／junction 检查及 create-only 发布；不覆盖已有文件。仅完整读回成功的文件进入所属 execution 的报告 outputs，没有第二份输出登记表。
 
 创建拒绝时核对原目录、配置与文件没有被改写，不生成成功材料。写后目标读回失败仍保留真实写入事实；已有同名材料或材料不可写时不覆盖，也不回滚已创建 Bot。复现入口见 [TypeScript 空白创建回归](../../docs/agents/testing.md#typescript-空白创建公开-http文件回归)。
 
@@ -49,7 +49,7 @@ V1 request 不接受 `authorization`、`confirmation`、`approved` 或其他批�
 
 ### 合并保存的运行与部分生效边界
 
-`save-bot-guides.ts` 是用户可维护的 TS 业务脚本，不创建 Agent，也不调用通用替换者。材料在本 Run 的 `<manager zone>/.manager-zone/.workflow/<run ID>/<execution ID>/saved.json` 和 `handoff.json` 安全新建，使用与空白创建相同的文件协调、祖先／链接检查、create-only 发布和完整读回；仅实际可读文件登记到当前 execution 的 outputs。保存不消费字段 handoff，不要求批准凭据或正文批准 digest；其严格五项命名输入和真实 baseline／revision／目标检查不能由批准事实代替。
+`save-bot-guides.ts` 是用户可维护的 TS 业务脚本，不创建 Agent，也不调用通用替换者。材料在本 Run 的 `<manager dock>/.manager-dock/.workflow/<run ID>/<execution ID>/saved.json` 和 `handoff.json` 安全新建，使用与空白创建相同的文件协调、祖先／链接检查、create-only 发布和完整读回；仅实际可读文件登记到当前 execution 的 outputs。保存不消费字段 handoff，不要求批准凭据或正文批准 digest；其严格五项命名输入和真实 baseline／revision／目标检查不能由批准事实代替。
 
 配置合法保存成功后，如果 saved 或 handoff 的新建／读回失败，报告 `canComplete=false`，保留 write／readBack 的实际结果、原错误和已成功的命名输出；不删除已保存配置、不覆盖碰撞材料，也不更新原 baseline。重跑仍使用原 baseline 时会因 revision 已变化而报 `revision-conflict`，即使四段正文相同。要继续需核实新的有效基线，并遵守运行时 fail／retry 的独立门禁。成功报告也只表示可交接，仍由 manager 经原工具 complete，再从显式 saved／handoff 输出 ID 安排下游。
 

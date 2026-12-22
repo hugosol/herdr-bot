@@ -36,8 +36,8 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
 }) {
   const durable = value.harness === 'pi-durable'
   return <>
-    <label className="zone-form__label" htmlFor={`${prefix}-harness`}>harness</label>
-    <select id={`${prefix}-harness`} className="zone-form__input zone-form__select" data-testid={`${prefix}-harness`}
+    <label className="dock-form__label" htmlFor={`${prefix}-harness`}>harness</label>
+    <select id={`${prefix}-harness`} className="dock-form__input dock-form__select" data-testid={`${prefix}-harness`}
       value={value.harness} disabled={disabled} onChange={event => {
         onChange(changeTaskHarness(event.target.value as TaskSelection['harness'], options))
         onNotice(null)
@@ -55,11 +55,11 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
         onNotice(notice)
       }} onThinking={thinking => onChange({ thinking })} />
 
-    {notice !== null && <p className="zone-feedback" data-testid="thinking-notice" role="status">{notice}</p>}
+    {notice !== null && <p className="dock-feedback" data-testid="thinking-notice" role="status">{notice}</p>}
 
     {showSkill && <>
-      <label className="zone-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'task' ? 'Skill' : '初始 Skill'}</label>
-      <select id={`${prefix}-skill`} className="zone-form__input zone-form__select" data-testid={`${prefix}-skill`}
+      <label className="dock-form__label" htmlFor={`${prefix}-skill`}>{prefix === 'task' ? 'Skill' : '初始 Skill'}</label>
+      <select id={`${prefix}-skill`} className="dock-form__input dock-form__select" data-testid={`${prefix}-skill`}
         value={value.skill ?? ''} disabled={disabled || durable} onChange={event => onChange({ skill: event.target.value || null })}>
         <option value="">无</option>
         {skillUnavailable(value, options) && <option value={value.skill ?? ''} disabled>/{value.skill}（不可用）</option>}
@@ -67,8 +67,8 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
           <option key={skill} value={skill}>{options.labels?.skills?.[skill] ?? `/${skill}`}</option>
         ))}
       </select>
-      {durable && <p className="zone-dialog__hint">pi-durable 不支持初始 Skill。</p>}
-      {durable && value.skill !== null && prefix === 'task' && <button type="button" className="zone-dialog__cancel"
+      {durable && <p className="dock-dialog__hint">pi-durable 不支持初始 Skill。</p>}
+      {durable && value.skill !== null && prefix === 'task' && <button type="button" className="dock-dialog__cancel"
         disabled={disabled} onClick={() => onChange({ skill: null })}>移除已选 Skill</button>}
     </>}
   </>
@@ -84,8 +84,8 @@ export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, 
   const id = `${prefix}-suite`
   const issueId = `${id}-issue`
   return <>
-    <label className="zone-form__label" htmlFor={id}>{prefix === 'agent' ? 'Suite' : 'Suite（至多一个）'}</label>
-    <select id={id} data-testid={id} className="zone-form__input zone-form__select" data-prefilled={prefilled || undefined}
+    <label className="dock-form__label" htmlFor={id}>{prefix === 'agent' ? 'Suite' : 'Suite（至多一个）'}</label>
+    <select id={id} data-testid={id} className="dock-form__input dock-form__select" data-prefilled={prefilled || undefined}
       value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null} aria-describedby={issue ? issueId : undefined}
       onChange={event => onChange(event.target.value || null)}>
       <option value="">不选 Suite</option>
@@ -94,8 +94,8 @@ export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, 
         <option key={suite.id} value={suite.id}>{suiteOption(suite)}</option>
       ))}
     </select>
-    {durable && value.suite != null && prefix === 'task' && <button type="button" className="zone-dialog__cancel"
+    {durable && value.suite != null && prefix === 'task' && <button type="button" className="dock-dialog__cancel"
       disabled={disabled} onClick={() => onChange(null)}>移除已选 Suite</button>}
-    {issue && <p className="zone-error" id={issueId} data-testid={issueId} role="alert">{issue}</p>}
+    {issue && <p className="dock-error" id={issueId} data-testid={issueId} role="alert">{issue}</p>}
   </>
 }

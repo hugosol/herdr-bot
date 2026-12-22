@@ -13,7 +13,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
   const pageRequests: string[] = []
   let reportId = ''
-  const args = { botId: 'chief-task', zoneId: 'chief-task-zone', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
+  const args = { botId: 'chief-task', dockId: 'chief-task-dock', input: 'TASK-BUSINESS-INPUT', materials: [], output_rule: [{ id: 'result' }] }
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-chief-task') {
       response.writeHead(400).end()
@@ -46,9 +46,9 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
   try {
     page.on('request', request => pageRequests.push(request.method() + ' ' + request.url()))
     const directory = path.dirname(server.localConfigPath)
-    const zone = path.join(directory, 'chief-task-zone')
-    fs.mkdirSync(zone)
-    const artifact = path.join(zone, 'result.txt')
+    const dock = path.join(directory, 'chief-task-dock')
+    fs.mkdirSync(dock)
+    const artifact = path.join(dock, 'result.txt')
     const metadata = path.join(server.cwd, 'meta-data')
     const bots = path.join(metadata, 'bots')
     fs.mkdirSync(bots, { recursive: true })
@@ -64,14 +64,14 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
       '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-chief-task-' + harness
-    const sessionFile = path.join(zone, 'session.jsonl')
-    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: zone }) + '\n')
+    const sessionFile = path.join(dock, 'session.jsonl')
+    fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')
     server.setHerdrBehavior({ native_session: harness === 'pi'
       ? { source: 'herdr:pi', agent: harness, kind: 'path', value: sessionFile }
-      : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: zone })
+      : { source: 'herdr:omp', agent: harness, kind: 'id', value: sessionId }, native_cwd: dock })
     await server.restart()
-    const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: args.zoneId, path: zone } })
-    expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
+    const dockReply = await page.request.post(server.baseURL + '/api/docks', { data: { id: args.dockId, path: dock } })
+    expect(dockReply.ok(), await dockReply.text()).toBe(true)
     const taskInput = { name: 'Delegated original Task', taskType: 'normal', harness, model: 'default', thinking: 'default',
       skill: 'code-review', prompt: 'TASK-BEFORE-APPROVAL', suite }
     const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: taskInput })
@@ -80,7 +80,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     fs.writeFileSync(path.join(bots, 'chief-task.json'), JSON.stringify({ id: args.botId, name: 'Direct Task Bot', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', task_id: leaf.id }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Direct Task chief', taskType: 'chief', harness: 'pi-durable', defaultZone: args.zoneId,
+      name: 'Direct Task chief', taskType: 'chief', harness: 'pi-durable', defaultDock: args.dockId,
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(chiefReply.ok(), await chiefReply.text()).toBe(true)
@@ -88,7 +88,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Direct Task chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
-    await selectAgentOption(page.getByTestId('agent-zone'), args.zoneId)
+    await selectAgentOption(page.getByTestId('agent-dock'), args.dockId)
     await page.getByTestId('agent-input').fill('TASK-DELEGATE-REFUSE')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/orchestrate' && response.request().method() === 'POST')
     await page.getByTestId('agent-launch-submit').click()
@@ -146,7 +146,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     })
     expect(server.herdrCalls().find(call => call.kind === 'agent_start')).toMatchObject({ agent_kind: harness, args: expect.arrayContaining([entrypoint]) })
     fs.writeFileSync(artifact, 'Controlled direct Task report\n')
-    const body = { background: args.input, execution: 'Original Task at chief-task-zone', result: 'success', summary: 'TASK-REPORT-CONTENT',
+    const body = { background: args.input, execution: 'Original Task at chief-task-dock', result: 'success', summary: 'TASK-REPORT-CONTENT',
       deliverables: [artifact], pendingDecisions: [], outputs: [{ id: 'result', path: artifact }] }
     const saved = await postAsAgent(server, '/api/chief/reports', fixtureAgentConnection(server, { agentId: workerId }), { body })
     expect(saved.ok, await saved.clone().text()).toBe(true)

@@ -4,7 +4,7 @@ import { startServer, type E2EServer } from '../support/support'
 import { swipe } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const workTabs = ['Orchestrate', 'agent', 'zone', 'trigger']
+const workTabs = ['Orchestrate', 'agent', 'dock', 'trigger']
 const configTabs = ['task', 'suite', 'bot', 'scheduler', 'config']
 const allTabs = [...workTabs, ...configTabs]
 

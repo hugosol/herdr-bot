@@ -18,7 +18,7 @@ import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSe
 import { modelCompatibility } from '../tasks/TaskModelControls'
 import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from '../tasks/TaskSelectionControls'
-import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
+import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { NierButton } from '../app/NierButton'
 import { useGroupRefresh } from '../app/entityGroups'
 import { AgentComposer, AgentPrompt, agentTaskSelection } from './AgentLaunchFields'
@@ -83,14 +83,14 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
 }
 
 /**
- * 从 zone、Task 或历史会话发起 Agent 的共享弹窗；选择只影响本次启动。
+ * 从 Dock、Task 或历史会话发起 Agent 的共享弹窗；选择只影响本次启动。
  *
  * 后端提供真实命名上下文；快捷标题只替换显示编号，不修改 Task。确认后页面轮询同一次发起：只有后端确认目标
  * 就绪且有内容的初始指示提交成功，才显示“发起成功，初始指示已提交”；无初始内容则显示等待用户输入。
  * 成功与失败都留在弹窗里，由用户关闭，
  * 不自动切换会话列表。
  */
-export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultZone = false, orchestrateOnly = false, retro, rerun, onClose, onOrchestrateLaunched }: { useTaskDefaultZone?: boolean; orchestrateOnly?: boolean; onOrchestrateLaunched?: (agent: OrchestrateAgent) => void; chief?: boolean; zone?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
+export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultDock = false, orchestrateOnly = false, retro, rerun, onClose, onOrchestrateLaunched }: { useTaskDefaultDock?: boolean; orchestrateOnly?: boolean; onOrchestrateLaunched?: (agent: OrchestrateAgent) => void; chief?: boolean; dock?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
   const allowOrchestrate = onOrchestrateLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
   const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
@@ -101,15 +101,15 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   const [taskChoice, setTaskId] = useState<string | null>(rerun === undefined && startingTaskId === '' ? null
     : rerun !== undefined && history === undefined ? '' : startingTaskId)
   const taskId = taskChoice ?? ''
-  const [zone, setZone] = useState(history?.zoneId ?? initialZone)
+  const [dock, setDock] = useState(history?.dockId ?? initialDock)
   // Capture sources before the first available Task and its defaults are auto-selected.
   const [prefilled, setPrefilled] = useState(() => ({
-    zone: Boolean(zone || initialCwd || (useTaskDefaultZone && taskId)),
+    dock: Boolean(dock || initialCwd || (useTaskDefaultDock && taskId)),
     task: Boolean(taskId),
     suite: Boolean(history?.suite || taskId),
   }))
-  const [zones, setZones] = useState<ZoneRegistration[] | null>(null)
-  const [zoneError, setZoneError] = useState<string | null>(null)
+  const [docks, setDocks] = useState<DockRegistration[] | null>(null)
+  const [dockError, setDockError] = useState<string | null>(null)
   const [options, setOptions] = useState<TaskOptions | null>(null)
   const [override, setOverride] = useState<Partial<TaskSelection> & { prompt?: string }>(() => {
     const { model, thinking, skill, prompt } = history?.trigger ?? {}
@@ -126,7 +126,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   const [skillArgs, setSkillArgs] = useState(history?.skillArgs ?? '')
   const [input, setInput] = useState(history?.input ?? '')
   const [sendInitialMessage, setSendInitialMessage] = useState(history?.sendInitialMessage !== false)
-  const zoneInitialized = useRef(rerun !== undefined)
+  const dockInitialized = useRef(rerun !== undefined)
   const [title, setTitle] = useState(history?.quickTitle ?? '')
   const [loadError, setLoadError] = useState<string | null>(null)
   const [preview, setPreview] = useState<AgentPreview | null>(null)
@@ -224,31 +224,31 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
 
   useEffect(() => {
     let cancelled = false
-    setZones(null)
-    setZoneError(null)
-    void fetchZones().then(result => {
+    setDocks(null)
+    setDockError(null)
+    void fetchDocks().then(result => {
       if (cancelled) return
       if (result.kind === 'ok') {
-        setZones(result.zones)
+        setDocks(result.docks)
       }
-      else setZoneError(result.kind === 'rejected' ? result.message : '无法读取已登记 zone：请求没有得到可用响应。')
+      else setDockError(result.kind === 'rejected' ? result.message : '无法读取已登记 Dock：请求没有得到可用响应。')
     })
     return () => { cancelled = true }
   }, [groupRevision])
 
   useEffect(() => {
-    if (zoneInitialized.current || zones === null || (useTaskDefaultZone && (tasks === null || taskChoice === null))) return
-    zoneInitialized.current = true
+    if (dockInitialized.current || docks === null || (useTaskDefaultDock && (tasks === null || taskChoice === null))) return
+    dockInitialized.current = true
     if (initialCwd) {
       // Windows directory spelling may differ in case, separators or trailing slash.
       const directoryKey = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-      const matches = zones.filter(entry => directoryKey(entry.path) === directoryKey(initialCwd))
-      setZone(matches.length === 1 ? matches[0].id : '')
-    } else if (useTaskDefaultZone && !initialZone) {
-      const defaultZone = tasks?.find(task => task.id === taskId)?.defaultZone
-      setZone(zones.find(entry => entry.id === defaultZone)?.id ?? '')
+      const matches = docks.filter(entry => directoryKey(entry.path) === directoryKey(initialCwd))
+      setDock(matches.length === 1 ? matches[0].id : '')
+    } else if (useTaskDefaultDock && !initialDock) {
+      const defaultDock = tasks?.find(task => task.id === taskId)?.defaultDock
+      setDock(docks.find(entry => entry.id === defaultDock)?.id ?? '')
     }
-  }, [zones, tasks, initialCwd, initialZone, taskChoice, taskId, useTaskDefaultZone])
+  }, [docks, tasks, initialCwd, initialDock, taskChoice, taskId, useTaskDefaultDock])
 
   const selectedTask = tasks?.find(task => task.id === taskId)
   const selection = selectedTask && agentTaskSelection(selectedTask, override)
@@ -256,8 +256,8 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   const harness = selection?.harness
   const durable = harness === 'pi-durable'
   const suite = selection?.suite ?? null
-  const validZone = zones?.some(entry => entry.id === zone) ?? false
-  const zoneUnavailable = zones !== null && zone !== '' && !validZone
+  const validDock = docks?.some(entry => entry.id === dock) ?? false
+  const dockUnavailable = docks !== null && dock !== '' && !validDock
   const harnessIssue = harness !== undefined && options !== null && !options.harnesses.includes(harness)
   const compatibility = selection && options ? modelCompatibility(selection, options) : null
   const modelIssue = compatibility?.modelUnavailable || compatibility?.thinkingUnavailable || (durable && selection?.model === 'default')
@@ -278,12 +278,12 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
     const sequence = ++previewSequence.current
     setPreview(null)
     setPreviewError(null)
-    if (!validZone || harness === undefined || !compatible) {
+    if (!validDock || harness === undefined || !compatible) {
       setPreviewing(false)
       return
     }
     setPreviewing(true)
-    void previewAgent({ zone, taskId, harness, suite }).then((result) => {
+    void previewAgent({ dock, taskId, harness, suite }).then((result) => {
       if (previewSequence.current !== sequence) return
       setPreviewing(false)
       if (result.kind === 'ok') {
@@ -298,7 +298,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
       }
     })
     return () => { previewSequence.current++ }
-  }, [zone, taskId, validZone, selectedTask, harness, suite, compatible, previewRevision])
+  }, [dock, taskId, validDock, selectedTask, harness, suite, compatible, previewRevision])
 
   function changeSelection(patch: Partial<TaskSelection>) {
     if (!selection) return
@@ -314,8 +314,8 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   }
 
   useEffect(() => {
-    if (launch?.stage === 'succeeded') rememberLaunch(launch.taskId, zone)
-  }, [launch, zone])
+    if (launch?.stage === 'succeeded') rememberLaunch(launch.taskId, dock)
+  }, [launch, dock])
 
   // 已接受的发起由后端继续；页面只观察同一次发起，直到成功或失败。
   useEffect(() => {
@@ -344,7 +344,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   }, [launch])
 
   const quickTitle = title.trim() || undefined
-  const prefix = preview ? `[${preview.taskName}] ${preview.zoneName} · ` : ''
+  const prefix = preview ? `[${preview.taskName}] ${preview.dockName} · ` : ''
   const suffix = quickTitle ?? preview?.agentNo ?? ''
   const name = prefix + suffix
   const validName = !/[\r\n]/.test(name)
@@ -355,7 +355,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   const running = launch !== null && launch.stage !== 'succeeded' && launch.stage !== 'failed'
   const finished = launch !== null && !running && !placementFailed
   const disabled = submitting || running || finished
-  const canSubmit = validZone && compatible && preview !== null && validName && !previewing && !disabled
+  const canSubmit = validDock && compatible && preview !== null && validName && !previewing && !disabled
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -369,11 +369,11 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
     const initialMessage = sendInitialMessage ? { input } : { input: '', sendInitialMessage: false }
     if (durable && onOrchestrateLaunched) {
       const result = await launchOrchestrateAgent({
-        zoneId: zone, taskId: preview.taskId, agentNo: preview.agentNo, expectedName: name,
+        dockId: dock, taskId: preview.taskId, agentNo: preview.agentNo, expectedName: name,
         quickTitle, ...initialMessage, model: selection.model, thinking: selection.thinking,
         ...(selectedTask?.taskType === 'chief' ? { purpose: 'chief' as const } : {}),
       })
-      if (result.kind === 'ok' && !result.value.initialInputFailure) rememberLaunch(preview.taskId, zone)
+      if (result.kind === 'ok' && !result.value.initialInputFailure) rememberLaunch(preview.taskId, dock)
       // A dismissed launch continues on the server; its reply must not close a newer dialog.
       if (!dialog.current) return
       setSubmitting(false)
@@ -386,7 +386,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
       return
     }
     const result = await launchAgent({
-      zone,
+      dock,
       taskId: preview.taskId,
       agentNo: preview.agentNo,
       expectedName: name,
@@ -419,21 +419,21 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
   return createPortal(
     <dialog
       ref={dialog}
-      className="zone-modal--native agent-modal"
+      className="dock-modal--native agent-modal"
       data-testid="agent-launch-dialog"
-      aria-label={zone ? `从 ${zone} 发起 Agent` : '发起 Agent'}
+      aria-label={dock ? `从 ${dock} 发起 Agent` : '发起 Agent'}
       closedby="none"
       onCancel={event => event.preventDefault()}
     >
-      <form className="zone-dialog nier-sheet nier-form nier-dialog agent-dialog" onSubmit={event => void submit(event)}>
-        <header className="zone-dialog__title">
+      <form className="dock-dialog nier-sheet nier-form nier-dialog agent-dialog" onSubmit={event => void submit(event)}>
+        <header className="dock-dialog__title">
           <h2 className="agent-name-preview" tabIndex={-1} data-testid="agent-name-preview" aria-live="polite"
             data-state={previewing ? 'loading' : preview === null ? 'unavailable' : 'ready'}>
             {preview ? <>{prefix}<span className="nier-title-readable">{suffix}</span></>
               : previewing ? '正在生成名称……'
               : previewError ? '名称暂不可用'
-              : zoneUnavailable || (selection && !compatible) ? '请先修正本次选择'
-              : !taskId ? '选择 Task 后显示' : '选择 zone 后显示'}
+              : dockUnavailable || (selection && !compatible) ? '请先修正本次选择'
+              : !taskId ? '选择 Task 后显示' : '选择 Dock 后显示'}
           </h2>
           <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
             value={title} placeholder={preview?.agentNo ?? '快捷标题（可选）'} disabled={disabled}
@@ -449,7 +449,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
         <div className="agent-dialog__scroll" ref={body} role="region" aria-label="发起设置与结果" tabIndex={-1}>
           <div className="agent-dialog__body" ref={fields}>
             {preview !== null && !previewing && !validName && (
-              <p className="zone-feedback" role="alert">名称必须是非空单行文字。</p>
+              <p className="dock-feedback" role="alert">名称必须是非空单行文字。</p>
             )}
             {rerun && <p>重新发起来源：{rerun.harness} · <code>{rerun.sessionId}</code>。不继承原 workflow 执行。</p>}
             {retroSelector !== undefined && <dl className="agent-result" aria-label="复盘记录">
@@ -460,26 +460,26 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
               </>}
             </dl>}
 
-            <LaunchPicker kind="zone" value={zone} items={zones} disabled={disabled} prefilled={prefilled.zone && !!zone} onChange={value => {
-              zoneInitialized.current = true
-              if (value === zone) return
-              if (prefilled.zone) setPrefilled(current => ({ ...current, zone: false }))
+            <LaunchPicker kind="dock" value={dock} items={docks} disabled={disabled} prefilled={prefilled.dock && !!dock} onChange={value => {
+              dockInitialized.current = true
+              if (value === dock) return
+              if (prefilled.dock) setPrefilled(current => ({ ...current, dock: false }))
               previewSequence.current++
               setPreview(null)
-              setZone(value)
+              setDock(value)
             }} />
-            {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
-            {zones?.length === 0 && <p>尚未登记 zone。</p>}
-            {zoneUnavailable && <p className="zone-feedback" role="alert">zone「{zone}」不可用，请选择已登记 zone。</p>}
-            {initialCwd !== undefined && zones !== null && !validZone && <p role="status">历史目录未唯一匹配已登记 zone，请选择。</p>}
-            {zoneError !== null && <p className="zone-feedback" role="alert">{zoneError}</p>}
+            {docks === null && dockError === null && <p role="status">正在读取已登记 Dock……</p>}
+            {docks?.length === 0 && <p>尚未登记 Dock。</p>}
+            {dockUnavailable && <p className="dock-feedback" role="alert">Dock「{dock}」不可用，请选择已登记 Dock。</p>}
+            {initialCwd !== undefined && docks !== null && !validDock && <p role="status">历史目录未唯一匹配已登记 Dock，请选择。</p>}
+            {dockError !== null && <p className="dock-feedback" role="alert">{dockError}</p>}
 
             <LaunchPicker kind="task" items={tasks} value={taskId} prefilled={prefilled.task && !!taskId}
               disabled={disabled} onChange={next => {
                 if (next === taskId) return
                 if (prefilled.task || prefilled.suite) setPrefilled(current => ({ ...current, task: false, suite: false }))
-                // Orchestrate follows the selected Task even when the zone list arrives later.
-                if (useTaskDefaultZone) zoneInitialized.current = !orchestrateOnly || zones !== null
+                // Orchestrate follows the selected Task even when the dock list arrives later.
+                if (useTaskDefaultDock) dockInitialized.current = !orchestrateOnly || docks !== null
                 previewSequence.current++
                 setPreview(null)
                 if (rerun === undefined || taskId !== '') {
@@ -487,8 +487,8 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
                   setSkillArgs('')
                 }
                 if (orchestrateOnly) {
-                  const defaultZone = tasks?.find(task => task.id === next)?.defaultZone
-                  setZone(zones?.find(entry => entry.id === defaultZone)?.id ?? '')
+                  const defaultDock = tasks?.find(task => task.id === next)?.defaultDock
+                  setDock(docks?.find(entry => entry.id === defaultDock)?.id ?? '')
                 }
                 setTaskId(next)
               }} />
@@ -498,7 +498,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
             {tasks !== null && !selectedTask && history === undefined && rerun !== undefined && tasks.some(task => task.id === startingTaskId) &&
               <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
 
-            <span id="agent-mode-label" className="zone-form__label">发起模式</span>
+            <span id="agent-mode-label" className="dock-form__label">发起模式</span>
             <div className="agent-mode" role="radiogroup" aria-labelledby="agent-mode-label">
               <label><input type="radio" name="launch-mode" checked={sendInitialMessage} disabled={disabled}
                 onChange={() => setSendInitialMessage(true)} />启动并发送</label>
@@ -507,7 +507,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
             </div>
             {sendInitialMessage ? <AgentComposer id="agent-input" value={input} disabled={disabled} onChange={setInput}
               label={retroSelector ? '补充复盘要求（可为空）' : '补充说明'} />
-              : <p className="zone-dialog__hint">仅启动会话并加载环境，等待用户输入。</p>}
+              : <p className="dock-dialog__hint">仅启动会话并加载环境，等待用户输入。</p>}
 
             {selection && options && <details className="agent-settings" ref={optionPanel}>
               <summary aria-label="发起选项">
@@ -533,36 +533,36 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
               {sendInitialMessage && selection.skill && !durable && (
                 <details key={selection.skill}>
                   <summary>Skill 参数{skillArgs && <span>已填写</span>}</summary>
-                  <textarea aria-label="Skill 参数" id="agent-skill-args" className="zone-form__input agent-input" rows={2} disabled={disabled}
+                  <textarea aria-label="Skill 参数" id="agent-skill-args" className="dock-form__input agent-input" rows={2} disabled={disabled}
                     value={skillArgs} onChange={event => setSkillArgs(event.target.value)} />
                 </details>
               )}
-              {harnessIssue && <p className="zone-feedback" role="alert">harness「{harness}」不可用，请显式修正本次选择。</p>}
-              {modelIssue && <p className="zone-feedback" role="alert">{durable && selection.model === 'default'
+              {harnessIssue && <p className="dock-feedback" role="alert">harness「{harness}」不可用，请显式修正本次选择。</p>}
+              {modelIssue && <p className="dock-feedback" role="alert">{durable && selection.model === 'default'
                 ? 'pi-durable 必须选择明确的模型。' : '模型或思考级别不可用，请显式修正本次选择。'}</p>}
-              {skillIssue && <p className="zone-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
+              {skillIssue && <p className="dock-feedback" role="alert">初始 Skill 不可用，请显式修正本次选择。</p>}
             </details>}
 
             {sendInitialMessage && taskPrompt !== undefined && <AgentPrompt value={taskPrompt} />}
 
             {!selectedTask && loadError !== null && (
-              <p className="zone-feedback" data-testid="agent-load-error" data-kind="error" role="alert">
+              <p className="dock-feedback" data-testid="agent-load-error" data-kind="error" role="alert">
                 {loadError}
               </p>
             )}
             {previewError !== null && (
-              <p className="zone-feedback" data-testid="agent-preview-error" data-kind="error" role="alert">
+              <p className="dock-feedback" data-testid="agent-preview-error" data-kind="error" role="alert">
                 {previewError}
               </p>
             )}
             {requestError !== null && (
-              <p className="zone-feedback" data-testid="agent-request-error" data-kind="error" role="alert">
+              <p className="dock-feedback" data-testid="agent-request-error" data-kind="error" role="alert">
                 {requestError}
               </p>
             )}
             {observationError !== null && (
               <p
-                className="zone-feedback"
+                className="dock-feedback"
                 data-testid="agent-observation-error"
                 data-kind="error"
                 role="alert"
@@ -578,8 +578,8 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
                   <dd data-testid="agent-result-name">{launch.name}</dd>
                 </div>
                 <div>
-                  <dt>zone</dt>
-                  <dd data-testid="agent-result-zone">{launch.zone}</dd>
+                  <dt>Dock</dt>
+                  <dd data-testid="agent-result-dock">{launch.dock}</dd>
                 </div>
                 <LaunchStages launch={launch} />
               </dl>
@@ -587,7 +587,7 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
 
             {launch?.stage === 'failed' && (
               <div
-                className="zone-feedback"
+                className="dock-feedback"
                 data-testid="agent-launch-failure"
                 data-kind="error"
                 role="alert"
@@ -603,10 +603,10 @@ export function AgentLaunchDialog({ chief = false, zone: initialZone = chief ? '
           </div>
         </div>
         {observationError === null && (submitting || launch !== null) && <LaunchProgress launch={launch} />}
-        <div className="zone-dialog__actions">
+        <div className="dock-dialog__actions">
           <NierButton
             type="button"
-            className="zone-dialog__cancel"
+            className="dock-dialog__cancel"
             data-testid="agent-launch-close"
             onClick={onClose}
           >

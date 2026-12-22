@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fixtureAgentConnection, postAsAgent, registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
 import { blockHistoryWrites, historySnapshot } from '../../support/history'
-import { launchReporter } from './zoneHistoryLaunch'
+import { launchReporter } from './dockHistoryLaunch'
 
 // Approved seams S1/S2: delivered browser, independent HTTP clients and an
 // isolated backend process restart. Only external Herdr identity is controlled;
@@ -41,9 +41,9 @@ async function task(harness: string, name: string) {
   const saved = await post('/api/tasks', { name, harness, model: 'default', thinking: 'default', skill: null, prompt: '' })
   return saved.tasks.find((item: { name: string }) => item.name === name).id as string
 }
-async function startLaunch(zone: string, taskId: string): Promise<{ launchId: string; name: string }> {
-  const preview = await post('/api/agents/preview', { zone, taskId })
-  const accepted = await post('/api/agents', { zone, taskId, agentNo: preview.agentNo, input: '/settings' })
+async function startLaunch(dock: string, taskId: string): Promise<{ launchId: string; name: string }> {
+  const preview = await post('/api/agents/preview', { dock, taskId })
+  const accepted = await post('/api/agents', { dock, taskId, agentNo: preview.agentNo, input: '/settings' })
   return { launchId: accepted.launchId, name: preview.name }
 }
 async function waitForLaunch(launchId: string, stage: 'submitting' | 'succeeded') {
@@ -134,17 +134,17 @@ async function currentSnapshot() {
 
 // A failed managed or manual history write must deny admission without affecting an existing monitor or countdown.
 for (const harness of ['pi', 'omp'] as const) {
-  for (const order of ['connect-zone', 'zone-connect'] as const) {
+  for (const order of ['connect-dock', 'dock-connect'] as const) {
     for (const intent of ['monitoring', 'countdown'] as const) {
-      test(`${harness} ${order} ${intent}: real dual-source write failures preserve current state and durable zone name`, async ({ page }, info) => {
+      test(`${harness} ${order} ${intent}: real dual-source write failures preserve current state and durable dock name`, async ({ page }, info) => {
         const id = `${harness}-write-failure`
         const behavior = { native_session: { source: `herdr:${harness}`, agent: harness, kind: 'id', value: id } }
         server = await startServer({ safeShutdown: true, herdr: { behavior } })
         fs.appendFileSync(server.configPath, '\n[shutdown]\ncountdown_seconds = 3600\n')
         await server.restart()
-        const zone = (await post('/api/zones', { id: 'test/zone', path: root })).zones[0]
-        const taskId = await task(harness, 'Durable zone before failure')
-        const originalLaunch = await startLaunch(zone.id, taskId)
+        const dock = (await post('/api/docks', { id: 'test/dock', path: root })).docks[0]
+        const taskId = await task(harness, 'Durable dock before failure')
+        const originalLaunch = await startLaunch(dock.id, taskId)
         await waitForLaunch(originalLaunch.launchId, 'succeeded')
         const original = fixtureAgentConnection(server, { sessionId: id })
         await retireAgent(server, original)
@@ -157,9 +157,9 @@ for (const harness of ['pi', 'omp'] as const) {
         expect(before.shutdown.monitoredAgentIds).toEqual(intent === 'monitoring' ? [control.agentId] : [])
         const rejected = `${harness}-rejected-write`
         server.setHerdrBehavior({ manual_launch_events: true, native_session: { ...behavior.native_session, value: rejected } })
-        const { launchId } = await startLaunch(zone.id, taskId)
+        const { launchId } = await startLaunch(dock.id, taskId)
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${launchId}`)).json()).stage).toBe('initializing')
-        const reporter = launchReporter(server, harness, zone.path, rejected)
+        const reporter = launchReporter(server, harness, dock.path, rejected)
         const saved = await history()
         const stored = historySnapshot(server)
         const failedConnect = async () => {
@@ -175,11 +175,11 @@ for (const harness of ['pi', 'omp'] as const) {
         }
         const restoreWrites = blockHistoryWrites(server)
         try {
-          if (order === 'connect-zone') await failedConnect()
+          if (order === 'connect-dock') await failedConnect()
           await reporter('launch_identity')
           await reporter('launch_ready')
           await reporter.expectHistoryWriteFailure()
-          if (order === 'zone-connect') await failedConnect()
+          if (order === 'dock-connect') await failedConnect()
           expect(historySnapshot(server)).toEqual(stored)
           expect(await history()).toEqual(saved)
         } finally { restoreWrites() }
@@ -210,19 +210,19 @@ async function displayedNames(page: Page, names: string[]) {
 
 // Managed launch and manual reconnect use one persistent identity, never two simultaneous admissions.
 for (const harness of ['pi', 'omp'] as const) {
-  for (const order of ['connect-zone', 'zone-connect', 'simultaneous'] as const) {
+  for (const order of ['connect-dock', 'dock-connect', 'simultaneous'] as const) {
     test(`${harness} ${order}: managed launch and manual registration share one stable Agent`, async ({ page }, info) => {
       const id = `${harness}-shared-native`
       const gate = path.join(root, 'prompt-accepted')
       const behavior = { native_session: { source: `herdr:${harness}`, agent: harness, kind: 'id', value: id } }
       server = await startServer({ herdr: { behavior: { ...behavior, prompt_gate: { wait_for_file: gate, timeout_ms: 40000 } } } })
-      const zone = (await post('/api/zones', { id: 'test/zone', path: root })).zones[0].id as string
-      const taskId = await task(harness, 'Zone original literal')
+      const dock = (await post('/api/docks', { id: 'test/dock', path: root })).docks[0].id as string
+      const taskId = await task(harness, 'Dock original literal')
       const connectData = { cwd: root, sessionName: 'Native title', harness }
-      const first = order === 'connect-zone' ? await registerAgent(server, id, connectData) : undefined
+      const first = order === 'connect-dock' ? await registerAgent(server, id, connectData) : undefined
       if (first) await retireAgent(server, first)
-      const { launchId, name: launchTitle } = await startLaunch(zone, taskId)
-      expect(launchTitle).toMatch(/^\[Zone original literal\] zone · [0-9a-f]{6}$/)
+      const { launchId, name: launchTitle } = await startLaunch(dock, taskId)
+      expect(launchTitle).toMatch(/^\[Dock original literal\] dock · [0-9a-f]{6}$/)
       await waitForLaunch(launchId, 'submitting')
       const managed = fixtureAgentConnection(server, { sessionId: id })
       if (first) expect(managed.agentId).toBe(first.agentId)

@@ -15,7 +15,7 @@ body {
 }
 .layout-content .nier-page-title { margin: 0 0 24px; }
 .panel:has(> :is(#panel-agent, #panel-trigger):not([hidden])),
-.panel:has(> #panel-files:not([hidden]) .zones--register) {
+.panel:has(> #panel-files:not([hidden]) .docks--register) {
   width: min(100%, 72rem);
   margin-block: 0;
   min-height: 0;
@@ -54,11 +54,11 @@ body {
   font: inherit;
   font-size: 16px;
 }
-.nier-form .zone-form__select { padding-right: 40px; }
-.nier-form .zone-form__label { font-size: 14px; }
-.nier-form .zone-form__input[aria-invalid='true'] { border-color: var(--nier-negative); }
-.nier-form :is(.zone-feedback, .zone-error) { border-radius: var(--nier-inset-radius); overflow-wrap: anywhere; }
-.nier-form .zone-feedback[role='alert'] { color: var(--nier-negative); background: var(--nier-negative-bg); }
+.nier-form .dock-form__select { padding-right: 40px; }
+.nier-form .dock-form__label { font-size: 14px; }
+.nier-form .dock-form__input[aria-invalid='true'] { border-color: var(--nier-negative); }
+.nier-form :is(.dock-feedback, .dock-error) { border-radius: var(--nier-inset-radius); overflow-wrap: anywhere; }
+.nier-form .dock-feedback[role='alert'] { color: var(--nier-negative); background: var(--nier-negative-bg); }
 @media (max-width: 600px) {
   .nier-toolbar-actions { flex: 1 0 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .nier-toolbar-actions .nier-button { padding-inline: 6px; gap: 6px; }
@@ -148,7 +148,7 @@ body {
   .nier-button:enabled:hover { text-decoration: underline double; text-underline-offset: 3px; }
   .nier-button:enabled:focus-visible { outline: 2px solid Highlight; outline-offset: 3px; }
   .nier-button:disabled { color: GrayText; border-color: GrayText; }
-  .zone-form__select { appearance: auto; background-image: none; -webkit-text-fill-color: currentColor; }
+  .dock-form__select { appearance: auto; background-image: none; -webkit-text-fill-color: currentColor; }
   body { background-image: none; }
   .layout-content h1 { text-shadow: none; }
   .layout-nav-item[aria-selected='true'],

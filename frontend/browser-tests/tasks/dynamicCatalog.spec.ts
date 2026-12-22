@@ -49,13 +49,13 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
 
   // Same saved identifiers, new native mappings: must not require re-saving the task.
   fs.writeFileSync(current.metadataFile, original.replace('openai-codex/gpt-6.1-sol', 'catalog-provider/updated-gpt').replace("native_name = 'teach'", "native_name = 'updated-teach'"))
-  const zonePath = path.join(path.dirname(current.metadataFile), 'catalog-zone')
-  fs.mkdirSync(zonePath)
-  const zonesResponse = await post('/api/zones', { id: 'test/zone', path: zonePath })
-  const zone = (await zonesResponse.json()).zones[0].id
-  const previewResponse = await post('/api/agents/preview', { zone, taskId: saved.id })
+  const dockPath = path.join(path.dirname(current.metadataFile), 'catalog-dock')
+  fs.mkdirSync(dockPath)
+  const docksResponse = await post('/api/docks', { id: 'test/dock', path: dockPath })
+  const dock = (await docksResponse.json()).docks[0].id
+  const previewResponse = await post('/api/agents/preview', { dock, taskId: saved.id })
   const preview = await previewResponse.json()
-  const createdResponse = await post('/api/agents', { zone, taskId: saved.id, agentNo: preview.agentNo, input: '本次第一行\n本次第二行' })
+  const createdResponse = await post('/api/agents', { dock, taskId: saved.id, agentNo: preview.agentNo, input: '本次第一行\n本次第二行' })
   expect(createdResponse.status).toBe(202)
   const created = await createdResponse.json()
   await expect.poll(async () => (await (await fetch(`${current.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')

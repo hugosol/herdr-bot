@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde::de::{self, Deserializer};
 
 use crate::sessions::{DEFAULT_OFFLINE_RETENTION_SECONDS, DEFAULT_ONLINE_SECONDS, SessionPolicy};
-use crate::zones::DEFAULT_REGISTRY_FILE;
+use crate::docks::DEFAULT_REGISTRY_FILE;
 
 /// herdr-bot 主界面运行配置。
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -67,9 +67,9 @@ pub struct Config {
     /// 会话登记的两个窗口；整个 `[sessions]` 段可缺省，缺省等于默认（在线 10 秒、离线保留 30 秒）。
     #[serde(default)]
     pub sessions: SessionsConfig,
-    /// zone 设置；登记列表固定保存在运行数据根目录下。
+    /// Dock 设置；登记列表固定保存在运行数据根目录下。
     #[serde(default)]
-    pub zones: ZonesConfig,
+    pub docks: DocksConfig,
     /// Task 的存储位置；整个 `[tasks]` 段可缺省，缺省为配置文件目录下的
     /// `meta-data/tasks.json`。
     #[serde(default)]
@@ -438,28 +438,28 @@ impl TryFrom<u32> for CommandTimeoutSeconds {
     }
 }
 
-/// zone 登记设置（`[zones]` 段）。
+/// Dock 登记设置（`[docks]` 段）。
 ///
 /// 登记列表由后端以文件持久保存，电脑与手机读取同一份列表；普通相对路径以配置文件目录为基准。
 /// 登记文件不存在表示还没有任何登记，不是错误。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ZonesConfig {
-    /// 运行数据根目录下的 zones.json。
+pub struct DocksConfig {
+    /// 运行数据根目录下的 docks.json。
     #[serde(skip)]
     pub registry_file: PathBuf,
-    /// 新 zone 的创建父目录；缺省未配置，只禁用“新增”而不猜测写入位置。
+    /// 新 Dock 的创建父目录；缺省未配置，只禁用“新增”而不猜测写入位置。
     #[serde(default)]
     pub create_parent_directory: Option<PathBuf>,
     /// 单个文件文本预览的大小上限；缺省 1 MiB。超限只返回限制说明，不加载完整内容。
     #[serde(default = "preview_limit_bytes_by_default")]
     pub preview_limit_bytes: PreviewLimitBytes,
-    /// 每个 zone 自动刷新合并事件的最小间隔；缺省 10 秒。
+    /// 每个 Dock 自动刷新合并事件的最小间隔；缺省 10 秒。
     #[serde(default = "refresh_interval_seconds_by_default")]
     pub refresh_interval_seconds: RefreshIntervalSeconds,
 }
 
-impl Default for ZonesConfig {
+impl Default for DocksConfig {
     fn default() -> Self {
         Self {
             registry_file: PathBuf::from(DEFAULT_REGISTRY_FILE),
@@ -523,7 +523,7 @@ fn storage_file_by_default() -> PathBuf {
 /// 缺省的单文件文本预览上限：1 MiB。
 pub const DEFAULT_PREVIEW_LIMIT_BYTES: u64 = 1024 * 1024;
 
-/// `[zones] preview_limit_bytes` 的缺省值：1 MiB。
+/// `[docks] preview_limit_bytes` 的缺省值：1 MiB。
 fn preview_limit_bytes_by_default() -> PreviewLimitBytes {
     PreviewLimitBytes(DEFAULT_PREVIEW_LIMIT_BYTES)
 }
@@ -561,15 +561,15 @@ impl<'de> Deserialize<'de> for PreviewLimitBytes {
     }
 }
 
-/// 缺省的每 zone 自动刷新最小间隔：10 秒。
+/// 缺省的每 Dock 自动刷新最小间隔：10 秒。
 pub const DEFAULT_REFRESH_INTERVAL_SECONDS: u32 = 10;
 
-/// `[zones] refresh_interval_seconds` 的缺省值：10 秒。
+/// `[docks] refresh_interval_seconds` 的缺省值：10 秒。
 fn refresh_interval_seconds_by_default() -> RefreshIntervalSeconds {
     RefreshIntervalSeconds(DEFAULT_REFRESH_INTERVAL_SECONDS)
 }
 
-/// 每个 zone 自动刷新合并事件的最小间隔（秒）：合法范围 1..=4294967295。
+/// 每个 Dock 自动刷新合并事件的最小间隔（秒）：合法范围 1..=4294967295。
 ///
 /// 零会让窗口立刻结束、节流形同虚设；负数、小数、字符串与超过上界的值都无法解析成这个类型。
 /// 每种非法情形都让**启动失败**，不静默回退到缺省值。
@@ -697,7 +697,7 @@ pub struct SessionsConfig {
 #[derive(Clone)]
 pub(crate) enum ResumeDefault {
     Directory(Arc<Path>),
-    Zone(Arc<str>),
+    Dock(Arc<str>),
 }
 
 impl Config {
@@ -710,7 +710,7 @@ impl Config {
             return None;
         }
         let name = host.config.get("workspace_name")?.as_str()?;
-        Some(ResumeDefault::Zone(name.into()))
+        Some(ResumeDefault::Dock(name.into()))
     }
 }
 
@@ -902,7 +902,7 @@ impl Config {
         let roots = &config.roots;
         let base_for = |key: &str| roots.base(key, base);
         config.data_directory = roots.resolve(Path::new("${core.roots.data}"), base)?;
-        config.zones.registry_file = config.data_directory.join("zones.json");
+        config.docks.registry_file = config.data_directory.join("docks.json");
         config.scheduler.run_directory = config.data_directory.join("workflow-runs");
         config.suites.generated_directory = config.data_directory.join("suites");
         for (name, path) in [
@@ -920,8 +920,8 @@ impl Config {
             let name = "sessions.default_resume_directory";
             *path = roots.resolve(path, base_for(name)).with_context(|| format!("解析配置路径 {name} 失败"))?;
         }
-        if roots.0.get("zones.create_parent_directory").is_some_and(|setting| setting.value.is_err()) {
-            config.zones.create_parent_directory = None;
+        if roots.0.get("docks.create_parent_directory").is_some_and(|setting| setting.value.is_err()) {
+            config.docks.create_parent_directory = None;
         }
         config.node = Some(roots.environment_entry("core.node")
             .context(NodeStartupError("environment.core.node：Node.js 入口无效"))?
@@ -1244,20 +1244,20 @@ working_directory = 'C:\work'
     }
 
     #[test]
-    fn config_without_zones_section_defaults_to_centralized_registry() {
+    fn config_without_docks_section_defaults_to_centralized_registry() {
         let config = Config::from_toml(LEGACY_CONFIG).expect("旧配置必须仍可解析");
         assert_eq!(
-            config.zones.registry_file,
-            PathBuf::from(".data/zones.json"),
-            "缺省 [zones] 段时登记文件取工作目录下的 .data/zones.json"
+            config.docks.registry_file,
+            PathBuf::from(".data/docks.json"),
+            "缺省 [docks] 段时登记文件取工作目录下的 .data/docks.json"
         );
     }
 
     #[test]
-    fn legacy_config_without_create_parent_directory_disables_zone_creation() {
+    fn legacy_config_without_create_parent_directory_disables_dock_creation() {
         let config = Config::from_toml(LEGACY_CONFIG).expect("旧配置必须仍可解析");
         assert_eq!(
-            config.zones.create_parent_directory, None,
+            config.docks.create_parent_directory, None,
             "没有显式配置时不能猜测一个创建父目录"
         );
     }
@@ -1265,11 +1265,11 @@ working_directory = 'C:\work'
     #[test]
     fn explicit_create_parent_directory_is_read_verbatim() {
         let raw = format!(
-            "{LEGACY_CONFIG}\n[zones]\ncreate_parent_directory = 'E:\\Developer\\bot-playground'\n"
+            "{LEGACY_CONFIG}\n[docks]\ncreate_parent_directory = 'E:\\Developer\\bot-playground'\n"
         );
         let config = Config::from_toml(&raw).expect("显式创建父目录必须可解析");
         assert_eq!(
-            config.zones.create_parent_directory,
+            config.docks.create_parent_directory,
             Some(PathBuf::from(r"E:\Developer\bot-playground"))
         );
     }
@@ -1277,7 +1277,7 @@ working_directory = 'C:\work'
     #[test]
     fn misspelled_create_parent_directory_field_is_rejected() {
         let raw =
-            format!("{LEGACY_CONFIG}\n[zones]\ncreate_parent = 'E:\\Developer\\bot-playground'\n");
+            format!("{LEGACY_CONFIG}\n[docks]\ncreate_parent = 'E:\\Developer\\bot-playground'\n");
         assert!(
             Config::from_toml(&raw).is_err(),
             "创建父目录字段拼错时必须导致解析失败"
@@ -1285,11 +1285,11 @@ working_directory = 'C:\work'
     }
 
     #[test]
-    fn misspelled_zones_field_name_is_rejected() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nregistry = 'x.json'\n");
+    fn misspelled_docks_field_name_is_rejected() {
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nregistry = 'x.json'\n");
         assert!(
             Config::from_toml(&raw).is_err(),
-            "[zones] 里写错字段名必须导致解析失败"
+            "[docks] 里写错字段名必须导致解析失败"
         );
     }
 
@@ -1297,15 +1297,15 @@ working_directory = 'C:\work'
     fn legacy_config_without_preview_limit_defaults_to_one_mebibyte() {
         let config = Config::from_toml(LEGACY_CONFIG).expect("旧配置必须仍可解析");
         assert_eq!(
-            config.zones.preview_limit_bytes.get(),
+            config.docks.preview_limit_bytes.get(),
             DEFAULT_PREVIEW_LIMIT_BYTES,
-            "缺省 [zones] 段时预览上限取 1 MiB"
+            "缺省 [docks] 段时预览上限取 1 MiB"
         );
 
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\ncreate_parent_directory = 'work'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\ncreate_parent_directory = 'work'\n");
         let config = Config::from_toml(&raw).expect("只有创建父目录的配置必须可解析");
         assert_eq!(
-            config.zones.preview_limit_bytes.get(),
+            config.docks.preview_limit_bytes.get(),
             DEFAULT_PREVIEW_LIMIT_BYTES,
             "缺少 preview_limit_bytes 字段时取 1 MiB"
         );
@@ -1313,14 +1313,14 @@ working_directory = 'C:\work'
 
     #[test]
     fn explicit_preview_limit_is_read_verbatim() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\npreview_limit_bytes = 2097152\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\npreview_limit_bytes = 2097152\n");
         let config = Config::from_toml(&raw).expect("合法预览上限必须可解析");
-        assert_eq!(config.zones.preview_limit_bytes.get(), 2_097_152);
+        assert_eq!(config.docks.preview_limit_bytes.get(), 2_097_152);
     }
 
     #[test]
     fn preview_limit_with_wrong_type_is_rejected() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\npreview_limit_bytes = '1 MiB'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\npreview_limit_bytes = '1 MiB'\n");
         let error = Config::from_toml(&raw).expect_err("非整数预览上限必须导致解析失败");
         assert!(
             error.to_string().contains("preview_limit_bytes"),
@@ -1330,7 +1330,7 @@ working_directory = 'C:\work'
 
     #[test]
     fn zero_preview_limit_is_rejected_instead_of_falling_back() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\npreview_limit_bytes = 0\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\npreview_limit_bytes = 0\n");
         let error = Config::from_toml(&raw).expect_err("零预览上限必须导致解析失败");
         assert!(
             error.to_string().contains("preview_limit_bytes"),
@@ -1340,7 +1340,7 @@ working_directory = 'C:\work'
 
     #[test]
     fn negative_preview_limit_is_rejected() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\npreview_limit_bytes = -1\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\npreview_limit_bytes = -1\n");
         assert!(
             Config::from_toml(&raw).is_err(),
             "负预览上限必须导致解析失败"
@@ -1351,15 +1351,15 @@ working_directory = 'C:\work'
     fn legacy_config_without_refresh_interval_defaults_to_ten_seconds() {
         let config = Config::from_toml(LEGACY_CONFIG).expect("旧配置必须仍可解析");
         assert_eq!(
-            config.zones.refresh_interval_seconds.get(),
+            config.docks.refresh_interval_seconds.get(),
             DEFAULT_REFRESH_INTERVAL_SECONDS,
-            "缺省 [zones] 段时自动刷新最小间隔取 10 秒"
+            "缺省 [docks] 段时自动刷新最小间隔取 10 秒"
         );
 
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\ncreate_parent_directory = 'work'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\ncreate_parent_directory = 'work'\n");
         let config = Config::from_toml(&raw).expect("只有创建父目录的配置必须可解析");
         assert_eq!(
-            config.zones.refresh_interval_seconds.get(),
+            config.docks.refresh_interval_seconds.get(),
             DEFAULT_REFRESH_INTERVAL_SECONDS,
             "缺少 refresh_interval_seconds 字段时取 10 秒"
         );
@@ -1367,25 +1367,25 @@ working_directory = 'C:\work'
 
     #[test]
     fn explicit_refresh_interval_is_read_verbatim() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nrefresh_interval_seconds = 25\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nrefresh_interval_seconds = 25\n");
         let config = Config::from_toml(&raw).expect("合法自动刷新间隔必须可解析");
-        assert_eq!(config.zones.refresh_interval_seconds.get(), 25);
+        assert_eq!(config.docks.refresh_interval_seconds.get(), 25);
         assert_eq!(
-            config.zones.refresh_interval_seconds.duration(),
+            config.docks.refresh_interval_seconds.duration(),
             Duration::from_secs(25)
         );
     }
 
     #[test]
     fn refresh_interval_accepts_the_legal_lower_bound() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nrefresh_interval_seconds = 1\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nrefresh_interval_seconds = 1\n");
         let config = Config::from_toml(&raw).expect("最小合法自动刷新间隔必须可解析");
-        assert_eq!(config.zones.refresh_interval_seconds.get(), 1);
+        assert_eq!(config.docks.refresh_interval_seconds.get(), 1);
     }
 
     #[test]
     fn zero_refresh_interval_is_rejected_instead_of_falling_back() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nrefresh_interval_seconds = 0\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nrefresh_interval_seconds = 0\n");
         let error = Config::from_toml(&raw).expect_err("零自动刷新间隔必须导致解析失败");
         assert!(
             error.to_string().contains("refresh_interval_seconds"),
@@ -1395,7 +1395,7 @@ working_directory = 'C:\work'
 
     #[test]
     fn negative_refresh_interval_is_rejected() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nrefresh_interval_seconds = -1\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nrefresh_interval_seconds = -1\n");
         assert!(
             Config::from_toml(&raw).is_err(),
             "负自动刷新间隔必须导致解析失败"
@@ -1404,7 +1404,7 @@ working_directory = 'C:\work'
 
     #[test]
     fn refresh_interval_with_wrong_type_is_rejected() {
-        let raw = format!("{LEGACY_CONFIG}\n[zones]\nrefresh_interval_seconds = '10s'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[docks]\nrefresh_interval_seconds = '10s'\n");
         let error = Config::from_toml(&raw).expect_err("非整数自动刷新间隔必须导致解析失败");
         assert!(
             error.to_string().contains("refresh_interval_seconds"),

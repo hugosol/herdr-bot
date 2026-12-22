@@ -64,16 +64,16 @@ test('三步新增和编辑保留完整草稿，摘要与公开持久结果一�
   await expect(page.getByTestId('task-item')).toContainText('不选 Suite')
 
   // The externally hosted Agent already exists; deleting its Task must leave that conversation untouched.
-  const zoneDir = `${server.storageFile}.zone`
-  fs.mkdirSync(zoneDir)
-  const zoneResponse = await fetch(`${server.baseURL}/api/zones`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'test/zone', path: zoneDir }) })
-  const zone = (await zoneResponse.json()).zones[0].id
-  const previewResponse = await fetch(`${server.baseURL}/api/agents/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone, taskId: saved.id }) })
+  const dockDir = `${server.storageFile}.dock`
+  fs.mkdirSync(dockDir)
+  const dockResponse = await fetch(`${server.baseURL}/api/docks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'test/dock', path: dockDir }) })
+  const dock = (await dockResponse.json()).docks[0].id
+  const previewResponse = await fetch(`${server.baseURL}/api/agents/preview`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dock, taskId: saved.id }) })
   expect(previewResponse.status).toBe(200)
   const preview = await previewResponse.json()
   expect(preview.agentNo).toMatch(/^[0-9a-f]{6}$/)
-  expect(preview).toEqual({ taskId: saved.id, harness: 'omp', zone: zoneDir, taskName: '发布巡检', zoneName: 'zone', agentNo: preview.agentNo, name: `[发布巡检] zone · ${preview.agentNo}` })
-  const launchResponse = await fetch(`${server.baseURL}/api/agents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ zone, taskId: saved.id, agentNo: preview.agentNo, expectedName: preview.name, input: '检查' }) })
+  expect(preview).toEqual({ taskId: saved.id, harness: 'omp', dock: dockDir, taskName: '发布巡检', dockName: 'dock', agentNo: preview.agentNo, name: `[发布巡检] dock · ${preview.agentNo}` })
+  const launchResponse = await fetch(`${server.baseURL}/api/agents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dock, taskId: saved.id, agentNo: preview.agentNo, expectedName: preview.name, input: '检查' }) })
   expect(launchResponse.status).toBe(202)
   const accepted = await launchResponse.json()
   const launchURL = `${server.baseURL}/api/agents/${accepted.launchId}`

@@ -22,7 +22,7 @@ pub(crate) async fn error_response(error: Error) -> Response {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(error) => format!("无法读取原始拒绝原因：{error}"),
             };
-            rejected_owned(StatusCode::CONFLICT,"delegation-preview-stale",format!("已确认的 Bot、Map、manager、zone 或材料已失效；本次未发起，请重新预览并确认。原始错误 {status}：{cause}"))
+            rejected_owned(StatusCode::CONFLICT,"delegation-preview-stale",format!("已确认的 Bot、Map、manager、dock 或材料已失效；本次未发起，请重新预览并确认。原始错误 {status}：{cause}"))
         }
     }
 }

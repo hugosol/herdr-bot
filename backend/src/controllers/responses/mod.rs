@@ -8,8 +8,8 @@ pub(crate) mod scheduler;
 pub(crate) mod suites;
 pub(crate) mod system;
 pub(crate) mod tasks;
-pub(crate) mod zones;
-pub(crate) mod zone_git;
+pub(crate) mod docks;
+pub(crate) mod dock_git;
 
 /// Keeps HTTP conversion implementations out of the domain modules without
 /// combining their distinct error types or response contracts.

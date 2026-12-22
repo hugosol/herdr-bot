@@ -21,7 +21,7 @@ use std::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Material {
     id: String,
-    zone_id: String,
+    dock_id: String,
     path: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ pub(crate) struct DispatchRequest {
     agent_id: String,
     bot_id: String,
     #[serde(default)]
-    zone_id: String,
+    dock_id: String,
     input: String,
     #[serde(default)]
     materials: Vec<Material>,
@@ -436,14 +436,14 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
     }
     if let Some(map) = bot.map_file.as_deref().filter(|file| !file.trim().is_empty()) {
         let missing_manager = request.manager_task_id.as_deref().is_none_or(|id| id.trim().is_empty());
-        let missing_zone = request.zone_id.trim().is_empty();
-        if missing_manager || missing_zone {
-            let (manager, zone) = crate::scheduler::maps::launch_defaults(state, map).await.map_err(Error::Directory)?;
+        let missing_dock = request.dock_id.trim().is_empty();
+        if missing_manager || missing_dock {
+            let (manager, dock) = crate::scheduler::maps::launch_defaults(state, map).await.map_err(Error::Directory)?;
             if missing_manager { request.manager_task_id = manager; }
-            if missing_zone { request.zone_id = zone.unwrap_or_default(); }
+            if missing_dock { request.dock_id = dock.unwrap_or_default(); }
         }
     }
-    let cwd = agents::agent_zone(state, &request.zone_id).await.map_err(Error::Agent)?;
+    let cwd = agents::agent_dock(state, &request.dock_id).await.map_err(Error::Agent)?;
     let (task_id, map_file) = match (bot.task_id.as_deref(), bot.map_file.as_deref()) {
         (Some(id), None) if !id.trim().is_empty() => {
             if request.manager_task_id.is_some() {
@@ -472,14 +472,14 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
                 "材料 ID 必须非空且唯一。",
             ));
         }
-        let root = agents::agent_zone(state, &material.zone_id).await.map_err(Error::Agent)?;
-        let path = crate::zones::browse::checked_file(&root, &material.path)
+        let root = agents::agent_dock(state, &material.dock_id).await.map_err(Error::Agent)?;
+        let path = crate::docks::browse::checked_file(&root, &material.path)
             .map_err(|error| Error::Agent(agents::Error::Browse(error)))?;
         crate::runs::preflight::check_input_file(&path)
             .map_err(|error| rejected("delegation-material-invalid", error))?;
         materials.push(Material {
             id: material.id.clone(),
-            zone_id: material.zone_id.clone(),
+            dock_id: material.dock_id.clone(),
             path,
         });
     }
@@ -519,7 +519,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
     }
     let (task, preset) = task_preset(state, &task_id).await?;
     business_inputs.materials.clone_from(&request.materials);
-    let name = agents::render_agent_name(&task.name, &request.zone_id, agent_no, None);
+    let name = agents::render_agent_name(&task.name, &request.dock_id, agent_no, None);
     if name.contains(['\n', '\r']) {
         return Err(rejected("agent-name-required", "Agent 发起名称必须是单行文本。"));
     }
@@ -528,7 +528,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
         id,
         bot_id: &request.bot_id,
         chief_agent_id: &request.agent_id,
-        zone_id: &request.zone_id,
+        dock_id: &request.dock_id,
         cwd: &cwd,
         materials: &materials,
         output_rule: &request.output_rule,
@@ -632,7 +632,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
     if digest(&fresh)? != receipt.digest {
         return Err(rejected(
             "delegation-preview-stale",
-            "目标、Task、zone、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
+            "目标、Task、dock、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
     fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task, fresh.facts.cwd.as_ref()).map_err(Error::Task)?;
@@ -675,7 +675,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
             &prepared.facts.cwd,
             agents::AgentLaunchSelection {
                 send_initial_message: true,
-                zone_id: prepared.facts.request.zone_id,
+                dock_id: prepared.facts.request.dock_id,
                 quick_title: None,
                 input: None,
                 skill_args: None,
@@ -711,7 +711,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
 pub(crate) struct NativeArguments {
     bot_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    zone_id: Option<String>,
+    dock_id: Option<String>,
     input: String,
     materials: Vec<Material>,
     #[serde(default, rename = "output_rule", deserialize_with = "object_array")]
@@ -730,8 +730,8 @@ fn present_manager<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 #[cfg(windows)]
 impl NativeArguments {
     fn request(self, agent_id: &str) -> DispatchRequest {
-        let Self { bot_id, zone_id, input, materials, output_rule, manager_task_id, parameters: _ } = self;
-        DispatchRequest { agent_id: agent_id.to_owned(), bot_id, zone_id: zone_id.unwrap_or_default(), input, materials, output_rule, manager_task_id }
+        let Self { bot_id, dock_id, input, materials, output_rule, manager_task_id, parameters: _ } = self;
+        DispatchRequest { agent_id: agent_id.to_owned(), bot_id, dock_id: dock_id.unwrap_or_default(), input, materials, output_rule, manager_task_id }
     }
 }
 
@@ -756,17 +756,17 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, args: Nativ
     }
     let title = "确认 Bot 委派启动";
     let bot = escaped(&target.bot.name);
-    let location = escaped(&format!("{} ({})", request.zone_id, target.cwd));
+    let location = escaped(&format!("{} ({})", request.dock_id, target.cwd));
     if let Some(file) = target.map_file {
         use crate::runs::launch::{self, DurableInput, Manager, Scope};
         let file_inputs = target.materials.iter()
             .map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() })
             .collect();
         let files = target.materials.iter()
-            .map(|m| crate::runs::launch::Binding { id: m.id.clone(), path: m.path.clone(), zone_id: Some(m.zone_id.clone()) })
+            .map(|m| crate::runs::launch::Binding { id: m.id.clone(), path: m.path.clone(), dock_id: Some(m.dock_id.clone()) })
             .collect();
         let options = crate::runs::preflight::RunPreflightRequest {
-            manager_task_id: target.task_id, zone: request.zone_id.clone(), user_input: request.input.clone(),
+            manager_task_id: target.task_id, dock: request.dock_id.clone(), user_input: request.input.clone(),
             file_inputs, parameters: Default::default(),
         };
         let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files };
@@ -781,8 +781,8 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, args: Nativ
         let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{business}",
             escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
         let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
-            "definition":crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings),"request":input.input,
-            "zoneId":options.zone,"managerTaskId":options.manager_task_id,
+            "definition":crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings),"request":input.input,
+            "dockId":options.dock,"managerTaskId":options.manager_task_id,
             "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
         if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }
         if !input.files.is_empty() { plan["files"] = json!(input.files); }
@@ -877,7 +877,7 @@ mod tests {
             "id": "delegation-1",
             "agentId": "worker-agent",
             "facts": {
-                "request": {"agentId": "chief-agent", "botId": "worker", "zoneId": "work", "input": "review"},
+                "request": {"agentId": "chief-agent", "botId": "worker", "dockId": "work", "input": "review"},
                 "bot": {"id": "worker"},
                 "task": {
                     "id": "review", "name": "审查", "taskType": "normal", "harness": "omp",

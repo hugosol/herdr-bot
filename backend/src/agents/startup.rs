@@ -15,7 +15,7 @@ use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RecordSe
 pub(crate) struct LaunchSelection<'a> {
     pub(crate) send_initial_message: bool,
     pub(crate) role: LaunchRole,
-    pub(crate) zone_id: Option<&'a str>,
+    pub(crate) dock_id: Option<&'a str>,
     pub(crate) quick_title: Option<String>,
     pub(crate) input: Option<String>,
     pub(crate) skill_args: Option<String>,
@@ -87,7 +87,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
             trigger: task.trigger.clone(),
             provider_model: preset.trigger.provider_model.clone(),
             suite: task.env.suite.clone(),
-            zone_id: selection.zone_id.map(str::to_owned),
+            dock_id: selection.dock_id.map(str::to_owned),
             quick_title: selection.quick_title,
             input: selection.input,
             skill_args: selection.skill_args,

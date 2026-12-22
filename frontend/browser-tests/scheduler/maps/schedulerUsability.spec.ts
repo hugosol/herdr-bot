@@ -121,7 +121,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await fitted(page)
     await error.scrollIntoViewIfNeeded()
     await page.screenshot({ path: testInfo.outputPath(`${size}-validation-draft.png`), fullPage: true })
-    await type(page, page.getByRole('textbox', { name: 'zone', exact: true }), 'unregistered-zone')
+    await type(page, page.getByRole('textbox', { name: 'Dock', exact: true }), 'unregistered-dock')
     const newNode = { title: '键盘新增工作', bot_id: 'destination-weather', input: JSON.stringify({ city: '杭州', id: '保留业务参数' }), blocked_by: [] }
     const raw = JSON.stringify(newNode, null, 2)
     await type(page, nodeJSON, raw)

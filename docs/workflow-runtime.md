@@ -26,7 +26,7 @@ workflow 仅在该入口可见且浏览器文档可见时轮询，默认在上�
 
 只读图和 scheduler 共用依赖层级排序：前置层在前，同层沿冻结定义顺序稳定排列；图从左到右表示依赖，箭头从前置 node 指向依赖它的 node。此顺序不是执行调度顺序，不改写 Map 文件，manager 不作为 node。图、节点列表和详情展示 Task 名称：有当前执行时以保存的 execution.taskId 为准，否则使用当前 Bot 绑定；名称来自当前 Task 目录，名称不可读时显示标识，不冒充历史名称快照。
 
-图中同时使用状态文字、独立符号与对应文字颜色，不依赖卡片整块填充表示状态；运行节点的独立箭头只在 Run 由当前后端管理且处于 running 时播放纯 CSS 动画，未接管或暂停时静止，减少动态效果设置下停用动画。选中态另用静态外框，不按 Agent 在线或工作状态推断完成。pending 节点按当前 Run 状态与冻结 Map 的依赖显示 ready/blocked；这只是读取时的说明，不自动派发。节点详情区分「冻结节点定义」的 Bot 引用／当前 Task 绑定、zone/input、前置依赖与阻塞原因，以及「已保存执行」的 Task/zone/真实 Agent 标识、失败阶段及效果、交接完成说明/时间和当前执行适用报告正文/时间。没有执行或 Agent 关联时明确提示，不隐式补建。
+图中同时使用状态文字、独立符号与对应文字颜色，不依赖卡片整块填充表示状态；运行节点的独立箭头只在 Run 由当前后端管理且处于 running 时播放纯 CSS 动画，未接管或暂停时静止，减少动态效果设置下停用动画。选中态另用静态外框，不按 Agent 在线或工作状态推断完成。pending 节点按当前 Run 状态与冻结 Map 的依赖显示 ready/blocked；这只是读取时的说明，不自动派发。节点详情区分「冻结节点定义」的 Bot 引用／当前 Task 绑定、dock/input、前置依赖与阻塞原因，以及「已保存执行」的 Task/dock/真实 Agent 标识、失败阶段及效果、交接完成说明/时间和当前执行适用报告正文/时间。没有执行或 Agent 关联时明确提示，不隐式补建。
 
 图来自**本 Run 的冻结 Map**。副本缺失、不可解析或 node 标识集合无法与 Run 一一对应时，不回退到原 Map，也不画图；保存的要求、状态、执行、报告与 Agent 关联仍可独立查看。显示名称不可读时沿用保存标识；Bot 和 Task 的目录名称不属于历史快照。
 
@@ -47,7 +47,7 @@ workflow_poll_interval_seconds = 5
 
 `workflow_poll_interval_seconds` 是服务启动配置，默认 5 秒，允许 1..=4294967295 的整数秒；零、负数、小数或字符串会让启动失败。修改后重启服务，页面从 `GET /api/workflow/runs` 的 `pollIntervalSeconds` 读取有效值；没有页面设置、推送或独立配置平台。间隔从上一轮完整查询结束起算，慢响应不追赶漏掉的 tick。
 
-普通相对目录在服务启动时按服务配置文件所在目录解析一次；上例的命名根来自顶层 `local_file` 指定的本机配置，详见 [本机根目录](../meta-data/docs/usage.md#本机根目录与解析规则)。向 Agent 提供绝对路径，不按 Agent 的 zone/cwd 重新推导。默认 Run 根为 `.data/workflow-runs`，默认 `run_instructions` 为 `meta-data/docs/workflow-runtime.md`，均相对服务配置目录，不依赖编译机器目录。修改根后须重启。
+普通相对目录在服务启动时按服务配置文件所在目录解析一次；上例的命名根来自顶层 `local_file` 指定的本机配置，详见 [本机根目录](../meta-data/docs/usage.md#本机根目录与解析规则)。向 Agent 提供绝对路径，不按 Agent 的 dock/cwd 重新推导。默认 Run 根为 `.data/workflow-runs`，默认 `run_instructions` 为 `meta-data/docs/workflow-runtime.md`，均相对服务配置目录，不依赖编译机器目录。修改根后须重启。
 
 ### 删除原 Map 与旧 Run 归档
 
@@ -63,7 +63,7 @@ workflow_poll_interval_seconds = 5
 
 ## 派发验证入口与证据边界
 
-入口与隔离要求见[测试指引](agents/testing.md)。派发验收以独立预期核对实际原生身份、cwd、Workspace 和接收输入：Task 固定配置、本次要求、业务 `input` 与命名地址应按规则传递；上游聊天、Bot 或 Map 正文与输入文件内容不得隐式注入。确认真实 node 能主动读取 zone 外说明与记录。受控 Herdr 可以证明接线与阶段错误，不能证明原生角色加载、Prompt 注入或模型实际读到材料。
+入口与隔离要求见[测试指引](agents/testing.md)。派发验收以独立预期核对实际原生身份、cwd、Workspace 和接收输入：Task 固定配置、本次要求、业务 `input` 与命名地址应按规则传递；上游聊天、Bot 或 Map 正文与输入文件内容不得隐式注入。确认真实 node 能主动读取 Dock 外说明与记录。受控 Herdr 可以证明接线与阶段错误，不能证明原生角色加载、Prompt 注入或模型实际读到材料。
 
 ## 显式交接完成与结束 Run
 
@@ -107,18 +107,18 @@ manager-chat 的公共 `PromptDeclaration` / `first-enabled-run` 必须覆盖上
 
 ### 独立预期与观察 seam
 
-开始前先保存本轮预期，不能读取实际产物后再改预期。固定 node ID 为 `ONE`，`blocked_by=[]`，输出为 node zone 根目录的 `single-node-result.txt`。文件必须是无 BOM 的 UTF-8，行尾仅 LF，末尾有一个 LF，完整内容固定为：
+开始前先保存本轮预期，不能读取实际产物后再改预期。固定 node ID 为 `ONE`，`blocked_by=[]`，输出为 node Dock 根目录的 `single-node-result.txt`。文件必须是无 BOM 的 UTF-8，行尾仅 LF，末尾有一个 LF，完整内容固定为：
 
 ```text
 workflow-single-node
 answer=42
 ```
 
-启动前保存这个字面预期，不从模型报告或服务返回值生成。将 `$nodeZone` 设为本轮实际节点目录，用下列 PowerShell 独立读取原始字节；缺文件、BOM、CRLF 或正文不同均失败，不生成替代文件。
+启动前保存这个字面预期，不从模型报告或服务返回值生成。将 `$nodeDock` 设为本轮实际节点目录，用下列 PowerShell 独立读取原始字节；缺文件、BOM、CRLF 或正文不同均失败，不生成替代文件。
 
 ```powershell
 $expected = [Text.Encoding]::UTF8.GetBytes("workflow-single-node`nanswer=42`n")
-$artifact = Join-Path $nodeZone 'single-node-result.txt'
+$artifact = Join-Path $nodeDock 'single-node-result.txt'
 $actual = [IO.File]::ReadAllBytes($artifact)
 if ([Convert]::ToBase64String($actual) -cne [Convert]::ToBase64String($expected)) {
     throw "实际产物字节与独立预期不符：$artifact"
@@ -132,7 +132,7 @@ Write-Output "产物字节符合独立预期：$artifact"
 
 ### 隔离与执行顺序
 
-1. 按[测试指引](agents/testing.md)建立独占服务、数据、manager zone、node zone 和 Herdr 实例。使用数值回环动态端口，禁用 mDNS 和真实关机，三份运行记录放在 node zone 外。先核实原生角色可加载且 omp 未启用 autoResume；不能隔离或加载时保留错误，不用用户会话、空扩展或手写记录代替。
+1. 按[测试指引](agents/testing.md)建立独占服务、数据、manager Dock、node Dock 和 Herdr 实例。使用数值回环动态端口，禁用 mDNS 和真实关机，三份运行记录放在 node Dock 外。先核实原生角色可加载且 omp 未启用 autoResume；不能隔离或加载时保留错误，不用用户会话、空扩展或手写记录代替。
 2. 通过真实页面建立上述 `ONE` Map，保存启动前预期与实际定义。经 scheduler 启动；真实 manager 先 `prepare_inputs` 并查 status，再派发 ONE。记录两个独立原生身份、实际 cwd 和初始输入、Prompt 与工具交互。
 3. 按上述字面值实际写入、批准、报告、核对原始字节、显式完成及结束。记录每次人工继续指示及原因，不能由脚本冒充角色，不能从最终 completed 推断字节、批准或通知已通过。
 4. 保存产物原字节、实际对话与工具结果、三份记录及人工干预。检查首个完成说明、结束事实和报告历史，分别记录缺失、部分生效及通知失败。只清理本轮拥有的进程与资源，原始失败和清理错误分开。

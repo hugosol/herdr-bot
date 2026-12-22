@@ -17,7 +17,7 @@
 .work-heading p { margin: 0 auto 0 0; color: var(--nier-muted); }
 .work-actions, .work-results { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .workbench :is(.work-actions, .work-results) .nier-button,
-.workbench .zone-dialog:not(.nier-dialog) > .zone-dialog__actions .nier-button,
+.workbench .dock-dialog:not(.nier-dialog) > .dock-dialog__actions .nier-button,
 .entity-group-dialog .nier-button { border-radius: 0; }
 .work-detail { min-width: 0; background: var(--nier-surface); padding: var(--work-pad); overflow-wrap: anywhere; }
 .work-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-bottom: 16px; }

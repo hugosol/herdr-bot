@@ -3,12 +3,12 @@ import type { OrchestrateAgent } from './agentController'
 export type RunFileInput = { id: string; path: string }
 export type RunPreflightInput = {
   managerTaskId: string
-  zone: string
+  dock: string
   userInput: string
   fileInputs?: RunFileInput[]
   parameters?: Record<string, Record<string, unknown>>
 }
-export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'zone' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
+export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'dock' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }
 export type RunPreflightResult = { kind: 'valid' } | LaunchRejection
 

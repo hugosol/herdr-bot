@@ -7,7 +7,7 @@ import { configureScheduler, startServer, type E2EServer } from '../../support/s
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const capability = { name: '账目核对能力', visible: true, when: '人工核对', description: '仅保存定义', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
-const work = { title: '核对工作', bot_id: 'audit', input: JSON.stringify({ amount: 37, nested: [null, true] }), zone: 'unregistered-zone', blocked_by: [] as string[] }
+const work = { title: '核对工作', bot_id: 'audit', input: JSON.stringify({ amount: 37, nested: [null, true] }), dock: 'unregistered-dock', blocked_by: [] as string[] }
 const plan = { title: '季度核对', description: '静态定义不是执行计划', nodes: {} }
 const botsAPI = '/api/scheduler/bots'
 const mapAPI = '/api/scheduler/maps/quarter.JSON'
@@ -299,7 +299,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
   await inert()
   const mapBeforeInvalidSave = fs.readFileSync(path.join(maps, 'quarter.JSON'), 'utf8')
-  const maliciousContent = Object.fromEntries(Object.entries(maliciousWork).filter(([key]) => !['zone', 'auto_approved', 'auto_close'].includes(key)))
+  const maliciousContent = Object.fromEntries(Object.entries(maliciousWork).filter(([key]) => !['dock', 'auto_approved', 'auto_close'].includes(key)))
   const raw = '  ' + JSON.stringify(maliciousContent, null, 3) + '\n'
   await (await openNodeJson(page)).fill(raw + '!')
   await page.getByRole('button', { name: '保存 node', exact: true }).click()

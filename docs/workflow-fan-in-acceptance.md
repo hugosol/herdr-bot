@@ -46,7 +46,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-workflow-file-handoff `
 
 入口为一次执行创建独占 Temp 根；隔离 HOME/USERPROFILE、APPDATA、LOCALAPPDATA、XDG、Pi 存储、命名 Herdr server、后端持久目录和实际角色部署。后端只绑定动态数值回环地址，关闭 mDNS，不操作用户 Agent、Run、业务文件或真实关机。
 
-manager zone、source/left/right/summary 四个 node zone 互不相同；每组业务产物位于 `business/0` 或 `business/1`，均在所有 zone 外。文件直接登记外部原地址，消费者原生读取这个地址，不复制或移动到 zone。两个 Run 的中间资料指引为 manager zone 下各自的 `.manager-zone/.workflow/<Run ID>`，从实际初始化观察其区别；它只是位置指引，不要求预分配目录、输出文件或强制业务落盘位置。
+manager Dock、source/left/right/summary 四个 node Dock 互不相同；每组业务产物位于 `business/0` 或 `business/1`，均在所有 Dock 外。文件直接登记外部原地址，消费者原生读取这个地址，不复制或移动到 Dock。两个 Run 的中间资料指引为 manager Dock 下各自的 `.manager-dock/.workflow/<Run ID>`，从实际初始化观察其区别；它只是位置指引，不要求预分配目录、输出文件或强制业务落盘位置。
 
 取得端口后持续消费 Herdr 和后端进程 stdout/stderr。正常或失败均停止并确认本次拥有的 server/进程；原始错误与清理错误分别保留。凭据配置退出时移除，不把密钥写入证据。临时证据保留供核对，不删除用户资源。
 
@@ -55,7 +55,7 @@ manager zone、source/left/right/summary 四个 node zone 互不相同；每组�
 stdout 返回 `passed` 和 `evidence.json` 路径。失败仍保存已获得的真实证据，不能把准备完成写成通过。证据分别关联：
 
 - **P23**：`runs[].nativeHistories` 的真实 Session、Run、execution 关联；`reads` 中以 toolCall ID 配对的原生 `read` 参数与成功 toolResult；两个消费者必须读取同一源地址，summary 必须读取两份独立结果。`files` 保留全部实际原始字节的 hex 和 SHA-256，逐字节比对固定预期。只有最终文件正确但缺任一实际读取，仍失败。
-- **P24**：`runs[].zones` 和原生会话头的真实 cwd；Run 各自的 `materials` 指引；report HTTP 中原始外部地址、消费者初始化与原生读取地址一致；检查 zone 中没有同名业务产物。两个 Run 的输入与预期不同，避免把旧 Run 的文件冒充本次结果。
+- **P24**：`runs[].docks` 和原生会话头的真实 cwd；Run 各自的 `materials` 指引；report HTTP 中原始外部地址、消费者初始化与原生读取地址一致；检查 Dock 中没有同名业务产物。两个 Run 的输入与预期不同，避免把旧 Run 的文件冒充本次结果。
 - **职责及可归因性**：保存运行前 Map/hash、所有验收方协调输入、参与源码 revision/status/diff、锁文件与后端哈希、依赖版本、实际模型请求／响应、原生历史、逐 execution 的 approve 回执与公开批准来源、report 及命名输出登记、manager complete／dispatch／finish 请求和时序、只读运行记录副本。manager 原生轨迹只能含 run/collect；complete 的响应仍显示下游 pending，再有后续显式 dispatch，排除框架暗中派发。
 
 常规检查须分别在两个参与源码根执行并记录命令、退出码和范围：

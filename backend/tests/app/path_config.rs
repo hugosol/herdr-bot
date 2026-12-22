@@ -122,7 +122,7 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     assert_eq!(loaded.data_directory, fixture.0.join("deployment/state"));
     assert_eq!(loaded.suites.directory, fixture.0.join("deployment/meta-data/suites"));
     assert_eq!(loaded.suites.generated_directory, fixture.0.join("deployment/state/suites"));
-    assert_eq!(loaded.zones.registry_file, fixture.0.join("deployment/state/zones.json"));
+    assert_eq!(loaded.docks.registry_file, fixture.0.join("deployment/state/docks.json"));
     assert_eq!(loaded.scheduler.run_directory, fixture.0.join("deployment/state/workflow-runs"));
     assert_eq!(loaded.local_file.as_deref(), Some(roots_path.as_path()));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), Path::new("herdr"));
@@ -177,7 +177,7 @@ label = '${core.values.retained}'
     assert_eq!(loaded.operations.start.working_directory, fixture.0.join("machine/local-work"));
     assert_eq!(loaded.static_directory, fixture.0.join("deployment/backend/static"));
     assert_eq!(loaded.data_directory, fixture.0.join("machine/local-state"));
-    assert_eq!(loaded.zones.registry_file, fixture.0.join("machine/local-state/zones.json"));
+    assert_eq!(loaded.docks.registry_file, fixture.0.join("machine/local-state/docks.json"));
     let (_, state) = herdr_bot::app_with_state(
         &loaded,
         std::sync::Arc::new(herdr_bot::SystemPowerOff),
@@ -341,7 +341,7 @@ fn runtime_root_survives_document_reload_without_individual_path_settings() {
     let document = toml::to_string(&loaded.to_document().unwrap()).unwrap();
     let reloaded = Config::load(&fixture.write("other/main.toml", &document)).unwrap();
     assert_eq!(reloaded.data_directory, data);
-    assert_eq!(reloaded.zones.registry_file, data.join("zones.json"));
+    assert_eq!(reloaded.docks.registry_file, data.join("docks.json"));
     assert_eq!(reloaded.scheduler.run_directory, data.join("workflow-runs"));
     assert_eq!(reloaded.suites.generated_directory, data.join("suites"));
     let durable = reloaded.pi_durable.unwrap();
@@ -353,7 +353,7 @@ fn runtime_root_survives_document_reload_without_individual_path_settings() {
 fn startup_names_retired_runtime_keys_in_both_configuration_layers() {
     let fixture = Fixture::new();
     for key in [
-        "data_directory", "sessions.history_file", "zones.registry_file", "scheduler.run_directory",
+        "data_directory", "sessions.history_file", "docks.registry_file", "scheduler.run_directory",
         "core.roots.suite_resources", "suites.generated_directory", "core.agent.pi-durable.data_directory",
     ] {
         let retired = format!("{key} = 'old'");
@@ -754,7 +754,7 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
 #[test]
 fn isolated_config_needs_no_local_file_and_resolves_file_not_command_names() {
     let fixture = Fixture::new();
-    let raw = config("[zones]\ncreate_parent_directory = 'new-zones'")
+    let raw = config("[docks]\ncreate_parent_directory = 'new-docks'")
         .replace("${core.agent.toolkit}/start.cmd", "start.cmd")
         .replace("${core.roots.checkout}", "work")
         .replace("workspace_name = 'isolated'", "workspace_name = 'isolated'\nexecutable = './bin/herdr'");
@@ -762,7 +762,7 @@ fn isolated_config_needs_no_local_file_and_resolves_file_not_command_names() {
     let loaded = Config::load(&file).unwrap();
     assert_eq!(loaded.operations.start.script, fixture.0.join("start.cmd"));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), fixture.0.join("bin/herdr"));
-    assert_eq!(loaded.zones.create_parent_directory, Some(fixture.0.join("new-zones")));
+    assert_eq!(loaded.docks.create_parent_directory, Some(fixture.0.join("new-docks")));
     let invalid = raw.replace("script = 'start.cmd'", "script = 'prefix/${core.agent.toolkit}'");
     fixture.write("config.toml", &invalid);
     assert!(Config::load(&file).is_err());

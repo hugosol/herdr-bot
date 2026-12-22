@@ -22,14 +22,14 @@ const taskInput = {
 
 test('AH19 Rerun preserves recorded launch settings after Task edits and creates an independent Agent', async ({ page }, info) => {
   server = await startServer({ herdr: {} })
-  const zone = 'test/rerun'
-  await request('/api/zones', { id: zone, path: path.dirname(server.configPath) })
+  const dock = 'test/rerun'
+  await request('/api/docks', { id: dock, path: path.dirname(server.configPath) })
   const saved = await request('/api/tasks', taskInput)
   const taskId = saved.tasks[0].id as string
   const quickTitle = 'Release {task.name}'
-  const preview = await request('/api/agents/preview', { zone, taskId })
+  const preview = await request('/api/agents/preview', { dock, taskId })
   const original = await request('/api/agents', {
-    zone, taskId, agentNo: preview.agentNo, expectedName: '[Rerun source] rerun · Release {task.name}',
+    dock, taskId, agentNo: preview.agentNo, expectedName: '[Rerun source] rerun · Release {task.name}',
     quickTitle, input: 'Original user input',
   })
   await expect.poll(async () => {
@@ -46,8 +46,8 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()
   await expect(dialog.getByTestId('task')).toHaveJSProperty('value', taskId)
-  await expect(dialog.getByTestId('agent-zone')).toHaveJSProperty('value', zone)
-  await expect(dialog.getByTestId('agent-zone')).toContainText(zone)
+  await expect(dialog.getByTestId('agent-dock')).toHaveJSProperty('value', dock)
+  await expect(dialog.getByTestId('agent-dock')).toContainText(dock)
   await expect(dialog.getByTestId('agent-input')).toHaveValue('Original user input')
   await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
   await expect(dialog.getByTestId('agent-quick-title')).toHaveValue(quickTitle)
@@ -85,9 +85,9 @@ test('AH19 Rerun preserves recorded launch settings after Task edits and creates
 test('Rerun without launch metadata opens the shared dialog for manual completion', async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 900 })
   server = await startServer({ herdr: {} })
-  const zone = 'test/manual-rerun'
+  const dock = 'test/manual-rerun'
   const root = path.dirname(server.configPath)
-  await request('/api/zones', { id: zone, path: root })
+  await request('/api/docks', { id: dock, path: root })
   const saved = await request('/api/tasks', taskInput)
   await registerAgent(server, 'external-rerun', { harness: 'omp', cwd: root, sessionName: 'External Agent' })
   await page.goto(server.baseURL)
@@ -99,7 +99,7 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   await expect(dialog.getByTestId('agent-input')).toHaveValue('')
   await expect(dialog.getByTestId('agent-quick-title')).toHaveValue('')
   await selectAgentOption(dialog.getByTestId('task'), saved.tasks[0].id)
-  await selectAgentOption(dialog.getByTestId('agent-zone'), zone)
+  await selectAgentOption(dialog.getByTestId('agent-dock'), dock)
   await dialog.getByTestId('agent-input').fill('Manually supplied input')
   await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[Rerun source\] manual-rerun · [0-9a-f]{6}$/)
   await expect(dialog.getByTestId('agent-launch-submit')).toBeEnabled()

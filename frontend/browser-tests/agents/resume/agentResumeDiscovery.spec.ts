@@ -47,9 +47,9 @@ for (const harness of ['pi', 'omp'] as const) {
         expect(rejected.status).toBe(400)
         await post('/api/sessions/events', { sessionId: id, kind: 'register', data: { ...data, forkSources: [{ kind: 'root', sessionId: id }] } })
       } else {
-        const zone = (await post('/api/zones', { id: 'test/zone', path: root })).zones[0].id
-        const preview = await post('/api/agents/preview', { zone, taskId: source })
-        const created = await post('/api/agents', { zone, taskId: source, agentNo: preview.agentNo, input: 'INITIAL ONLY' })
+        const dock = (await post('/api/docks', { id: 'test/dock', path: root })).docks[0].id
+        const preview = await post('/api/agents/preview', { dock, taskId: source })
+        const created = await post('/api/agents', { dock, taskId: source, agentNo: preview.agentNo, input: 'INITIAL ONLY' })
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')
         await expect.poll(async () => (await (await fetch(`${server!.baseURL}/api/agents/history`)).json()).total).toBe(1)
         expect((await fetch(`${server.baseURL}/api/tasks/${source}`, { method: 'DELETE' })).status).toBe(200)

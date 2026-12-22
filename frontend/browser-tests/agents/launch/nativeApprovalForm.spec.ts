@@ -27,7 +27,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     const lastUser = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.content).includes('NATIVE-FORM-CHIEF'))
     const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
     const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
-      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'form-map', zoneId: 'form-zone',
+      function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'form-map', dockId: 'form-dock',
         input: 'Owned form acceptance.', materials: [], managerTaskId, parameters: { request: { text: 'original' } } }) } }] }
       : { role: 'assistant', content: '已处理本次请求。' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-form', object: 'chat.completion.chunk',
@@ -38,8 +38,8 @@ test('native chief Map approval edits parameters and sends reject feedback throu
   const server = await startServer()
   try {
     const directory = path.dirname(server.localConfigPath)
-    const zone = path.join(directory, 'form-zone')
-    fs.mkdirSync(zone)
+    const dock = path.join(directory, 'form-dock')
+    fs.mkdirSync(dock)
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'owned-native-form' } }))
     fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
       baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical' }],
@@ -54,7 +54,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
       title: 'Form fixture', description: '', map_input_rule: { files: [{ id: 'request', required: true, parameters: 'json',
         schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false } }] },
       nodes: { worker: {
-        title: 'Unused worker', bot_id: 'not-loaded', input: '', zone: 'form-zone', blocked_by: [], auto_approved: false,
+        title: 'Unused worker', bot_id: 'not-loaded', input: '', dock: 'form-dock', blocked_by: [], auto_approved: false,
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -62,8 +62,8 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(project) + '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' +
       JSON.stringify(module) + '\n')
     await server.restart()
-    const zoneReply = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'form-zone', path: zone } })
-    expect(zoneReply.ok(), await zoneReply.text()).toBe(true)
+    const dockReply = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'form-dock', path: dock } })
+    expect(dockReply.ok(), await dockReply.text()).toBe(true)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native form manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
@@ -71,7 +71,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native form manager').id
     const taskReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
-      name: 'Native form chief', taskType: 'chief', harness: 'pi-durable', defaultZone: 'form-zone',
+      name: 'Native form chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'form-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(taskReply.ok(), await taskReply.text()).toBe(true)
@@ -79,7 +79,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await page.getByRole('button', { name: 'chief bot', exact: true }).click()
     const chiefTask = (await taskReply.json()).tasks.find((item: { name: string }) => item.name === 'Native form chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
-    await selectAgentOption(page.getByTestId('agent-zone'), 'form-zone')
+    await selectAgentOption(page.getByTestId('agent-dock'), 'form-dock')
     await page.getByTestId('agent-input').fill('NATIVE-FORM-CHIEF')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + agentsPath && response.request().method() === 'POST')
     await page.getByTestId('agent-launch-submit').click()

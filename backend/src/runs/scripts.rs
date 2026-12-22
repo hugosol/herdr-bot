@@ -171,11 +171,11 @@ impl Drop for ReapOnDrop {
 struct Invocation<'a> {
     run_id: Option<&'a str>,
     execution_id: &'a str,
-    zone: &'a str,
+    dock: &'a str,
     input: &'a str,
     inputs: &'a [ResolvedFile],
     output_rule: &'a [crate::scheduler::maps::OutputRule],
-    material_zone: &'a str,
+    material_dock: &'a str,
     output_directory: PathBuf,
 }
 
@@ -196,7 +196,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
         let bun = state.tasks.roots().environment_entry("core.bun")
             .map_err(|error| diagnostic("bun-unavailable", error.to_string()))?;
         let bun = bun.as_deref().unwrap_or_else(|| Path::new("bun"));
-        let child = Command::new(bun).args(["--no-install", "--eval", include_str!("script-runner.ts")]).current_dir(invocation.zone).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        let child = Command::new(bun).args(["--no-install", "--eval", include_str!("script-runner.ts")]).current_dir(invocation.dock).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
             .map_err(|error| diagnostic("bun-unavailable", format!("无法启动 Bun（{}）：{error}", bun.display())))?;
         let mut child = ReapOnDrop(child);
         pid = Some(child.0.id());
@@ -243,7 +243,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
             proxy: Option<&'a str>,
             run_id: Option<&'a str>,
             execution_id: &'a str,
-            zone: &'a str,
+            dock: &'a str,
             input: &'a str,
             inputs: &'a [ResolvedFile],
             output_rule: &'a [crate::scheduler::maps::OutputRule],
@@ -253,7 +253,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
         struct Request<'a> { script: &'a Path, source: &'a str, context: Context<'a> }
         let request = Request { script: &prepared.path, source: &prepared.source, context: Context {
             service_url, proxy: proxy.as_deref(), run_id: invocation.run_id, execution_id: invocation.execution_id,
-            zone: invocation.zone, input: invocation.input, inputs: invocation.inputs, output_rule: invocation.output_rule,
+            dock: invocation.dock, input: invocation.input, inputs: invocation.inputs, output_rule: invocation.output_rule,
             output_directory: &invocation.output_directory,
         } };
         #[cfg(windows)]
@@ -291,7 +291,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
                     Some("call") if started.is_none() && result.is_none() => {
                         let id = message.get("id").and_then(Value::as_u64).ok_or("无效 host call id")?;
                         let operation = message.get("operation").and_then(Value::as_str).ok_or("缺少 host operation")?;
-                        let response = match runtime.block_on(crate::scheduler::bots::script_host::call(state, invocation.material_zone, &invocation.output_directory, operation, message.get("args").cloned().unwrap_or(Value::Null))) {
+                        let response = match runtime.block_on(crate::scheduler::bots::script_host::call(state, invocation.material_dock, &invocation.output_directory, operation, message.get("args").cloned().unwrap_or(Value::Null))) {
                             Ok(value) => json!({"id":id,"ok":true,"value":value}),
                             Err(error) => json!({"id":id,"ok":false,"error":error}),
                         };
@@ -365,7 +365,7 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
     Outcome { failure, outputs, pid, exit, exit_confirmed }
 }
 
-pub(crate) async fn launch_standalone(state: AppState, script: String, zone: String, input: String, inputs: Vec<ResolvedFile>)
+pub(crate) async fn launch_standalone(state: AppState, script: String, dock: String, input: String, inputs: Vec<ResolvedFile>)
     -> Result<(u32, tokio::task::JoinHandle<Outcome>), ScriptLaunchError>
 {
     let task_failed = |error| ScriptLaunchError::Unknown {
@@ -380,8 +380,8 @@ pub(crate) async fn launch_standalone(state: AppState, script: String, zone: Str
     let execution = tokio::task::spawn_blocking(move || {
         let execution_id = crate::agents::new_launch_id();
         let invocation = Invocation {
-            run_id: None, execution_id: &execution_id, zone: &zone, input: &input, inputs: &inputs,
-            output_rule: &[], material_zone: &zone, output_directory: Path::new(&zone).join(".trigger").join(&execution_id),
+            run_id: None, execution_id: &execution_id, dock: &dock, input: &input, inputs: &inputs,
+            output_rule: &[], material_dock: &dock, output_directory: Path::new(&dock).join(".trigger").join(&execution_id),
         };
         execute(&state, invocation, prepared, runtime, None, |pid| { let _ = started.send(pid); })
     });
@@ -400,7 +400,7 @@ pub(crate) struct DurableInvocation {
     pub(crate) call_id: Option<String>,
     pub(crate) attempt_id: String,
     pub(crate) cwd: String,
-    pub(crate) material_zone: String,
+    pub(crate) material_dock: String,
     pub(crate) input: String,
     pub(crate) inputs: Vec<ResolvedFile>,
     pub(crate) parameters: std::collections::BTreeMap<String, Value>,
@@ -423,12 +423,12 @@ pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepa
     let output = Arc::new(SyncMutex::new(Tail::default()));
     let live = Arc::clone(&output);
     let result = tokio::task::spawn_blocking(move || {
-        crate::zones::browse::checked_root(&request.cwd).map_err(|error| error.message())?;
-        let directory = Path::new(&request.material_zone).join(".manager-zone").join(".workflow-durable")
+        crate::docks::browse::checked_root(&request.cwd).map_err(|error| error.message())?;
+        let directory = Path::new(&request.material_dock).join(".manager-dock").join(".workflow-durable")
             .join(format!("{:x}", Sha256::digest(request.attempt_id.as_bytes())));
         for (index, (id, document)) in request.parameters.into_iter().enumerate() {
             let publish = |extension, bytes: &[u8]| crate::scheduler::bots::script_host::publish_material(
-                &request.material_zone, &directory, &format!("parameter-{index}.{extension}"), bytes).map_err(|error| error.to_string());
+                &request.material_dock, &directory, &format!("parameter-{index}.{extension}"), bytes).map_err(|error| error.to_string());
             let path = if request.text_parameters.contains(&id) {
                 publish("txt", document.as_str().ok_or("text parameter is not a string")?.as_bytes())?
             } else {
@@ -438,9 +438,9 @@ pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepa
             request.inputs.push(ResolvedFile { id, path });
         }
         let invocation = Invocation {
-            run_id: request.call_id.as_deref(), execution_id: &request.attempt_id, zone: &request.cwd,
+            run_id: request.call_id.as_deref(), execution_id: &request.attempt_id, dock: &request.cwd,
             input: &request.input, inputs: &request.inputs, output_rule: &request.output_rule,
-            material_zone: &request.material_zone, output_directory: directory,
+            material_dock: &request.material_dock, output_directory: directory,
         };
         Ok(execute(&state, invocation, prepared, runtime, Some(live), |pid| { let _ = sender.send(pid); }))
     });

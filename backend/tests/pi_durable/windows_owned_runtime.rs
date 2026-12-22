@@ -222,7 +222,7 @@ fn passes_literal_arguments_and_uses_the_configured_directory() {
     fs::create_dir(&cwd).unwrap();
     let args = [
         "-e",
-        "require('node:fs').writeFileSync('cwd-effect', 'exact zone'); process.stdout.write(JSON.stringify(process.argv.slice(1))); process.stderr.write('diagnostic');",
+        "require('node:fs').writeFileSync('cwd-effect', 'exact dock'); process.stdout.write(JSON.stringify(process.argv.slice(1))); process.stderr.write('diagnostic');",
         "",
         r#"with spaces\"#,
         r#"embedded\"quote"#,
@@ -235,7 +235,7 @@ fn passes_literal_arguments_and_uses_the_configured_directory() {
     runtime.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
     assert_eq!(stdout, r#"["","with spaces\\","embedded\\\"quote"]"#);
     assert_eq!(stderr, "diagnostic");
-    assert_eq!(fs::read(cwd.join("cwd-effect")).unwrap(), b"exact zone");
+    assert_eq!(fs::read(cwd.join("cwd-effect")).unwrap(), b"exact dock");
 }
 
 const ROLE: &str = "HERDR_OWNED_RUNTIME_TEST_ROLE";

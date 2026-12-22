@@ -96,7 +96,7 @@ async fn attributes_parallel_progress_outcomes_and_follow_up_to_the_receiving_ru
     let a: Value = serde_json::from_str(&launch_a.body).unwrap();
     let node_a = OwnedNode::open(&a);
     let launch_b = timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({
-        "zoneId":"runtime-zone", "name":"Beta", "model":"fixture/mechanical"
+        "dockId":"runtime-dock", "name":"Beta", "model":"fixture/mechanical"
     }).to_string())).await.unwrap();
     assert_eq!(launch_b.status, 201, "{}", launch_b.body);
     let b: Value = serde_json::from_str(&launch_b.body).unwrap();

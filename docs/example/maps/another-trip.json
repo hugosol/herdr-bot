@@ -13,7 +13,7 @@
       "bot_id": "destination-weather",
       "input": "城市：广州\n日期：2026-11-03",
       "auto_approved": true,
-      "zone": "example/travel",
+      "dock": "example/travel",
       "blocked_by": []
     }
   }

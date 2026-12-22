@@ -74,14 +74,14 @@ codelldb = '${codelldb}'
     await page.getByTestId('task-cancel').click()
 
     const post = (endpoint: string, body: unknown) => jsonPost(server.baseURL, endpoint, body)
-    await post('/api/zones', { id: 'workspace', path: workspace })
-    await post('/api/zones', { id: 'member', path: member })
-    async function launch(zone: string, id: string, sendInitialMessage: boolean) {
-      const cwd = zone === 'workspace' ? workspace : member
+    await post('/api/docks', { id: 'workspace', path: workspace })
+    await post('/api/docks', { id: 'member', path: member })
+    async function launch(dock: string, id: string, sendInitialMessage: boolean) {
+      const cwd = dock === 'workspace' ? workspace : member
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
       server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'path', value: native }, native_cwd: cwd })
-      const selection = { zone, taskId: task.id }
+      const selection = { dock, taskId: task.id }
       const { agentNo } = await post('/api/agents/preview', selection)
       const job = await post('/api/agents', { ...selection, agentNo, sendInitialMessage, input: 'Check ownership' })
       await expect.poll(async () => (await (await page.request.get(`${server.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')

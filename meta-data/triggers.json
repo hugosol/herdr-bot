@@ -22,7 +22,7 @@
       "file_inputs": [],
       "input": "抓取本月 GitHub trending，按默认本地公共仓库根目录比对，列出尚未拉取和已存在的项目。不要克隆或修改本地仓库。",
       "type": "call_bot",
-      "zone_id": "default/bot-playground"
+      "dock_id": "default/bot-playground"
     },
     "condition": {
       "type": "startup"

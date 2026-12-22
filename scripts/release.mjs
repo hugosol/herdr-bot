@@ -65,6 +65,7 @@ try {
     run('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--',
         'herdr-bot.toml', 'setup.toml', 'setup.md', 'docs/GETTING-STARTED.md',
         'scripts/migrate-agents.py', 'backend/database/002_to_003_agents.sql',
+        'scripts/migrate-docks.py', 'backend/database/003_to_004_docks.sql',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json',
         'meta-data/bots', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/scripts', 'meta-data/docs']);
     run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', defaults], dir);

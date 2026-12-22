@@ -8,7 +8,7 @@ import type { Page } from '@playwright/test'
 
 import { confirmAgentAdmission, fixtureAgentConnection, registerAgent, startServer, writeSuite, type E2EServer } from '../../support/support'
 import { historySnapshot } from '../../support/history'
-import { openAgentOptions, selectAgentOption, switchToTaskList, zoneRowFor } from '../../support/ui'
+import { openAgentOptions, selectAgentOption, switchToTaskList, dockRowFor } from '../../support/ui'
 
 const TASK = {
   name: '审查',
@@ -20,15 +20,15 @@ const TASK = {
 }
 
 let server: E2EServer | null = null
-let zoneRoot: string | null = null
+let dockRoot: string | null = null
 
 test.afterEach(async () => {
   try { await server?.cleanup() }
   finally {
     server = null
-    if (zoneRoot !== null) {
-      fs.rmSync(zoneRoot, { recursive: true, force: true })
-      zoneRoot = null
+    if (dockRoot !== null) {
+      fs.rmSync(dockRoot, { recursive: true, force: true })
+      dockRoot = null
     }
   }
 })
@@ -46,20 +46,20 @@ async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
 }
 
 /** 预建普通目录与 Git 工作树，并把它们登记到真实服务。 */
-async function prepareZones(baseURL: string) {
-  zoneRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot zones '))
-  const normal = path.join(zoneRoot, 'alpha')
-  const git = path.join(zoneRoot, 'beta')
+async function prepareDocks(baseURL: string) {
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot docks '))
+  const normal = path.join(dockRoot, 'alpha')
+  const git = path.join(dockRoot, 'beta')
   fs.mkdirSync(normal)
   fs.mkdirSync(git)
   execFileSync('git', ['init', git], { stdio: 'ignore' })
 
-  await jsonPost(baseURL, '/api/zones', { id: 'test/normal', path: normal })
-  const second = await jsonPost(baseURL, '/api/zones', { id: 'test/git', path: git })
+  await jsonPost(baseURL, '/api/docks', { id: 'test/normal', path: normal })
+  const second = await jsonPost(baseURL, '/api/docks', { id: 'test/git', path: git })
   return {
     normal: 'test/normal',
     git: 'test/git',
-    normalPath: second.zones.find((zone: { id: string }) => zone.id === 'test/normal').path as string,
+    normalPath: second.docks.find((dock: { id: string }) => dock.id === 'test/normal').path as string,
   }
 }
 
@@ -68,11 +68,11 @@ async function prepareTask(baseURL: string, task: Record<string, unknown> = TASK
   return saved.tasks[saved.tasks.length - 1] as { id: string }
 }
 
-async function openAgentDialog(page: Page, zonePath: string) {
+async function openAgentDialog(page: Page, dockPath: string) {
   await page.getByTestId('tab-files').click()
-  const row = zoneRowFor(page, zonePath)
+  const row = dockRowFor(page, dockPath)
   await expect(row).toHaveCount(1)
-  await row.getByTestId('zone-launch-agent').click()
+  await row.getByTestId('dock-launch-agent').click()
   const dialog = page.getByTestId('agent-launch-dialog')
   await expect(dialog).toBeVisible()
   return dialog
@@ -93,37 +93,37 @@ function callsOfKind(kind: string): Record<string, unknown>[] {
 
 test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切换 Task 取消同一 Suite 的标记', async ({ page }, info) => {
   server = await startServer()
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
   writeSuite(server, { id: 'review', name: '审查工具', harness: 'omp' })
   writeSuite(server, { id: 'other', name: '其他工具', harness: 'omp' })
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  const preset = { ...TASK, suite: 'review', defaultZone: zones.normal }
+  const preset = { ...TASK, suite: 'review', defaultDock: docks.normal }
   const first = await prepareTask(server.baseURL, preset)
   const second = await prepareTask(server.baseURL, { ...preset, name: '复核' })
   await prepareTask(server.baseURL, { ...TASK, name: '无预设' })
   await page.goto(server.baseURL)
-  const dialog = await openAgentDialog(page, zones.git)
-  const zone = dialog.getByTestId('agent-zone')
+  const dialog = await openAgentDialog(page, docks.git)
+  const dock = dialog.getByTestId('agent-dock')
   const task = dialog.getByTestId('task')
   const suite = dialog.getByTestId('agent-suite')
   await openAgentOptions(dialog)
   await expect(suite).toHaveValue('review')
   await dialog.getByTestId('agent-input').focus()
-  const accent = await zone.evaluate(element => getComputedStyle(element).borderColor)
+  const accent = await dock.evaluate(element => getComputedStyle(element).borderColor)
   const plain = await task.evaluate(element => getComputedStyle(element).borderColor)
   const secondary = await dialog.getByTestId('agent-harness').evaluate(element => getComputedStyle(element).borderColor)
   expect(accent).not.toBe(plain)
   expect(accent).not.toBe(secondary)
-  async function expectBorders(zoneColor: string, taskColor: string, suiteColor: string) {
+  async function expectBorders(dockColor: string, taskColor: string, suiteColor: string) {
     await dialog.getByTestId('agent-input').focus()
-    await expect(zone).toHaveCSS('border-color', zoneColor)
+    await expect(dock).toHaveCSS('border-color', dockColor)
     await expect(task).toHaveCSS('border-color', taskColor)
     await expect(suite).toHaveCSS('border-color', suiteColor)
   }
   await expectBorders(accent, plain, secondary)
-  await dialog.screenshot({ path: info.outputPath('zone-prefill.png') })
-  await selectAgentOption(zone, zones.normal)
-  await selectAgentOption(zone, zones.git)
+  await dialog.screenshot({ path: info.outputPath('dock-prefill.png') })
+  await selectAgentOption(dock, docks.normal)
+  await selectAgentOption(dock, docks.git)
   await expectBorders(plain, plain, secondary)
   await dialog.getByTestId('agent-launch-close').click()
   await page.getByTestId('tab-tasks').click()
@@ -162,7 +162,7 @@ test('发起 Agent 只标记入口带入的选项，改回原值不恢复，切�
 
 test('发起 Agent 和 Task 页按 Bot 可见性筛选，隐藏项不可发起', async ({ page }, testInfo) => {
   server = await startServer()
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
   const cases: { name: string; flags: (boolean | undefined)[]; shown: boolean }[] = [
     { name: '全部隐藏', flags: [false, false], shown: false },
     { name: '无关联', flags: [], shown: true },
@@ -187,7 +187,7 @@ test('发起 Agent 和 Task 页按 Bot 可见性筛选，隐藏项不可发起',
     }
   }
   await page.goto(server.baseURL)
-  const dialog = await openAgentDialog(page, zones.normal)
+  const dialog = await openAgentDialog(page, docks.normal)
   const select = dialog.getByRole('combobox', { name: 'Task', exact: true })
   await expect(select).toBeEnabled()
   await select.click()
@@ -243,11 +243,11 @@ for (const [choice, expected] of [
 ] as const) {
   test(`AH07 初始 Skill 本次选择 ${choice || '无'}，重新打开恢复 Task 默认值`, async ({ page }, testInfo) => {
     server = await startServer({ herdr: {} })
-    const zones = await prepareZones(server.baseURL)
+    const docks = await prepareDocks(server.baseURL)
     const task = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, skill: 'teach', prompt: '固定指示' })
     const other = await prepareTask(server.baseURL, { ...TASK, taskType: 'normal', suite: null, name: '另一 Task', skill: 'code-review' })
     await page.goto(server.baseURL)
-    let dialog = await openAgentDialog(page, zones.normal)
+    let dialog = await openAgentDialog(page, docks.normal)
     await selectAgentOption(dialog.getByTestId('task'), task.id)
     await openAgentOptions(dialog)
     let skill = dialog.getByRole('combobox', { name: '初始 Skill' })
@@ -270,7 +270,7 @@ for (const [choice, expected] of [
     expect(prompts[0].input).toEqual(expected)
     expect((await server.getTasks()).tasks.find(saved => saved.id === task.id)?.skill).toBe('teach')
     await dialog.getByTestId('agent-launch-close').click()
-    dialog = await openAgentDialog(page, zones.normal)
+    dialog = await openAgentDialog(page, docks.normal)
     await selectAgentOption(dialog.getByTestId('task'), task.id)
     await openAgentOptions(dialog)
     skill = dialog.getByRole('combobox', { name: '初始 Skill' })
@@ -280,7 +280,7 @@ for (const [choice, expected] of [
 
 test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，不修改 Task', async ({ page }) => {
   server = await startServer({ herdr: {} })
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
   const root = path.dirname(server.configPath)
   const suiteDirectory = path.join(root, 'meta-data')
   fs.mkdirSync(suiteDirectory, { recursive: true })
@@ -288,8 +288,8 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   fs.writeFileSync(entrypoint, "throw new Error('The browser fixture must not execute Suite extensions')\n")
   writeSuite(server, { id: 'omp-source', name: '来源工具', harness: 'omp' })
   writeSuite(server, { id: 'pi-launch', name: '启动工具', harness: 'pi', extensions: [entrypoint] })
-  const native = path.join(zones.normalPath, 'override-native.jsonl')
-  fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: zones.normalPath })}\n`)
+  const native = path.join(docks.normalPath, 'override-native.jsonl')
+  fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id: 'override-native', cwd: docks.normalPath })}\n`)
   server.setHerdrBehavior({ native_session: { agent: 'pi', source: 'herdr:pi', kind: 'path', value: native } })
   const task = await prepareTask(server.baseURL, {
     ...TASK, suite: 'omp-source', model: 'deepseek-flash', thinking: 'high', skill: 'teach', prompt: '固定 prompt',
@@ -298,7 +298,7 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   const taskFileBefore = fs.readFileSync(server.storageFile)
 
   await page.goto(server.baseURL)
-  const dialog = await openAgentDialog(page, zones.normal)
+  const dialog = await openAgentDialog(page, docks.normal)
   await openAgentOptions(dialog)
   const harness = dialog.getByTestId('agent-harness')
   const suite = dialog.getByTestId('agent-suite')
@@ -336,7 +336,7 @@ test('AH19 Agent 单次切换 harness 和 Suite 后保存实际启动选项，�
   expect(sessions).toMatchObject([{ launch_title: name, harness: 'pi', source_task_id: task.id }])
   expect(JSON.parse(sessions[0].launch_options as string)).toEqual(expect.objectContaining({
     harness: 'pi', suite: 'pi-launch', taskType: 'normal', role: 'standalone',
-    input, zoneId: zones.normal, quickTitle,
+    input, dockId: docks.normal, quickTitle,
     providerModel: 'openai-codex/gpt-6.3-astra',
     trigger: { model: 'gpt-6.3-astra', thinking: 'minimal', skill: 'code-review', prompt: '固定 prompt' },
   }))
@@ -358,10 +358,10 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   }
   fs.writeFileSync(server.configPath, config)
   await server.restart()
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
-  const dialog = await openAgentDialog(page, zones.normal)
+  const dialog = await openAgentDialog(page, docks.normal)
   await dialog.getByTestId('agent-input').fill('App placement business input')
   const submit = dialog.getByTestId('agent-launch-submit')
   await submit.click()
@@ -380,7 +380,7 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   expect(tabs).toHaveLength(1)
   expect(tabs[0].space).toBe('space-default')
   const { env, pid } = tabs[0].request
-  const data = { launchId: env.HERDR_BOT_LAUNCH_ID, harness: 'omp', cwd: zones.normalPath, pid }
+  const data = { launchId: env.HERDR_BOT_LAUNCH_ID, harness: 'omp', cwd: docks.normalPath, pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-app-native', data })
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const connection = await registerAgent(server, 'browser-app-native', { harness: data.harness, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
@@ -397,7 +397,7 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   await page.screenshot({ path: testInfo.outputPath('app-space-fallback.png'), fullPage: true })
 })
 
-test('从普通目录与 Git 工作树对应的 zone 行发起 Agent：预览名称、阶段、成功与定位', { tag: '@time-contract' }, async ({
+test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名称、阶段、成功与定位', { tag: '@time-contract' }, async ({
   page,
 }) => {
   server = await startServer({
@@ -406,19 +406,19 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Agent：预览名
       behavior: { manual_launch_events: true, agent_start_delay_ms: 2_000, prompt_delay_ms: 1_500 },
     },
   })
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
   await prepareTask(server.baseURL)
   const tasksBefore = await server.getTasks()
   await page.goto(server.baseURL)
 
-  // 两个 zone 行都有独立的“+”；分别打开时绑定正确的 zone。
-  const gitDialog = await openAgentDialog(page, zones.git)
-  await expect(gitDialog.getByTestId('agent-zone')).toContainText(zones.git)
+  // 两个 Dock 行都有独立的“+”；分别打开时绑定正确的 Dock。
+  const gitDialog = await openAgentDialog(page, docks.git)
+  await expect(gitDialog.getByTestId('agent-dock')).toContainText(docks.git)
   await gitDialog.getByTestId('agent-launch-close').click()
   await expect(gitDialog).toHaveCount(0)
 
-  const dialog = await openAgentDialog(page, zones.normal)
-  await expect(dialog.getByTestId('agent-zone')).toContainText(zones.normal)
+  const dialog = await openAgentDialog(page, docks.normal)
+  await expect(dialog.getByTestId('agent-dock')).toContainText(docks.normal)
   await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
 
   const preview = dialog.getByTestId('agent-name-preview')
@@ -447,7 +447,7 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Agent：预览名
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   const argv = callsOfKind('tab_create')[0].argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
-  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), harness: 'omp', cwd: zones.normalPath, pid: JSON.parse(fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8').trim()).pid }
+  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), harness: 'omp', cwd: docks.normalPath, pid: JSON.parse(fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8').trim()).pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
@@ -468,13 +468,13 @@ test('从普通目录与 Git 工作树对应的 zone 行发起 Agent：预览名
     { timeout: 10_000 },
   )
   await expect(dialog.getByTestId('agent-result-name')).toHaveText(previewName)
-  await expect(dialog.getByTestId('agent-result-zone')).toHaveText(zones.normalPath)
+  await expect(dialog.getByTestId('agent-result-dock')).toHaveText(docks.normalPath)
 
   // 外部记录：Tab 名与预览一致；位置只由宿主掌握。
   const tabs = server.herdrTabs()
   expect(tabs).toHaveLength(1)
   expect(tabs[0].label).toBe(previewName)
-  expect(tabs[0].cwd).toBe(zones.normalPath)
+  expect(tabs[0].cwd).toBe(docks.normalPath)
   expect(tabs[0].workspace).toBe('w-target')
   await expect(dialog.getByTestId('agent-result-tab')).toHaveCount(0)
   await expect(dialog.getByTestId('agent-result-pane')).toHaveCount(0)
@@ -499,12 +499,12 @@ for (const rejected of [true, false]) {
       native_session: { source: 'herdr:omp', agent: 'omp', kind: 'id', value: nativeId },
       ...(rejected ? { reject_input: 'Skill authorization missing' } : { drop_receipt: true }),
     } } })
-    const zones = await prepareZones(backend.baseURL)
+    const docks = await prepareDocks(backend.baseURL)
     await prepareTask(backend.baseURL, { ...TASK, skill: 'teach', prompt: '固定指示' })
     const events = page.waitForResponse(r => r.url() === backend.baseURL + '/api/sessions/events')
     await page.goto(backend.baseURL)
     expect((await events).headers()['content-type']).toContain('text/event-stream')
-    const dialog = await openAgentDialog(page, zones.normal)
+    const dialog = await openAgentDialog(page, docks.normal)
     await openAgentOptions(dialog)
     await dialog.locator('summary').filter({ hasText: 'Skill 参数' }).click()
     await dialog.getByRole('textbox', { name: 'Skill 参数' }).fill('--file "two words"')
@@ -561,11 +561,11 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
       workspaces: [{ workspace_id: 'w-other', label: 'other', focused: true }],
     },
   })
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
   await prepareTask(server.baseURL)
   await page.goto(server.baseURL)
 
-  const dialog = await openAgentDialog(page, zones.normal)
+  const dialog = await openAgentDialog(page, docks.normal)
   await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)
   const input = dialog.getByTestId('agent-input')
   const submit = dialog.getByTestId('agent-launch-submit')
@@ -601,7 +601,7 @@ test('目标 Workspace 不存在时失败留在弹窗，不假报成功也不自
 
 test('AH07 Skill、固定 prompt 与本次 input 经真实页面合成一次原生 Skill 提交', async ({ page }) => {
   server = await startServer({ herdr: { behavior: {} } })
-  const zones = await prepareZones(server.baseURL)
+  const docks = await prepareDocks(server.baseURL)
 
   // 预写完整业务正文：原生 Skill 与正文分开，slash 文本与多行 input 保真；不锁定后附系统指引措辞。
   const prompt =
@@ -616,7 +616,7 @@ test('AH07 Skill、固定 prompt 与本次 input 经真实页面合成一次原�
   })
   await page.goto(server.baseURL)
 
-  const dialog = await openAgentDialog(page, zones.normal)
+  const dialog = await openAgentDialog(page, docks.normal)
   await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[审查\] normal · [0-9a-f]{6}$/)
   await dialog.getByTestId('agent-input').fill(input)
   await dialog.getByTestId('agent-launch-submit').click()

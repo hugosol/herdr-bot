@@ -35,7 +35,7 @@ pub(super) fn valid_id(id: &str) -> bool {
 }
 
 const COLUMNS: &str = "agent_id, conversation_id, anchor_conversation_id, launch_run_id, runtime_kind,
-    purpose, name, zone_id, cwd, model, thinking, source_task_id, launch_options, instructions";
+    purpose, name, dock_id, cwd, model, thinking, source_task_id, launch_options, instructions";
 
 impl<S: AsRef<str>, L: std::borrow::Borrow<Launch>, O: Serialize> Metadata<S, L, O> {
     pub(super) fn insert(&self, db: &Connection, recorded: u64) -> anyhow::Result<usize> {
@@ -55,7 +55,7 @@ impl<S: AsRef<str>, L: std::borrow::Borrow<Launch>, O: Serialize> Metadata<S, L,
         let mut statement = db.prepare_cached(sql)?;
         Ok(statement.execute(params![
             self.agent_id.as_ref(), self.conversation_id, self.anchor_conversation_id,
-            self.launch_run_id.as_ref().map(AsRef::as_ref), kind, purpose, launch.name, launch.zone_id,
+            self.launch_run_id.as_ref().map(AsRef::as_ref), kind, purpose, launch.name, launch.dock_id,
             self.cwd.as_ref(), launch.model, thinking, self.source_task_id.as_ref().map(AsRef::as_ref),
             options, self.instructions.as_ref().map(AsRef::as_ref), recorded,
         ])?)
@@ -75,7 +75,7 @@ fn from_row(row: &Row<'_>) -> anyhow::Result<StoredAgent> {
             _ => anyhow::bail!("无效的 Agent 用途"),
         },
         launch: Launch {
-            name: row.get(6)?, zone_id: row.get(7)?, model: row.get(9)?,
+            name: row.get(6)?, dock_id: row.get(7)?, model: row.get(9)?,
             thinking: Thinking::parse(row.get_ref(10)?.as_str()?).ok_or_else(|| anyhow::anyhow!("无效的思考级别"))?,
         },
         cwd: row.get(8)?, source_task_id: row.get(11)?,
@@ -101,9 +101,14 @@ impl InnerAgentImport {
         let fields = record.as_object_mut()?;
         let original_id = fields.remove("chatId")?;
         fields.insert("agentId".into(), original_id);
+        let dock_id = fields.remove("zoneId")?;
+        fields.insert("dockId".into(), dock_id);
         if let Some(options) = fields.get_mut("launchOptions").and_then(serde_json::Value::as_object_mut) {
             let harness = options.remove("agent")?;
             options.insert("harness".into(), harness);
+            if let Some(id) = options.remove("zoneId") {
+                options.insert("dockId".into(), id);
+            }
         }
         let agent: StoredAgent = serde_json::from_value(record).ok()?;
         (valid_id(id) && agent.agent_id == id && complete(&agent) && validate_workflow(&agent).is_ok()
@@ -115,6 +120,9 @@ impl InnerAgentImport {
         let options = self.0.launch_options.as_ref().map(|launch| {
             let mut value = serde_json::to_value(launch)?;
             value["agent"] = value.as_object_mut().unwrap().remove("harness").unwrap();
+            if let Some(id) = value.as_object_mut().unwrap().remove("dockId") {
+                value["zoneId"] = id;
+            }
             serde_json::to_string(&value)
         }).transpose()?;
         Ok(self.0.insert_row(db, recorded, "INSERT INTO inner_chats

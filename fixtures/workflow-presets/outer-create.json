@@ -16,7 +16,7 @@
       "auto_approved": false,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "w2": {
       "title": "Polish the Task prompt",
@@ -28,7 +28,7 @@
       "auto_approved": true,
       "auto_close": true,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "wrap_bot": {
       "title": "Wrap the optimized Task",
@@ -43,7 +43,7 @@
       "auto_approved": true,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "optimize_bot": {
       "title": "Optimize the delivered Bot",
@@ -59,7 +59,7 @@
       "auto_approved": false,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     }
   }
 }

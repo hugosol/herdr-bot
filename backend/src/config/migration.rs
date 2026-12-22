@@ -111,10 +111,10 @@ pub(super) fn publish(changes: &[Change<'_>], sources: &[(&Path, &str)]) -> Resu
         for change in changes {
             let path = change.path;
             files.check_directory_path(path.parent().unwrap())?;
-            ensure!(!crate::zones::browse::is_link_like(&files.symlink_metadata(path)?), "拒绝迁移链接：{}", path.display());
+            ensure!(!crate::docks::browse::is_link_like(&files.symlink_metadata(path)?), "拒绝迁移链接：{}", path.display());
             let copy = backup(path);
             if files.try_exists(&copy)? {
-                ensure!(!crate::zones::browse::is_link_like(&files.symlink_metadata(&copy)?) && files.read(&copy)? == change.original.as_bytes(),
+                ensure!(!crate::docks::browse::is_link_like(&files.symlink_metadata(&copy)?) && files.read(&copy)? == change.original.as_bytes(),
                     "旧配置备份冲突：{}", copy.display());
             } else {
                 files.create(&copy, change.original.as_bytes()).with_context(|| format!("无法备份 {}", path.display()))?;

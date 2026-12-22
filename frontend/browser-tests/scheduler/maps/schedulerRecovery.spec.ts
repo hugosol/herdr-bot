@@ -14,7 +14,7 @@ test('P22 missing blocked_by identifies the Map file, node and required field', 
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
-  const bytes = '{"title":"Missing dependency field","description":"","nodes":{"work":{"title":"Work","bot_id":"shared","input":"","zone":""}}}'
+  const bytes = '{"title":"Missing dependency field","description":"","nodes":{"work":{"title":"Work","bot_id":"shared","input":"","dock":""}}}'
   fs.writeFileSync(path.join(maps, 'missing-blocked-by.json'), bytes)
   const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/missing-blocked-by.json`)
   expect(response.status()).toBe(500)
@@ -51,7 +51,7 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   const valid = { title: '', description: '', nodes: {
-    work: { title: '', bot_id: '', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
+    work: { title: '', bot_id: '', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }
   const cases: { name: string; value: unknown; expected: string[] }[] = []
   for (const field of ['title', 'description', 'nodes'] as const) {
@@ -59,7 +59,7 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
     delete value[field]
     cases.push({ name: `missing-map-${field}`, value, expected: [`missing field \`${field}\``] })
   }
-  for (const field of ['title', 'bot_id', 'input', 'zone', 'blocked_by'] as const) {
+  for (const field of ['title', 'bot_id', 'input', 'dock', 'blocked_by'] as const) {
     const work: Record<string, unknown> = { ...valid.nodes.work }
     delete work[field]
     cases.push({ name: `missing-node-${field}`, value: { ...valid, nodes: { work } }, expected: ['nodes.work', `missing field \`${field}\``] })
@@ -71,10 +71,10 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
     ['title', 7, 'string'], ['bot_id', {}, 'string'], ['input', [], 'string'], ['blocked_by', 'work', 'sequence'],
   ] as const) cases.push({ name: `type-node-${field}`, value: { ...valid, nodes: { work: { ...valid.nodes.work, [field]: wrong } } }, expected: [`nodes.work.${field}`, diagnostic] })
   cases.push(
-    // zone accepts a string or a dynamic declaration; {} is neither. Keep the
+    // dock accepts a string or a dynamic declaration; {} is neither. Keep the
     // public field diagnostic without asserting an obsolete string-only type.
-    { name: 'type-node-zone', value: { ...valid, nodes: { work: { ...valid.nodes.work, zone: {} } } }, expected: ['nodes.work.zone'] },
-    { name: 'misspelled-blockedBy', value: { ...valid, nodes: { work: { title: '', bot_id: '', input: '', zone: '', blockedBy: [] } } }, expected: ['nodes.work', 'unknown field `blockedBy`'] },
+    { name: 'type-node-dock', value: { ...valid, nodes: { work: { ...valid.nodes.work, dock: {} } } }, expected: ['nodes.work.dock'] },
+    { name: 'misspelled-blockedBy', value: { ...valid, nodes: { work: { title: '', bot_id: '', input: '', dock: '', blockedBy: [] } } }, expected: ['nodes.work', 'unknown field `blockedBy`'] },
     { name: 'unknown-map-field', value: { ...valid, node_bots: {} }, expected: ['unknown field `node_bots`'] },
     { name: 'unknown-node-field', value: { ...valid, nodes: { work: { ...valid.nodes.work, typo: true } } }, expected: ['nodes.work', 'unknown field `typo`'] },
     { name: 'legacy-version-one', value: { ...valid, schema_version: 1 }, expected: ['unknown field `schema_version`'] },
@@ -112,12 +112,12 @@ test('P23 unknown prerequisite, self-dependency and cycle reject the entire grap
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   const cases = [
-    { name: 'unknown.json', nodes: { A: { title: 'Unknown', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: ['ghost'] } }, expected: ['node A', 'blocked_by', '未知', 'ghost'], absent: '自身' },
-    { name: 'self.json', nodes: { A: { title: 'Self', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: ['A'] } }, expected: ['node A', 'blocked_by', '自身'], absent: '未知' },
+    { name: 'unknown.json', nodes: { A: { title: 'Unknown', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['ghost'] } }, expected: ['node A', 'blocked_by', '未知', 'ghost'], absent: '自身' },
+    { name: 'self.json', nodes: { A: { title: 'Self', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] } }, expected: ['node A', 'blocked_by', '自身'], absent: '未知' },
     { name: 'cycle.json', nodes: {
-      A: { title: 'Cycle A', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: ['B'] },
-      B: { title: 'Cycle B', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: ['A'] },
-      independent: { title: 'Must not salvage this node', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
+      A: { title: 'Cycle A', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['B'] },
+      B: { title: 'Cycle B', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] },
+      independent: { title: 'Must not salvage this node', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
     }, expected: ['依赖环', 'A', 'B'], absent: '未知' },
   ]
   for (const item of cases) fs.writeFileSync(path.join(maps, item.name), JSON.stringify({ title: 'Invalid relationships', description: '', nodes: item.nodes }))
@@ -145,8 +145,8 @@ test('P22 empty Map and empty node text remain legal without external bindings',
   fs.mkdirSync(maps, { recursive: true })
   const originals = new Map([
     ['empty-map.json', '{"title":"","description":"","nodes":{}}'],
-    ['empty-node.json', '{"title":"","description":"","nodes":{"E":{"title":"","bot_id":"","input":"","zone":"","blocked_by":[]}}}'],
-    ['text-input.json', '{"title":"Text input","description":"","nodes":{"P":{"title":"Input","bot_id":"missing-bot","input":"# required: city; {not JSON}","zone":"unregistered-zone","blocked_by":[]}}}'],
+    ['empty-node.json', '{"title":"","description":"","nodes":{"E":{"title":"","bot_id":"","input":"","dock":"","blocked_by":[]}}}'],
+    ['text-input.json', '{"title":"Text input","description":"","nodes":{"P":{"title":"Input","bot_id":"missing-bot","input":"# required: city; {not JSON}","dock":"unregistered-dock","blocked_by":[]}}}'],
   ])
   for (const [name, bytes] of originals) fs.writeFileSync(path.join(maps, name), bytes)
   await page.goto(server.baseURL)
@@ -193,13 +193,13 @@ for (const failure of ['json', 'trailing-json', 'structure', 'dependency', 'file
     const config = fs.readFileSync(server.configPath, 'utf8')
     fs.writeFileSync(server.configPath, config.replace(/(\[operations\.(?:start|stop)\]\r?\nscript = )'[^']+'/g, `$1'${operationScript}'`))
     await server.restart()
-    const a = '{"title":"Healthy A","description":"First result","nodes":{"A":{"title":"Only A","bot_id":"shared","input":"alpha-only","zone":"unregistered-zone","blocked_by":[]}}}'
-    const c = '{"title":"Healthy C","description":"Recovery result","nodes":{"C":{"title":"Only C","bot_id":"shared","input":"charlie-only","zone":"unregistered-zone","blocked_by":[]}}}'
+    const a = '{"title":"Healthy A","description":"First result","nodes":{"A":{"title":"Only A","bot_id":"shared","input":"alpha-only","dock":"unregistered-dock","blocked_by":[]}}}'
+    const c = '{"title":"Healthy C","description":"Recovery result","nodes":{"C":{"title":"Only C","bot_id":"shared","input":"charlie-only","dock":"unregistered-dock","blocked_by":[]}}}'
     const badInputs = {
       json: '{"title":',
       'trailing-json': `${a} {"extra":"not allowed"}`,
-      structure: '{"title":"Invalid B","description":"","nodes":{"B":{"title":"Bad B","bot_id":"shared","input":"","zone":"","blockedBy":[]}}}',
-      dependency: '{"title":"Invalid B","description":"","nodes":{"B":{"title":"Bad B","bot_id":"shared","input":"","zone":"","blocked_by":["ghost"]}}}',
+      structure: '{"title":"Invalid B","description":"","nodes":{"B":{"title":"Bad B","bot_id":"shared","input":"","dock":"","blockedBy":[]}}}',
+      dependency: '{"title":"Invalid B","description":"","nodes":{"B":{"title":"Bad B","bot_id":"shared","input":"","dock":"","blocked_by":["ghost"]}}}',
       'file-load': a,
     }
     const expected = { json: 'EOF', 'trailing-json': 'trailing', structure: 'blockedBy', dependency: 'ghost', 'file-load': 'Map 文件读取失败' }

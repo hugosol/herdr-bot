@@ -344,7 +344,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
     if (!disabled && !pending && current.draft.trim() !== '') void submit()
   }}>
     <label htmlFor={inputId}>消息</label>
-    <textarea className="zone-form__input" id={inputId} rows={mobile ? 1 : 2} value={pending?.text ?? current.draft}
+    <textarea className="dock-form__input" id={inputId} rows={mobile ? 1 : 2} value={pending?.text ?? current.draft}
       disabled={disabled || Boolean(pending)} aria-describedby={inputId + '-hint'} placeholder="输入消息…"
       onKeyDown={event => {
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
@@ -366,7 +366,7 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
     {accepted && <p className="orchestrate-input-receipt" role="status">输入已接纳，回复以对话正文为准。</p>}
     {pending && <NierButton disabled={disabled}
       onClick={() => void submit(pending)}>按同一请求重传</NierButton>}
-    {(error || pending) && <p className="zone-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
+    {(error || pending) && <p className="dock-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
   </form>
 }
 
@@ -486,7 +486,7 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
         onReject={text => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false, feedback: text }, false)}
         onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />)}
     {pending?.map(item => dismissed.has(item.confirmationId) && <button key={item.confirmationId}
-      type="button" className="zone-dialog__cancel" disabled={sending !== undefined} onClick={() => setDismissed(current => {
+      type="button" className="dock-dialog__cancel" disabled={sending !== undefined} onClick={() => setDismissed(current => {
         const next = new Set(current)
         next.delete(item.confirmationId)
         return next
@@ -494,7 +494,7 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
     {intents.map(intent => !settled.has(intent.confirmationId) && <section key={intent.confirmationId} aria-label={intent.title}>
       <p>{intent.title} · {intent.approved ? '批准' : '拒绝'}</p>
       {sending === intent.confirmationId ? <p role="status">正在提交审核…</p> : <p role="alert">{UNKNOWN_CONFIRMATION}</p>}
-      <button type="button" className="zone-dialog__cancel" disabled={sending !== undefined}
+      <button type="button" className="dock-dialog__cancel" disabled={sending !== undefined}
         onClick={() => void answer(intent, true)}>按原决定重试{intent.approved ? '批准' : '拒绝'}</button>
     </section>)}
     {feedback && feedback.id !== review?.confirmationId && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
@@ -885,7 +885,7 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
         const feedback = tabFeedback(views[agent.runId]?.snapshot, agent, operations[agent.runId])
         const statusId = 'orchestrate-status-' + agent.agentId
         return <button key={agent.agentId} type="button" role="tab"
-          className="zone-dialog__cancel" id={'orchestrate-tab-' + agent.agentId}
+          className="dock-dialog__cancel" id={'orchestrate-tab-' + agent.agentId}
           aria-label={agent.name} aria-describedby={feedback ? statusId : undefined}
           aria-selected={selectedId === agent.agentId} aria-controls={'orchestrate-agent-' + agent.agentId}
           tabIndex={selectedId === agent.agentId ? 0 : -1}
@@ -998,9 +998,9 @@ export function OrchestrateAgentWorkspace({ agents, selectedId, active = true, o
           {!!transcript?.tools?.length && <ToolToggle visible={toolsVisible} onChange={setShowTools} />}
           {firstFailure && <button type="button" className="orchestrate-failure-count" disabled={focusPending}
             title="定位首个失败节点" onClick={locateFailure}>{navigation.failures} 失败</button>}
-          <button type="button" className="zone-dialog__cancel orchestrate-abort" disabled={unavailable} aria-label="中止" title="中止"
+          <button type="button" className="dock-dialog__cancel orchestrate-abort" disabled={unavailable} aria-label="中止" title="中止"
             onClick={() => void operate(agent, 'abort')}>{mobile ? <MobileIcon name="abort" /> : '中止'}</button>
-          <button type="button" className="zone-dialog__cancel orchestrate-release" disabled={releasing} aria-label="释放会话" title="释放会话"
+          <button type="button" className="dock-dialog__cancel orchestrate-release" disabled={releasing} aria-label="释放会话" title="释放会话"
             onClick={() => void operate(agent, 'release')}>{mobile ? <MobileIcon name="release" /> : '释放会话'}</button>
         </div>
         </header>

@@ -7,7 +7,7 @@ use crate::{
     environment::core_reference,
     files::{FileAccess, FileStore},
     suites::valid_id,
-    zones::browse::is_link_like,
+    docks::browse::is_link_like,
 };
 
 pub(crate) fn read(main_dir: &Path, suites: Option<&Path>, report: &mut Vec<Diagnostic>) -> Vec<Manifest> {

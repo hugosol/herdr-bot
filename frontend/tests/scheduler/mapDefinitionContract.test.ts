@@ -3,7 +3,7 @@ import { loadMap, loadMapRules, saveMapRules, saveNode } from '../../src/control
 
 afterEach(() => vi.unstubAllGlobals())
 
-const node = { title: 'Consumer', bot_id: 'worker', input: 'untouched input', zone: '', blocked_by: [] }
+const node = { title: 'Consumer', bot_id: 'worker', input: 'untouched input', dock: '', blocked_by: [] }
 const draft = { id: 'B', content: '{}', revision: null, create: true }
 function responseWith(fields: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ title: 'Map', description: '', nodes: {
@@ -54,23 +54,23 @@ describe('Map public rule response contract', () => {
   })
 })
 
-describe('node zone schema boundary', () => {
+describe('node dock schema boundary', () => {
   const input_rule = [{ id: 'registered-repo', type: 'node', source_node_ref: 'A', node_output_ref: 'material' }]
 
-  it.each(['team/work', { type: 'dynamic' }, { type: 'dynamic', input_id: 'registered-repo' }])('loads and confirms the exact zone representation: %j', async zone => {
-    responseWith({ zone, input_rule, auto_approved: false, auto_close: true })
-    expect((await loadMap('map.json')).nodes.B).toEqual({ ...node, zone, input_rule, auto_approved: false, auto_close: true })
-    expect((await saveNode('map.json', { ...draft, content: JSON.stringify({ ...node, zone, input_rule }) })).nodes.B.zone).toEqual(zone)
+  it.each(['team/work', { type: 'dynamic' }, { type: 'dynamic', input_id: 'registered-repo' }])('loads and confirms the exact dock representation: %j', async dock => {
+    responseWith({ dock, input_rule, auto_approved: false, auto_close: true })
+    expect((await loadMap('map.json')).nodes.B).toEqual({ ...node, dock, input_rule, auto_approved: false, auto_close: true })
+    expect((await saveNode('map.json', { ...draft, content: JSON.stringify({ ...node, dock, input_rule }) })).nodes.B.dock).toEqual(dock)
     const request = vi.mocked(fetch).mock.calls[1][1]!
-    expect(JSON.parse(JSON.parse(request.body as string).content).zone).toEqual(zone)
+    expect(JSON.parse(JSON.parse(request.body as string).content).dock).toEqual(dock)
   })
 
   it.each([
     null, [], {}, { type: 'fixed' }, { type: 'dynamic', default: 'team/work' }, { type: 'dynamic', value: 'team/work' },
     { type: 'dynamic', input_id: null }, { type: 'dynamic', input_id: '' }, { type: 'dynamic', input_id: '   ' },
     { type: 'dynamic', input_id: 'material' }, { type: 'dynamic', input_id: 'registered-repo', default: 'team/work' },
-  ])('rejects invalid or preset-bearing zone objects: %j', async zone => {
-    responseWith({ zone, input_rule })
+  ])('rejects invalid or preset-bearing dock objects: %j', async dock => {
+    responseWith({ dock, input_rule })
     await expect(loadMap('map.json')).rejects.toThrow('响应无效')
     await expect(saveNode('map.json', draft)).rejects.toThrow('响应无效')
   })
@@ -84,10 +84,10 @@ describe('node save response handoff schema boundary', () => {
     expect(map.nodes.B).toEqual({ ...node, input_rule, output_rule: [{ id: 'result' }] })
   })
 
-  it('accepts portable relative files with explicit or manager-default zones', async () => {
+  it('accepts portable relative files with explicit or manager-default docks', async () => {
     const input_rule = [
       { id: 'default', type: 'file', path: 'docs/input.txt' },
-      { id: 'explicit', type: 'file', path: 'other/input.txt', zone_id: 'team/materials' },
+      { id: 'explicit', type: 'file', path: 'other/input.txt', dock_id: 'team/materials' },
     ]
     responseWith({ input_rule })
     const map = await saveNode('map.json', draft)
@@ -109,7 +109,7 @@ describe('node save response handoff schema boundary', () => {
     { input_rule: [{ id: 'source', type: 'node', source_node_ref: 'A', node_output_ref: 'material', node_id: 'A' }] },
     { input_rule: [{ id: 'source', type: 'node', source_node_ref: 'A', node_output_ref: 'material', output_id: 'material' }] },
     { input_rule: [{ id: 'local', type: 'run' }] },
-    { input_rule: [{ id: 'source', type: 'file', path: 'input.txt', zone_id: 3 }] },
+    { input_rule: [{ id: 'source', type: 'file', path: 'input.txt', dock_id: 3 }] },
     { inputs: { source: { source: 'file', path: 'C:/input.txt' } } },
     { input_rule: { source: { type: 'file', path: 'C:/input.txt' } } },
     { input_rule: [{ id: 'source', source: 'node', node_id: 'A', output: 'material' }] },

@@ -1,6 +1,6 @@
 import type { MapNode, WorkflowMap } from '../../src/controllers/schedulerController'
 
-const node = (title: string, blocked_by: string[] = []): MapNode => ({ title, blocked_by, bot_id: 'shared', input: '', zone: 'workspace' })
+const node = (title: string, blocked_by: string[] = []): MapNode => ({ title, blocked_by, bot_id: 'shared', input: '', dock: 'workspace' })
 export const map: WorkflowMap = {
   title: 'Unordered dependencies', description: '',
   nodes: {

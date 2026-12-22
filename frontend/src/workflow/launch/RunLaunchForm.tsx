@@ -10,40 +10,40 @@ type Props = {
   declarations?: MapFileInput[]
   requirements?: string
   defaultManagerTaskId?: string
-  defaultZone?: string
+  defaultDock?: string
   active: boolean
   onClose: () => void
   onNode: (id: string) => void
   onBot: (id: string) => void
   onTask: (id?: string) => void
-  onZones: () => void
+  onDocks: () => void
   onOrchestrateLaunched: (agent: OrchestrateAgent) => void
 }
 
 /** Preflight and launch share the backend's whole-Map admission check. */
-export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultZone, active, onClose, onNode, onBot, onTask, onZones, onOrchestrateLaunched }: Props) {
-  const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', zone: '', userInput: '' })
+export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultDock, active, onClose, onNode, onBot, onTask, onDocks, onOrchestrateLaunched }: Props) {
+  const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', dock: '', userInput: '' })
   const appliedDefaults = useRef({ file, applied: false })
   useEffect(() => {
     if (appliedDefaults.current.file !== file) appliedDefaults.current = { file, applied: false }
     if (appliedDefaults.current.applied) return
     const managerTaskId = defaultManagerTaskId?.trim() ?? ''
-    const zone = defaultZone?.trim() ?? ''
-    if (!managerTaskId && !zone) return
+    const dock = defaultDock?.trim() ?? ''
+    if (!managerTaskId && !dock) return
     appliedDefaults.current.applied = true
     setInput(value => {
       const manager = value.managerTaskId || managerTaskId
-      const selectedZone = value.zone || zone
-      return manager === value.managerTaskId && selectedZone === value.zone ? value : { ...value, managerTaskId: manager, zone: selectedZone }
+      const selectedDock = value.dock || dock
+      return manager === value.managerTaskId && selectedDock === value.dock ? value : { ...value, managerTaskId: manager, dock: selectedDock }
     })
-  }, [file, defaultManagerTaskId, defaultZone])
+  }, [file, defaultManagerTaskId, defaultDock])
   const [working, setBusy] = useState(false)
   const [preview, setPreview] = useState<MapLaunchPreview | null>(null)
   const busy = working || preview !== null
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<RunPreflightResult | null>(null)
   const [revision, setRevision] = useState(0)
-  const { tasks, zones, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
+  const { tasks, docks, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
   function change(patch: Partial<RunPreflightInput>) {
     setInput(value => ({ ...value, ...patch }))
     setResult(null)
@@ -79,14 +79,14 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
       <button type="button" onClick={() => onTask(issue.taskId)}>修正 Task {issue.taskId}</button>
       {issue.botId && <button type="button" onClick={() => onBot(issue.botId!)}>修正 Bot {issue.botId}</button>}
     </>
-    if (issue.code.startsWith('zone-')) return <>
-      <button type="button" onClick={onZones}>管理 zone 登记</button>
+    if (issue.code.startsWith('dock-')) return <>
+      <button type="button" onClick={onDocks}>管理 Dock 登记</button>
       {issue.nodeId && <button type="button" onClick={() => onNode(issue.nodeId!)}>修正 node {issue.nodeId}</button>}
     </>
     if (issue.botId) return <button type="button" onClick={() => onBot(issue.botId!)}>修正 Bot {issue.botId}</button>
     if (issue.nodeId) return <button type="button" onClick={() => onNode(issue.nodeId!)}>修正 node {issue.nodeId}</button>
     if (issue.target === 'task') return <button type="button" onClick={() => onTask()}>管理 Task</button>
-    if (issue.target === 'zone') return <button type="button" onClick={onZones}>管理 zone 登记</button>
+    if (issue.target === 'dock') return <button type="button" onClick={onDocks}>管理 Dock 登记</button>
     return <button type="button" onClick={onClose}>返回 Map 修正</button>
   }
 
@@ -98,8 +98,8 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
     }} />}
     <h3>发起 Map · {file}</h3>
     <p>预启动只复制 Map 并保存当前选项，可留空。发起流程先显示确认预览，批准后自动预启动并执行；管理者按所选 Task 的 harness 启动。</p>
-    <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} zones={zones} loading={loading} busy={busy}
-      requirements={requirements} prefix="run" manageTasks={() => onTask()} manageZones={onZones} />
+    <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} docks={docks} loading={loading} busy={busy}
+      requirements={requirements} prefix="run" manageTasks={() => onTask()} manageDocks={onDocks} />
     <RunFileFields declarations={declarations} disabled={busy} prefix="run"
       pathFor={id => input.fileInputs?.find(binding => binding.id === id)?.path ?? ''}
       onPath={(id, path) => change({ fileInputs: [

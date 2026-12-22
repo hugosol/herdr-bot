@@ -47,9 +47,9 @@ const TASK: Task = {
 const PREVIEW = {
   agentNo: 'a7f3c2',
   taskName: TASK.name,
-  zoneName: 'alpha',
+  dockName: 'alpha',
   name: '[审查] alpha · a7f3c2',
-  zone: 'C:\\work\\alpha',
+  dock: 'C:\\work\\alpha',
   taskId: 'tpl-1',
   harness: 'omp',
 }
@@ -58,7 +58,7 @@ function launch(stage: string, extra: Record<string, unknown> = {}) {
   return {
     launchId: 'bc-1',
     name: PREVIEW.name,
-    zone: PREVIEW.zone,
+    dock: PREVIEW.dock,
     taskId: 'tpl-1',
     stage,
     inputSubmitted: stage === 'succeeded',
@@ -76,25 +76,25 @@ it.each([
   ['大写十六进制', { ...PREVIEW, agentNo: 'A7F3C2' }],
 ])('拒绝使用%s的 Agent 预览响应', async (_label, body) => {
   mockFetch(() => jsonResponse(200, body))
-  expect(await previewAgent({ zone: 'test/alpha', taskId: TASK.id })).toEqual({ kind: 'unreachable' })
+  expect(await previewAgent({ dock: 'test/alpha', taskId: TASK.id })).toEqual({ kind: 'unreachable' })
 })
 
 async function openDialog(user: UserEvent, rowIndex = 1) {
   await user.click(screen.getByTestId('tab-files'))
-  const list = await screen.findByTestId('zone-list')
-  const rows = within(list).getAllByTestId('zone-item')
-  await user.click(within(rows[rowIndex]).getByTestId('zone-launch-agent'))
+  const list = await screen.findByTestId('dock-list')
+  const rows = within(list).getAllByTestId('dock-item')
+  await user.click(within(rows[rowIndex]).getByTestId('dock-launch-agent'))
   return screen.getByTestId('agent-launch-dialog')
 }
 
 /** 打开弹窗后发起立即进入指定的失败结果；用于检查页面侧的失败表述。 */
 function mockLaunchFailure(failed: Record<string, unknown>) {
   return mockFetch((url, method) => {
-    if (url === '/api/zones' && method === 'GET') {
-      return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+    if (url === '/api/docks' && method === 'GET') {
+      return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     }
-    if (url === '/api/zones/overview' && method === 'GET') {
-      return jsonResponse(200, { zones: [] })
+    if (url === '/api/docks/overview' && method === 'GET') {
+      return jsonResponse(200, { docks: [] })
     }
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
@@ -129,7 +129,7 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   vi.stubGlobal('EventSource', FakeSessionEventSource)
   const user = userEvent.setup()
   const preset = { ...TASK, id: 'pi-durable-test', name: 'pi-durable-test', harness: 'pi-durable',
-    defaultZone: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
+    defaultDock: 'test/alpha', model: 'pi-model', thinking: 'high', prompt: '固定指示' }
   let pending = Promise.withResolvers<Response>()
   const activeAgents: unknown[] = []
   const answer = (status: number, body: unknown) => {
@@ -141,9 +141,9 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
       harnesses: ['pi', 'pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['high'] } }, skills: ['teach'], suites: [],
     } })
-    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     if (url === '/api/agents/preview') return jsonResponse(200, {
-      ...PREVIEW, harness: 'pi-durable', zoneName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
+      ...PREVIEW, harness: 'pi-durable', dockName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
       name: '[pi-durable-test] alpha · a7f3c2',
     })
     if (url === '/api/agents/orchestrate' && method === 'POST') return pending.promise
@@ -164,7 +164,7 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   expect(screen.getByRole('tab', { name: 'task' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('tab', { name })).not.toBeInTheDocument()
   const first = calls.find(call => call.url === '/api/agents/orchestrate' && call.method === 'POST')!
-  expect(JSON.parse(first.body!)).toMatchObject({ zoneId: 'test/alpha', quickTitle: '配对', expectedName: name, input: '' })
+  expect(JSON.parse(first.body!)).toMatchObject({ dockId: 'test/alpha', quickTitle: '配对', expectedName: name, input: '' })
   await act(() => answer(201, { agentId: 'first', runId: 'run-first', name, status: 'ready', conversationId: 1 }))
   expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true')
@@ -227,40 +227,40 @@ it('orchestrate:launch selects each new initialized Agent and keeps failed attem
   expect(calls.filter(call => call.url === '/api/agents/orchestrate' && call.method === 'POST')).toHaveLength(4)
 })
 
-it('orchestrate:launch uses the latest Task default when zones arrive after selection', async () => {
+it('orchestrate:launch uses the latest Task default when docks arrive after selection', async () => {
   const user = userEvent.setup()
-  const zones = Promise.withResolvers<Response>()
-  const preset = { ...TASK, harness: 'pi-durable', defaultZone: 'test/beta', model: 'pi-model', thinking: 'medium' }
+  const docks = Promise.withResolvers<Response>()
+  const preset = { ...TASK, harness: 'pi-durable', defaultDock: 'test/beta', model: 'pi-model', thinking: 'medium' }
   const { calls } = mockFetch(url => {
-    if (url === '/api/zones') return zones.promise
+    if (url === '/api/docks') return docks.promise
     if (url === '/api/tasks') return jsonResponse(200, {
-      tasks: [preset, { ...preset, id: 'second', name: 'Second', defaultZone: 'test/alpha' }],
+      tasks: [preset, { ...preset, id: 'second', name: 'Second', defaultDock: 'test/alpha' }],
       options: { harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [] },
     })
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', taskId: 'second', taskName: 'Second', name: '[Second] alpha · a7f3c2' })
     return jsonResponse(404, {})
   })
-  render(<AgentLaunchDialog orchestrateOnly useTaskDefaultZone onOrchestrateLaunched={vi.fn()} onClose={vi.fn()} />)
+  render(<AgentLaunchDialog orchestrateOnly useTaskDefaultDock onOrchestrateLaunched={vi.fn()} onClose={vi.fn()} />)
   await pickLaunchOption(user, screen.getByTestId('task'), 'second')
-  await act(async () => zones.resolve(jsonResponse(200, { zones: [
-    { id: 'test/beta', path: 'C:\\work\\beta' }, { id: 'test/alpha', path: PREVIEW.zone },
+  await act(async () => docks.resolve(jsonResponse(200, { docks: [
+    { id: 'test/beta', path: 'C:\\work\\beta' }, { id: 'test/alpha', path: PREVIEW.dock },
   ] })))
-  expect(screen.getByTestId('agent-zone')).toHaveValue('test/alpha')
+  expect(screen.getByTestId('agent-dock')).toHaveValue('test/alpha')
   expect(screen.getByTestId('agent-launch-submit')).toBeEnabled()
   expect(calls.filter(call => call.url === '/api/agents/preview').map(call => JSON.parse(call.body!)))
-    .toMatchObject([{ taskId: 'second', zone: 'test/alpha' }])
+    .toMatchObject([{ taskId: 'second', dock: 'test/alpha' }])
 })
 
 it('orchestrate:auth_errors displays a failed startup in the launch alert, not as an unknown result', async () => {
   // S1: a definitive HTTP failure must not read like a lost response; exercise
   // the existing launch form and its real HTTP consumer at their network seam.
   const user = userEvent.setup()
-  const preset = { ...TASK, harness: 'pi-durable', defaultZone: 'test/alpha', model: 'pi-model', thinking: 'medium' }
+  const preset = { ...TASK, harness: 'pi-durable', defaultDock: 'test/alpha', model: 'pi-model', thinking: 'medium' }
   mockFetch((url, method) => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [preset], options: {
       harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
-    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable' })
     if (url === '/api/agents/orchestrate' && method === 'POST') return jsonResponse(502, {
       agentId: 'owned-agent', runId: 'owned-run', status: 'failed',
@@ -303,7 +303,7 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
   })))
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
-    : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots }))
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots }))
   render(<AgentLaunchDialog onClose={() => {}} />)
   const select = screen.getByRole('combobox', { name: 'Task' })
   await vi.waitFor(() => expect(select).toBeEnabled())
@@ -316,7 +316,7 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
 it('普通发起入口不选中隐藏的默认 Task', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [{ ...TASK, taskType: 'normal' }], options: RERUN_OPTIONS })
-    : jsonResponse(200, { zones: [] }), () => jsonResponse(200, { bots: [{
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
       when: '', description: '', input_rule: '', output_rule: '',
     }] }))
@@ -332,7 +332,7 @@ it('普通发起入口不选中隐藏的默认 Task', async () => {
 it('Bot 目录失败不会把 Task 当作无关联 Bot 放行', async () => {
   mockFetch(url => url === '/api/tasks'
     ? jsonResponse(200, { tasks: [TASK], options: RERUN_OPTIONS })
-    : jsonResponse(200, { zones: [] }), () => jsonResponse(503, { message: 'Bot 目录读取失败' }))
+    : jsonResponse(200, { docks: [] }), () => jsonResponse(503, { message: 'Bot 目录读取失败' }))
   render(<AgentLaunchDialog onClose={() => {}} />)
   expect(await screen.findByTestId('agent-load-error')).toHaveTextContent('Bot 目录读取失败')
   expect(screen.getByRole('combobox', { name: 'Task' })).toBeDisabled()
@@ -348,7 +348,7 @@ function mockHistoryLaunch(history: Partial<NativeSessionRecord>, getTasks: () =
       ] }],
       page: 1, pageSize: 50, total: 1, totalPages: 1,
     })
-    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/tasks' && method === 'GET') return jsonResponse(200, { tasks: getTasks(), options })
     if (url === '/api/agents/preview' && method === 'POST') {
       const { taskId, harness } = JSON.parse(body!)
@@ -377,7 +377,7 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   const launchOptions = {
     harness: 'pi', suite: null, taskType: 'manager', role: 'manager',
     trigger: { model: 'pi-model', thinking: 'minimal', skill: null, prompt },
-    zoneId: 'test/alpha', quickTitle: 'Rerun {harness} {agent.no}', input: '历史输入\n第二行',
+    dockId: 'test/alpha', quickTitle: 'Rerun {harness} {agent.no}', input: '历史输入\n第二行',
   } as const
   let taskName = TASK.name
   const { calls } = mockHistoryLaunch({
@@ -416,7 +416,7 @@ it('AH19 Rerun 使用历史快照及本次覆盖，分组刷新不丢失选择�
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toEqual({
-    zone: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: '[已分组的 Task] alpha · Rerun {harness} {agent.no}',
+    dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: '[已分组的 Task] alpha · Rerun {harness} {agent.no}',
     quickTitle: 'Rerun {harness} {agent.no}', input: '历史输入\n第二行',
     harness: 'pi', suite: null, model: 'pi-model', thinking: 'high', skill: null, prompt,
   })
@@ -428,7 +428,7 @@ it.each([{}, { quickTitle: null }])('Rerun 未记录快捷标题时不从旧名�
   const user = userEvent.setup()
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id, displayName: '[审查] alpha · 看起来像快捷标题',
-    launchOptions: { harness: 'omp', zoneId: 'test/alpha', trigger: { prompt: '' }, ...fields },
+    launchOptions: { harness: 'omp', dockId: 'test/alpha', trigger: { prompt: '' }, ...fields },
   })
   const dialog = await openHistoryRerun(user)
   await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
@@ -445,7 +445,7 @@ it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id,
     launchOptions: {
-      harness: 'omp', zoneId: 'removed/zone', sendInitialMessage: false, skillArgs: '--old  保留',
+      harness: 'omp', dockId: 'removed/dock', sendInitialMessage: false, skillArgs: '--old  保留',
       trigger: { prompt: '历史固定指示', skill: 'removed-skill' },
     },
   })
@@ -460,7 +460,7 @@ it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的
   expect(dialog.queryByTestId('agent-input')).not.toBeInTheDocument()
   const start = dialog.getByTestId('agent-launch-submit')
   expect(start).toBeDisabled()
-  await pickLaunchOption(user, dialog.getByTestId('agent-zone'), 'test/alpha')
+  await pickLaunchOption(user, dialog.getByTestId('agent-dock'), 'test/alpha')
   await vi.waitFor(() => expect(start).toBeEnabled())
   await user.click(send)
   expect(send).toBeChecked()
@@ -479,20 +479,20 @@ it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的
   await user.click(start)
   expect(await dialog.findByTestId('agent-launch-success')).toHaveTextContent('发起成功，无需发送初始指示')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
-    zone: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', skillArgs: '--old  保留', prompt: '历史固定指示',
+    dock: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', skillArgs: '--old  保留', prompt: '历史固定指示',
   })
 })
 
 it('没有启动快照的历史会话可以手动补齐并发起', async () => {
   const user = userEvent.setup()
-  const { calls } = mockHistoryLaunch({ harness: 'pi', cwd: PREVIEW.zone }, () => [{ ...TASK, prompt: '当前 Task prompt' }])
+  const { calls } = mockHistoryLaunch({ harness: 'pi', cwd: PREVIEW.dock }, () => [{ ...TASK, prompt: '当前 Task prompt' }])
   const dialog = await openHistoryRerun(user)
   expect(await dialog.findByText('历史记录未保存来源 Task，请选择。')).toBeVisible()
   const task = dialog.getByRole('combobox', { name: 'Task' })
-  const zone = dialog.getByRole('combobox', { name: 'zone' })
+  const dock = dialog.getByRole('combobox', { name: 'Dock' })
   const submit = dialog.getByTestId('agent-launch-submit')
   expect(task).toHaveValue('')
-  expect(zone).toHaveValue('')
+  expect(dock).toHaveValue('')
   expect(submit).toBeDisabled()
   expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
   await pickLaunchOption(user, task, TASK.id)
@@ -500,12 +500,12 @@ it('没有启动快照的历史会话可以手动补齐并发起', async () => {
   const summary = dialog.getByText('Task prompt', { selector: 'summary' })
   await user.click(summary)
   expect(dialog.getByText('当前 Task prompt', { selector: 'pre' })).toBeVisible()
-  await pickLaunchOption(user, zone, 'test/alpha')
+  await pickLaunchOption(user, dock, 'test/alpha')
   await vi.waitFor(() => expect(submit).toBeEnabled())
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toEqual({
-    zone: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: PREVIEW.name,
+    dock: 'test/alpha', taskId: TASK.id, agentNo: 'a7f3c2', expectedName: PREVIEW.name,
     input: '',
     harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
   })
@@ -520,7 +520,7 @@ it('Rerun requires a fresh Task choice when the record only knows its source', a
   const dialog = await openHistoryRerun(user)
   expect(await dialog.findByText('来源 Task「tpl-1」已记录，但没有可靠发起选项；请为本次发起选择 Task。')).toBeVisible()
   expect(dialog.getByTestId('task')).toHaveValue('')
-  expect(dialog.getByTestId('agent-zone')).toHaveValue('')
+  expect(dialog.getByTestId('agent-dock')).toHaveValue('')
   expect(dialog.queryByText('Task prompt')).not.toBeInTheDocument()
   expect(calls.some(call => call.url === '/api/agents/preview' || call.url === '/api/agents')).toBe(false)
   await pickLaunchOption(user, dialog.getByTestId('task'), TASK.id)
@@ -533,7 +533,7 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
   const retro = { agentId: 'retro-source', sessionId: 'retro-native', harness: 'omp' } as const
   const { calls } = mockHistoryLaunch({
     sourceTaskId: 'deleted-task',
-    launchOptions: { harness: 'pi', zoneId: 'test/alpha', quickTitle: '历史复盘', trigger: { prompt: '' }, retro },
+    launchOptions: { harness: 'pi', dockId: 'test/alpha', quickTitle: '历史复盘', trigger: { prompt: '' }, retro },
   }, () => [{ ...TASK, prompt: '不应用于本次的 Task prompt' }])
   const dialog = await openHistoryRerun(user)
   expect(await dialog.findByText('来源 Task「deleted-task」不存在或不可选，请选择。')).toBeVisible()
@@ -550,7 +550,7 @@ it('来源 Task 删除后可手动补齐，保留空 prompt 与原先的 Retro �
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
-    taskId: TASK.id, zone: 'test/alpha', harness: 'pi', prompt: '', retro, quickTitle: '历史复盘', expectedName: '[审查] alpha · 历史复盘',
+    taskId: TASK.id, dock: 'test/alpha', harness: 'pi', prompt: '', retro, quickTitle: '历史复盘', expectedName: '[审查] alpha · 历史复盘',
   })
 })
 
@@ -559,7 +559,7 @@ it('Rerun 切换 Task 后保留快捷标题，其他选项使用新 Task 的默�
   const other = { ...TASK, id: 'tpl-2', name: '另一 Task', prompt: '另一 Task 的 prompt' }
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id,
-    launchOptions: { harness: 'pi', zoneId: 'test/alpha', quickTitle: '历史名称', trigger: { prompt: '历史 prompt' } },
+    launchOptions: { harness: 'pi', dockId: 'test/alpha', quickTitle: '历史名称', trigger: { prompt: '历史 prompt' } },
   }, () => [TASK, other])
   const dialog = await openHistoryRerun(user)
   const task = dialog.getByRole('combobox', { name: 'Task' })
@@ -582,20 +582,20 @@ it('保留不可用的历史选项，修正每项后才允许预览和发起', a
   const { calls } = mockHistoryLaunch({
     sourceTaskId: TASK.id,
     launchOptions: {
-      zoneId: 'removed/zone', harness: 'pi', suite: 'removed-suite',
+      dockId: 'removed/dock', harness: 'pi', suite: 'removed-suite',
       trigger: { model: 'removed-model', thinking: 'removed-thinking', skill: 'removed-skill' },
     },
   }, undefined, { ...RERUN_OPTIONS, harnesses: ['omp'] })
   const dialog = await openHistoryRerun(user)
   await showLaunchOptions(user)
   const harness = await dialog.findByTestId('agent-harness')
-  const zone = dialog.getByTestId('agent-zone')
+  const dock = dialog.getByTestId('agent-dock')
   const model = dialog.getByTestId('agent-model')
   const skill = dialog.getByTestId('agent-skill')
   const suite = dialog.getByTestId('agent-suite')
   const submit = dialog.getByTestId('agent-launch-submit')
-  expect(zone).toHaveValue('removed/zone')
-  expect(zone).toHaveTextContent('removed/zone')
+  expect(dock).toHaveValue('removed/dock')
+  expect(dock).toHaveTextContent('removed/dock')
   for (const [select, label, value] of [
     [harness, 'pi（不可用）', 'pi'],
     [model, 'removed-model（不可用）', 'removed-model'],
@@ -606,10 +606,10 @@ it('保留不可用的历史选项，修正每项后才允许预览和发起', a
     expect(select).toHaveValue(value)
     expect(within(select).getByRole('option', { name: label })).toBeDisabled()
   }
-  expect(await dialog.findByText('zone「removed/zone」不可用，请选择已登记 zone。')).toBeVisible()
+  expect(await dialog.findByText('Dock「removed/dock」不可用，请选择已登记 Dock。')).toBeVisible()
   expect(submit).toBeDisabled()
   expect(calls.some(call => call.url === '/api/agents/preview' || call.url === '/api/agents')).toBe(false)
-  await pickLaunchOption(user, zone, 'test/alpha')
+  await pickLaunchOption(user, dock, 'test/alpha')
   await user.selectOptions(model, 'default')
   await user.selectOptions(skill, '')
   await user.selectOptions(suite, '')
@@ -621,15 +621,15 @@ it('保留不可用的历史选项，修正每项后才允许预览和发起', a
   await user.click(submit)
   expect(await dialog.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
-    zone: 'test/alpha', harness: 'omp', model: 'default', thinking: 'default', skill: null, suite: null,
+    dock: 'test/alpha', harness: 'omp', model: 'default', thinking: 'default', skill: null, suite: null,
   })
 })
 
-it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
-  const task = { ...TASK, id: 'task-retro', defaultZone: 'test/alpha' }
+it('复盘没有历史目录时不使用 Task 的默认 Dock', async () => {
+  const task = { ...TASK, id: 'task-retro', defaultDock: 'test/alpha' }
   const { calls } = mockFetch((url, method) => {
-    if (url === '/api/zones' && method === 'GET') {
-      return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/docks' && method === 'GET') {
+      return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     }
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
@@ -641,11 +641,11 @@ it('复盘没有历史目录时不使用 Task 的默认 zone', async () => {
   })
 
   render(<AgentLaunchDialog initialTaskId={task.id} retro={{ selector: { agentId: "retro-agent", sessionId: "retro-native", harness: "omp" }, cwd: null }} onClose={() => {}} />)
-  const zone = screen.getByTestId('agent-zone')
+  const dock = screen.getByTestId('agent-dock')
   await vi.waitFor(() => expect(screen.getByTestId('task')).toHaveValue(task.id))
-  await userEvent.setup().click(zone)
-  expect(within(await screen.findByRole('group', { name: '全部 zone' })).getByRole('option', { name: 'test/alpha' })).toBeVisible()
-  expect(zone).toHaveValue('')
+  await userEvent.setup().click(dock)
+  expect(within(await screen.findByRole('group', { name: '全部 Dock' })).getByRole('option', { name: 'test/alpha' })).toBeVisible()
+  expect(dock).toHaveValue('')
   expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
 })
 
@@ -654,8 +654,8 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   let savedSkill = 'teach'
   const second = { ...TASK, id: 'tpl-2', name: '另一 Task', harness: 'pi', suite: 'pi-tools', model: 'pi-model', thinking: 'minimal', skill: 'code-review' }
   const { calls } = mockFetch((url, method, body) => {
-    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
-    if (url === '/api/zones/overview') return jsonResponse(200, { zones: [] })
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+    if (url === '/api/docks/overview') return jsonResponse(200, { docks: [] })
     if (url === '/api/tasks') return jsonResponse(200, {
       tasks: [{ ...TASK, skill: savedSkill }, second],
       options: {
@@ -736,7 +736,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
     ],
   }
   const { calls } = mockFetch((url, method, body) => {
-    if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
+    if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [task], options })
     if (url === '/api/agents/preview') {
       const { harness } = JSON.parse(body!)
@@ -745,7 +745,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
     if (url === '/api/agents' && method === 'POST') return jsonResponse(202, launch('succeeded'))
     return jsonResponse(404, {})
   })
-  render(<AgentLaunchDialog zone="test/alpha" onClose={() => {}} />)
+  render(<AgentLaunchDialog dock="test/alpha" onClose={() => {}} />)
   const preview = screen.getByTestId('agent-name-preview')
   await vi.waitFor(() => expect(preview).toHaveTextContent(PREVIEW.name))
   await showLaunchOptions(user)
@@ -770,7 +770,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
   expect(preview).toHaveAttribute('data-state', 'unavailable')
   expect(submit).toBeDisabled()
   expect(calls.filter(call => call.url === '/api/agents/preview').map(call => JSON.parse(call.body!))).toEqual([
-    { zone: 'test/alpha', taskId: TASK.id, harness: 'omp', suite: 'omp-tools' },
+    { dock: 'test/alpha', taskId: TASK.id, harness: 'omp', suite: 'omp-tools' },
   ])
   expect(calls.some(call => call.url === '/api/agents')).toBe(false)
 
@@ -782,7 +782,7 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
   await user.click(submit)
   expect(await screen.findByTestId('agent-launch-success')).toBeVisible()
   expect(JSON.parse(calls.filter(call => call.url === '/api/agents/preview').at(-1)!.body!)).toEqual({
-    zone: 'test/alpha', taskId: TASK.id, harness: 'pi', suite: choice || null,
+    dock: 'test/alpha', taskId: TASK.id, harness: 'pi', suite: choice || null,
   })
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
     taskId: TASK.id, harness: 'pi', suite: choice || null, model: 'pi-model', thinking: 'minimal', skill: 'teach', expectedName: PREVIEW.name,
@@ -790,22 +790,22 @@ it.each(['pi-tools', ''])('切换 harness 保留不兼容的 Suite，显式选�
   expect(calls.filter(call => call.url.startsWith('/api/tasks') && call.method !== 'GET')).toEqual([])
 })
 
-describe('从 zone 发起 Agent：名称预览与阶段', () => {
-  it('从 zone 行发起 Agent，快捷标题只替换编号，按字面实时预览且不再请求编号', async () => {
+describe('从 Dock 发起 Agent：名称预览与阶段', () => {
+  it('从 Dock 行发起 Agent，快捷标题只替换编号，按字面实时预览且不再请求编号', async () => {
     const user = userEvent.setup()
-    const beta = { ...PREVIEW, zone: 'D:\work\checkout', zoneName: 'beta', name: '[审查] beta · a7f3c2' }
+    const beta = { ...PREVIEW, dock: 'D:\work\checkout', dockName: 'beta', name: '[审查] beta · a7f3c2' }
     const { calls } = mockFetch((url, method) => {
-      if (url === '/api/zones' && method === 'GET') {
+      if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, {
-          zones: [{ id: 'test/alpha', path: PREVIEW.zone }, { id: 'test/beta', path: beta.zone }]
+          docks: [{ id: 'test/alpha', path: PREVIEW.dock }, { id: 'test/beta', path: beta.dock }]
         })
       }
-      if (url === '/api/zones/overview' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
+      if (url === '/api/docks/overview' && method === 'GET') {
+        return jsonResponse(200, { docks: [] })
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
-          tasks: [{ ...TASK, defaultZone: 'test/alpha' }],
+          tasks: [{ ...TASK, defaultDock: 'test/alpha' }],
           options: { harnesses: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] },
         })
       }
@@ -817,16 +817,16 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
 
     render(<App />)
     await user.click(screen.getByTestId('tab-files'))
-    const list = await screen.findByTestId('zone-list')
-    const rows = within(list).getAllByTestId('zone-item')
+    const list = await screen.findByTestId('dock-list')
+    const rows = within(list).getAllByTestId('dock-item')
 
-    await user.click(within(rows[1]).getByTestId('zone-launch-agent'))
+    await user.click(within(rows[1]).getByTestId('dock-launch-agent'))
     const dialog = screen.getByTestId('agent-launch-dialog')
-    expect(within(dialog).getByTestId('agent-zone')).toHaveValue('test/beta')
+    expect(within(dialog).getByTestId('agent-dock')).toHaveValue('test/beta')
 
     const preview = await within(dialog).findByTestId('agent-name-preview')
     await vi.waitFor(() => expect(preview).toHaveTextContent(beta.name))
-    expect(within(dialog).getByTestId('agent-zone')).toHaveValue('test/beta')
+    expect(within(dialog).getByTestId('agent-dock')).toHaveValue('test/beta')
     const title = within(dialog).getByRole('textbox', { name: '快捷标题' })
     expect(title).toBeVisible()
     expect(title).toHaveValue('')
@@ -842,7 +842,7 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     const previewCall = calls.find((call) => call.url === '/api/agents/preview')
     expect(previewCall?.method).toBe('POST')
     expect(JSON.parse(previewCall?.body ?? '{}')).toEqual({
-      zone: 'test/beta',
+      dock: 'test/beta',
       taskId: 'tpl-1',
       harness: 'omp',
       suite: null,
@@ -855,8 +855,8 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     const secondPreview = { ...PREVIEW, taskId: second.id, taskName: second.name, harness: second.harness, agentNo: 'b8c9d0', name: '[发布] alpha · b8c9d0' }
     let attempts = 0
     const { calls } = mockFetch((url, method, body) => {
-      if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: PREVIEW.zone }] })
-      if (url === '/api/zones/overview') return jsonResponse(200, { zones: [] })
+      if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
+      if (url === '/api/docks/overview') return jsonResponse(200, { docks: [] })
       if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { harnesses: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/agents/preview') return jsonResponse(200, JSON.parse(body ?? '{}').taskId === second.id ? secondPreview : PREVIEW)
       if (url === '/api/agents' && method === 'POST') {
@@ -884,7 +884,7 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     const submit = within(dialog).getByTestId('agent-launch-submit')
     await user.click(submit)
     expect(JSON.parse(calls.find((call) => call.url === '/api/agents')?.body ?? '{}')).toEqual({
-      zone: 'test/alpha', taskId: second.id, agentNo: secondPreview.agentNo,
+      dock: 'test/alpha', taskId: second.id, agentNo: secondPreview.agentNo,
       quickTitle: '发布  {agent.no}', expectedName: '[发布] alpha · 发布  {agent.no}', input: '',
       harness: 'pi', suite: null, model: 'default', thinking: 'default', skill: null,
     })
@@ -903,11 +903,11 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     const user = userEvent.setup()
     let polls = 0
     const { calls } = mockFetch((url, method) => {
-      if (url === '/api/zones' && method === 'GET') {
-        return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+      if (url === '/api/docks' && method === 'GET') {
+        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       }
-      if (url === '/api/zones/overview' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
+      if (url === '/api/docks/overview' && method === 'GET') {
+        return jsonResponse(200, { docks: [] })
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
@@ -963,7 +963,7 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     const launchCall = calls.find((call) => call.url === '/api/agents')
     const body = JSON.parse(launchCall?.body ?? '{}')
     expect(body).toEqual({
-      zone: 'test/alpha',
+      dock: 'test/alpha',
       taskId: 'tpl-1',
       agentNo: PREVIEW.agentNo,
       expectedName: PREVIEW.name,
@@ -983,7 +983,7 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     let resolveRetry!: (response: Response) => void
     const retryResponse = new Promise<Response>((resolve) => { resolveRetry = resolve })
     const { calls } = mockFetch((url, method) => {
-      if (url === '/api/zones') return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+      if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       if (url === '/api/tasks') {
         return jsonResponse(200, {
           tasks: [TASK],
@@ -1006,7 +1006,7 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
       }
       return jsonResponse(404, {})
     })
-    render(<AgentLaunchDialog zone="test/alpha" onClose={() => {}} />)
+    render(<AgentLaunchDialog dock="test/alpha" onClose={() => {}} />)
     const dialog = screen.getByTestId('agent-launch-dialog')
     const title = within(dialog).getByRole('textbox', { name: '快捷标题' })
     const input = within(dialog).getByTestId('agent-input')
@@ -1040,9 +1040,9 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
     expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
     const bodies = calls.filter((call) => call.url === '/api/agents').map((call) => JSON.parse(call.body ?? '{}'))
     expect(bodies).toEqual([
-      { zone: 'test/alpha', taskId: TASK.id, agentNo: PREVIEW.agentNo,
+      { dock: 'test/alpha', taskId: TASK.id, agentNo: PREVIEW.agentNo,
         expectedName, quickTitle, input: '保留我的初始指示', harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
-      { zone: 'test/alpha', taskId: TASK.id, agentNo: PREVIEW.agentNo,
+      { dock: 'test/alpha', taskId: TASK.id, agentNo: PREVIEW.agentNo,
         expectedName, quickTitle, input: '保留我的初始指示', harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null },
     ])
     expect(calls.filter((call) => call.url === '/api/agents/preview')).toHaveLength(1)
@@ -1071,11 +1071,11 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
   it('就绪或提交任一失败都不显示成功，并保留已知定位信息', async () => {
     const user = userEvent.setup()
     mockFetch((url, method) => {
-      if (url === '/api/zones' && method === 'GET') {
-        return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+      if (url === '/api/docks' && method === 'GET') {
+        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       }
-      if (url === '/api/zones/overview' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
+      if (url === '/api/docks/overview' && method === 'GET') {
+        return jsonResponse(200, { docks: [] })
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
@@ -1121,11 +1121,11 @@ describe('从 zone 发起 Agent：名称预览与阶段', () => {
   it('AH07 空正文仍可启动，成功时明确无需发送', async () => {
     const user = userEvent.setup()
     const { calls } = mockFetch((url, method) => {
-      if (url === '/api/zones' && method === 'GET') {
-        return jsonResponse(200, { zones: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
+      if (url === '/api/docks' && method === 'GET') {
+        return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       }
-      if (url === '/api/zones/overview' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
+      if (url === '/api/docks/overview' && method === 'GET') {
+        return jsonResponse(200, { docks: [] })
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {

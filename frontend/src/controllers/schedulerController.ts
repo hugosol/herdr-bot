@@ -5,7 +5,7 @@ export type MapParameterProperty = { type: 'string' | 'number' | 'integer' | 'bo
 export type MapParameterSchema = { type: 'object'; properties: Record<string, MapParameterProperty>; required?: string[]; additionalProperties?: boolean }
 export type MapFileInput = MapFileRule & { required: boolean; parameters?: 'json' | 'text'; schema?: MapParameterSchema }
 type MapRule<File> = { description?: string; files?: File[] }
-type MapLaunchDefaults = { default_manager_task_id?: string; default_zone?: string }
+type MapLaunchDefaults = { default_manager_task_id?: string; default_dock?: string }
 type MapRules = MapLaunchDefaults & { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
 type MapRulesDraft = MapRules & { revision: BotRevision }
 
@@ -44,7 +44,7 @@ async function writeDefinition(url: string, payload: unknown, valid: (value: unk
 function isInputRule(value: unknown): value is InputRule[] {
   return Array.isArray(value) && new Set(value.map(rule => rule?.id)).size === value.length && value.every(rule =>
     typeof rule === 'object' && rule !== null && !Array.isArray(rule) && typeof rule.id === 'string' &&
-    (rule.type === 'file' ? typeof rule.path === 'string' && (!('zone_id' in rule) || typeof rule.zone_id === 'string') && Object.keys(rule).every(key => ['id', 'type', 'path', 'zone_id'].includes(key))
+    (rule.type === 'file' ? typeof rule.path === 'string' && (!('dock_id' in rule) || typeof rule.dock_id === 'string') && Object.keys(rule).every(key => ['id', 'type', 'path', 'dock_id'].includes(key))
       : rule.type === 'run' ? typeof rule.run_file_ref === 'string' && Object.keys(rule).every(key => ['id', 'type', 'run_file_ref'].includes(key))
       : rule.type === 'node' && typeof rule.source_node_ref === 'string' && typeof rule.node_output_ref === 'string' && Object.keys(rule).every(key => ['id', 'type', 'source_node_ref', 'node_output_ref'].includes(key))))
 }
@@ -94,21 +94,21 @@ function isMapRule(value: unknown, input: boolean): boolean {
 function hasValidMapRules(value: object): boolean {
   return !('input_requirements' in value) && !('input_files' in value) &&
     (!('default_manager_task_id' in value) || typeof value.default_manager_task_id === 'string') &&
-    (!('default_zone' in value) || typeof value.default_zone === 'string') &&
+    (!('default_dock' in value) || typeof value.default_dock === 'string') &&
     (!('map_input_rule' in value) || isMapRule(value.map_input_rule, true)) &&
     (!('map_output_rule' in value) || isMapRule(value.map_output_rule, false))
 }
 
-export function nodeZoneProblem(zone: unknown, inputRule: unknown): string | null {
-  if (typeof zone === 'string') return null
-  if (typeof zone !== 'object' || zone === null || Array.isArray(zone) || !('type' in zone) || zone.type !== 'dynamic' || Object.keys(zone).some(key => key !== 'type' && key !== 'input_id')) {
-    return 'zone 必须是固定 ID、手动动态 zone 或输入驱动的动态 zone。'
+export function nodeDockProblem(dock: unknown, inputRule: unknown): string | null {
+  if (typeof dock === 'string') return null
+  if (typeof dock !== 'object' || dock === null || Array.isArray(dock) || !('type' in dock) || dock.type !== 'dynamic' || Object.keys(dock).some(key => key !== 'type' && key !== 'input_id')) {
+    return 'Dock 必须是固定 ID、手动动态 Dock 或输入驱动的动态 Dock。'
   }
-  if (!('input_id' in zone)) return null
-  const id = zone.input_id
-  if (typeof id !== 'string' || !id.trim()) return '请填写动态 zone 的节点输入 ID。'
+  if (!('input_id' in dock)) return null
+  const id = dock.input_id
+  if (typeof id !== 'string' || !id.trim()) return '请填写动态 Dock 的节点输入 ID。'
   if (!Array.isArray(inputRule) || !inputRule.some(rule => rule && typeof rule === 'object' && rule.id === id)) {
-    return '动态 zone 的节点输入 ID 必须存在于本节点的 input_rule。'
+    return '动态 Dock 的节点输入 ID 必须存在于本节点的 input_rule。'
   }
   return null
 }
@@ -117,7 +117,7 @@ function isMap(value: unknown): value is WorkflowMap {
   return typeof value === 'object' && value !== null && (!('group' in value) || value.group == null || (typeof value.group === 'string' && value.group.length > 0 && value.group.trim() === value.group)) && 'title' in value && typeof value.title === 'string' &&
     hasValidMapRules(value) &&
     'description' in value && typeof value.description === 'string' && 'nodes' in value && typeof value.nodes === 'object' && value.nodes !== null && !Array.isArray(value.nodes) &&
-    Object.values(value.nodes).every(node => node && typeof node.title === 'string' && typeof node.bot_id === 'string' && typeof node.input === 'string' && (!('end_node' in node) || typeof node.end_node === 'boolean') && !('inputs' in node) && (!('input_rule' in node) || isInputRule(node.input_rule)) && (!('output_rule' in node) || isOutputRule(node.output_rule)) && !nodeZoneProblem(node.zone, node.input_rule) && Array.isArray(node.blocked_by) && node.blocked_by.every((id: unknown) => typeof id === 'string'))
+    Object.values(value.nodes).every(node => node && typeof node.title === 'string' && typeof node.bot_id === 'string' && typeof node.input === 'string' && (!('end_node' in node) || typeof node.end_node === 'boolean') && !('inputs' in node) && (!('input_rule' in node) || isInputRule(node.input_rule)) && (!('output_rule' in node) || isOutputRule(node.output_rule)) && !nodeDockProblem(node.dock, node.input_rule) && Array.isArray(node.blocked_by) && node.blocked_by.every((id: unknown) => typeof id === 'string'))
 }
 
 function isCatalog(value: unknown): value is MapCatalog {
@@ -130,10 +130,10 @@ export async function deleteMap(file: string): Promise<MapCatalog> {
   return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/delete`, {}, isCatalog, 'Map 删除') as MapCatalog
 }
 
-export type InputRule = { id: string; type: 'file'; path: string; zone_id?: string } | { id: string; type: 'node'; source_node_ref: string; node_output_ref: string } | { id: string; type: 'run'; run_file_ref: string }
+export type InputRule = { id: string; type: 'file'; path: string; dock_id?: string } | { id: string; type: 'node'; source_node_ref: string; node_output_ref: string } | { id: string; type: 'run'; run_file_ref: string }
 export type OutputRule = { id: string }
 
-export type NodeZone = string | { type: 'dynamic'; input_id?: never } | { type: 'dynamic'; input_id: string }
+export type NodeDock = string | { type: 'dynamic'; input_id?: never } | { type: 'dynamic'; input_id: string }
 
 export type MapNode = {
   title: string
@@ -142,7 +142,7 @@ export type MapNode = {
   input: string
   input_rule?: InputRule[]
   output_rule?: OutputRule[]
-  zone: NodeZone
+  dock: NodeDock
   blocked_by: string[]
   auto_approved?: boolean
   auto_close?: boolean

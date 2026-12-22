@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startServer, type E2EServer, type TaskView } from '../support/support'
-import { switchToTaskList, zoneRowFor } from '../support/ui'
+import { switchToTaskList, dockRowFor } from '../support/ui'
 
 test.use({ trace: 'on' })
 let server: E2EServer
@@ -66,12 +66,12 @@ async function request(endpoint: string, body?: unknown, method = 'POST') {
 async function setup() {
   server = await startServer({ herdr: {} })
   fs.writeFileSync(server.metadataFile, catalog())
-  const zonePath = path.join(path.dirname(server.metadataFile), 'recovery-zone')
-  fs.mkdirSync(zonePath)
-  const zone = (await request('/api/zones', { id: 'test/zone', path: zonePath })).body.zones[0].id as string
+  const dockPath = path.join(path.dirname(server.metadataFile), 'recovery-dock')
+  fs.mkdirSync(dockPath)
+  const dock = (await request('/api/docks', { id: 'test/dock', path: dockPath })).body.docks[0].id as string
   const saved = await request('/api/tasks', PRESET)
   expect(saved.status).toBe(200)
-  return { zone, saved: saved.body.tasks[0] as TaskView }
+  return { dock, saved: saved.body.tasks[0] as TaskView }
 }
 async function edit(page: Page, id: string) {
   await page.goto(server.baseURL)
@@ -87,8 +87,8 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true })
   await info.attach(name, { path: info.outputPath(`${name}.png`), contentType: 'image/png' })
 }
-async function launchAgent(zone: string, id: string, agentNo = 'a7f3c2') {
-  return request('/api/agents', { zone, taskId: id, agentNo, input: '恢复检查' })
+async function launchAgent(dock: string, id: string, agentNo = 'a7f3c2') {
+  return request('/api/agents', { dock, taskId: id, agentNo, input: '恢复检查' })
 }
 async function succeeded(result: { status: number; body: { launchId: string } }) {
   expect(result.status).toBe(202)
@@ -100,7 +100,7 @@ async function succeeded(result: { status: number; body: { launchId: string } })
 // Observe the actual selected ID, explicit unavailable message, unchanged public read after navigation,
 // and a user-selected replacement independently read back after explicit save.
 test('已移除的模型仍可辨认，导航不修正，显式更换后保存准确', async ({ page }, info) => {
-  const { zone, saved } = await setup()
+  const { dock, saved } = await setup()
   fs.writeFileSync(server.metadataFile, catalog(''))
   await edit(page, saved.id)
   await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
@@ -112,7 +112,7 @@ test('已移除的模型仍可辨认，导航不修正，显式更换后保存�
   await expect(page.getByTestId('task-form-error')).toContainText('archive-model')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual(saved)
   expect((await request(`/api/tasks/${saved.id}`, PRESET, 'PUT')).status).toBe(400)
-  expect((await launchAgent(zone, saved.id)).status).toBe(400)
+  expect((await launchAgent(dock, saved.id)).status).toBe(400)
   expect(server.herdrCalls()).toEqual([])
   expect(server.herdrTabs()).toEqual([])
   await screenshot(page, info, 'removed-model-before-correction')
@@ -124,14 +124,14 @@ test('已移除的模型仍可辨认，导航不修正，显式更换后保存�
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual({ ...saved, model: 'default', thinking: 'default' })
-  await succeeded(await launchAgent(zone, saved.id))
+  await succeeded(await launchAgent(dock, saved.id))
   await screenshot(page, info, 'removed-model-corrected')
 })
 
 // P28/P29: a formerly supported level remains selected and visibly unavailable, not defaulted.
 // High still exists for Pi, but is no longer applicable to this OMP model.
 test('适用 thinking 被移除时保留原级别，用户明确改选后才能保存发起', async ({ page }, info) => {
-  const { zone, saved } = await setup()
+  const { dock, saved } = await setup()
   fs.writeFileSync(server.metadataFile, catalog(MODEL.replace("omp = ['low', 'high'], pi = ['low']", "omp = ['low'], pi = ['low', 'high']")))
   await edit(page, saved.id)
   await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
@@ -143,7 +143,7 @@ test('适用 thinking 被移除时保留原级别，用户明确改选后才能�
   await expect(page.getByTestId('task-form-error')).toContainText('high')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual(saved)
   expect((await request(`/api/tasks/${saved.id}`, PRESET, 'PUT')).status).toBe(400)
-  expect((await launchAgent(zone, saved.id)).status).toBe(400)
+  expect((await launchAgent(dock, saved.id)).status).toBe(400)
   expect(server.herdrCalls()).toEqual([])
   expect(server.herdrTabs()).toEqual([])
   await screenshot(page, info, 'removed-thinking-before-correction')
@@ -154,7 +154,7 @@ test('适用 thinking 被移除时保留原级别，用户明确改选后才能�
   await page.getByTestId('save-task').click()
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual({ ...saved, thinking: 'low' })
-  await succeeded(await launchAgent(zone, saved.id))
+  await succeeded(await launchAgent(dock, saved.id))
 })
 
 // S1/S2/S3, P27: both pages have genuinely loaded the old valid choices before the file changes.
@@ -166,16 +166,16 @@ for (const scenario of [
 
 ]) {
   test(`旧页面${scenario.name}后保存及发起按当前目录拒绝`, async ({ page, context }, info) => {
-    const { zone, saved } = await setup()
+    const { dock, saved } = await setup()
     await edit(page, saved.id)
     await expect(page.getByTestId('task-model')).toHaveValue('archive-model')
     await expect(page.getByTestId('task-thinking')).toHaveValue('high')
     const creator = await context.newPage()
     await creator.goto(server.baseURL)
     await creator.getByTestId('tab-files').click()
-    await zoneRowFor(creator, zone).getByTestId('zone-launch-agent').click()
+    await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
-    const preview = await request('/api/agents/preview', { zone, taskId: saved.id })
+    const preview = await request('/api/agents/preview', { dock, taskId: saved.id })
     expect(preview.status).toBe(200)
     fs.writeFileSync(server.metadataFile, catalog(scenario.model))
     await summary(page)
@@ -187,7 +187,7 @@ for (const scenario of [
     await expect(creator.getByTestId('agent-launch-success')).toHaveCount(0)
     expect((await request('/api/tasks', PRESET)).status).toBe(400)
     expect((await request(`/api/tasks/${saved.id}`, PRESET, 'PUT')).status).toBe(400)
-    expect((await launchAgent(zone, saved.id, preview.body.agentNo)).status).toBe(400)
+    expect((await launchAgent(dock, saved.id, preview.body.agentNo)).status).toBe(400)
     expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual(saved)
     expect(server.herdrCalls()).toEqual([])
     expect(server.herdrTabs()).toEqual([])
@@ -199,7 +199,7 @@ for (const scenario of [
 // P30: a genuinely unknown persisted model must not poison parsing of a neighboring task.
 // The literal JSON fixture is externally written; expected records are not obtained from the parser.
 test('同一真实持久文件的未知模型不阻止有效 Task 读取编辑和发起', async ({ page }, info) => {
-  const { zone } = await setup()
+  const { dock } = await setup()
   const invalid = { id: 'unknown-model', ...PRESET, model: 'never-known-model' }
   const valid = { id: 'valid-neighbor', ...PRESET, name: '有效邻居', model: 'default', thinking: 'default' }
   fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [invalid, valid] }))
@@ -208,7 +208,7 @@ test('同一真实持久文件的未知模型不阻止有效 Task 读取编辑�
   expect(listed.body.tasks).toEqual([invalid, valid])
   expect((await request('/api/tasks/unknown-model')).body.task).toEqual(invalid)
   expect((await request('/api/tasks/valid-neighbor')).body.task).toEqual(valid)
-  expect((await launchAgent(zone, invalid.id)).status).toBe(400)
+  expect((await launchAgent(dock, invalid.id)).status).toBe(400)
   expect(server.herdrCalls()).toEqual([])
   expect(server.herdrTabs()).toEqual([])
   await edit(page, invalid.id)
@@ -224,7 +224,7 @@ test('同一真实持久文件的未知模型不阻止有效 Task 读取编辑�
   await expect(page.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
   expect((await request('/api/tasks/valid-neighbor')).body.task).toEqual({ ...valid, name: '有效邻居已编辑', prompt: '邻居新指示\n第二行' })
   expect((await request('/api/tasks/unknown-model')).body.task).toEqual(invalid)
-  await succeeded(await launchAgent(zone, valid.id))
+  await succeeded(await launchAgent(dock, valid.id))
   const prompts = server.herdrCalls().filter(call => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toMatch(/^邻居新指示\n第二行\n\n恢复检查(?:\n\n|$)/)
@@ -241,14 +241,14 @@ thinking = { omp = ['medium'], pi = [] }
 // Violation: a last-known-good cache hides failure or continues using the old native mapping after repair.
 for (const fault of ['损坏', '移走']) {
   test(`运行中${fault}元数据明确失败，同一实例修复后使用新选项及映射`, async ({ page, context }, info) => {
-    const { zone, saved } = await setup()
+    const { dock, saved } = await setup()
     const originalStorage = fs.readFileSync(server.storageFile, 'utf8')
     const originalURL = server.baseURL
     await edit(page, saved.id)
     const creator = await context.newPage()
     await creator.goto(server.baseURL)
     await creator.getByTestId('tab-files').click()
-    await zoneRowFor(creator, zone).getByTestId('zone-launch-agent').click()
+    await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
     if (fault === '损坏') fs.writeFileSync(server.metadataFile, 'models = [not valid TOML')
     else fs.renameSync(server.metadataFile, `${server.metadataFile}.moved`)
@@ -262,7 +262,7 @@ for (const fault of ['损坏', '移走']) {
     for (const result of [
       await request('/api/tasks', PRESET),
       await request(`/api/tasks/${saved.id}`, PRESET, 'PUT'),
-      await launchAgent(zone, saved.id),
+      await launchAgent(dock, saved.id),
     ]) {
       expect(result.status).toBe(500)
       expect(result.body.message).toContain(server.metadataFile)
@@ -283,7 +283,7 @@ for (const fault of ['损坏', '移走']) {
     await screenshot(page, info, 'runtime-metadata-save-error')
     await screenshot(creator, info, 'runtime-metadata-create-error')
     await creator.getByTestId('agent-launch-close').click()
-    await zoneRowFor(creator, zone).getByTestId('zone-launch-agent').click()
+    await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-load-error')).toContainText(server.metadataFile)
     await creator.getByTestId('agent-launch-close').click()
     await page.getByTestId('task-cancel').click()
@@ -310,11 +310,11 @@ for (const fault of ['损坏', '移走']) {
     const fixed = { ...PRESET, model: 'fresh-model', thinking: 'medium' }
     expect((await request(`/api/tasks/${saved.id}`)).body.task).toEqual({ id: saved.id, ...fixed })
     expect((await request(`/api/tasks/${saved.id}`, fixed, 'PUT')).status).toBe(200)
-    await zoneRowFor(creator, zone).getByTestId('zone-launch-agent').click()
+    await dockRowFor(creator, dock).getByTestId('dock-launch-agent').click()
     await expect(creator.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
     await creator.getByTestId('agent-launch-submit').click()
     await expect(creator.getByTestId('agent-launch-success')).toBeVisible()
-    await succeeded(await launchAgent(zone, saved.id))
+    await succeeded(await launchAgent(dock, saved.id))
     const starts = server.herdrCalls().filter(call => call.kind === 'agent_start')
     expect(starts).toHaveLength(2)
     for (const start of starts) {

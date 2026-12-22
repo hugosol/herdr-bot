@@ -17,7 +17,7 @@ test('Map node manager is editable and referenced Map deletion is refused withou
   const capability = JSON.stringify({ id: 'nested', name: 'Nested', when: '', description: '', input_rule: '', output_rule: '', map_file: 'child.json' })
   fs.writeFileSync(path.join(maps, 'child.json'), target)
   fs.writeFileSync(path.join(bots, 'nested.json'), capability)
-  fs.writeFileSync(path.join(maps, 'parent.json'), JSON.stringify({ title: 'Parent', description: '', nodes: { call: { title: 'Call child', bot_id: 'nested', input: 'literal input', zone: 'node-zone', blocked_by: [] } } }))
+  fs.writeFileSync(path.join(maps, 'parent.json'), JSON.stringify({ title: 'Parent', description: '', nodes: { call: { title: 'Call child', bot_id: 'nested', input: 'literal input', dock: 'node-dock', blocked_by: [] } } }))
   await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: 'Parent', exact: true }).click()

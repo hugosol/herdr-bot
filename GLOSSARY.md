@@ -1,8 +1,8 @@
 # herdr-bot
 
-Windows 上的 Agent 对话主界面。Task 是可复用的发起预设，Harness 是运行会话的宿主，Session 是原生会话。zone 是由各 server 绑定本地目录的稳定工作位置。
+Windows 上的 Agent 对话主界面。Task 是可复用的发起预设，Harness 是运行会话的宿主，Session 是原生会话。Dock 是由各 server 绑定本地目录的稳定工作位置。
 
-Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-bot 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。Orchestrate 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
+Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-bot 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。Orchestrate 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
 
 ## Task 与 Agent
 
@@ -14,9 +14,9 @@ _Avoid_: Bot, bot-template, 模板, 对话实例
 随单个 Task 保存的卡片外观，正面与背面的样式可独立选择。卡面样式不决定卡片的翻转方式、展示的信息、可用操作或发起 Agent 的资格。
 _Avoid_: 分组主题, Agent 主题, Task 类型
 
-**Task 默认 zone**:
+**Task 默认 Dock**:
 Task 为用户从 task 入口发起 Agent 提供的初始工作位置选择，不是强制执行位置，也不是其他发起入口的后备位置。
-_Avoid_: 固定工作目录, 全局默认 zone, 动态 zone
+_Avoid_: 固定工作目录, 全局默认 Dock, 动态 Dock
 
 **Suite（场景工具集）**:
 面向一种场景、只适用于 Pi 或 OMP 其中一种宿主的可复用工具配置。多个 Task 可共用一个 Suite，每个 Task 至多选择一个与其 Harness 匹配的 Suite。
@@ -91,7 +91,7 @@ _Avoid_: 发起 ID, Agent 显示编号, 原生会话 ID
 _Avoid_: Agent ID, 原生会话 ID, 临时名称, 顺序号
 
 **发起 Agent（Launch Agent）**:
-在所选 zone 按本次发起配置与会话环境配置启动 Harness。Task 提供可覆盖的默认值，发起不保证新建原生会话，也不同于恢复指定历史会话。
+在所选 Dock 按本次发起配置与会话环境配置启动 Harness。Task 提供可覆盖的默认值，发起不保证新建原生会话，也不同于恢复指定历史会话。
 _Avoid_: 创建 Task, 强制新建原生会话
 
 **发起 ID（Launch ID）**:
@@ -167,7 +167,7 @@ _Avoid_: 发起名称, Agent 分组名称
 _Avoid_: 命名规则, 原生会话名称, Agent 备忘
 
 **发起名称**:
-使用 Task 发起 Agent 时统一采用「[Task 名称] zone ID 末段 · 快捷标题」的名称；未填写快捷标题时，末项为 Agent 显示编号。它与原生会话名称相互独立，不随原生会话改名或来源 Task 的修改而改变。
+使用 Task 发起 Agent 时统一采用「[Task 名称] Dock ID 末段 · 快捷标题」的名称；未填写快捷标题时，末项为 Agent 显示编号。它与原生会话名称相互独立，不随原生会话改名或来源 Task 的修改而改变。
 _Avoid_: 原生会话名称, Task 名称
 
 **Harness（宿主）**:
@@ -261,8 +261,8 @@ _Avoid_: Harness, Agent 接入资格, 发起模式
 _Avoid_: herdr-bot, 本项目
 
 **Herdr Workspace**:
-herdr 中承载 Tab 的分组，发起 Agent 时的新 Tab 归属于某个 Herdr Workspace；它不同于 zone。
-_Avoid_: zone, Git 工作树, 会话工作目录
+herdr 中承载 Tab 的分组，发起 Agent 时的新 Tab 归属于某个 Herdr Workspace；它不同于 Dock。
+_Avoid_: Dock, Git 工作树, 会话工作目录
 
 **Herdr Tab 标题**:
 herdr-bot 创建 Herdr Tab 时使用的名称。发起时取发起名称，恢复时取所选会话当时已知的显示名称，打开后不随会话改名而更新。
@@ -280,12 +280,12 @@ _Avoid_: Task 列表, 会话管理后台
 主界面管理 Task 的 tab，不是实际对话列表。
 _Avoid_: Agent 列表, Task 管理后台
 
-**zone 入口**:
-主界面管理 zone 登记、进入文件浏览及发起 Agent 的 tab；登记路径属于服务所在电脑。
+**dock 入口**:
+主界面管理 Dock 登记、进入文件浏览及发起 Agent 的 tab；登记路径属于服务所在电脑。
 _Avoid_: 浏览器目录列表, 控制面板
 
 **trigger 入口**:
-主界面工作组中查看自动触发规则及编辑其触发条件与主动作的 tab，与 orchestrate、agent、zone 并列；保存规则不代表立即执行。
+主界面工作组中查看自动触发规则及编辑其触发条件与主动作的 tab，与 orchestrate、agent、dock 并列；保存规则不代表立即执行。
 _Avoid_: Task 发起配置, 执行监控, 降级规则编辑器
 
 **源码版**:
@@ -455,7 +455,7 @@ _Avoid_: 主界面, 管理后台, 仪表盘
 ## scheduler 与工作定义
 
 **定义数据（meta-data）**:
-可重复用于发起对话或组织流程的定义，包括 Task 预设、Task 选项目录、Suite 包、Bot 能力定义和 Map 工作定义；可由用户手工维护或通过主界面编辑，不包含 Run 运行事实、Agent 历史或 zone 登记。
+可重复用于发起对话或组织流程的定义，包括 Task 预设、Task 选项目录、Suite 包、Bot 能力定义和 Map 工作定义；可由用户手工维护或通过主界面编辑，不包含 Run 运行事实、Agent 历史或 Dock 登记。
 _Avoid_: 运行数据, 仅手工维护的数据
 
 **运行数据**:
@@ -476,23 +476,23 @@ _Avoid_: Task 列表, Agent 列表, Bot 执行器
 
 **scheduler 入口**:
 主界面浏览和编辑服务级 Map、依赖图及共享 Bot 能力说明，并显式发起 Map 的 tab；静态定义的保存与实际运行是不同动作。
-_Avoid_: 执行器, 运行监控, zone 计划
+_Avoid_: 执行器, 运行监控, Dock 计划
 
 **Map**:
-服务级静态工作定义，由一组 node 及其前置依赖组成，不属于某个 zone；它不是执行实例或运行状态。
+服务级静态工作定义，由一组 node 及其前置依赖组成，不属于某个 Dock；它不是执行实例或运行状态。
 _Avoid_: 运行实例, Agent, 执行路由
 
 **node**:
-某张 Map 内的一项具体工作定义，引用共享 Bot 并给出本次输入、执行位置约定与前置依赖；执行位置可以固定为一个 zone ID，也可以声明为动态 zone。同一 Bot 可用于多项不同工作。
+某张 Map 内的一项具体工作定义，引用共享 Bot 并给出本次输入、执行位置约定与前置依赖；执行位置可以固定为一个 Dock ID，也可以声明为动态 Dock。同一 Bot 可用于多项不同工作。
 _Avoid_: 执行实例, Task, 运行中的任务
 
 **结束节点（end node）**:
 Map 显式标记、由普通 Task 发起 Agent 并交给用户继续的唯一末端 node。它标志的是流程交给用户，不是最终业务完成；结束条件见[使用说明](meta-data/docs/usage.md#结束节点交给用户继续)。
 _Avoid_: 自动完成节点, 最后发起的节点, 已完成节点
 
-**动态 zone**:
-Map 中不预设 zone ID 的执行位置约定，每次执行由管理者明确指定，或从该节点声明的输入材料取得。选址来源属于工作定义，实际执行位置属于运行事实。派发规则见[运行说明](meta-data/docs/workflow-runtime.md)。
-_Avoid_: 默认 zone, 自动创建 zone, 目录路径, Map 配置覆盖
+**动态 Dock**:
+Map 中不预设 Dock ID 的执行位置约定，每次执行由管理者明确指定，或从该节点声明的输入材料取得。选址来源属于工作定义，实际执行位置属于运行事实。派发规则见[运行说明](meta-data/docs/workflow-runtime.md)。
+_Avoid_: 默认 Dock, 自动创建 Dock, 目录路径, Map 配置覆盖
 
 **Bot**:
 面向规划者和调用者的可复用能力接口，以适用性（when）、能力描述（description）、输入摘要（input_rule）及成果摘要（output_rule）帮助发现、选用和组合。可引用 Task、用户维护的 TypeScript 脚本或 Map，三者互斥；未绑定是不可运行的草稿。绑定 chief Task 的 Bot 可由 Trigger 发起 chief Agent，不是普通 Map node 或 chief 委派的工作执行者。四个描述字段可以为空，不决定是否绑定目标；摘要不是 Task 的 task launch config、实际委托、机器校验规则、执行指令或能力已验证的证明。
@@ -618,34 +618,34 @@ _Avoid_: orchestrate, 前端入口, 编排页面
 pi-durable 的持久对话单元，具有独立身份，可被委派或派生为其他 conversation；它不是 herdr-bot 的 Agent 分组，也不是一次进程运行。
 _Avoid_: 对话, Agent, 原生会话
 
-## zone 与文件
+## Dock 与文件
 
-**zone**:
+**Dock**:
 以稳定身份引用的逻辑工作位置，由各 server 分别绑定到本地目录；本地目录也是文件浏览的根边界，可以是普通目录或 Git 工作树。
-_Avoid_: workspace, 工作区, 仓库
+_Avoid_: Zone, Workspace, 工作区, 仓库
 
-**zone ID（zone_id）**:
-可跨 server 共用的 zone 身份，不随本机目录或仓库来源改变；它不是目录地址，也不保证不同 server 上的文件内容相同。
+**Dock ID**:
+可跨 server 共用的 Dock 身份，不随本机目录或仓库来源改变；它不是目录地址，也不保证不同 server 上的文件内容相同。
 _Avoid_: 本机路径, GitHub 仓库地址
 
-**zone 本机绑定**:
-某个 server 上 zone ID 与一个本地目录的对应关系；不同 ID 可以指向同一目录，不因此获得文件隔离。
+**Dock 本机绑定**:
+某个 server 上 Dock ID 与一个本地目录的对应关系；不同 ID 可以指向同一目录，不因此获得文件隔离。
 _Avoid_: 文件同步, 仓库克隆
 
 **提示词配置引用**:
-可复用指示对服务当前已加载配置值的引用，与程序使用同一份值，不单独维护提示词词典；它不决定 zone 的实际执行目录，也不替换用户输入。
-_Avoid_: 独立提示词词典, zone 本机绑定, 用户输入替换, 系统环境变量
+可复用指示对服务当前已加载配置值的引用，与程序使用同一份值，不单独维护提示词词典；它不决定 Dock 的实际执行目录，也不替换用户输入。
+_Avoid_: 独立提示词词典, Dock 本机绑定, 用户输入替换, 系统环境变量
 
-**zone 登记列表**:
-同一 herdr-bot 实例保存并由电脑与手机共享的 zone 集合；取消登记不删除目录或文件。
+**Dock 登记列表**:
+同一 herdr-bot 实例保存并由电脑与手机共享的 Dock 集合；取消登记不删除目录或文件。
 _Avoid_: 本机收藏夹, 浏览器目录列表
 
-**zone 创建父目录**:
-显式配置的服务器目录，新 zone 只能作为它的直接子目录创建。
+**Dock 创建父目录**:
+显式配置的服务器目录，新 Dock 只能作为它的直接子目录创建。
 _Avoid_: 默认目录, 固定根目录
 
 **文件浏览视图**:
-zone 内展示目录树与文件内容的视图，普通目录与 Git 工作树共用。
+Dock 内展示目录树与文件内容的视图，普通目录与 Git 工作树共用。
 _Avoid_: 变更视图, diff 视图
 
 **HTML 阅读模式**:
@@ -653,7 +653,7 @@ _Avoid_: 变更视图, diff 视图
 _Avoid_: 源码预览, 浏览器全屏
 
 **HTML 阅读位置**:
-某个 zone 内正在阅读的 HTML 文件及其滚动位置，不包含折叠内容的展开状态。
+某个 Dock 内正在阅读的 HTML 文件及其滚动位置，不包含折叠内容的展开状态。
 _Avoid_: 文件源码选择, 折叠状态, 会话恢复
 
 **待提交变更**:
@@ -697,7 +697,7 @@ _Avoid_: 合并提交, 被合并分支的全部历史
 _Avoid_: 评论, 差异摘要, 待提交的草稿
 
 **变更视图**:
-Git zone 内审查文件差异的视图，默认展示待提交变更，也可比较固定提交与当前工作树，或查看提交间差异。当前工作树只能作为比较目标，比较选择不改变文件浏览视图的内容和着色。
+Git Dock 内审查文件差异的视图，默认展示待提交变更，也可比较固定提交与当前工作树，或查看提交间差异。当前工作树只能作为比较目标，比较选择不改变文件浏览视图的内容和着色。
 _Avoid_: 文件浏览视图, 远端差异视图
 
 **差异文件数**:

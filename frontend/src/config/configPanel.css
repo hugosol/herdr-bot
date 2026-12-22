@@ -98,7 +98,7 @@
 .environment-dependency pre:empty::before { content: '无输出'; color: var(--nier-muted); }
 .environment-suite h3 { margin: 0 0 4px; font-size: inherit; }
 .environment-dependencies { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
-.zone-dialog.environment-confirm { width: min(44rem, calc(100% - 2rem)); color: var(--nier-ink); }
+.dock-dialog.environment-confirm { width: min(44rem, calc(100% - 2rem)); color: var(--nier-ink); }
 .environment-confirm ul { overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
 .environment-confirm li { padding-inline: 0; color: var(--nier-muted); }
 .environment-confirm .environment-command { display: block; margin: 4px 0; color: var(--nier-ink); white-space: pre-wrap; }

@@ -15,7 +15,7 @@ test('browses configured Trigger definitions without changing files or executing
     const triggerBytes = JSON.stringify([
       {
         id: 'review-reminder', enabled: false, condition: { type: 'cron', expression: '15 9 * * 1', time_zone: 'Asia/Shanghai' },
-        action: { type: 'call_bot', bot_id: 'review', zone_id: 'review-zone', input, file_inputs: [{ id: 'notes', zone_id: 'source-zone', path: 'docs/notes.md' }] },
+        action: { type: 'call_bot', bot_id: 'review', dock_id: 'review-dock', input, file_inputs: [{ id: 'notes', dock_id: 'source-dock', path: 'docs/notes.md' }] },
         fallbacks: [
           { on: { domain: 'map', error: 'HarnessStartRejected' }, action: { type: 'send_message', target: { type: 'agent', agent_id: 'agent-archive' }, input: 'first fallback' } },
           { on: { domain: 'agent', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second fallback' } },
@@ -36,7 +36,7 @@ test('browses configured Trigger definitions without changing files or executing
     })
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'zone', exact: true }).click()
+    await page.getByRole('tab', { name: 'dock', exact: true }).click()
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
@@ -130,7 +130,7 @@ test('creates Trigger rules from an empty list using the shared editor without d
     await dialog.getByLabel('Bot', { exact: true }).selectOption({ label: 'Review Bot' })
     const input = dialog.getByLabel('本次要求')
     await input.fill('first draft')
-    for (const field of [dialog.getByLabel('管理者 Task'), dialog.getByLabel('管理者 zone'), input]) {
+    for (const field of [dialog.getByLabel('管理者 Task'), dialog.getByLabel('管理者 Dock'), input]) {
       expect(await field.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
     }
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
@@ -193,10 +193,10 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
   try {
     const root = path.dirname(server.configPath)
     const triggerFile = path.join(root, 'meta-data', 'triggers.json')
-    const zonePath = path.join(root, 'work')
-    fs.mkdirSync(zonePath, { recursive: true })
-    const zoneResponse = await request.post(`${server.baseURL}/api/zones`, { data: { id: 'work', path: zonePath } })
-    expect(zoneResponse.status()).toBe(200)
+    const dockPath = path.join(root, 'work')
+    fs.mkdirSync(dockPath, { recursive: true })
+    const dockResponse = await request.post(`${server.baseURL}/api/docks`, { data: { id: 'work', path: dockPath } })
+    expect(dockResponse.status()).toBe(200)
 
     const botDirectory = path.join(server.cwd, 'meta-data', 'bots')
     const mapDirectory = path.join(server.cwd, 'meta-data', 'workflow-maps')
@@ -206,7 +206,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
       const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
         name, taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
-        defaultZone: 'work',
+        defaultDock: 'work',
       } })
       expect(response.status()).toBe(200)
       const tasks: { name: string; id: string }[] = (await response.json()).tasks
@@ -217,9 +217,9 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', nodes: {} }))
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
     const rules = [
-      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [
+      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', dock_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [
         { on: { domain: 'agent', error: 'HarnessStartRejected' }, action: {
-          type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'backup input', file_inputs: [],
+          type: 'call_bot', bot_id: 'first', dock_id: 'work', input: 'backup input', file_inputs: [],
           task_launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
             prompt: 'independent fallback' },
         } },
@@ -262,18 +262,18 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await expect(dialog.getByLabel('Task prompt')).toHaveCount(0)
     await dialog.getByLabel('发起类型').selectOption('task')
     await dialog.getByLabel('Bot', { exact: true }).selectOption('first')
-    await expect(dialog.getByLabel('zone', { exact: true })).toHaveValue('work')
+    await expect(dialog.getByLabel('Dock', { exact: true })).toHaveValue('work')
     await dialog.getByLabel('Task prompt').fill('frozen instruction')
     await dialog.getByLabel('初始 input（可为空）').fill('frozen input')
     await expect(dialog.getByLabel('Herdr Workspace')).toHaveCount(0)
     await dialog.getByLabel('Bot', { exact: true }).selectOption('second')
     await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
     await expect(dialog.getByLabel('初始 input（可为空）')).toHaveValue('frozen input')
-    await dialog.getByLabel('zone', { exact: true }).selectOption('')
+    await dialog.getByLabel('Dock', { exact: true }).selectOption('')
     await dialog.getByRole('button', { name: '确认发起配置' }).click()
     await expect(dialog.getByRole('alert')).toBeVisible()
     await expect(dialog.getByLabel('Task prompt')).toHaveValue('frozen instruction')
-    await dialog.getByLabel('zone', { exact: true }).selectOption('work')
+    await dialog.getByLabel('Dock', { exact: true }).selectOption('work')
     await dialog.screenshot({ path: testInfo.outputPath('trigger-launch-dialog.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: '确认发起配置' }).click()
     await expect(dialog).toBeHidden()

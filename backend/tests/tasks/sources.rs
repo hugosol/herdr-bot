@@ -118,8 +118,8 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
     let before = [&root, &alpha, &zulu].map(|file| fs::read(file).unwrap());
     let server = TestServer::start(&config).await;
     let addr = server.addr();
-    let zone = json!({"id":"zone", "path":dir.path()});
-    ok_body(&post_json_over_tcp(addr, "/api/zones", &zone.to_string()).await);
+    let dock = json!({"id":"dock", "path":dir.path()});
+    ok_body(&post_json_over_tcp(addr, "/api/docks", &dock.to_string()).await);
     let list = ok_body(&get_over_tcp(addr, "/api/tasks").await);
     assert_eq!(list["tasks"], json!([alpha_tasks[1], other]));
     let issues = list["issues"].as_array().unwrap();
@@ -143,8 +143,8 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
         }
         let route = format!("/api/tasks/{id}");
         let group = format!("{route}/group");
-        let preview = json!({"zone":"zone", "taskId":id}).to_string();
-        let launch = json!({"zone":"zone", "taskId":id, "agentNo":"a12345"}).to_string();
+        let preview = json!({"dock":"dock", "taskId":id}).to_string();
+        let launch = json!({"dock":"dock", "taskId":id, "agentNo":"a12345"}).to_string();
         let edit = r#"{"name":"Changed","harness":"omp"}"#;
         for (method, path, payload) in [
             ("GET", route.as_str(), None),
@@ -179,7 +179,7 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
     assert_clean(&repaired);
     assert_eq!(repaired["tasks"], json!([root_shared, alpha_tasks[0], alpha_tasks[1], other]));
     for (id, name) in [("local", "First copy"), ("shared", "Root copy")] {
-        let preview = json!({"zone":"zone", "taskId":id});
+        let preview = json!({"dock":"dock", "taskId":id});
         let result = ok_body(&post_json_over_tcp(addr, "/api/agents/preview", &preview.to_string()).await);
         assert_eq!(result["taskName"], name);
     }

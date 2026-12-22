@@ -72,7 +72,7 @@ function line(value) {
   return short.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ').trim();
 }
 
-const definitionKinds = { bots: 'Bot', maps: 'Map', tasks: 'Task', zones: '位置' };
+const definitionKinds = { bots: 'Bot', maps: 'Map', tasks: 'Task', docks: '位置' };
 const targetKinds = { map: 'Map', task: 'Task', agent: 'Agent', script: '脚本' };
 const dispatchStatuses = { accepted: '已接纳', launched: '已启动', succeeded: '执行成功', failed: '派发失败', unknown: '派发结果未确认' };
 const notificationStatuses = { submitted: '投递已提交', failed: '投递失败', uncertain: '投递未确认', 'not-attempted': '未投递' };
@@ -88,7 +88,7 @@ function label(labels, key) {
 function summarize(name, args) {
   switch (name) {
     case 'chief_definitions': return join('查询', label(definitionKinds, args.kind) ?? args.kind, args.id);
-    case 'chief_delegate': return join('Bot', args.botId, args.zoneId);
+    case 'chief_delegate': return join('Bot', args.botId, args.dockId);
     case 'run': {
       const nodes = Array.isArray(args.nodes) ? args.nodes : [];
       const nodeLabels = nodes.slice(0, 4).map(line).filter(Boolean).join(', ');

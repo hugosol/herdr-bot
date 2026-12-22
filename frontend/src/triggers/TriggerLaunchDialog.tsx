@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
-import { AgentInitialMessageField, AgentInputField, AgentPrompt, AgentZoneField, agentTaskSelection, type AgentLaunchOptions } from '../agents/AgentLaunchFields'
+import { AgentInitialMessageField, AgentInputField, AgentPrompt, AgentDockField, agentTaskSelection, type AgentLaunchOptions } from '../agents/AgentLaunchFields'
 import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
 import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
-import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
+import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 import { changeTaskModel, TaskModelControls } from '../tasks/TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl } from '../tasks/TaskSelectionControls'
 import { RunFileFields, RunLaunchFields } from '../workflow/launch/RunLaunchFields'
 import { BOT_KIND_NAMES, botKind, eligibleBot, type BotAction, type BotKind, type CallBot, type TaskLaunchSnapshot, type TriggerFile, type TriggerMetadata } from './triggerModel'
 
 const KINDS: BotKind[] = ['task', 'map', 'script']
-type CommonDraft = { botId: string; zone: string; input: string; files: TriggerFile[] }
+type CommonDraft = { botId: string; dock: string; input: string; files: TriggerFile[] }
 type Draft = CommonDraft & (
   | { kind: '' } | { kind: 'task'; launch?: TaskLaunchSnapshot }
   | { kind: 'map'; manager: string; parameters?: Record<string, Record<string, unknown>> } | { kind: 'script' }
@@ -26,7 +26,7 @@ function taskDefaults(task: Task): TaskLaunchSnapshot {
 }
 
 function initialDraft(action: BotAction, metadata: TriggerMetadata): Draft {
-  const common = { botId: action.botId ?? '', zone: action.zone ?? '', input: action.input ?? '', files: action.files }
+  const common = { botId: action.botId ?? '', dock: action.dock ?? '', input: action.input ?? '', files: action.files }
   const bot = metadata.bots.get(common.botId)
   const kind = action.launch ? 'task' : action.managerId !== undefined || action.parameters ? 'map' : botKind(bot)
   if (kind === 'task') {
@@ -38,7 +38,7 @@ function initialDraft(action: BotAction, metadata: TriggerMetadata): Draft {
 }
 
 function emptyDraft(kind: Draft['kind']): Draft {
-  const common = { botId: '', zone: '', input: '', files: [] }
+  const common = { botId: '', dock: '', input: '', files: [] }
   return kind === 'map' ? { ...common, kind, manager: '', parameters: {} } : { ...common, kind }
 }
 
@@ -46,8 +46,8 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   action: BotAction; metadata: TriggerMetadata; onConfirm: (action: CallBot) => void; onClose: () => void
 }) {
   const [draft, setDraft] = useState(() => initialDraft(action, metadata))
-  const [zones, setZones] = useState<ZoneRegistration[] | null>(metadata.zones)
-  const [zoneError, setZoneError] = useState<string | null>(null)
+  const [docks, setDocks] = useState<DockRegistration[] | null>(metadata.docks)
+  const [dockError, setDockError] = useState<string | null>(null)
   const [map, setMap] = useState<{ file: string; definition: WorkflowMap } | { file: string; error: string } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -72,15 +72,15 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   }, [])
 
   useEffect(() => {
-    if (metadata.zones !== null) return
+    if (metadata.docks !== null) return
     let cancelled = false
-    void fetchZones().then(result => {
+    void fetchDocks().then(result => {
       if (cancelled) return
-      if (result.kind === 'ok') setZones(result.zones)
-      else setZoneError(result.kind === 'rejected' ? result.message : '无法读取已登记 zone。')
+      if (result.kind === 'ok') setDocks(result.docks)
+      else setDockError(result.kind === 'rejected' ? result.message : '无法读取已登记 Dock。')
     })
     return () => { cancelled = true }
-  }, [metadata.zones])
+  }, [metadata.docks])
 
   useEffect(() => {
     if (!mapFile) return
@@ -89,10 +89,10 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
       if (abort.signal.aborted) return
       setMap({ file: mapFile, definition })
       const manager = definition.default_manager_task_id?.trim()
-      const zone = definition.default_zone?.trim()
-      if (manager || zone) setDraft(value => {
+      const dock = definition.default_dock?.trim()
+      if (manager || dock) setDraft(value => {
         if (value.kind !== 'map' || metadata.bots.get(value.botId)?.map_file !== mapFile) return value
-        return { ...value, manager: value.manager || manager || '', zone: value.zone || zone || '' }
+        return { ...value, manager: value.manager || manager || '', dock: value.dock || dock || '' }
       })
     }, (failure: Error) => {
       if (!abort.signal.aborted) setMap({ file: mapFile, error: failure.message })
@@ -115,7 +115,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         if (!value.launch || (value.launch.harness === 'pi-durable') !== (task.harness === 'pi-durable')) {
           const launch = taskDefaults(task)
           if (value.launch?.sendInitialMessage === false) launch.sendInitialMessage = false
-          return { ...value, botId, launch, zone: value.zone || task.defaultZone || '' }
+          return { ...value, botId, launch, dock: value.dock || task.defaultDock || '' }
         }
       }
       return { ...value, botId }
@@ -136,18 +136,18 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     setError(null)
   }
 
-  function setMapFile(id: string, patch: Partial<Pick<TriggerFile, 'path' | 'zone_id'>>) {
+  function setMapFile(id: string, patch: Partial<Pick<TriggerFile, 'path' | 'dock_id'>>) {
     const binding = draft.files.find(file => file.id === id)
-    const next = { id, zone_id: draft.zone, path: '', ...binding, ...patch }
+    const next = { id, dock_id: draft.dock, path: '', ...binding, ...patch }
     common({ files: binding ? draft.files.map(file => file === binding ? next : file) : [...draft.files, next] })
   }
 
-  const canConfirm = !!available && zones !== null && !!kind &&
+  const canConfirm = !!available && docks !== null && !!kind &&
     (kind !== 'task' || !!draft.launch) && (kind !== 'map' || (loadedMap !== null && 'definition' in loadedMap))
 
   async function confirm() {
     if (busy || !canConfirm) return
-    const next: CallBot = { type: 'call_bot', bot_id: draft.botId, zone_id: draft.zone, input: draft.input,
+    const next: CallBot = { type: 'call_bot', bot_id: draft.botId, dock_id: draft.dock, input: draft.input,
       file_inputs: kind === 'map' ? draft.files.filter(file => file.path !== '') : draft.files }
     if (draft.kind === 'task' && draft.launch) next.task_launch = draft.launch
     if (draft.kind === 'map') {
@@ -169,13 +169,13 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   const { taskOptions } = metadata
   const legacyFiles = kind === 'task' && sendInitialMessage ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
     ? draft.files.filter(file => !declarations.some(decl => decl.id === file.id)) : []
-  return <dialog ref={dialog} className="zone-dialog zone-modal--native nier-sheet trigger-launch-dialog" aria-labelledby="trigger-launch-title" closedby="none"
+  return <dialog ref={dialog} className="dock-dialog dock-modal--native nier-sheet trigger-launch-dialog" aria-labelledby="trigger-launch-title" closedby="none"
     onCancel={event => event.preventDefault()}>
     <form className="trigger-launch-form" noValidate onSubmit={event => { event.preventDefault(); void confirm() }}>
-      <h2 id="trigger-launch-title" className="zone-dialog__title">发起配置</h2>
-      <p className="zone-dialog__hint">确认后只更新当前草稿。已填写的发起选项优先；Map 未填写的管理者 Task 和 zone 使用 Map 默认值。</p>
-      <label className="zone-form__label" htmlFor="trigger-bot-kind">发起类型</label>
-      <select id="trigger-bot-kind" ref={typeField} className="zone-form__input zone-form__select" value={kind} disabled={busy}
+      <h2 id="trigger-launch-title" className="dock-dialog__title">发起配置</h2>
+      <p className="dock-dialog__hint">确认后只更新当前草稿。已填写的发起选项优先；Map 未填写的管理者 Task 和 Dock 使用 Map 默认值。</p>
+      <label className="dock-form__label" htmlFor="trigger-bot-kind">发起类型</label>
+      <select id="trigger-bot-kind" ref={typeField} className="dock-form__input dock-form__select" value={kind} disabled={busy}
         onChange={event => {
           const next = KINDS.find(value => value === event.target.value) ?? ''
           setDraft(emptyDraft(next))
@@ -185,8 +185,8 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         <option value="">请选择发起类型</option>
         {KINDS.map(value => <option key={value} value={value}>{BOT_KIND_NAMES[value]}</option>)}
       </select>
-      <label className="zone-form__label" htmlFor="trigger-bot">Bot</label>
-      <select id="trigger-bot" className="zone-form__input zone-form__select" value={draft.botId} disabled={!kind || busy} onChange={event => changeBot(event.target.value)}>
+      <label className="dock-form__label" htmlFor="trigger-bot">Bot</label>
+      <select id="trigger-bot" className="dock-form__input dock-form__select" value={draft.botId} disabled={!kind || busy} onChange={event => changeBot(event.target.value)}>
         <option value="">请选择 Bot</option>
         {draft.botId && !available && <option value={draft.botId} disabled>{draft.botId}（不可用）</option>}
         {kind && <GroupOptions items={[...metadata.bots.values()].filter(bot => eligibleBot(bot, metadata, kind))} groupOf={bot => bot.group}>
@@ -194,7 +194,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         </GroupOptions>}
       </select>
       {kind === 'task' && launch && taskOptions && <>
-        <AgentZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
+        <AgentDockField id="trigger-dock" value={draft.dock} docks={docks} disabled={busy} onChange={dock => common({ dock })} />
         <AgentInitialMessageField value={sendInitialMessage} disabled={busy} onChange={sendInitialMessage => changeTask({ sendInitialMessage })} />
         {launch.harness === 'pi-durable' ? <>
           <p>harness：pi-durable</p>
@@ -203,7 +203,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
             changeTask(patch)
             setNotice(notice)
           }} onThinking={thinking => changeTask({ thinking })} />
-          {notice && <p className="zone-feedback" role="status">{notice}</p>}
+          {notice && <p className="dock-feedback" role="status">{notice}</p>}
         </> : <>
           <TaskSelectionControls value={launch} options={{ ...taskOptions, harnesses: taskOptions.harnesses.filter(harness => harness !== 'pi-durable') }}
             prefix="trigger" disabled={busy} showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeTask} />
@@ -215,22 +215,22 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         </>}
       </>}
       {kind === 'map' && mapFile && <div className="trigger-run-fields">
-        <RunLaunchFields input={{ zone: draft.zone, managerTaskId: draft.manager, userInput: draft.input, parameters: draft.parameters }}
+        <RunLaunchFields input={{ dock: draft.dock, managerTaskId: draft.manager, userInput: draft.input, parameters: draft.parameters }}
           onChange={patch => {
-            setDraft(value => value.kind === 'map' ? { ...value, zone: patch.zone ?? value.zone, manager: patch.managerTaskId ?? value.manager,
+            setDraft(value => value.kind === 'map' ? { ...value, dock: patch.dock ?? value.dock, manager: patch.managerTaskId ?? value.manager,
               input: patch.userInput ?? value.input, parameters: patch.parameters ?? value.parameters } : value)
             setError(null)
-          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')} zones={zones ?? []} loading={zones === null}
+          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')} docks={docks ?? []} loading={docks === null}
           busy={busy} prefix="trigger" requirements={loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.description ?? '' : ''} />
         {loadedMap === null && <p role="status">正在读取 Map 输入要求……</p>}
         {loadedMap && 'error' in loadedMap && <p role="alert">{loadedMap.error}</p>}
         {loadedMap && 'definition' in loadedMap && <RunFileFields declarations={declarations} disabled={busy} prefix="trigger"
           pathFor={id => draft.files.find(file => file.id === id)?.path ?? ''} onPath={(id, path) => setMapFile(id, { path })}
-          renderZone={id => <ZoneSelect label={`文件 ${id} 的 zone`} value={draft.files.find(file => file.id === id)?.zone_id ?? draft.zone}
-            zones={zones ?? []} onChange={zone_id => setMapFile(id, { zone_id })} />} />}
+          renderDock={id => <DockSelect label={`文件 ${id} 的 Dock`} value={draft.files.find(file => file.id === id)?.dock_id ?? draft.dock}
+            docks={docks ?? []} onChange={dock_id => setMapFile(id, { dock_id })} />} />}
       </div>}
       {kind === 'script' && available && <>
-        <AgentZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
+        <AgentDockField id="trigger-dock" value={draft.dock} docks={docks} disabled={busy} onChange={dock => common({ dock })} />
         <AgentInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
         <fieldset className="trigger-script-files" disabled={busy}>
           <legend>文件输入</legend>
@@ -238,23 +238,23 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
             const edit = (patch: Partial<TriggerFile>) => common({ files: draft.files.map((value, i) => i === index ? { ...value, ...patch } : value) })
             return <div key={index} className="trigger-script-file">
               <label>名称<input value={file.id} onChange={event => edit({ id: event.target.value })} /></label>
-              <ZoneSelect label="文件 zone" value={file.zone_id} zones={zones ?? []} onChange={zone_id => edit({ zone_id })} />
+              <DockSelect label="文件 Dock" value={file.dock_id} docks={docks ?? []} onChange={dock_id => edit({ dock_id })} />
               <label>相对路径<input value={file.path} onChange={event => edit({ path: event.target.value })} /></label>
               <NierButton onClick={() => common({ files: draft.files.filter((_, i) => i !== index) })}>移除此文件</NierButton>
             </div>
           })}
-          <NierButton onClick={() => common({ files: [...draft.files, { id: '', zone_id: draft.zone, path: '' }] })}>添加文件</NierButton>
+          <NierButton onClick={() => common({ files: [...draft.files, { id: '', dock_id: draft.dock, path: '' }] })}>添加文件</NierButton>
         </fieldset>
       </>}
       {legacyFiles.length > 0 && <fieldset className="trigger-script-files" disabled={busy}>
         <legend>{kind === 'task' ? '已有文件输入' : '当前 Map 未使用的文件输入'}</legend>
-        <ul>{legacyFiles.map(file => <li key={file.id}><strong>{file.id}</strong> · Zone：{file.zone_id} · <code>{file.path}</code>{' '}
+        <ul>{legacyFiles.map(file => <li key={file.id}><strong>{file.id}</strong> · Dock：{file.dock_id} · <code>{file.path}</code>{' '}
           <NierButton onClick={() => common({ files: draft.files.filter(value => value !== file) })}>移除 {file.id}</NierButton>
         </li>)}</ul>
       </fieldset>}
-      {zoneError && <p className="zone-error" role="alert">{zoneError}</p>}
-      {error && <p className="zone-error" role="alert">{error}</p>}
-      <div className="zone-dialog__actions">
+      {dockError && <p className="dock-error" role="alert">{dockError}</p>}
+      {error && <p className="dock-error" role="alert">{error}</p>}
+      <div className="dock-dialog__actions">
         <NierButton disabled={busy} onClick={onClose}>取消</NierButton>
         <NierButton type="submit" variant="primary" disabled={!canConfirm || busy}>{busy ? '正在校验……' : '确认发起配置'}</NierButton>
       </div>
@@ -262,10 +262,10 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   </dialog>
 }
 
-function ZoneSelect({ label, value, zones, onChange }: { label: string; value: string; zones: ZoneRegistration[]; onChange: (value: string) => void }) {
+function DockSelect({ label, value, docks, onChange }: { label: string; value: string; docks: DockRegistration[]; onChange: (value: string) => void }) {
   return <label>{label}<select value={value} onChange={event => onChange(event.target.value)}>
-    <option value="">请选择已登记 zone</option>
-    {value && !zones.some(zone => zone.id === value) && <option value={value} disabled>{value}（不可用）</option>}
-    {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.id}</option>)}
+    <option value="">请选择已登记 Dock</option>
+    {value && !docks.some(dock => dock.id === value) && <option value={value} disabled>{value}（不可用）</option>}
+    {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id}</option>)}
   </select></label>
 }

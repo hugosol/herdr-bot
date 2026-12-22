@@ -14,10 +14,10 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行与汇合', description: '独立预期：A → C，B → C；D 无连接。', nodes: {
-    C: { title: '汇合', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: ['A', 'B'] },
-    B: { title: '准备乙', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
-    A: { title: '准备甲', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
-    D: { title: '独立工作', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
+    C: { title: '汇合', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
+    B: { title: '准备乙', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+    A: { title: '准备甲', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+    D: { title: '独立工作', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
@@ -81,7 +81,7 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
 })
 
 // S1; P13/P17 source is the literal JSON below, not bot inputs. A plausible
-// violation is merging bot inputs/defaults, validating zone/Bot resources,
+// violation is merging bot inputs/defaults, validating dock/Bot resources,
 // or retaining A's parameters/dependencies after selecting B, then C and A again.
 // Real files and HTTP stay in path; only the external Herdr is record-only.
 test('P13 P17 same-bot nodes show only current direct JSON parameters and prerequisites safely', async ({ page }, testInfo) => {
@@ -94,9 +94,9 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   fs.writeFileSync(outsidePath, 'OUTSIDE_SECRET_MUST_NOT_APPEAR')
   const botBytes = JSON.stringify({ id: 'shared', name: '共享业务能力', when: '测试复用', description: '不是 node 参数', input_rule: JSON.stringify({ inputs: { target: 'TEMPLATE_DEFAULT_MUST_NOT_APPEAR', template_only: '不可补入参数' }, outputs: {} }), output_rule: '' })
   const mapBytes = JSON.stringify({ title: '<script>window.mapExecuted = true</script>', description: '<img src=x onerror="window.mapExecuted = true">', nodes: {
-    A: { title: '第一项', bot_id: 'shared', input: ['alpha-only', 'zone-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', '<svg onload="window.mapExecuted = true">', outsidePath, 'false 7 null'].join('\n'), zone: 'unregistered-zone', blocked_by: [] },
-    B: { title: '第二项', bot_id: 'shared', input: JSON.stringify({ target: 'beta-only', list: ['two', 2] }), zone: 'unregistered-zone', blocked_by: ['A'] },
-    C: { title: '第三项', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: ['B'] },
+    A: { title: '第一项', bot_id: 'shared', input: ['alpha-only', 'dock-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', '<svg onload="window.mapExecuted = true">', outsidePath, 'false 7 null'].join('\n'), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '第二项', bot_id: 'shared', input: JSON.stringify({ target: 'beta-only', list: ['two', 2] }), dock: 'unregistered-dock', blocked_by: ['A'] },
+    C: { title: '第三项', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['B'] },
   } })
   fs.writeFileSync(path.join(bots, 'not-the-id.json'), botBytes)
   fs.writeFileSync(path.join(maps, 'parameters.json'), mapBytes)
@@ -111,7 +111,7 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   await expect(details).toBeVisible()
   const parameters = details.getByRole('region', { name: 'input', exact: true })
   const prerequisites = details.getByRole('region', { name: 'blocked_by', exact: true })
-  for (const text of ['alpha-only', 'zone-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', outsidePath, 'false', '7', 'null']) {
+  for (const text of ['alpha-only', 'dock-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', outsidePath, 'false', '7', 'null']) {
     await expect(parameters).toContainText(text)
   }
   await expect(parameters.getByTestId('node-input')).toContainText('extra_undeclared')

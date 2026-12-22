@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
-import { jsonPost, selectAgentOption, zoneRowFor } from '../../support/ui'
+import { jsonPost, selectAgentOption, dockRowFor } from '../../support/ui'
 
 test('orchestrate:auth_errors shows a real structured authentication refusal in the launch dialog', async ({ page }, testInfo) => {
   const server = await startServer()
@@ -19,8 +19,8 @@ test('orchestrate:auth_errors shows a real structured authentication refusal in 
     fs.writeFileSync(server.metadataFile, fs.readFileSync(server.metadataFile, 'utf8')
       .replace('openai-codex/gpt-6.2-sol', 'fixture/mechanical'))
     await server.restart()
-    const zone = 'owned-auth-errors'
-    await jsonPost(server.baseURL, '/api/zones', { id: zone, path: directory })
+    const dock = 'owned-auth-errors'
+    await jsonPost(server.baseURL, '/api/docks', { id: dock, path: directory })
     await jsonPost(server.baseURL, '/api/tasks', {
       name: 'Auth feedback', harness: 'pi-durable', model: 'gpt-6.2-sol', thinking: 'medium', skill: null, prompt: '',
     })
@@ -29,7 +29,7 @@ test('orchestrate:auth_errors shows a real structured authentication refusal in 
 
     await page.goto(server.baseURL)
     await page.getByTestId('tab-files').click()
-    await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+    await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
     const dialog = page.getByTestId('agent-launch-dialog')
     await selectAgentOption(dialog.getByTestId('task'), task.id)
     const submission = page.waitForResponse(response => response.url() === `${server.baseURL}/api/agents/orchestrate` && response.request().method() === 'POST')

@@ -25,7 +25,7 @@ pub(super) enum MapStart {
     Native { map: String, definition: Value, request: String, parameters: std::collections::BTreeMap<String, Value>, files: Vec<crate::runs::launch::Binding> },
 }
 
-pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &crate::tasks::Task, zone_id: &str, start: SchedulerMap) -> Option<Value> {
+pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &crate::tasks::Task, dock_id: &str, start: SchedulerMap) -> Option<Value> {
     if !native_map_runtime(state) { return None; }
     let runtime = Arc::clone(&state.pi_durable);
     let config = runtime.config.clone()?;
@@ -34,7 +34,7 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
     let (cwd, model, thinking, instructions) = (manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt));
     let runtime_kind = RuntimeKind::Native;
     let purpose = Some(Purpose::Manager);
-    let launch = Launch { zone_id: zone_id.into(), name: title.into(), model, thinking };
+    let launch = Launch { dock_id: dock_id.into(), name: title.into(), model, thinking };
     let metadata = Metadata { agent_id: id.to_owned(), conversation_id: 0, anchor_conversation_id: None,
         launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
@@ -65,7 +65,7 @@ pub(crate) async fn map_receipt(state: &AppState, id: &str) -> Option<Value> {
         let metadata = history::load_available(&runtime, &storage, &id).ok()??;
         if metadata.purpose != Some(Purpose::Manager) { return None; }
         Some(json!({"agentId":id,"runId":metadata.launch_run_id?,"conversationId":metadata.conversation_id,
-            "name":metadata.launch.name,"zoneId":metadata.launch.zone_id,
+            "name":metadata.launch.name,"dockId":metadata.launch.dock_id,
             "model":metadata.launch.model,"thinking":metadata.launch.thinking,"status":"released","purpose":Purpose::Manager,"messages":[],"working":false}))
     }).await.ok().flatten()
 }

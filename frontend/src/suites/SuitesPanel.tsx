@@ -204,7 +204,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
       <div className="suites-guidance" role="status">
         {feedback.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{feedback.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现问题。'}
         <p>仅检查已保存的配置和声明的路径，不检查 skill 目录内容。结果只反映本次检查时的状态。</p>
-      </div> : <div ref={alert} tabIndex={-1} className="zone-error suites-alert" role="alert">
+      </div> : <div ref={alert} tabIndex={-1} className="dock-error suites-alert" role="alert">
         {feedback.message}
         {feedback.kind === 'conflict' && editor?.source && <>
           <p>文件已被其他人修改。当前草稿已保留，请复制需要的内容后重新读取文件。</p>

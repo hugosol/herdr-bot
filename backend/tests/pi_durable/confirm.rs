@@ -64,9 +64,9 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
     fs::write(config.scheduler.map_directory.join("root.json"), json!({
         "title":"Root", "description":"", "map_output_rule":{"files":[{"id":"final"}]}, "nodes":{
-            "child":{"title":"Child","bot_id":"child-bot","manager_task_id":"manager","input":"Frozen child brief","zone":"runtime-zone","blocked_by":[],
+            "child":{"title":"Child","bot_id":"child-bot","manager_task_id":"manager","input":"Frozen child brief","dock":"runtime-dock","blocked_by":[],
                 "auto_approved":false,"output_rule":[{"id":"artifact"}]},
-            "unreached":{"title":"Unreached","bot_id":"missing-bot","input":"","zone":"runtime-zone","blocked_by":["child"]}
+            "unreached":{"title":"Unreached","bot_id":"missing-bot","input":"","dock":"runtime-dock","blocked_by":["child"]}
         }
     }).to_string()).unwrap();
     fs::write(config.scheduler.bot_directory.join("child-bot.json"), json!({"id":"child-bot","name":"Child Bot",
@@ -80,21 +80,21 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
         {"id":"manager","name":"Manager",
             "harness":"pi-durable","taskType":"manager","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":"Controlled workflow test"}]}).to_string()).unwrap();
     let server = Backend::start(&fixture, &source).await;
-    body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await, 200);
-    let direct = body(post_json_over_tcp(server.addr(), CREATE, r#"{"zoneId":"runtime-zone","name":"Direct","model":"fixture/mechanical"}"#).await, 201);
+    body(post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":"runtime-dock","path":fixture.path("dock")}).to_string()).await, 200);
+    let direct = body(post_json_over_tcp(server.addr(), CREATE, r#"{"dockId":"runtime-dock","name":"Direct","model":"fixture/mechanical"}"#).await, 201);
     let direct_id = direct["agentId"].as_str().unwrap();
     let direct_process = OwnedNode::open(&direct);
     assert!(body(get_over_tcp(server.addr(), &format!("{CREATE}/{direct_id}")).await, 200).get("confirmations").is_none());
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{direct_id}/release"), &json!({"runId":direct["runId"]}).to_string()).await, 200);
     direct_process.assert_exited().await;
 
-    let chief = body(post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#).await, 201);
+    let chief = body(post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","dockId":"runtime-dock","purpose":"chief"}"#).await, 201);
     let id = chief["agentId"].as_str().unwrap();
     let process = OwnedNode::open(&chief);
     assert_eq!(pending(&server, id, "approval:17").await, json!({"confirmationId":"approval:17","title":"Fixture approval",
         "message":"Map and request","expiresAt":null,"replaySafe":true}));
     let files = timeout(WAIT, async {
-        let paths = ["load-root", "resolve-child", "load-child", "legacy-rejected"].map(|name| fixture.path(&format!("zone/{name}.json")));
+        let paths = ["load-root", "resolve-child", "load-child", "legacy-rejected"].map(|name| fixture.path(&format!("dock/{name}.json")));
         loop {
             if let Some(results) = paths.iter().map(|path| fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()))
                 .collect::<Option<Vec<_>>>() { return results; }
@@ -110,11 +110,11 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     let child_target = &files[1]["value"];
     assert_eq!(child_target["kind"].as_str(), Some("map"));
     assert_eq!(child_target["map"].as_str(), Some("missing-child.json"));
-    assert_eq!(child_target["zoneId"].as_str(), Some("runtime-zone"));
+    assert_eq!(child_target["dockId"].as_str(), Some("runtime-dock"));
     assert_eq!(child_target["model"], json!({"provider":"fixture","modelId":"mechanical"}));
     assert_eq!(child_target["thinkingLevel"].as_str(), Some("medium"));
     assert!(child_target["instructions"].as_str().unwrap().contains("Controlled workflow test"));
-    assert_eq!(fs::canonicalize(child_target["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(fixture.path("zone")).unwrap());
+    assert_eq!(fs::canonicalize(child_target["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(fixture.path("dock")).unwrap());
     assert_eq!(files[2]["ok"], false);
     assert!(files[2]["error"]["message"].as_str().unwrap().contains("missing-child.json"));
     assert_eq!(files[3]["error"]["code"], "orchestrate-operation-invalid");
@@ -122,7 +122,7 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     let answer = |run: &Value, approved| json!({"runId":run,"confirmationId":"approval:17","approved":approved}).to_string();
     let answer_with = |run: &Value, approved, parameters: Value| json!({"runId":run,"confirmationId":"approval:17","approved":approved,"parameters":parameters}).to_string();
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&json!("wrong-run"), false)).await, 409)["code"], "orchestrate-run-mismatch");
-    let answers = fixture.path("zone/approval-answers");
+    let answers = fixture.path("dock/approval-answers");
     assert!(!answers.exists());
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "orchestrate-parameter-invalid");
     let parameters = json!({"clone":{"github_url":"https://github.com/example/repo"}});

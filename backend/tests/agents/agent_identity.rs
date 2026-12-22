@@ -24,7 +24,7 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, storage_dir.path());
-    config.zones.registry_file = storage_dir.path().join("zones.json");
+    config.docks.registry_file = storage_dir.path().join("docks.json");
     config.tasks.storage_file = storage_dir.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
@@ -34,19 +34,19 @@ fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config
 async fn register(server: &TestServer, path: &Path) -> String {
     let response = post_json_over_tcp(
         server.addr(),
-        "/api/zones",
+        "/api/docks",
         &json!({ "id": path, "path": path }).to_string(),
     )
     .await;
-    assert_eq!(response.status, 200, "登记 zone 应成功：{}", response.body);
+    assert_eq!(response.status, 200, "登记 Dock 应成功：{}", response.body);
     let body: Value = serde_json::from_str(&response.body).expect("登记响应是 JSON");
-    body["zones"]
+    body["docks"]
         .as_array()
-        .expect("登记响应必须有 zones")
+        .expect("登记响应必须有 docks")
         .iter()
-        .find_map(|zone| {
-            let registered = zone["path"].as_str()?;
-            same_path(Path::new(registered), path).then(|| zone["id"].as_str().unwrap().to_string())
+        .find_map(|dock| {
+            let registered = dock["path"].as_str()?;
+            same_path(Path::new(registered), path).then(|| dock["id"].as_str().unwrap().to_string())
         })
         .expect("登记响应必须包含刚登记的目录")
 }
@@ -81,11 +81,11 @@ async fn edit_task(server: &TestServer, id: &str, task: Value) -> HttpResponse {
     .await
 }
 
-async fn preview(server: &TestServer, zone: &str, task_id: &str) -> Value {
+async fn preview(server: &TestServer, dock: &str, task_id: &str) -> Value {
     let response = post_json_over_tcp(
         server.addr(),
         "/api/agents/preview",
-        &json!({ "zone": zone, "taskId": task_id }).to_string(),
+        &json!({ "dock": dock, "taskId": task_id }).to_string(),
     )
     .await;
     assert_eq!(response.status, 200, "预览应成功：{}", response.body);
@@ -93,9 +93,9 @@ async fn preview(server: &TestServer, zone: &str, task_id: &str) -> Value {
 }
 
 /// 发起请求沿用预览的名称与短编号。
-fn launch_body(zone: &str, task_id: &str, preview: &Value, input: &str) -> Value {
+fn launch_body(dock: &str, task_id: &str, preview: &Value, input: &str) -> Value {
     json!({
-        "zone": zone,
+        "dock": dock,
         "taskId": task_id,
         "agentNo": preview["agentNo"],
         "input": input,
@@ -138,14 +138,14 @@ async fn wait_stage(server: &TestServer, id: &str, expected: &str) -> Value {
 /// 预览、创建并等待成功；返回创建结果。
 async fn launch_succeeded(
     server: &TestServer,
-    zone: &str,
+    dock: &str,
     task_id: &str,
     input: &str,
     quick_title: &str,
 ) -> Value {
-    let preview = preview(server, zone, task_id).await;
+    let preview = preview(server, dock, task_id).await;
     let response = launch_agent(server, json!({
-        "zone": zone, "taskId": task_id, "agentNo": preview["agentNo"],
+        "dock": dock, "taskId": task_id, "agentNo": preview["agentNo"],
         "quickTitle": quick_title, "input": input,
     })).await;
     assert_eq!(
@@ -177,11 +177,11 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_launch
         ]
     }));
     let server = TestServer::start(&config).await;
-    let zone = register(&server, storage.path()).await;
+    let dock = register(&server, storage.path()).await;
     let task = save_task(&server, task("pi", "Analyze history")).await;
     let task_id = task["id"].as_str().unwrap();
-    let preview = preview(&server, &zone, task_id).await;
-    let mut request = launch_body(&zone, task_id, &preview, "Look for recovery decisions");
+    let preview = preview(&server, &dock, task_id).await;
+    let mut request = launch_body(&dock, task_id, &preview, "Look for recovery decisions");
     request["retro"] = common::agent_selection("historical-agent", "selected-native", "omp");
     let before = herdr.calls();
     let wrong = launch_agent(&server, request.clone()).await;
@@ -214,7 +214,7 @@ async fn session_identity_fork_groups_retro_reads_the_explicit_record_and_launch
     assert!(!row["launchOptions"].to_string().contains("用户补充的复盘方向"));
 
     fs::remove_file(selected).unwrap();
-    let mut request = launch_body(&zone, task_id, &preview, "not sent");
+    let mut request = launch_body(&dock, task_id, &preview, "not sent");
     request["retro"] = common::agent_selection("historical-agent", "selected-native", "pi");
     request["sendInitialMessage"] = json!(false);
     let accepted = launch_agent(&server, request).await;
@@ -245,10 +245,10 @@ async fn session_identity_fork_groups_keeps_each_forks_native_and_launch_facts()
         let native_name = (id == "confirmed-root").then_some("Observed native title");
         herdr.set_behavior(json!({"native_session":{"agent":"pi","source":"herdr:pi","kind":"path","value":native_file},
             "fork_sources":source,"session_name":native_name}));
-        let zone = register(&server, &cwd).await;
+        let dock = register(&server, &cwd).await;
         let task = save_task(&server, task("pi", title)).await;
         let task_id = task["id"].as_str().unwrap();
-        let created = launch_succeeded(&server, &zone, task_id, input, "Review").await;
+        let created = launch_succeeded(&server, &dock, task_id, input, "Review").await;
         let launch_title = format!("[{title}] {id} · Review");
         assert_eq!(created["name"], launch_title);
         let registration = herdr.agent_registration(id);
@@ -397,7 +397,7 @@ async fn session_identity_fork_groups_only_one_business_sibling_can_admit_to_the
 }
 
 fn control_calls(herdr: &HerdrFixture) -> Vec<Value> {
-    // Zone history observes native identity without controlling the Agent.
+    // Dock history observes native identity without controlling the Agent.
     herdr.calls().into_iter().filter(|call| call["kind"] != "agent_get").collect()
 }
 
@@ -439,19 +439,19 @@ async fn each_harness_keeps_its_native_storage_selection_without_allocating_dire
     let storage = TempDir::new("task identity sessions storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
 
     // 预置同 cwd 的旧对话：这是外部对照，不属于任何一次创建。
-    let old_conversation = zone.join("old-conversation.jsonl");
+    let old_conversation = dock.join("old-conversation.jsonl");
     fs::write(&old_conversation, "{\"type\":\"session\",\"id\":\"old\"}\n").expect("预置旧对话");
 
     let mut names = Vec::new();
     for (harness, task_name) in [("omp", "会话 OMP"), ("pi", "会话 Pi")] {
         let task = save_task(&server, task(harness, task_name)).await;
         let task_id = task["id"].as_str().expect("Task标识");
-        let finished = launch_succeeded(&server, &zone_path, task_id, "独立任务", "新对话").await;
+        let finished = launch_succeeded(&server, &dock_path, task_id, "独立任务", "新对话").await;
         let input = calls_of_kind(&herdr, "connect_input").into_iter().find(|c| c["agentId"] == finished["agentId"]).unwrap();
         names.push(input["target"].as_str().unwrap().to_owned());
     }
@@ -477,26 +477,26 @@ async fn each_harness_keeps_its_native_storage_selection_without_allocating_dire
     }
     assert!(!storage.path().join("bot-sessions").exists(), "不得预分配原生目录");
     assert_eq!(fs::read(&old_conversation).unwrap(), b"{\"type\":\"session\",\"id\":\"old\"}\n");
-    assert_eq!(fs::read_dir(&zone).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&dock).unwrap().count(), 1);
 }
 
 /// P12 / P24：使用同一快捷标题连续创建，两个对象显示名完全相同且各自独立。
 ///
 /// 身份取自受控 Herdr 返回的 Tab / Pane 与内部生成的 agent 控制别名，不按显示名定位。
 #[tokio::test(flavor = "multi_thread")]
-async fn two_launches_in_one_zone_are_distinct_objects_under_the_same_display_name() {
+async fn two_launches_in_one_dock_are_distinct_objects_under_the_same_display_name() {
     let herdr = HerdrFixture::new("task identity same name");
     let storage = TempDir::new("task identity same name storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, task("omp", "同名Task")).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    let first = launch_succeeded(&server, &zone_path, task_id, "第一任务", "  同名  ").await;
-    let second = launch_succeeded(&server, &zone_path, task_id, "第二任务", "同名").await;
+    let first = launch_succeeded(&server, &dock_path, task_id, "第一任务", "  同名  ").await;
+    let second = launch_succeeded(&server, &dock_path, task_id, "第二任务", "同名").await;
     assert_eq!(first["name"], "[同名Task] alpha · 同名");
     assert_eq!(second["name"], first["name"]);
     assert_ne!(first["agentId"], second["agentId"]);
@@ -565,9 +565,9 @@ async fn same_name_launches_receive_their_own_configuration_and_input() {
     let storage = TempDir::new("task identity same name configs storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
 
     let omp = save_task(
         &server,
@@ -599,8 +599,8 @@ async fn same_name_launches_receive_their_own_configuration_and_input() {
     let pi_id = pi["id"].as_str().expect("Pi Task标识");
 
     assert_ne!(omp_id, pi_id);
-    let omp_finished = launch_succeeded(&server, &zone_path, omp_id, "OMP 本次任务", "同名").await;
-    let pi_finished = launch_succeeded(&server, &zone_path, pi_id, "Pi 本次任务", "同名").await;
+    let omp_finished = launch_succeeded(&server, &dock_path, omp_id, "OMP 本次任务", "同名").await;
+    let pi_finished = launch_succeeded(&server, &dock_path, pi_id, "Pi 本次任务", "同名").await;
     assert_eq!(omp_finished["name"], pi_finished["name"]);
 
     let tabs = herdr.tabs();
@@ -665,9 +665,9 @@ async fn an_accepted_launch_keeps_its_task_snapshot_while_another_client_edits_i
     let storage = TempDir::new("task identity snapshot storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
 
     let old = save_task(
         &server,
@@ -684,13 +684,13 @@ async fn an_accepted_launch_keeps_its_task_snapshot_while_another_client_edits_i
     .await;
     let task_id = old["id"].as_str().expect("Task标识");
 
-    let old_preview = preview(&server, &zone_path, task_id).await;
+    let old_preview = preview(&server, &dock_path, task_id).await;
     let old_name = format!("[旧Task] alpha · {}", old_preview["agentNo"].as_str().unwrap());
     assert_eq!(old_preview["name"], old_name);
     let accepted = launch_agent(
         &server,
         launch_body(
-            &zone_path,
+            &dock_path,
             task_id,
             &old_preview,
             "旧本次任务 第一行\n旧本次任务 第二行",
@@ -752,7 +752,7 @@ async fn an_accepted_launch_keeps_its_task_snapshot_while_another_client_edits_i
     );
 
     // 下一次创建才使用编辑后的配置，期望值来自预写的新字面样例。
-    let next = launch_succeeded(&server, &zone_path, task_id, "新任务", "新标题").await;
+    let next = launch_succeeded(&server, &dock_path, task_id, "新任务", "新标题").await;
     assert_eq!(next["name"], "[新Task] alpha · 新标题");
 
     let starts = calls_of_kind(&herdr, "agent_start");
@@ -791,13 +791,13 @@ async fn editing_and_deleting_a_task_does_not_touch_an_existing_agent() {
     let storage = TempDir::new("task identity task lifecycle storage");
     let server = TestServer::start(&config_with(&herdr, &storage)).await;
 
-    let zone = storage.path().join("alpha");
-    fs::create_dir_all(&zone).expect("创建 zone");
-    let zone_path = register(&server, &zone).await;
+    let dock = storage.path().join("alpha");
+    fs::create_dir_all(&dock).expect("创建 dock");
+    let dock_path = register(&server, &dock).await;
     let task = save_task(&server, task("omp", "保留Task")).await;
     let task_id = task["id"].as_str().expect("Task标识");
 
-    let finished = launch_succeeded(&server, &zone_path, task_id, "已有任务", "已有标题").await;
+    let finished = launch_succeeded(&server, &dock_path, task_id, "已有任务", "已有标题").await;
     let launch_id = finished["launchId"].as_str().expect("发起标识");
     let calls_before = control_calls(&herdr);
     let tabs_before = herdr.tabs();

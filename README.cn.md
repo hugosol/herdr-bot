@@ -23,7 +23,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ### 同时管理多个会话
 
-在 Herdr App 或 Herdr TUI 里同时开几个 Pi、OMP 会话。打开 **agent**，看看哪些还在工作，定位到对应终端，或恢复之前的对话。想核对 Agent 改了什么，去 **zone** 浏览文件、查看 Git 差异。
+在 Herdr App 或 Herdr TUI 里同时开几个 Pi、OMP 会话。打开 **agent**，看看哪些还在工作，定位到对应终端，或恢复之前的对话。想核对 Agent 改了什么，去 **dock** 浏览文件、查看 Git 差异。
 
 ### 一键运行日常流程，或让它定时执行
 
@@ -49,7 +49,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 | Agent | 有持久身份的对话。通过 `connect-bot` 接入时，一个 Agent 可包含多个原生会话。恢复时选择具体会话。 |
 | Harness | 运行 Agent 的程序。根据 Task 的用途选择 Pi、OMP 或 pi-durable。 |
 | Suite | 会话加载哪些 Skill、MCP 服务和扩展。每套工具集只适用于 Pi 或 OMP 其中一种。 |
-| Zone | 在哪里工作。登记本机目录，管理其中的 Git 仓库，发起会话时用它作为工作目录。 |
+| Dock | 在哪里工作。登记本机目录，管理其中的 Git 仓库，发起会话时用它作为工作目录。 |
 | Bot | 哪些能力可以复用。把 Task、TypeScript 脚本或工作流封装成 Bot，既能单独调用，也能组合成流程。 |
 | Scheduler | 多个 Bot 如何协作。用一张 **Map** 定义步骤、依赖和交接方式。Map 还可以调用另一张 Map。 |
 | Orchestrate | 在哪里对话和调度。你可以让 **chief** 先问清需求、推荐合适的 Bot，经你确认后再委派工作，在这里跟进进展。 |
@@ -67,13 +67,13 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 - `meta-task` 组里的 **Task 创建者** 会和你确认职责、输入、交付物和权限，把讨论结果保存为可复用的 Task。
 - `meta-map` 组里的[创建map](./meta-data/workflow-maps/plan_workflow.json) 会把需求变成一张 Map，逐步优化各个节点的提示词。新流程保存后，你可以先检查，再决定什么时候运行。
 
-你还可以用 herdr-bot 改进它自己。把 herdr-bot 源码目录登记为 Zone，发起 **taste-skill页面重构**。这个开发用的 Task 会借助 [taste-skill Suite](./meta-data/suites/taste-skill-omp/) 检查和重做页面，同时考虑电脑与手机上的体验。和其他代码改动一样，你可以先看差异，再决定是否保留。
+你还可以用 herdr-bot 改进它自己。把 herdr-bot 源码目录登记为 Dock，发起 **taste-skill页面重构**。这个开发用的 Task 会借助 [taste-skill Suite](./meta-data/suites/taste-skill-omp/) 检查和重做页面，同时考虑电脑与手机上的体验。和其他代码改动一样，你可以先看差异，再决定是否保留。
 
 ## 分享你的工作流
 
 想把 pstack 的配置分享给别人？把 [`pstack-grilling-suite-omp/`](./meta-data/suites/pstack-grilling-suite-omp/) 整个目录复制到对方的 `meta-data/suites/` 下，保留目录名，已有 Task 就能按原来的 ID 找到它。对方在自己的机器上准备工具、配置路径即可。
 
-要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。只附上包内 `tasks.json` 没有的[根 Task](./meta-data/tasks.json)，每个 ID 只保留一份。列出需要登记的 Zone ID 和外部依赖。
+要分享整条流程，可以把 [Map 和配套材料](./meta-data/workflow-maps/)、引用的 [Bot](./meta-data/bots/)、[脚本](./meta-data/scripts/) 和 Suite 一起放进 Git 仓库或压缩包。只附上包内 `tasks.json` 没有的[根 Task](./meta-data/tasks.json)，每个 ID 只保留一份。列出需要登记的 Dock ID 和外部依赖。
 
 分享前检查命令、提示词和敏感信息。不要打包自己的 `config.toml`、`config.local.toml`、`.data/` 或认证文件。详见[复制一个 Suite 到另一台机器](./docs/usage.md#复制一个-suite-到另一台机器)。
 
@@ -85,7 +85,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停止服务及其他写入者并备份，先按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)核对数据格式，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会自动迁移或移动 Task。版本 1 的数据库须停服运行 `migrate-orchestrate-history` 升级。保留的旧 Task 和 Trigger 定义用 `migrate-chat-names` 离线移除命名规则；旧本机配置和 Suite 声明用 `migrate-config` 迁移。最后用 Python 3.11 或更高版本执行 `python scripts/migrate-agents.py --root PATH`，把 `PATH` 换成安装目录。核对预览后追加 `--apply`，转换配置与定义并将数据库升至版本 3。定制宿主请另存为新文件。
+升级前停止服务及其他写入者并备份，先按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)核对数据格式，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会自动迁移或移动 Task。版本 1 的数据库须停服运行 `migrate-orchestrate-history` 升级。保留的旧 Task 和 Trigger 定义用 `migrate-chat-names` 离线移除命名规则；旧本机配置和 Suite 声明用 `migrate-config` 迁移。最后用 Python 3.11 或更高版本执行 `python scripts/migrate-agents.py --root PATH`，把 `PATH` 换成安装目录。核对预览后追加 `--apply`，转换配置与定义并将数据库升至版本 3。版本 3 的安装运行 `python scripts/migrate-docks.py --root PATH`，核对后追加 `--apply`，转换 Dock 引用并升至版本 4。定制宿主请另存为新文件。
 
 ### 在 Windows 上编译
 
@@ -150,9 +150,9 @@ npm --prefix pi-durable run build
 
 ### 发起第一次会话
 
-1. 打开 [herdr-bot](http://127.0.0.1:18787/)，进入 **zone → 登记已有目录**，登记一个项目目录。
+1. 打开 [herdr-bot](http://127.0.0.1:18787/)，进入 **dock → 登记已有目录**，登记一个项目目录。
 2. 在 **task** 创建普通 Task，选好 Harness 和可用的模型。第一次可以先不选 Suite 和初始 Skill。
-3. 点击 **发起 Agent**，选择 Zone，填入本次要求，点击 **发起**。Pi 和 OMP 会话在 **agent** 中查看，pi-durable 对话在 **Orchestrate** 中查看。
+3. 点击 **发起 Agent**，选择 Dock，填入本次要求，点击 **发起**。Pi 和 OMP 会话在 **agent** 中查看，pi-durable 对话在 **Orchestrate** 中查看。
 
 ### 使用 Suite
 

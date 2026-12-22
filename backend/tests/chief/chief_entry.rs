@@ -30,10 +30,10 @@ async fn retired_pi_omp_chief_and_manager_entries_launch_no_agent() {
     for host in ["omp", "pi"] {
         fs::write(&config.tasks.storage_file, tasks(host).to_string()).unwrap();
         let server = TestServer::start(&config).await;
-        let zone = root.path().join(format!("zone-{host}"));
-        fs::create_dir_all(&zone).unwrap();
-        let zone_id = format!("entry/{host}");
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":zone_id,"path":zone}).to_string()).await.status, 200);
+        let dock = root.path().join(format!("dock-{host}"));
+        fs::create_dir_all(&dock).unwrap();
+        let dock_id = format!("entry/{host}");
+        assert_eq!(post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":dock_id,"path":dock}).to_string()).await.status, 200);
 
         // The shared Task catalog refuses to create a retired role.
         for role in ["manager", "chief"] {
@@ -50,13 +50,13 @@ async fn retired_pi_omp_chief_and_manager_entries_launch_no_agent() {
         // entry refuses it before creating a Tab or starting an harness.
         for role in ["manager", "chief"] {
             let preview = post_json_over_tcp(server.addr(), "/api/agents/preview", &json!({
-                "taskId": format!("{host}-{role}"), "zone": zone_id
+                "taskId": format!("{host}-{role}"), "dock": dock_id
             }).to_string()).await;
             assert_eq!(preview.status, 200, "{}", preview.body);
             let preview: Value = serde_json::from_str(&preview.body).unwrap();
             let calls = herdr.calls().len();
             let launched = post_json_over_tcp(server.addr(), "/api/agents", &json!({
-                "taskId": format!("{host}-{role}"), "zone": zone_id,
+                "taskId": format!("{host}-{role}"), "dock": dock_id,
                 "agentNo": preview["agentNo"], "input": "must be refused"
             }).to_string()).await;
             assert_eq!(launched.status, 400, "{}", launched.body);

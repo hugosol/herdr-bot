@@ -46,7 +46,7 @@ export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClo
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [manager, setManager] = useState('')
-  const [zone, setZone] = useState('')
+  const [dock, setDock] = useState('')
   const catalog = useRunLaunchCatalog(true, 0)
   useEffect(() => {
     let cancelled = false
@@ -55,7 +55,7 @@ export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClo
         setInput(ruleText(draft.map_input_rule))
         setOutput(ruleText(draft.map_output_rule))
         setManager(draft.default_manager_task_id?.trim() ?? '')
-        setZone(draft.default_zone?.trim() ?? '')
+        setDock(draft.default_dock?.trim() ?? '')
         setRevision(draft.revision)
       }
     }, failure => { if (!cancelled) setError(failure instanceof Error ? failure.message : '公开规则读取失败。') })
@@ -71,7 +71,7 @@ export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClo
     setBusy(true); setError(null)
     try {
       await saveMapRules(file, { map_input_rule: rulePayload(input), map_output_rule: rulePayload(output),
-        default_manager_task_id: manager || undefined, default_zone: zone || undefined, revision })
+        default_manager_task_id: manager || undefined, default_dock: dock || undefined, revision })
       onSaved()
     } catch (failure) { setError(failure instanceof Error ? failure.message : '公开规则保存失败。') }
     finally { setBusy(false) }
@@ -86,10 +86,10 @@ export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClo
         {manager && !catalog.tasks.some(task => task.id === manager) && <option value={manager} disabled>{manager}（不可用）</option>}
         <GroupOptions items={catalog.tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
       </select></label>
-      <label>默认发起 zone<select value={zone} onChange={event => setZone(event.target.value)}>
-        <option value="">无默认发起 zone</option>
-        {zone && !catalog.zones.some(item => item.id === zone) && <option value={zone} disabled>{zone}（不可用）</option>}
-        {catalog.zones.map(item => <option key={item.id} value={item.id}>{item.id} · {item.path}</option>)}
+      <label>默认发起 Dock<select value={dock} onChange={event => setDock(event.target.value)}>
+        <option value="">无默认发起 Dock</option>
+        {dock && !catalog.docks.some(item => item.id === dock) && <option value={dock} disabled>{dock}（不可用）</option>}
+        {catalog.docks.map(item => <option key={item.id} value={item.id}>{item.id} · {item.path}</option>)}
       </select></label>
     </fieldset>
     {catalog.error && <p role="alert">{catalog.error}</p>}

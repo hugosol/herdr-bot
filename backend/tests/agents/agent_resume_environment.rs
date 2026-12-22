@@ -99,13 +99,13 @@ async fn read(panel: &Panel, path: &str) -> Value {
     assert_eq!(response.status,200,"{path}: {}",response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-async fn launch_agent(panel: &Panel, zone: &str, task_id: &str) -> Value {
-    let id = accept_launch(panel, zone, task_id).await;
+async fn launch_agent(panel: &Panel, dock: &str, task_id: &str) -> Value {
+    let id = accept_launch(panel, dock, task_id).await;
     finish_launch(panel, &id).await
 }
-async fn accept_launch(panel: &Panel, zone: &str, task_id: &str) -> String {
-    let preview = post(panel,"/api/agents/preview",json!({"zone":zone,"taskId":task_id})).await;
-    let created = post(panel,"/api/agents",json!({"zone":zone,"taskId":task_id,"agentNo":preview["agentNo"],"input":"USER INPUT"})).await;
+async fn accept_launch(panel: &Panel, dock: &str, task_id: &str) -> String {
+    let preview = post(panel,"/api/agents/preview",json!({"dock":dock,"taskId":task_id})).await;
+    let created = post(panel,"/api/agents",json!({"dock":dock,"taskId":task_id,"agentNo":preview["agentNo"],"input":"USER INPUT"})).await;
     created["launchId"].as_str().unwrap().to_owned()
 }
 async fn finish_launch(panel: &Panel, id: &str) -> Value {
@@ -193,13 +193,13 @@ async fn restore_uses_frozen_model_and_suite_id_with_current_resources() {
         }
         let file = native(root.path(),&herdr,harness,"native-full-identity-001");
         let panel = Panel::start(root.path(), &herdr);
-        let zones = post(&panel,"/api/zones",json!({"id": root.path(), "path":root.path()})).await;
-        let zone = zones["zones"][0]["id"].as_str().unwrap();
+        let docks = post(&panel,"/api/docks",json!({"id": root.path(), "path":root.path()})).await;
+        let dock = docks["docks"][0]["id"].as_str().unwrap();
         let mut preset = task(harness, "Source A");
         preset["suite"] = json!(format!("first-suite-{harness}"));
         let saved = post(&panel,"/api/tasks",preset.clone()).await;
         let id = saved["tasks"][0]["id"].as_str().unwrap();
-        launch_agent(&panel,zone,id).await;
+        launch_agent(&panel,dock,id).await;
         history(&panel,1).await;
         let initial = herdr.calls();
         let initial_args = initial.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"].as_array().unwrap();
@@ -269,7 +269,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     let pi_extension = pi.join("chosen-pi-suite.ts");
     fs::write(&pi_extension, "export default function () {}\n").unwrap();
     let panel = Panel::start(root.path(), &herdr);
-    post(&panel, "/api/zones", json!({"id":"agent-zone","path":root.path()})).await;
+    post(&panel, "/api/docks", json!({"id":"agent-dock","path":root.path()})).await;
     let mut preset = task("omp", "Source");
     preset["suite"] = json!("saved-omp");
     let saved = post(&panel, "/api/tasks", preset).await;
@@ -283,17 +283,17 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     fs::write(&options_file, options).unwrap();
     let preview_url = "/api/agents/preview";
     let rejected = post_json_over_tcp(panel.addr, preview_url,
-        &json!({"zone":"agent-zone","taskId":source,"harness":"pi"}).to_string()).await;
+        &json!({"dock":"agent-dock","taskId":source,"harness":"pi"}).to_string()).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "task-suite-invalid");
-    let preview = post(&panel, preview_url, json!({"zone":"agent-zone","taskId":source,"harness":"pi","suite":null})).await;
+    let preview = post(&panel, preview_url, json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":null})).await;
     assert_eq!(preview["harness"], "pi");
-    assert_eq!(preview["name"], format!("[Source] agent-zone · {}", preview["agentNo"].as_str().unwrap()));
-    let stale = post_json_over_tcp(panel.addr, "/api/agents", &json!({"zone":"agent-zone","taskId":source,
+    assert_eq!(preview["name"], format!("[Source] agent-dock · {}", preview["agentNo"].as_str().unwrap()));
+    let stale = post_json_over_tcp(panel.addr, "/api/agents", &json!({"dock":"agent-dock","taskId":source,
         "agentNo":preview["agentNo"],"expectedName":preview["name"],"quickTitle":"changed","harness":"pi","suite":null,"model":"pi-model","thinking":"high","skill":null}).to_string()).await;
     assert_eq!(stale.status, 409, "{}", stale.body);
     assert_eq!(serde_json::from_str::<Value>(&stale.body).unwrap()["code"], "name-preview-stale");
-    let invalid = post_json_over_tcp(panel.addr, "/api/agents", &json!({"zone":"agent-zone","taskId":source,
+    let invalid = post_json_over_tcp(panel.addr, "/api/agents", &json!({"dock":"agent-dock","taskId":source,
         "agentNo":preview["agentNo"],"expectedName":preview["name"],"harness":"pi","model":"pi-model","thinking":"high"}).to_string()).await;
     assert_eq!(invalid.status, 400, "{}", invalid.body);
     assert_eq!(serde_json::from_str::<Value>(&invalid.body).unwrap()["code"], "task-suite-invalid");
@@ -308,10 +308,10 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         ("native-start-only", None, Some("chosen-pi"), false),
     ].into_iter().enumerate() {
         let file = native(root.path(), &herdr, "pi", session);
-        let preview = post(&panel, preview_url, json!({"zone":"agent-zone","taskId":source,"harness":"pi","suite":suite})).await;
-        let mut request = json!({"zone":"agent-zone","taskId":source,"harness":"pi","suite":suite,
+        let preview = post(&panel, preview_url, json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":suite})).await;
+        let mut request = json!({"dock":"agent-dock","taskId":source,"harness":"pi","suite":suite,
             "model":"pi-model","thinking":"high","skill":null,"agentNo":preview["agentNo"],
-            "quickTitle":"  再次检查  ","expectedName":"[Source] agent-zone · 再次检查"});
+            "quickTitle":"  再次检查  ","expectedName":"[Source] agent-dock · 再次检查"});
         if let Some(input) = input { request["input"] = json!(input); }
         if !send { request["sendInitialMessage"] = json!(false); }
         let offset = herdr.calls().len();
@@ -333,7 +333,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
         assert_eq!(calls[offset..].iter().any(|call| call["kind"] == "connect_input"), send);
         let mut expected = json!({"harness":"pi","taskType":"normal","role":"standalone","sendInitialMessage":send,
             "trigger":{"model":"pi-model","thinking":"high","skill":null,"prompt":"INITIAL ONLY"},
-            "providerModel":"provider/launch-model","suite":suite,"zoneId":"agent-zone",
+            "providerModel":"provider/launch-model","suite":suite,"dockId":"agent-dock",
             "quickTitle":"再次检查","origin":{"kind":"task"}});
         if let Some(input) = input { expected["input"] = json!(input); }
         assert_eq!(row["launchOptions"], expected);
@@ -423,13 +423,13 @@ async fn entrypoint_case(harness: &str, broken: &str, failure: &str) {
     catalog(root.path(), harness, "valid", true);
     let file = native(root.path(), &herdr, harness, "native-filter-entry");
     let panel = Panel::start(root.path(), &herdr);
-    let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
-    let zone = zones["zones"][0]["id"].as_str().unwrap();
+    let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
+    let dock = docks["docks"][0]["id"].as_str().unwrap();
     let saved = post(&panel, "/api/tasks", task(harness, "Entry source")).await;
     let id = saved["tasks"][0]["id"].as_str().unwrap();
-    launch_agent(&panel, zone, id).await;
+    launch_agent(&panel, dock, id).await;
     history(&panel, 1).await;
-    let preview = post(&panel, "/api/agents/preview", json!({"zone":zone,"taskId":id})).await;
+    let preview = post(&panel, "/api/agents/preview", json!({"dock":dock,"taskId":id})).await;
     let broken_file = root.path().join(format!("{harness}-{broken}-valid.ts"));
     if failure == "mapping" {
         let options = root.path().join("options.toml");
@@ -449,7 +449,7 @@ async fn entrypoint_case(harness: &str, broken: &str, failure: &str) {
     unregister(&panel, &agent).await;
     let result = post(&panel, "/api/agents/resume", agent.selection("native-filter-entry", harness)).await;
     let after_resume = herdr.calls().len();
-    let rejected = post_json_over_tcp(panel.addr, "/api/agents", &json!({"zone":zone,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
+    let rejected = post_json_over_tcp(panel.addr, "/api/agents", &json!({"dock":dock,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
     assert_eq!(rejected.status, 500, "{}", rejected.body);
     assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"], "extension-entrypoint-invalid");
     assert_eq!(herdr.calls().len(), after_resume);
@@ -480,10 +480,10 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         catalog(root.path(), harness, "valid", true);
         let file = native(root.path(), &herdr, harness, "native-empty-explicit");
         let panel = Panel::start(root.path(), &herdr);
-        let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
-        let zone = zones["zones"][0]["id"].as_str().unwrap();
+        let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
+        let dock = docks["docks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task(harness, "Empty source")).await;
-        launch_agent(&panel, zone, saved["tasks"][0]["id"].as_str().unwrap()).await;
+        launch_agent(&panel, dock, saved["tasks"][0]["id"].as_str().unwrap()).await;
         history(&panel, 1).await;
         for id in ["fixed", "b"] { fs::remove_file(root.path().join(format!("{harness}-{id}-valid.ts"))).unwrap(); }
         let agent = herdr.agent_registration("native-empty-explicit");
@@ -543,11 +543,11 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             catalog(root.path(), harness, "valid", true);
             let file = native(root.path(), &herdr, harness, "native-trigger-independent");
             let panel = Panel::start(root.path(), &herdr);
-            let zones = post(&panel,"/api/zones",json!({"id": root.path(), "path":root.path()})).await;
-            let zone = zones["zones"][0]["id"].as_str().unwrap().to_owned();
+            let docks = post(&panel,"/api/docks",json!({"id": root.path(), "path":root.path()})).await;
+            let dock = docks["docks"][0]["id"].as_str().unwrap().to_owned();
             let saved = post(&panel,"/api/tasks",task(harness, "Source")).await;
             let id = saved["tasks"][0]["id"].as_str().unwrap();
-            launch_agent(&panel,&zone,id).await;
+            launch_agent(&panel,&dock,id).await;
             history(&panel,1).await;
             drop(panel);
             let options = fs::read_to_string(root.path().join("options.toml")).unwrap();
@@ -565,9 +565,9 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             let calls = &calls[offset..];
             assert!(!calls.iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-fixed-valid.ts")),"--extension",root.path().join(format!("{harness}-b-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-bot-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
-            let preview = post(&panel,"/api/agents/preview",json!({"zone":zone,"taskId":id})).await;
+            let preview = post(&panel,"/api/agents/preview",json!({"dock":dock,"taskId":id})).await;
             let before = herdr.calls().len();
-            let rejected = post_json_over_tcp(panel.addr,"/api/agents",&json!({"zone":zone,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
+            let rejected = post_json_over_tcp(panel.addr,"/api/agents",&json!({"dock":dock,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
             assert_eq!(rejected.status,400,"{}",rejected.body);
             assert_eq!(serde_json::from_str::<Value>(&rejected.body).unwrap()["code"],if missing == "model" { "task-model-invalid" } else { "task-skill-invalid" });
             assert_eq!(herdr.calls().len(),before);
@@ -592,8 +592,8 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
         let manual_bytes = format!("{}\n", json!({"type":"session","id":manual_id,"cwd":root.path()}));
         fs::write(&manual_file, &manual_bytes).unwrap();
         let panel = Panel::start(root.path(), &herdr);
-        let zones = post(&panel, "/api/zones", json!({"id":root.path(),"path":root.path()})).await;
-        let zone = zones["zones"][0]["id"].as_str().unwrap();
+        let docks = post(&panel, "/api/docks", json!({"id":root.path(),"path":root.path()})).await;
+        let dock = docks["docks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
         let source_a = saved["tasks"][0]["id"].as_str().unwrap();
         let saved = post(&panel, "/api/tasks", task("omp", "Same display name")).await;
@@ -607,18 +607,18 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
         let (managed, manual) = match order {
             "register-first" => {
                 let manual = AgentCredentials::register(panel.addr, manual_id, external_data).await;
-                launch_agent(&panel, zone, source_a).await;
+                launch_agent(&panel, dock, source_a).await;
                 (herdr.agent_registration(id), manual)
             }
             "launch-first" => {
-                launch_agent(&panel, zone, source_a).await;
+                launch_agent(&panel, dock, source_a).await;
                 (herdr.agent_registration(id), AgentCredentials::register(panel.addr, manual_id, external_data).await)
             }
             _ => {
                 let release = root.path().join("release-native");
                 herdr.set_behavior(json!({"native_session":{"source":"herdr:omp","agent":"omp","kind":"path","value":file},
                     "native_session_gate":{"wait_for_file":release,"timeout_ms":10000}}));
-                let pending = accept_launch(&panel, zone, source_a).await;
+                let pending = accept_launch(&panel, dock, source_a).await;
                 assert!(common::wait_until(Duration::from_secs(5), || herdr.calls().iter().any(|c| c["kind"] == "agent_get")).await);
                 assert!(!herdr.calls().iter().any(|c| c["kind"] == "connect_input"));
                 let manual = AgentCredentials::register(panel.addr, manual_id, external_data).await;
@@ -635,7 +635,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
         memo(&panel, &manual.agent_id, "independent memo").await;
         let other_id = "native-shared-full-prefix-003";
         native(root.path(), &herdr, "omp", other_id);
-        launch_agent(&panel, zone, source_b).await;
+        launch_agent(&panel, dock, source_b).await;
         let other_managed = herdr.agent_registration(other_id);
         assert_ne!(other_managed.agent_id, managed.agent_id);
         assert_ne!(other_managed.agent_id, manual.agent_id);
@@ -774,7 +774,7 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
             assert_eq!(data_version(), version);
             assert_eq!(fs::read(root.path().join("options.toml")).unwrap(), catalog_bytes);
             assert!(!root.path().join("tasks.json").exists());
-            assert!(!data_directory.join("zones.json").exists());
+            assert!(!data_directory.join("docks.json").exists());
         }
         drop(panel);
     }
@@ -850,12 +850,12 @@ async fn resume_rejects_unavailable_declared_suite_resources_before_starting() {
     let session = "native-declared-resource-001";
     native(root.path(), &herdr, "omp", session);
     let panel = Panel::start(root.path(), &herdr);
-    let zones = post(&panel, "/api/zones", json!({"id":"owned-pstack-zone", "path":root.path()})).await;
-    let zone = zones["zones"][0]["id"].as_str().unwrap();
+    let docks = post(&panel, "/api/docks", json!({"id":"owned-pstack-dock", "path":root.path()})).await;
+    let dock = docks["docks"][0]["id"].as_str().unwrap();
     let mut preset = task("omp", "Known source");
     preset["suite"] = json!("selected-omp");
     let saved = post(&panel, "/api/tasks", preset).await;
-    launch_agent(&panel, zone, saved["tasks"][0]["id"].as_str().unwrap()).await;
+    launch_agent(&panel, dock, saved["tasks"][0]["id"].as_str().unwrap()).await;
     history(&panel, 1).await;
     let agent = herdr.agent_registration(session);
     unregister(&panel, &agent).await;
@@ -899,8 +899,8 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             let id = "native-error-full-001";
             let file = native(root.path(), &herdr, harness, id);
             let panel = Panel::start(root.path(), &herdr);
-            let zones = post(&panel, "/api/zones", json!({"id": root.path(), "path":root.path()})).await;
-            let zone = zones["zones"][0]["id"].as_str().unwrap();
+            let docks = post(&panel, "/api/docks", json!({"id": root.path(), "path":root.path()})).await;
+            let dock = docks["docks"][0]["id"].as_str().unwrap();
             let mut preset = task(harness, "Source");
             let suite_id = format!("chosen-{harness}");
             let suites = root.path().join("suites");
@@ -912,9 +912,9 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             }
             let saved = post(&panel, "/api/tasks", preset).await;
             let source = saved["tasks"][0]["id"].as_str().unwrap();
-            launch_agent(&panel, zone, source).await;
+            launch_agent(&panel, dock, source).await;
             history(&panel, 1).await;
-            let preview = post(&panel,"/api/agents/preview",json!({"zone":zone,"taskId":source})).await;
+            let preview = post(&panel,"/api/agents/preview",json!({"dock":dock,"taskId":source})).await;
             let mut before = common::history_snapshot(&data_directory);
             assert_eq!(before["sessions"][0]["sourceTaskId"], source);
             if legacy {
@@ -997,7 +997,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 assert!(!resume_calls.iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
             }
             let offset = herdr.calls().len();
-            let rejected = post_json_over_tcp(panel.addr, "/api/agents", &json!({"zone":zone,"taskId":source,"agentNo":preview["agentNo"],"input":"do not start"}).to_string()).await;
+            let rejected = post_json_over_tcp(panel.addr, "/api/agents", &json!({"dock":dock,"taskId":source,"agentNo":preview["agentNo"],"input":"do not start"}).to_string()).await;
             assert!(rejected.status >= 400, "new Agent must not use Resume fallback: {}", rejected.body);
             assert_eq!(herdr.calls().len(), offset);
             assert_eq!(common::history_snapshot(&data_directory), before);

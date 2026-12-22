@@ -20,7 +20,7 @@ pub(crate) struct WorkflowMap {
     #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
     default_manager_task_id: Option<String>,
     #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
-    default_zone: Option<String>,
+    default_dock: Option<String>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
     pub(crate) map_input_rule: Option<MapRule<MapFileInput>>,
     #[serde(default, deserialize_with = "present_object", skip_serializing_if = "Option::is_none")]
@@ -31,7 +31,7 @@ pub(crate) struct WorkflowMap {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InputRule {
-    File { id: String, path: String, #[serde(default, skip_serializing_if = "Option::is_none")] zone_id: Option<String> },
+    File { id: String, path: String, #[serde(default, skip_serializing_if = "Option::is_none")] dock_id: Option<String> },
     Node { id: String, source_node_ref: String, node_output_ref: String },
     Run { id: String, run_file_ref: String },
 }
@@ -192,15 +192,15 @@ pub struct ResolvedFile { pub id: String, pub path: String }
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
-pub(crate) enum NodeZone {
+pub(crate) enum NodeDock {
     Fixed(String),
-    Dynamic(JsonObject<DynamicZone>),
+    Dynamic(JsonObject<DynamicDock>),
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DynamicZone {
+pub(crate) struct DynamicDock {
     #[serde(rename = "type")]
-    kind: DynamicZoneType,
+    kind: DynamicDockType,
     #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
     input_id: Option<String>,
 }
@@ -211,14 +211,14 @@ fn present_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(deserial
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum DynamicZoneType { Dynamic }
-impl NodeZone {
+enum DynamicDockType { Dynamic }
+impl NodeDock {
     pub(crate) fn fixed(&self) -> Option<&str> {
         match self { Self::Fixed(id) => Some(id), Self::Dynamic(_) => None }
     }
 
     pub(crate) fn input_id(&self) -> Option<&str> {
-        match self { Self::Fixed(_) => None, Self::Dynamic(zone) => zone.0.input_id.as_deref() }
+        match self { Self::Fixed(_) => None, Self::Dynamic(dock) => dock.0.input_id.as_deref() }
     }
 }
 
@@ -244,7 +244,7 @@ pub(crate) struct MapNode {
     pub(crate) auto_close: bool,
     #[serde(default)]
     pub(crate) end_node: bool,
-    pub(crate) zone: NodeZone,
+    pub(crate) dock: NodeDock,
     pub(crate) blocked_by: Vec<String>,
 }
 
@@ -261,7 +261,7 @@ pub(super) fn map_file_path(access: &FileAccess, directory: &Path, name: &str) -
     }
     let file = prepare_directory(access, directory)?.join(name);
     let metadata = access.symlink_metadata(&file).map_err(|e| map_error(format!("Map 文件读取失败：{e}")))?;
-    if !metadata.is_file() || crate::zones::browse::is_link_like(&metadata) {
+    if !metadata.is_file() || crate::docks::browse::is_link_like(&metadata) {
         return Err(map_error("Map 文件不能是符号链接、重解析点或目录。"));
     }
     Ok(file)
@@ -343,8 +343,8 @@ fn validate_map(map: &WorkflowMap) -> Result<(), DirectoryError> {
             let name = input.id();
             if name.trim().is_empty() || !input_ids.insert(name) { return Err(map_error(format!("node {id} 的 input_rule ID 重复：{name}"))); }
             match input {
-                InputRule::File { path, zone_id, .. } if !valid_relative_file(path) || zone_id.as_ref().is_some_and(|id| id.trim().is_empty()) => {
-                    return Err(map_error(format!("node {id} 的输入 {name} 必须使用 zone 内的相对文件地址（/ 分隔，不允许绝对路径或 ..）；旧格式不受支持，请显式提供 zone ID 和相对路径。")));
+                InputRule::File { path, dock_id, .. } if !valid_relative_file(path) || dock_id.as_ref().is_some_and(|id| id.trim().is_empty()) => {
+                    return Err(map_error(format!("node {id} 的输入 {name} 必须使用 Dock 内的相对文件地址（/ 分隔，不允许绝对路径或 ..）；旧格式不受支持，请显式提供 Dock ID 和相对路径。")));
                 }
                 InputRule::Run { run_file_ref, .. } => {
                     if !public_inputs.contains(run_file_ref.as_str()) {
@@ -360,9 +360,9 @@ fn validate_map(map: &WorkflowMap) -> Result<(), DirectoryError> {
                 _ => {}
             }
         }
-        if let Some(input_id) = node.zone.input_id() {
+        if let Some(input_id) = node.dock.input_id() {
             if input_id.trim().is_empty() || !input_ids.contains(input_id) {
-                return Err(map_error(format!("node {id} 的 zone.input_id 必须引用本节点的 input_rule ID：{input_id}")));
+                return Err(map_error(format!("node {id} 的 dock.input_id 必须引用本节点的 input_rule ID：{input_id}")));
             }
         }
         remaining.insert(id.as_str(), node.blocked_by.len());
@@ -409,7 +409,7 @@ pub(crate) async fn get_map(state: crate::AppState, name: String) -> Result<Work
 
 pub(crate) async fn launch_defaults(state: &crate::AppState, name: &str) -> Result<(Option<String>, Option<String>), DirectoryError> {
     let map = get_map(state.clone(), name.to_owned()).await?;
-    Ok((map.default_manager_task_id, map.default_zone))
+    Ok((map.default_manager_task_id, map.default_dock))
 }
 
 pub(crate) async fn edit_map_rules(state: crate::AppState, name: String) -> Result<MapRulesEdit, DirectoryError> {
@@ -420,7 +420,7 @@ pub(crate) async fn edit_map_rules(state: crate::AppState, name: String) -> Resu
             map_input_rule: map.map_input_rule,
             map_output_rule: map.map_output_rule,
             default_manager_task_id: map.default_manager_task_id,
-            default_zone: map.default_zone,
+            default_dock: map.default_dock,
             revision: DefinitionRevision { file: name, original },
         })
     })).await {
@@ -440,7 +440,7 @@ pub struct MapRulesEdit {
     #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
     default_manager_task_id: Option<String>,
     #[serde(default, deserialize_with = "optional_id", skip_serializing_if = "Option::is_none")]
-    default_zone: Option<String>,
+    default_dock: Option<String>,
     revision: DefinitionRevision,
 }
 
@@ -458,7 +458,7 @@ pub(crate) async fn save_map_rules(state: crate::AppState, name: String, draft: 
         map.map_input_rule = draft.map_input_rule;
         map.map_output_rule = draft.map_output_rule;
         map.default_manager_task_id = draft.default_manager_task_id;
-        map.default_zone = draft.default_zone;
+        map.default_dock = draft.default_dock;
         validate_map(&map).map_err(|error| edit_error("map-input-invalid", error.message))?;
         let bytes = serde_json::to_vec_pretty(&map).map_err(|error| edit_error("map-write-failed", error.to_string()))?;
         let root = prepare_directory(access, &state.map_directory)?;

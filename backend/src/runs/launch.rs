@@ -34,7 +34,7 @@ pub(crate) struct Binding {
     pub(crate) id: String,
     pub(crate) path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) zone_id: Option<String>,
+    pub(crate) dock_id: Option<String>,
 }
 impl Binding {
     pub(crate) fn resolved(&self) -> ResolvedFile { ResolvedFile { id: self.id.clone(), path: self.path.clone() } }
@@ -103,7 +103,7 @@ pub(crate) async fn inspect(
     let input = named.unwrap_or_else(|| DurableInput {
         input: options.user_input.clone(), parameters: parameters.clone(),
         files: options.file_inputs.iter().filter(|file| !parameters.contains_key(&file.id))
-            .map(|file| Binding { id: file.id.clone(), path: file.path.clone(), zone_id: None }).collect(),
+            .map(|file| Binding { id: file.id.clone(), path: file.path.clone(), dock_id: None }).collect(),
     });
     validate_input(&run.map, &input)?;
     for file in run.map.input_files() {
@@ -126,7 +126,7 @@ pub(crate) async fn inspect(
             return Err(issue("run-parameter-invalid", "run-input", format!("参数 {} 无效：{}", file.id, detail)));
         }
     }
-    let config = durable_manager(state, task, run.zone_bindings[&options.zone].clone())?;
+    let config = durable_manager(state, task, run.dock_bindings[&options.dock].clone())?;
     let manager = Manager::Durable { config, input };
     Ok(Checked { run, task: task.clone().into_launch(), manager, parameters })
 }
@@ -180,7 +180,7 @@ impl Checked {
     pub(crate) fn evidence(&self, options: &RunPreflightRequest) -> Value {
         let Manager::Durable { config, input } = &self.manager;
         let manager = json!({"harness":self.task.harness,"config":config,"input":input});
-        json!({"manager":manager,"task":self.task,"zone":self.run.zone_bindings[&options.zone],"options":options,
+        json!({"manager":manager,"task":self.task,"dock":self.run.dock_bindings[&options.dock],"options":options,
             "parameters":self.parameters,"map":self.run.map,"source":self.run.map_source})
     }
 
@@ -188,7 +188,7 @@ impl Checked {
         let Manager::Durable { input, .. } = &self.manager;
         let (request, parameters): (Value, &BTreeMap<String, Value>) = (json!(input.files), &input.parameters);
         json!({"map":map,"mapTitle":self.run.map.title,"managerTaskId":self.task.id,"manager":self.task.name,"harness":self.task.harness,
-            "zoneId":options.zone,"cwd":self.run.zone_bindings[&options.zone],"businessInput":options.user_input,
+            "dockId":options.dock,"cwd":self.run.dock_bindings[&options.dock],"businessInput":options.user_input,
             "parameters":parameters,"materials":request,"outputRequirements":output,
             "mapOutputs":self.run.map.map_output_rule})
     }
@@ -367,12 +367,12 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
         let result = {
             let title = checked.run.naming.manager_title();
             use crate::pi_durable::SchedulerMap;
-            let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
+            let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings), input };
             if deliberate_copy {
                 prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
             }
             drop(operation);
-            let agent = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
+            let agent = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.dock, start).await
                 .ok_or_else(|| unknown(&id))?;
             json!({"kind":"orchestrate","agent":agent})
         };

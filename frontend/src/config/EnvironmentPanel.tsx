@@ -108,10 +108,10 @@ function ConfirmProbes({ dependencies, cancel, approve }: {
     element.showModal()
     return () => element.close()
   }, [])
-  return <dialog ref={dialog} className="zone-dialog nier-dialog zone-modal--native environment-confirm"
+  return <dialog ref={dialog} className="dock-dialog nier-dialog dock-modal--native environment-confirm"
     aria-labelledby="environment-title" aria-describedby="environment-risk" onCancel={cancel}>
-    <h2 className="zone-dialog__title" id="environment-title">确认第三方探测命令</h2>
-    <p className="zone-dialog__hint" id="environment-risk">本次检查将在服务所在机器上运行以下第三方命令，可能更改本机文件或设置。请核对程序和参数。确认仅对本次检查有效。</p>
+    <h2 className="dock-dialog__title" id="environment-title">确认第三方探测命令</h2>
+    <p className="dock-dialog__hint" id="environment-risk">本次检查将在服务所在机器上运行以下第三方命令，可能更改本机文件或设置。请核对程序和参数。确认仅对本次检查有效。</p>
     <ul tabIndex={0} aria-label="第三方探测命令">
       {dependencies.map(item => needsConfirmation(item) && <li key={item.key}>
         <strong>{item.key}</strong>
@@ -119,7 +119,7 @@ function ConfirmProbes({ dependencies, cancel, approve }: {
         {item.sources.map((source, index) => <div key={index}>{source}</div>)}
       </li>)}
     </ul>
-    <div className="zone-dialog__actions">
+    <div className="dock-dialog__actions">
       <NierButton onClick={cancel}>取消</NierButton>
       <NierButton variant="primary" onClick={approve}>确认并检查</NierButton>
     </div>

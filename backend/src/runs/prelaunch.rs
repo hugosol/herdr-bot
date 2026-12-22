@@ -32,7 +32,7 @@ pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory:
     let root = directory.parent().expect("Run storage root");
     for ancestor in root.ancestors() {
         match access.symlink_metadata(ancestor) {
-            Ok(metadata) if metadata.is_dir() && !crate::zones::browse::is_link_like(&metadata) => {},
+            Ok(metadata) if metadata.is_dir() && !crate::docks::browse::is_link_like(&metadata) => {},
             Ok(_) => return Err(format!("Run 目录不能经过链接或非目录：{}", ancestor.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
             Err(e) => return Err(e.to_string()),
@@ -118,13 +118,13 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let launch::Manager::Durable { config, input } = checked.manager;
         let title = checked.run.naming.manager_title();
         let map = preparation.map.clone();
-        let zone = preparation.launch_options.zone.clone();
+        let dock = preparation.launch_options.dock.clone();
         let task = checked.task;
         let agent_id = crate::herdr::secure_id()
             .map_err(|cause| super::error(FailureKind::Failed, "orchestrate-trigger-id", &cause.to_string()))?;
-        let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
+        let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings), input };
         drop(operation);
-        let receipt = crate::pi_durable::start_map(&state, &agent_id, &title, &task, &zone, start).await;
+        let receipt = crate::pi_durable::start_map(&state, &agent_id, &title, &task, &dock, start).await;
         let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
             effect: crate::herdr::HarnessStartOutcome::NotStarted,
         });

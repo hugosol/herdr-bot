@@ -15,7 +15,7 @@
 | 对象 | 字段与职责 |
 | --- | --- |
 | Map | 必需 `title`、`description` 字符串及 `nodes` 对象；key 是 Map 内 node ID。可选 `map_input_rule` 与 `map_output_rule` 是整图公开输入输出约定（见下文）。`description` 只描述用途，不作为 Map 专属执行指令。不含运行状态、管理者配置或重试策略。 |
-| node | 必需 `title`、`bot_id`、`input` 字符串、`zone`（固定 ID 字符串、`{"type":"dynamic"}` 或 `{"type":"dynamic","input_id":"本地输入 ID"}`）及 `blocked_by` 字符串数组；可选 `input_rule`、`output_rule` 为文件输入／输出规则数组（见下文），`auto_approved` 为布尔值（缺省 `true`），`auto_close` 与 `end_node` 为布尔值（缺省 `false`）。`end_node: true` 标记唯一普通 Task 型结束节点（见下文）。批准模式与自动关闭只属于 node，不从 Bot 或 Task 继承。Map 型 Bot 的调用节点使用可选字符串 `manager_task_id` 指定 manager Task，执行前必需且必须为 manager 类型；普通 Task 型节点不得指定它。Bot 不接受此字段。 |
+| node | 必需 `title`、`bot_id`、`input` 字符串、`dock`（固定 ID 字符串、`{"type":"dynamic"}` 或 `{"type":"dynamic","input_id":"本地输入 ID"}`）及 `blocked_by` 字符串数组；可选 `input_rule`、`output_rule` 为文件输入／输出规则数组（见下文），`auto_approved` 为布尔值（缺省 `true`），`auto_close` 与 `end_node` 为布尔值（缺省 `false`）。`end_node: true` 标记唯一普通 Task 型结束节点（见下文）。批准模式与自动关闭只属于 node，不从 Bot 或 Task 继承。Map 型 Bot 的调用节点使用可选字符串 `manager_task_id` 指定 manager Task，执行前必需且必须为 manager 类型；普通 Task 型节点不得指定它。Bot 不接受此字段。 |
 | Bot | 必需 `id`、`name`、`when`、`description`、`input_rule`、`output_rule` 字符串；可选 `task_id`（normal Task）、`map_file`（目录内确切 Map JSON 文件名）或 `script`（scripts 目录内的相对 .ts 路径），三者互斥，也可都未绑定。跨 Map 共享，只保存目标引用，不复制定义。 |
 | Task | 发起 Agent 的可复用预设，持有 `harness`、task launch config 与 env config；不嵌入 Map、node 或 Bot。 |
 | Agent | 实际对话与原生会话身份，不写进静态定义。执行身份、报告、状态和历史不属于 Map 或 Bot。 |
@@ -37,7 +37,7 @@ Task、Bot 和 Map 顶层均可包含 `group` 字符串：同类型的同名归�
       "title": "准备",
       "bot_id": "review-work",
       "input": "准备 alpha 材料；在工作中说明材料位置。",
-      "zone": "default/review",
+      "Dock": "default/review",
       "blocked_by": []
     },
     "B": {
@@ -46,7 +46,7 @@ Task、Bot 和 Map 顶层均可包含 `group` 字符串：同类型的同名归�
       "input": "结合可选的 brief 核对 beta 材料。",
       "input_rule": [{"id":"brief","type":"run","run_file_ref":"brief"}],
       "output_rule": [{"id":"internal-review"}],
-      "zone": "default/review",
+      "Dock": "default/review",
       "blocked_by": ["A"]
     }
   }
@@ -107,21 +107,21 @@ Bot 摘要修订与 V1 创建的命名接线见[共同业务材料契约](busine
 
 新 Run 的 `inputsReady=false`。管理者须先阅读 Map 的 `map_input_rule.description`、每项 `map_input_rule.files[].description` 及已有材料，接收用户文字／文件、澄清语义与授权，必要时在授权范围内整理文件，再用 `prepare_inputs` 绑定并确认；全部业务节点在确认前均不得 dispatch／retry，不能先派发“准备节点”代替管理者完成输入准备。必需项在确认及派发时必须齐全可读；直接、嵌套与 chief 委派的 Map 遵循同一规则，协议见[运行输入准备](workflow-runtime.md#管理者输入准备prepare_inputs)。
 
-### 动态执行 zone
+### 动态执行 Dock
 
-node 的 `zone` 支持三种来源：
+node 的 `dock` 支持三种来源：
 
 | 定义 | 本次位置来源 |
 | --- | --- |
-| 固定 zone ID 字符串 | Run 启动时的登记绑定快照 |
-| `{"type":"dynamic"}` | manager 每次 dispatch 通过 `zoneIds` 指定，retry 通过 `zoneId` 重新指定 |
-| `{"type":"dynamic","input_id":"location"}` | 后端从本节点 `input_rule` 中 ID 为 `location` 的实际输入文件读取顶层字符串 `zone_id` |
+| 固定 Dock ID 字符串 | Run 启动时的登记绑定快照 |
+| `{"type":"dynamic"}` | manager 每次 dispatch 通过 `dockIds` 指定，retry 通过 `dockId` 重新指定 |
+| `{"type":"dynamic","input_id":"location"}` | 后端从本节点 `input_rule` 中 ID 为 `location` 的实际输入文件读取顶层字符串 `dock_id` |
 
-`input_id` 必须非空白且引用本节点已有输入声明；材料沿现有 file/node/run 规则接线，前置依赖仍须显式声明。输入文件须为 JSON 对象，`zone_id` 是非空白字符串，允许其他业务字段；不支持字段选择器或 JSONPath。后端先解析本次输入，再选址，并将同一组文件绑定及实际 zone ID／目录保存到 execution。输入地址不是文件内容快照；retry 重新读取本次材料，已保存的 execution 不变。
+`input_id` 必须非空白且引用本节点已有输入声明；材料沿现有 file/node/run 规则接线，前置依赖仍须显式声明。输入文件须为 JSON 对象，`dock_id` 是非空白字符串，允许其他业务字段；不支持字段选择器或 JSONPath。后端先解析本次输入，再选址，并将同一组文件绑定及实际 Dock ID／目录保存到 execution。输入地址不是文件内容快照；retry 重新读取本次材料，已保存的 execution 不变。
 
-人工动态节点每次显式选址；固定和输入驱动节点拒绝人工覆盖。材料缺失、JSON／zone_id 无效、zone 未登记或目录不可用时拒绝启动，不回退到 manager zone。动态位置无需在 Run 启动时已存在，也不写回静态 Map。Task、脚本、子 Map 共用解析；子 Map 位置只决定子 manager zone。workflow 分别展示静态来源与已保存的实际位置。
+人工动态节点每次显式选址；固定和输入驱动节点拒绝人工覆盖。材料缺失、JSON／dock_id 无效、Dock 未登记或目录不可用时拒绝启动，不回退到 manager Dock。动态位置无需在 Run 启动时已存在，也不写回静态 Map。Task、脚本、子 Map 共用解析；子 Map 位置只决定子 manager Dock。workflow 分别展示静态来源与已保存的实际位置。
 
-此能力不改变文件输入与交接：下面的 `type:file` 仍使用固定来源 zone 或 manager zone，不能引用动态 node zone。
+此能力不改变文件输入与交接：下面的 `type:file` 仍使用固定来源 Dock 或 manager Dock，不能引用动态 node Dock。
 
 ### 文件输入与输出规则
 
@@ -131,7 +131,7 @@ node 的 `input` 是业务指示文本；`input_rule`、`output_rule` 是静态�
 
 ```json
 "input_rule": [
-  { "id": "brief", "type": "file", "zone_id": "default/business", "path": "brief.md" },
+  { "id": "brief", "type": "file", "dock_id": "default/business", "path": "brief.md" },
   { "id": "review", "type": "node", "source_node_ref": "A", "node_output_ref": "summary" },
   { "id": "local_brief", "type": "run", "run_file_ref": "brief" }
 ],
@@ -140,9 +140,9 @@ node 的 `input` 是业务指示文本；`input_rule`、`output_rule` 是静态�
 ]
 ```
 
-`id` 是当前节点内用户自定的逻辑标识，不是固定字段名称或磁盘文件名。两个规则数组各自的 ID 必须非空且唯一；数组顺序不表示派发顺序。一个输出 ID 在一次执行中绑定一个实际地址。输入规则的 `id` 是消费方的本地输入身份，`*_ref` 是来源引用，二者可以不同；例如上游输出 `summary` 在当前节点可称为 `review`，不会复制或重命名磁盘文件。动态 zone 的 `zone.input_id` 仍引用本地输入 `id`，不属于来源字段。
+`id` 是当前节点内用户自定的逻辑标识，不是固定字段名称或磁盘文件名。两个规则数组各自的 ID 必须非空且唯一；数组顺序不表示派发顺序。一个输出 ID 在一次执行中绑定一个实际地址。输入规则的 `id` 是消费方的本地输入身份，`*_ref` 是来源引用，二者可以不同；例如上游输出 `summary` 在当前节点可称为 `review`，不会复制或重命名磁盘文件。动态 Dock 的 `dock.input_id` 仍引用本地输入 `id`，不属于来源字段。
 
-`type: file` 接受 `id`、`type`、字符串 `path` 及可选字符串 `zone_id`；省略 `zone_id` 时使用本次 Run 的 manager zone，绝不是 node 的执行 zone。`path` 是对应 zone 内以 `/` 分隔的相对文件路径，不接受绝对路径或越界访问，并沿用 zone 的链接安全规则。启动 Run 时确定所有引用的 zone 绑定，派发时检查文件与边界，实际输入保存本机绝对路径。`type: node` 只接受 `id`、`type`、字符串 `source_node_ref`、`node_output_ref`。`source_node_ref` 引用提供方节点，`node_output_ref` 引用该节点声明的一项输出。`type: run` 只接受 `id`、`type`、字符串 `run_file_ref`，引用本 Map 的 `map_input_rule.files` 中一项声明，并从本次 Run 的 `mapInput.files` 取实际地址，按节点本地 `id` 命名；引用的不是整个文件集合，也不是 `mapInput.runInput` 文字。不接受 `run_id`，不能选择其他 Run。未提供的可选输入不出现在执行 `inputs` 中；已提供但错误的地址不能当成缺席。三类实际文件在派发前检查存在且可打开；报告／Run 来源可在所有 zone 外，沿用公开文件的链接／重解析点／路径安全约定。其他必需字段、类型与未知字段校验不变；不自动同步文件或校验业务内容。
+`type: file` 接受 `id`、`type`、字符串 `path` 及可选字符串 `dock_id`；省略 `dock_id` 时使用本次 Run 的 manager Dock，绝不是 node 的执行 Dock。`path` 是对应 Dock 内以 `/` 分隔的相对文件路径，不接受绝对路径或越界访问，并沿用 Dock 的链接安全规则。启动 Run 时确定所有引用的 Dock 绑定，派发时检查文件与边界，实际输入保存本机绝对路径。`type: node` 只接受 `id`、`type`、字符串 `source_node_ref`、`node_output_ref`。`source_node_ref` 引用提供方节点，`node_output_ref` 引用该节点声明的一项输出。`type: run` 只接受 `id`、`type`、字符串 `run_file_ref`，引用本 Map 的 `map_input_rule.files` 中一项声明，并从本次 Run 的 `mapInput.files` 取实际地址，按节点本地 `id` 命名；引用的不是整个文件集合，也不是 `mapInput.runInput` 文字。不接受 `run_id`，不能选择其他 Run。未提供的可选输入不出现在执行 `inputs` 中；已提供但错误的地址不能当成缺席。三类实际文件在派发前检查存在且可打开；报告／Run 来源可在所有 Dock 外，沿用公开文件的链接／重解析点／路径安全约定。其他必需字段、类型与未知字段校验不变；不自动同步文件或校验业务内容。
 
 引用节点须存在于同图，`node_output_ref` 须匹配提供方 `output_rule` 已声明的 `id`，否则拒绝保存整张 Map；删除提供方或移除被引用的输出 ID 同样拒绝，不级联清理。规则与 `blocked_by` 独立，不补依赖、不自动派发。
 
@@ -174,7 +174,7 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 ## 保存与校验边界
 
-内部结构合法即可保存：Bot 可没有执行目标，也可引用暂不存在的 Task／Map／脚本，但不能同时绑定多类目标；script 必须为合法相对 .ts 路径。node 可引用不存在的 Bot 或尚未绑定／失效的 zone ID。保存不证明启动前外部资源检查通过。
+内部结构合法即可保存：Bot 可没有执行目标，也可引用暂不存在的 Task／Map／脚本，但不能同时绑定多类目标；script 必须为合法相对 .ts 路径。node 可引用不存在的 Bot 或尚未绑定／失效的 Dock ID。保存不证明启动前外部资源检查通过。
 
 必需字段不可漏填，不用 null、对象、数组代替必填字符串；Map/node/Bot 必须为 JSON 命名对象，未知字段拒绝。`task_id`、`map_file`、`script`、node 的 `manager_task_id` 可缺省或为 null，有值必须是字符串。Task／Map 选择与原始 JSON 同步，选择它们会移除 script；脚本路径通过现有 JSON 编辑，原始冲突草稿仍拒绝，不按优先级运行。
 
@@ -182,19 +182,19 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 ## 从选中 Map 校验启动配置
 
-在 scheduler 选择 Map，点击“开始”。发起表单提供 **全部 manager 类型的管理者 Task（omp、pi 或 pi-durable）**、已登记的管理者 zone、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 zone 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
+在 scheduler 选择 Map，点击“开始”。发起表单提供 **全部 manager 类型的管理者 Task（omp、pi 或 pi-durable）**、已登记的管理者 Dock、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 Dock 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
 
 “校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Agent。点击“发起流程”先显示完整只读预览，用户批准后由 pi-durable 创建独立 Map 调用，并在 orchestrate 打开管理者对话，不占用 chief 身份。Map 启动只支持 pi-durable manager Task；pi/omp 的 manager 入口已退役。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。
 
-scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 `harness`、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
+scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 Dock 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 `harness`、缺失登记或已失效的 Dock 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 Dock 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
 
 脚本型 Bot 检查目标路径、实际脚本与节点设置，不要求 Task 或 `manager_task_id`。缺失脚本、混合目标或不适用设置明确定位 Bot 或 node，不启动 Agent 或脚本；正式启动校验失败保留待启动记录。预检不运行脚本，也不判断业务请求或脚本依赖能否完成操作；普通节点的实际材料在派发时另行检查。
 
 Map 型 Bot 通过 `map_file` 继续检查被调用 Map，节点自己的 `manager_task_id` 必须引用 manager Task。合法 A→B→C 及不同节点重复调用 B 均接受；A→A、A→B→A 按**当前调用路径**拒绝，错误 `map-call-cycle` 的 `callChain` 给出确切文件名链。调用关系检查不展开父图、不保存定义快照、不启动任何宿主。嵌套调用的执行与父子 Run 事实另见运行说明；预检通过本身不是执行成功证据。
 
-zone 引用按稳定 ID 解析本机绑定。同一 ID 绑定一个目录，不同 ID 可绑定同一目录；推荐 `namespace/name`，界面提示规范而不强制该格式。启动 Run 时冻结本次所需 ID 与路径，后续改绑或取消登记只影响新 Run，不改变已有执行或后续派发的位置。旧目录消失、变成文件或被重定向时拒绝执行，不跟随新绑定或目录联接。注销不删除目录，目录内容没有版本或跨 server 一致性保证。
+Dock 引用按稳定 ID 解析本机绑定。同一 ID 绑定一个目录，不同 ID 可绑定同一目录；推荐 `namespace/name`，界面提示规范而不强制该格式。启动 Run 时冻结本次所需 ID 与路径，后续改绑或取消登记只影响新 Run，不改变已有执行或后续派发的位置。旧目录消失、变成文件或被重定向时拒绝执行，不跟随新绑定或目录联接。注销不删除目录，目录内容没有版本或跨 server 一致性保证。
 
-HTTP 对应 `POST /api/scheduler/maps/{filename}/preflight`，请求接受 `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；未知字段、查询参数、运行名称及 node 覆盖均拒绝。合法返回 `{"valid":true}`，无 Run ID。配置拒绝为 HTTP 400、`code: run-preflight-rejected`，`issues` 含错误码、说明、配置目标及可得的 `nodeId`／`botId`／`taskId`。此只读检查不缓存有效性；后续实际启动必须再次调用同一整图预检，不能信任页面曾经校验通过。
+HTTP 对应 `POST /api/scheduler/maps/{filename}/preflight`，请求接受 `managerTaskId`、`dock`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；未知字段、查询参数、运行名称及 node 覆盖均拒绝。合法返回 `{"valid":true}`，无 Run ID。配置拒绝为 HTTP 400、`code: run-preflight-rejected`，`issues` 含错误码、说明、配置目标及可得的 `nodeId`／`botId`／`taskId`。此只读检查不缓存有效性；后续实际启动必须再次调用同一整图预检，不能信任页面曾经校验通过。
 
 ### 定位已关联的 Run Agent
 
@@ -202,7 +202,7 @@ HTTP 对应 `POST /api/scheduler/maps/{filename}/preflight`，请求接受 `mana
 
 ## 目录与定义管理
 
-进入 scheduler 读取服务所在电脑的目录，与当前 zone 无关。Map 与共享 Bot 属于定义数据，允许纳入 Git，UI 编辑会修改对应文件；node 内保存稳定 zone ID，由运行所在 server 解析成本机目录。旧 `.data` 定义在启动时一次性迁入，冲突拒绝且保留旧源，详见 [定义布局升级](../../docs/usage.md#从旧定义布局升级)。配置可独立省略：
+进入 scheduler 读取服务所在电脑的目录，与当前 Dock 无关。Map 与共享 Bot 属于定义数据，允许纳入 Git，UI 编辑会修改对应文件；node 内保存稳定 Dock ID，由运行所在 server 解析成本机目录。旧 `.data` 定义在启动时一次性迁入，冲突拒绝且保留旧源，详见 [定义布局升级](../../docs/usage.md#从旧定义布局升级)。配置可独立省略：
 
 ```toml
 [scheduler]
@@ -214,7 +214,7 @@ bot_directory = 'meta-data/bots'
 
 Map 以文件名标识，列表优先显示定义中的 `title`；空白或不可读时显示文件名，同名标题不合并。列表按文件修改时间倒序，同时间按文件名升序，刷新重新读取标题与顺序。
 
-选中 Map 后，常驻图显示真实的 `blocked_by` 依赖，包括无连线的节点。B 依赖 A 就画 A → B；边不代表材料流、运行状态、Agent 在线状态或实际调度顺序。静态图可平移并用键盘选择节点，不可拖动改定义或连线。node 明细分开显示本次 `input`、关联目标与固定 Task.prompt、成果批准模式、zone 和命名交接规则。脚本型目标显示脚本路径，Task.prompt 不适用。缺失或不可读的引用给出原因，不沿用旧提示词或捏造配置。空 Map 可查看但不能启动。
+选中 Map 后，常驻图显示真实的 `blocked_by` 依赖，包括无连线的节点。B 依赖 A 就画 A → B；边不代表材料流、运行状态、Agent 在线状态或实际调度顺序。静态图可平移并用键盘选择节点，不可拖动改定义或连线。node 明细分开显示本次 `input`、关联目标与固定 Task.prompt、成果批准模式、Dock 和命名交接规则。脚本型目标显示脚本路径，Task.prompt 不适用。缺失或不可读的引用给出原因，不沿用旧提示词或捏造配置。空 Map 可查看但不能启动。
 
 Bot 列表（含空态）可新增，预览可修改；当前 Map 可新增 node，选中 node 可修改。ID 独立输入，新增初始为空，修改时只读，JSON 不含顶层 `id`。node 编辑器的 `node_id` 表示 `nodes` 的 key，不在 node 内容中新增字段；Bot ID 由服务端补回。ID 不是文件路径。新草稿使用打包的 [天气 Bot](../../docs/example/bots/weather-capability.json)／[上海 A](../../docs/example/maps/trip-readiness.json)，部署不依赖开发仓库；打开、修改草稿或放弃不写定义，也不自动安装依赖。
 
@@ -261,6 +261,6 @@ Map 文件加载、结构或依赖失败时清除当前图和详情，不把上�
 | `POST .../nodes/save` | `{id, content, revision, create}`；create 是布尔值 |
 | `POST .../nodes/check-delete`、`.../nodes/delete` | 检查 `{id}`，最终提交 `{id, revision}` |
 
-revision 为 `{file, original}`，绑定服务端目录内文件名与原始全文，不接受客户端任选路径。失败包含具体 message；不自动覆盖较新定义。读取不接受 zone、查询参数或请求体。Map filename 只能是顶层 JSON 文件名，拒绝绝对路径、`../`、分隔符和 Windows 文件流名。
+revision 为 `{file, original}`，绑定服务端目录内文件名与原始全文，不接受客户端任选路径。失败包含具体 message；不自动覆盖较新定义。读取不接受 Dock、查询参数或请求体。Map filename 只能是顶层 JSON 文件名，拒绝绝对路径、`../`、分隔符和 Windows 文件流名。
 
-目录及各级父路径不跟随符号链接、目录联接或重解析点，目录项也不能越界读取。全部标题、文档、input、zone 仅作文本显示，不按 HTML、CSS、脚本或 Agent 指令执行；文中路径不触发文件读取或 Agent。浏览、筛选、预览、恢复、刷新不改写现存定义；只有显式保存／确认删除才修改目标。
+目录及各级父路径不跟随符号链接、目录联接或重解析点，目录项也不能越界读取。全部标题、文档、input、Dock 仅作文本显示，不按 HTML、CSS、脚本或 Agent 指令执行；文中路径不触发文件读取或 Agent。浏览、筛选、预览、恢复、刷新不改写现存定义；只有显式保存／确认删除才修改目标。

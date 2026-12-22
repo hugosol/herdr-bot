@@ -38,7 +38,7 @@ pub(crate) struct LaunchOptions {
     pub(crate) provider_model: Option<String>,
     pub(crate) suite: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) zone_id: Option<String>,
+    pub(crate) dock_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) quick_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

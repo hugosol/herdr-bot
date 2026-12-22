@@ -36,7 +36,7 @@ function calls(latestReportBody?: string) {
   return { rootCall, childCall, waitingCall }
 }
 
-const agent = { agentId, runId, zoneId: 'acceptance-zone', name: 'Acceptance Agent', model: 'fixture/mechanical', thinking: 'medium',
+const agent = { agentId, runId, dockId: 'acceptance-dock', name: 'Acceptance Agent', model: 'fixture/mechanical', thinking: 'medium',
   conversationId: 1, status: 'ready' }
 
 function snapshotFor(focusedConversationId: number, phases: { conversationId: number; phase: Phase }[],

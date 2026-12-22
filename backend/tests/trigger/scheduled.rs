@@ -268,7 +268,7 @@ async fn live_edit_invalid_reload_keeps_all_prior_occurrences_active() {
     let mut changed = original;
     changed["enabled"] = json!(false);
     let mut invalid = scheduled("invalid", once(utc("2026-12-02T01:00:00Z")), "NOT A VALID ACTION");
-    invalid["action"]["zone_id"] = json!("not-registered");
+    invalid["action"]["dock_id"] = json!("not-registered");
     fixture.definitions(json!([changed, invalid]));
     let response = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
     assert_eq!(response.status, 400, "{}", response.body);
@@ -326,7 +326,7 @@ async fn start_only_snapshot_launches_without_resolving_message_files() {
     action["task_launch"] = task_snapshot();
     action["task_launch"]["sendInitialMessage"] = json!(false);
     action["task_launch"]["prompt"] = json!("not sent either");
-    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    action["file_inputs"] = json!([{"id":"brief","dock_id":"selected","path":"missing.txt"}]);
     fixture.definitions(json!([candidate]));
     let backend = fixture.start().await;
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
@@ -352,7 +352,7 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
     fs::write(&material, b"live named file bytes").unwrap();
     let mut candidate = scheduled("snapshot", once(utc("2026-12-02T01:00:00Z")), "  literal\r\n\tinput  ");
     candidate["enabled"] = json!(false);
-    candidate["action"]["file_inputs"] = json!([{"id":"brief","zone_id":"task-default","path":"brief.txt"}]);
+    candidate["action"]["file_inputs"] = json!([{"id":"brief","dock_id":"task-default","path":"brief.txt"}]);
     fixture.definitions(json!([candidate]));
     fixture.host.set_workspaces(json!([
         {"workspace_id":"workspace-default","label":"bot-playground"},
@@ -389,7 +389,7 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
     let launch = &agent["records"][0]["launchOptions"];
     assert!(launch.get("workspaceTarget").is_none());
     assert!(launch.get("workspaceName").is_none());
-    assert_eq!(launch["zoneId"], "selected");
+    assert_eq!(launch["dockId"], "selected");
     assert!(launch["quickTitle"].is_null());
     assert_eq!(fixture.host.tabs()[0]["workspace"], "workspace-selected");
     assert_eq!(launch["suite"], Value::Null);
@@ -397,9 +397,9 @@ async fn ah19_live_edit_task_snapshot_clears_defaults_and_keeps_named_input_file
 }
 
 // S1 + S2 / P7 and P9: Shanghai 09:00 is 01:00 UTC on this day. Treating
-// the zone as UTC or requiring a zero-latency wake would drop the real start.
+// the dock as UTC or requiring a zero-latency wake would drop the real start.
 #[tokio::test]
-async fn cron_uses_configured_zone_and_allows_normal_wake_latency() {
+async fn cron_uses_configured_dock_and_allows_normal_wake_latency() {
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
     fixture.definitions(json!([scheduled("shanghai", cron("0 9 * * *", "Asia/Shanghai"), "SHANGHAI NINE AM")]));
@@ -410,7 +410,7 @@ async fn cron_uses_configured_zone_and_allows_normal_wake_latency() {
     assert_eq!(ok(get_over_tcp(backend.addr(), "/api/agents/history").await)["total"], 1);
 }
 
-// S1 + S2 / P3: a permissive startup shape, repaired cron, or default zone
+// S1 + S2 / P3: a permissive startup shape, repaired cron, or default dock
 // would run one of the bad Bots. Check production diagnostics, then cover the
 // candidate cron minute against the very same definition snapshot.
 #[tokio::test]

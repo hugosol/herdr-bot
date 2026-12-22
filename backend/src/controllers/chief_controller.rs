@@ -12,7 +12,7 @@ pub(crate) fn definition_routes(state: AppState) -> axum::Router<AppState> {
         .route("/api/tools/tasks/{id}", get(super::tasks_controller::get_task))
         .route("/api/tools/scheduler/maps", get(super::scheduler_controller::list_maps))
         .route("/api/tools/scheduler/maps/{name}", get(super::scheduler_controller::get_map))
-        .route("/api/tools/zones", get(super::zones_controller::list_zones))
+        .route("/api/tools/docks", get(super::docks_controller::list_docks))
         .route_layer(axum::middleware::from_fn_with_state(state, require_chief))
 }
 
