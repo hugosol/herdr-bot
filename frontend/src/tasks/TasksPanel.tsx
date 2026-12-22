@@ -7,7 +7,8 @@ import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompati
 import { ChatCreationDialog } from '../chats/ChatCreationDialog'
 import type { OrchestrateChat } from '../controllers/chatController'
 import { NierButton } from '../app/NierButton'
-import { VisibilityFilter, WorkbenchHeading } from '../app/Workbench'
+import { NierTitleText } from '../app/NierTitleText'
+import { VisibilityFilter } from '../app/Workbench'
 import { EditableTitle } from '../app/EditableTitle'
 import {
     createTask,
@@ -420,32 +421,49 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
   return (
     <section className="tasks workbench" data-testid="tasks" aria-labelledby="tasks-title">
-      <WorkbenchHeading id="tasks-title" title="Task" description="可复用的对话预设，连接 Agent 与场景工具集。">
-        <NierButton aria-label={cards ? '切换到列表视图' : '切换到卡片视图'} onClick={() => {
-          setDetailId(null)
-          setView(cards ? 'list' : 'cards')
-        }}>{cards ? '列表视图' : '卡片视图'}</NierButton>
-        <NierButton variant="primary" data-testid="task-create-open" disabled={data === null} onClick={openCreate}>新增 Task</NierButton>
-      </WorkbenchHeading>
-
-      {data !== null && <div className="work-filters">
-        <label>
-          <span>搜索 Task</span>
-          <input type="search" value={query} onChange={event => setQuery(event.target.value)}
-            placeholder="名称、模型或 Suite" />
-        </label>
-        <label>
-          <span>Agent</span>
-          <select value={agentFilter} onChange={event => setAgentFilter(event.target.value)}>
+      <header className="task-toolbar">
+        <h1 id="tasks-title"><NierTitleText>Task</NierTitleText></h1>
+        {data !== null && <div className="task-filters">
+          <label className="task-search">
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+            </svg>
+            <input type="search" aria-label="搜索 Task" value={query} onChange={event => setQuery(event.target.value)}
+              placeholder="搜索 Task" title="按名称、模型或 Suite 搜索" />
+          </label>
+          <select aria-label="Agent" value={agentFilter} onChange={event => setAgentFilter(event.target.value)}>
             <option value="all">全部 Agent</option>
             {data.options.agents.map(agent => <option key={agent} value={agent}>{data.options.labels?.agents?.[agent] ?? agent}</option>)}
           </select>
-        </label>
-        <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
-          visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
-          hasOtherFilters={query !== '' || agentFilter !== 'all'}
-          clearOtherFilters={() => { setQuery(''); setAgentFilter('all') }} />
-      </div>}
+          <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
+            visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
+            hasOtherFilters={query !== '' || agentFilter !== 'all'}
+            clearOtherFilters={() => { setQuery(''); setAgentFilter('all') }} />
+        </div>}
+        <div className="work-actions">
+          <div className="task-views" role="group" aria-label="Task 视图">
+            <NierButton title="卡片视图" aria-label="切换到卡片视图" aria-pressed={cards} onClick={() => {
+              setDetailId(null)
+              setView('cards')
+            }}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+                <path d="M2 2h6v6H2zM10 2h6v6h-6zM2 10h6v6H2zM10 10h6v6h-6z" />
+              </svg>
+            </NierButton>
+            <NierButton title="列表视图" aria-label="切换到列表视图" aria-pressed={!cards} onClick={() => setView('list')}>
+              <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="1.7">
+                <path d="M1 4h2m2 0h12M1 9h2m2 0h12M1 14h2m2 0h12" />
+              </svg>
+            </NierButton>
+          </div>
+          <NierButton data-testid="task-create-open" disabled={data === null} onClick={openCreate}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.5">
+              <path d="M1 7h12M7 1v12" />
+            </svg>
+            新增 Task
+          </NierButton>
+        </div>
+      </header>
 
       {feedback !== null && (
         <p
@@ -624,28 +642,28 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
             {step === 1 && (
             <fieldset className="task-settings">
-              <legend>Agent 与 Task 设置</legend>
-
-              <label className="zone-form__label" htmlFor="task-name">
-                Task 显示名
-              </label>
-              <input
-                id="task-name"
-                className="zone-form__input"
-                data-testid="task-name"
-                type="text"
-                value={draft.name}
-                onChange={(event) =>
-                  setDraft((current) => ({ ...current, name: event.target.value }))
-                }
-                autoComplete="off"
-                disabled={saving}
-              />
-              <p className="task-hint">
-                必填；只是 Task 的显示名，不是新 Chat 的固定名字。
-              </p>
-
+              <legend className="nier-title-readable">Agent 与 Task 设置</legend>
               <div className="task-card-styles">
+                <div className="task-field task-display-name">
+                  <label className="zone-form__label" htmlFor="task-name">
+                    Task 显示名
+                  </label>
+                  <input
+                    id="task-name"
+                    className="zone-form__input"
+                    data-testid="task-name"
+                    type="text"
+                    value={draft.name}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, name: event.target.value }))
+                    }
+                    autoComplete="off"
+                    disabled={saving}
+                  />
+                  <p className="task-hint">
+                    必填；只是 Task 的显示名，不是新 Chat 的固定名字。
+                  </p>
+                </div>
                 {cardFaces.map(face => {
                   const selected = draft.cardStyle?.[face.id] ?? defaultCardStyle[face.id]
                   return <label key={face.id} className="zone-form__label">
@@ -669,30 +687,37 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 </figure>
               </div>
 
-              <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
-              <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
-                value={draft.defaultZone ?? ''} disabled={saving}
-                onChange={event => setDraft(current => ({ ...current, defaultZone: event.target.value || null }))}>
-                <option value="">未配置</option>
-                {draft.defaultZone && !zones?.some(zone => zone.id === draft.defaultZone) &&
-                  <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
-                {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
-              </select>
-              <p className="task-hint">仅从 Task 列表发起 Chat 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
-              {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
-              {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
+              <div className="task-defaults">
+                <div className="task-field">
+                  <label className="zone-form__label" htmlFor="task-default-zone">默认 zone</label>
+                  <select id="task-default-zone" data-testid="task-default-zone" className="zone-form__input zone-form__select"
+                    value={draft.defaultZone ?? ''} disabled={saving}
+                    onChange={event => setDraft(current => ({ ...current, defaultZone: event.target.value || null }))}>
+                    <option value="">未配置</option>
+                    {draft.defaultZone && !zones?.some(zone => zone.id === draft.defaultZone) &&
+                      <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
+                    {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
+                  </select>
+                  <p className="task-hint">仅从 Task 列表发起 Chat 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
+                  {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
+                  {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
+                </div>
+                <div className="task-field">
+                  <label className="zone-form__label" htmlFor="task-type">Task 类型</label>
+                  <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
+                    value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
+                    <option value="normal">普通（normal）</option>
+                    <option value="manager" disabled={draft.agent !== 'pi-durable'}>流程管理者（manager）</option>
+                    <option value="chief" disabled={draft.agent !== 'pi-durable'}>需求分流者（chief）</option>
+                  </select>
+                  <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
+                </div>
+              </div>
 
-              <label className="zone-form__label" htmlFor="task-type">Task 类型</label>
-              <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
-                value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
-                <option value="normal">普通（normal）</option>
-                <option value="manager" disabled={draft.agent !== 'pi-durable'}>流程管理者（manager）</option>
-                <option value="chief" disabled={draft.agent !== 'pi-durable'}>需求分流者（chief）</option>
-              </select>
-              <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
-
-              <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
-                notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
+              <div className="task-selection">
+                <TaskSelectionControls value={draft} options={data.options} prefix="task" disabled={saving}
+                  notice={notice} onNotice={setNotice} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
+              </div>
 
               <label className="zone-form__label" htmlFor="task-prompt">
                 固定 prompt（可多行、可为空）

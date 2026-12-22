@@ -3,8 +3,8 @@
  */
 .task-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 156px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 16px;
   list-style: none;
   margin: 0;
   padding: 14px 0 0;
@@ -13,13 +13,32 @@
   position: relative;
   isolation: isolate;
   min-width: 0;
-  height: 110px;
+  height: 132px;
   color: white;
   --task-card-motion: paused;
   --task-card-front-motion: var(--task-card-motion);
 }
+@media (max-width: 440px) {
+  .task-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: 12px; }
+}
+.task-cards .task-card::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  pointer-events: none;
+  border: 2px solid var(--nier-ink);
+  mask: linear-gradient(to right, black 12px, transparent 12px calc(100% - 12px), black 0),
+        linear-gradient(black 12px, transparent 12px calc(100% - 12px), black 0);
+  mask-composite: intersect;
+  opacity: var(--task-card-highlight, 0);
+}
+.task-card:has(:focus-visible, .task-card__flip[aria-pressed='true']) { --task-card-highlight: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .task-card[data-playing] { --task-card-motion: running; }
+  .task-card__content, .task-cards .task-card::after {
+    translate: 0 calc(-2px * var(--task-card-highlight, 0));
+    transition: transform 240ms cubic-bezier(.4, 0, .2, 1), translate 160ms ease-out, opacity 160ms ease-out;
+  }
 }
 .task-card__launch, .task-card__flip {
   position: absolute;
@@ -37,11 +56,10 @@
   pointer-events: none;
   transform: rotateY(var(--task-card-turn, 0deg));
   transform-style: preserve-3d;
-  transition: transform 300ms;
 }
 .task-card__content, .task-card--preview {
   border-radius: 5px;
-  box-shadow: 0 0 10px 1px #0009;
+  box-shadow: 0 1px 2px rgb(40 37 26 / 24%), 0 4px 10px rgb(40 37 26 / 13%);
 }
 .task-card__front, .task-card__back {
   position: absolute;
@@ -64,7 +82,7 @@
   text-align: center;
   margin: 0 10px;
   font-weight: 650;
-  font-size: 17px;
+  font-size: 19px;
   line-height: 1.3;
 }
 .task-card__front:not([data-style]) { color: #aaa; background: #373737; }
@@ -72,8 +90,8 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 3px;
-  padding: 6px;
+  gap: 5px;
+  padding: 9px;
   line-height: 1.25;
 }
 .task-card__content .task-card__front { --task-card-motion: var(--task-card-front-motion); }
@@ -84,11 +102,11 @@
   max-width: 100%;
   padding: 2px 8px;
   background: #0009;
-  border-radius: 12px;
-  font-size: 13px;
+  border-radius: 3px;
+  font-size: 14px;
 }
-.task-card__info { padding: 4px 7px; background: #000a; border-radius: 5px; font-size: 12px; box-shadow: 0 0 10px 5px #0006; }
-.task-card__info > div + div { font-size: 11px; color: #fffd; }
+.task-card__info { padding: 5px 8px; background: #000a; border-radius: 3px; font-size: 13px; }
+.task-card__info > div + div { font-size: 12px; color: #fffd; }
 .task-card__actions { display: flex; justify-content: space-evenly; gap: 4px; }
 .tasks .task-card .task-card__actions button:is(.entity-group-button, .nier-button) {
   display: grid;
@@ -97,8 +115,8 @@
   flex: 1 1 0;
   min-width: 0;
   max-width: 54px;
-  height: 32px;
-  min-height: 32px;
+  height: 36px;
+  min-height: 36px;
   padding: 0;
   border: none;
   border-radius: 4px;
@@ -112,7 +130,7 @@
 .tasks .task-card__actions button:disabled { opacity: .6; cursor: not-allowed; }
 .tasks .task-card__actions button:focus-visible, .tasks .task-card__flip:focus-visible { outline: 2px solid white; outline-offset: -2px; }
 @media (hover: hover) {
-  .task-card:hover { --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion); }
+  .task-cards .task-card:hover { --task-card-highlight: 1; --task-card-turn: 180deg; --task-card-front-motion: paused; --task-card-back-motion: var(--task-card-motion); }
 }
 .task-card:has(.task-card__actions :focus-visible, .task-card__flip[aria-pressed='true']) {
   --task-card-turn: 180deg;
@@ -120,12 +138,12 @@
   --task-card-back-motion: var(--task-card-motion);
 }
 @media (hover: none), (any-pointer: coarse) {
-  .task-card { height: 124px; }
+  .task-card__back { padding: 6px; gap: 4px; }
   .task-card__flip { display: grid; }
   .task-card__front h2 { margin-inline: 22px; }
   .task-card__back strong { max-width: calc(100% - 32px); }
   .tasks .task-card .task-card__actions button:is(.entity-group-button, .nier-button) { height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .task-card__content { transition: none; }
+@media (max-width: 440px) {
+  .task-card__front h2 { font-size: 17px; }
 }

@@ -1,11 +1,11 @@
-/* Task, Suite and Bot use a common canvas. The graph needs a wider workspace. */
+/* Task cards and the scheduler graph use the wider workbench. */
 .panel:has(> .tabpanel:not([hidden]) > .workbench) {
   width: min(100%, 1320px);
   min-height: 0;
   margin-block: 0;
   padding: 24px;
 }
-.panel:has(> .tabpanel:not([hidden]) > .scheduler-workspace) { width: min(100%, 1600px); }
+.panel:has(> .tabpanel:not([hidden]) > :is(.tasks, .scheduler-workspace)) { width: min(100%, 1600px); }
 .workbench {
   --work-pad: 20px;
   min-width: 0;
