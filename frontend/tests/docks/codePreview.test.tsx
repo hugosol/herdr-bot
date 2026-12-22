@@ -17,6 +17,16 @@ describe('Dock 文件浏览视图的只读源码', () => {
     expect(container.querySelector('[aria-hidden="true"]')?.textContent).toBe('1\n2\n3\n4')
   })
 
+  it('HTML 作为源码高亮时不会实例化原文中的元素', async () => {
+    const content = '<iframe srcdoc="<script>alert(1)</script>"></iframe>'
+    render(<CodePreview path="document.html" content={content} />)
+    const text = screen.getByTestId('file-text')
+    await act(() => vi.dynamicImportSettled())
+    await waitFor(() => expect(text.querySelector('.token.tag')).toBeInTheDocument())
+    expect(text.querySelector('iframe, script')).toBeNull()
+    expect(text.textContent).toBe(content)
+  })
+
   it('从 Rust 切到无扩展名文件时不沿用高亮，空行仍计入行号', async () => {
     const { container, rerender } = render(<CodePreview path="main.rs" content="fn main() {}" />)
     const text = screen.getByTestId('file-text')

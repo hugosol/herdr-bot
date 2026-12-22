@@ -25,9 +25,9 @@
 }
 .dock-code pre, .dock-code code { margin: 0; font: inherit; }
 .dock-code pre { padding: 10px 16px; }
-.dock-code .token:is(.comment, .prolog, .doctype) { color: var(--nier-muted); font-style: italic; }
-.dock-code .token:is(.keyword, .tag, .important, .bold) { color: var(--nier-negative); font-weight: 600; }
-.dock-code .token:is(.function, .property, .selector, .title) { color: var(--nier-resource); }
-.dock-code .token:is(.class-name, .builtin, .attr-name, .variable) { color: var(--nier-detail-label); }
-.dock-code .token:is(.number, .boolean, .constant, .symbol) { color: var(--nier-warning); }
-.dock-code .token:is(.string, .char, .attr-value, .regex, .inserted) { color: var(--nier-positive); }
+.dock-syntax .token:is(.comment, .prolog, .doctype) { color: var(--nier-muted); font-style: italic; }
+.dock-syntax .token:is(.keyword, .tag, .important, .bold) { color: var(--nier-negative); font-weight: 600; }
+.dock-syntax .token:is(.function, .property, .selector, .title) { color: var(--nier-resource); }
+.dock-syntax .token:is(.class-name, .builtin, .attr-name, .variable) { color: var(--nier-detail-label); }
+.dock-syntax .token:is(.number, .boolean, .constant, .symbol) { color: var(--nier-warning); }
+.dock-syntax .token:is(.string, .char, .attr-value, .regex, .inserted) { color: var(--nier-positive); }

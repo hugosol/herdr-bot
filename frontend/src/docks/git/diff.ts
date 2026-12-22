@@ -1,45 +1,16 @@
-/**
- * 行级 diff：只在页面一侧把旧新文本整理成可渲染的行。
- *
- * 输入是后端已经完成限额与文本识别的内容，因此这里不负责判断文件大小或二进制；
- * 它只做纯文本的行比较。输出只含字符串，不解析 HTML。
- */
-
+/** 只比较后端已判定可读的文本，不解析 HTML。 */
 export type DiffLineKind = 'context' | 'removed' | 'added'
 
-/** 统一 diff 的一行；`oldNumber` / `newNumber` 为 `null` 表示该侧没有这一行。 */
+/** 行号从完整文本开始计数，null 表示该侧没有这一行。 */
 export type DiffRow = {
   kind: DiffLineKind
   oldNumber: number | null
   newNumber: number | null
   text: string
+  change?: { start: number; end: number }
 }
 
-export type DiffCellKind = DiffLineKind | 'empty'
-
-/** 左右对照的一格；空一格表示该侧在此处没有对应行。 */
-export type DiffCell = {
-  kind: DiffCellKind
-  number: number | null
-  text: string
-}
-
-/** 左右对照的一行。 */
-export type SideBySideRow = {
-  old: DiffCell
-  new: DiffCell
-}
-
-/**
- * 按行切分，末尾换行不额外产生一行；空文本是 0 行。
- *
- * CRLF 先归一化为 LF：工作树文件在 Windows 上可能是 CRLF，而 Git 对象保存 LF；
- * Git 会按文本属性/autocrlf 把两者视为同一行内容。如果不先归一化，每行末尾的 `\r`
- * 会让所有行都被误判为修改。
- *
- * 这里不比较“文件末尾是否有换行”这一字节事实：预览与 diff 都以可见行为单位，
- * 而且两侧都经过同一规则，展示不会因此伪造或隐藏整行内容。
- */
+/** Windows 工作树的 CRLF 与 Git 对象的 LF 等价；末尾换行不额外产生一行。 */
 export function splitLines(text: string): string[] {
   if (text === '') return []
   const lines = text.replace(/\r\n/g, '\n').split('\n')
@@ -47,158 +18,129 @@ export function splitLines(text: string): string[] {
   return lines
 }
 
-/** LCS 表格的单元上限：超过时退化为“旧侧全部删除 + 新侧全部新增”，仍完整显示两侧。 */
 const MAX_LCS_CELLS = 4_000_000
 
-type Operation = { kind: DiffLineKind; text: string }
-
-/**
- * 生成统一 diff 行。
- *
- * 先去掉公共前后缀，再对中间部分求最长公共子序列；这样常见的局部修改不会退化成整文件
- * 重写，而超大的完全改写也有明确上限，避免浏览器为了展示 diff 失去响应。
- */
+/** 去掉公共前后缀，再求中间的最长公共子序列。大范围重写保留两侧全部行。 */
 export function diffRows(oldText: string, newText: string): DiffRow[] {
   const oldLines = splitLines(oldText)
   const newLines = splitLines(newText)
-
-  let prefix = 0
-  while (
-    prefix < oldLines.length &&
-    prefix < newLines.length &&
-    oldLines[prefix] === newLines[prefix]
-  ) {
-    prefix += 1
+  const result: DiffRow[] = []
+  let left = 0
+  let right = 0
+  function emit(kind: DiffLineKind) {
+    result.push({
+      kind,
+      text: kind === 'added' ? newLines[right] : oldLines[left],
+      oldNumber: kind === 'added' ? null : ++left,
+      newNumber: kind === 'removed' ? null : ++right,
+    })
   }
 
-  let suffix = 0
-  while (
-    suffix < oldLines.length - prefix &&
-    suffix < newLines.length - prefix &&
-    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-  ) {
-    suffix += 1
+  while (left < oldLines.length && oldLines[left] === newLines[right]) emit('context')
+  const start = left
+  let oldEnd = oldLines.length
+  let newEnd = newLines.length
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--
+    newEnd--
   }
 
-  const oldMiddle = oldLines.slice(prefix, oldLines.length - suffix)
-  const newMiddle = newLines.slice(prefix, newLines.length - suffix)
-
-  const operations: Operation[] = []
-  for (let index = 0; index < prefix; index += 1) {
-    operations.push({ kind: 'context', text: oldLines[index] })
-  }
-  if (oldMiddle.length * newMiddle.length <= MAX_LCS_CELLS) {
-    operations.push(...lcsOperations(oldMiddle, newMiddle))
-  } else {
-    for (const text of oldMiddle) operations.push({ kind: 'removed', text })
-    for (const text of newMiddle) operations.push({ kind: 'added', text })
-  }
-  for (let index = oldLines.length - suffix; index < oldLines.length; index += 1) {
-    operations.push({ kind: 'context', text: oldLines[index] })
-  }
-
-  let oldNumber = 1
-  let newNumber = 1
-  return operations.map((operation) => {
-    const row: DiffRow = {
-      kind: operation.kind,
-      text: operation.text,
-      oldNumber: operation.kind === 'added' ? null : oldNumber,
-      newNumber: operation.kind === 'removed' ? null : newNumber,
+  const rows = oldEnd - start
+  const columns = newEnd - start
+  if (rows && columns && rows * columns <= MAX_LCS_CELLS) {
+    const width = columns + 1
+    const table = new Uint32Array((rows + 1) * width)
+    for (let row = rows - 1; row >= 0; row--) {
+      for (let column = columns - 1; column >= 0; column--) {
+        const cell = row * width + column
+        table[cell] = oldLines[start + row] === newLines[start + column]
+          ? table[cell + width + 1] + 1 : Math.max(table[cell + width], table[cell + 1])
+      }
     }
-    if (operation.kind !== 'added') oldNumber += 1
-    if (operation.kind !== 'removed') newNumber += 1
-    return row
-  })
+    while (left < oldEnd && right < newEnd) {
+      const cell = (left - start) * width + right - start
+      if (oldLines[left] === newLines[right]) emit('context')
+      else emit(table[cell + width] >= table[cell + 1] ? 'removed' : 'added')
+    }
+  }
+  // 不把整份新文件作为展开参数传递：短行很多时会超出 JS 参数上限。
+  while (left < oldEnd) emit('removed')
+  while (right < newEnd) emit('added')
+  while (left < oldLines.length) emit('context')
+  return result
 }
 
-function lcsOperations(oldLines: string[], newLines: string[]): Operation[] {
-  const rows = oldLines.length
-  const columns = newLines.length
-  const width = columns + 1
-  const table = new Uint32Array((rows + 1) * width)
+type Segment =
+  | { start: number; kind: 'context'; hidden: boolean; rows: DiffRow[] }
+  | { start: number; kind: 'change'; removed: DiffRow[]; added: DiffRow[] }
 
-  for (let row = rows - 1; row >= 0; row -= 1) {
-    for (let column = columns - 1; column >= 0; column -= 1) {
-      table[row * width + column] =
-        oldLines[row] === newLines[column]
-          ? table[(row + 1) * width + column + 1] + 1
-          : Math.max(
-              table[(row + 1) * width + column],
-              table[row * width + column + 1],
-            )
-    }
+/** 只扫描共同前后缀，不再对每对修改行建立字符级 LCS 表。边界不拆开代理对。 */
+function markChange(old: DiffRow, next: DiffRow) {
+  const a = old.text
+  const b = next.text
+  let start = 0
+  let endA = a.length
+  let endB = b.length
+  while (start < endA && a[start] === b[start]) start++
+  if (start && /[\uD800-\uDBFF]/.test(a[start - 1])) start--
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--
+    endB--
   }
-
-  const operations: Operation[] = []
-  let row = 0
-  let column = 0
-  while (row < rows && column < columns) {
-    if (oldLines[row] === newLines[column]) {
-      operations.push({ kind: 'context', text: oldLines[row] })
-      row += 1
-      column += 1
-    } else if (
-      table[(row + 1) * width + column] >= table[row * width + column + 1]
-    ) {
-      operations.push({ kind: 'removed', text: oldLines[row] })
-      row += 1
-    } else {
-      operations.push({ kind: 'added', text: newLines[column] })
-      column += 1
-    }
+  if (endA < a.length && /[\uDC00-\uDFFF]/.test(a[endA])) {
+    endA++
+    endB++
   }
-  while (row < rows) {
-    operations.push({ kind: 'removed', text: oldLines[row] })
-    row += 1
-  }
-  while (column < columns) {
-    operations.push({ kind: 'added', text: newLines[column] })
-    column += 1
-  }
-  return operations
+  if (start === 0 && endA === a.length) return
+  if (endA > start) old.change = { start, end: endA }
+  if (endB > start) next.change = { start, end: endB }
 }
 
-/**
- * 把统一 diff 行整理成左右对照：连续的删除与新增按顺序配对，剩余一侧留空。
- * 上下文行两侧显示同一行内容。
- */
-export function sideBySideRows(rows: DiffRow[]): SideBySideRow[] {
-  const pairs: SideBySideRow[] = []
-  let index = 0
-  while (index < rows.length) {
-    const row = rows[index]
-    if (row.kind === 'context') {
-      pairs.push({
-        old: { kind: 'context', number: row.oldNumber, text: row.text },
-        new: { kind: 'context', number: row.newNumber, text: row.text },
-      })
-      index += 1
+export type Review = {
+  segments: Segment[]
+  changes: number
+  addedCount: number
+  removedCount: number
+  digits: number
+}
+
+/** 并排、统一、行内标记和导航共用同一批连续差异；折叠只影响上下文。 */
+export function diffReview(oldText: string, newText: string): Review {
+  const rows = diffRows(oldText, newText)
+  const segments: Segment[] = []
+  let addedCount = 0
+  let removedCount = 0
+  let changes = 0
+  function context(start: number, end: number, hidden: boolean) {
+    if (end > start) segments.push({ kind: 'context', start, hidden, rows: rows.slice(start, end) })
+  }
+  for (let i = 0; i < rows.length;) {
+    const start = i
+    if (rows[i].kind === 'context') {
+      while (i < rows.length && rows[i].kind === 'context') i++
+      if (i - start === rows.length) break
+      const from = start === 0 ? start : start + 3
+      const to = i === rows.length ? i : i - 3
+      if (from < to) {
+        context(start, from, false)
+        context(from, to, true)
+        context(to, i, false)
+      } else context(start, i, false)
       continue
     }
-
     const removed: DiffRow[] = []
     const added: DiffRow[] = []
-    while (index < rows.length && rows[index].kind !== 'context') {
-      const changed = rows[index]
-      if (changed.kind === 'removed') removed.push(changed)
-      else added.push(changed)
-      index += 1
+    while (i < rows.length && rows[i].kind !== 'context') {
+      const row = rows[i++]
+      if (row.kind === 'removed') removed.push(row)
+      else added.push(row)
     }
-
-    const count = Math.max(removed.length, added.length)
-    for (let offset = 0; offset < count; offset += 1) {
-      const left = removed[offset]
-      const right = added[offset]
-      pairs.push({
-        old: left
-          ? { kind: 'removed', number: left.oldNumber, text: left.text }
-          : { kind: 'empty', number: null, text: '' },
-        new: right
-          ? { kind: 'added', number: right.newNumber, text: right.text }
-          : { kind: 'empty', number: null, text: '' },
-      })
-    }
+    for (let j = 0; j < removed.length && j < added.length; j++) markChange(removed[j], added[j])
+    segments.push({ kind: 'change', start, removed, added })
+    addedCount += added.length
+    removedCount += removed.length
+    changes++
   }
-  return pairs
+  const longestSide = rows.length - Math.min(addedCount, removedCount)
+  return { segments, changes, addedCount, removedCount, digits: String(longestSide).length }
 }

@@ -1,65 +1,137 @@
 .commit-records {
-  margin-bottom: 12px;
+  --log-row: 28px;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--nier-surface);
+  border-top: var(--nier-panel-edge);
+  color: var(--nier-ink);
+  font-size: 13px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
+.commit-records:has(.commit-records__content:not([hidden])) { min-height: calc(var(--log-row) + 52px); }
+.commit-records:has([data-empty='true']) { max-height: calc(var(--log-row) + 52px); }
+.commit-records:has([data-empty='true']) .commit-records__splitter { display: none; }
+.commit-records__splitter {
+  position: absolute;
+  z-index: 2;
+  inset: -4px 0 auto;
+  height: 7px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.commit-records__splitter:is(:hover, :active, :focus-visible)::before {
+  content: '';
+  position: absolute;
+  inset: 2px 0;
+  background: var(--nier-info);
+}
+.commit-records button {
+  box-sizing: border-box;
+  min-width: var(--log-row);
+  min-height: var(--log-row);
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.commit-records :is(button, [tabindex]):focus-visible { outline-offset: -2px; }
 .commit-records .commit-records__toggle {
-  width: 100%;
-  justify-content: flex-start;
-  background: var(--nier-surface);
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: var(--tool-height, 36px);
   font-weight: 600;
 }
 .commit-records__count, .commit-records__level, .commit-record__meta {
-  font-size: 13px;
-  font-weight: 400;
   color: var(--nier-muted);
+  font-weight: 400;
+  font-size: 12px;
 }
-.commit-records__scroll {
-  position: relative;
-  max-height: min(15rem, 30dvh);
-  overflow: auto;
-  overflow-anchor: none;
+.commit-records__content:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
   border-top: var(--nier-panel-edge);
 }
-.commit-records .nier-button:focus-visible { outline-offset: -3px; }
-.commit-records__older { width: 100%; }
-.commit-records .browser-loading { box-sizing: border-box; padding-block: 0; line-height: 44px; }
-.commit-record__line > .nier-button[aria-expanded]:not(.commit-record__merge) { min-width: 36px; }
-.commit-records__list { list-style: none; padding: 0; margin: 0; }
-.commit-record + .commit-record { border-top: var(--nier-panel-edge); }
-.commit-records__branch[data-indent='true'] {
-  margin-left: 16px;
-  border-left: 2px solid var(--nier-border);
+.commit-records__scroll, .commit-records__detail {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  box-sizing: border-box;
 }
-.commit-records__level { padding: 4px 8px; background: var(--nier-surface); }
-.commit-record__line { display: flex; align-items: center; flex-wrap: wrap; }
+.commit-records__scroll { position: relative; flex: 1; overflow-anchor: none; container-type: inline-size; }
+.commit-records__detail {
+  flex: 0 0 38%;
+  padding: 8px 12px;
+  background: var(--nier-raised);
+  border-left: var(--nier-panel-edge);
+}
+.commit-records__detail strong { font-weight: 600; white-space: pre-wrap; }
+.commit-records code { font: 12px var(--nier-code-font); }
+.commit-records__detail code { display: block; margin-top: 4px; color: var(--nier-muted); }
+.commit-records .commit-records__older { width: 100%; color: var(--nier-info); }
+.commit-records :is(.browser-empty, .browser-loading, .browser-error) { padding: 6px 12px; }
+.commit-records__list { list-style: none; margin: 0; padding: 0; }
+.commit-records__branch[data-indent='true'] { margin-left: 16px; border-left: var(--nier-panel-edge); }
+.commit-records__level { padding: 4px 8px; }
+.commit-record__line { display: flex; align-items: center; }
 .commit-records .commit-record__summary {
   box-sizing: border-box;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  flex: 1 1 12rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
-  padding: 6px 8px;
-  border-left: 3px solid transparent;
+  min-height: var(--log-row);
+  padding: 3px 8px;
+  flex: 1;
   text-align: left;
-  font-size: 15px;
-  line-height: 1.45;
 }
-.commit-record__summary strong { font-weight: 600; white-space: pre-wrap; }
-.commit-record__line[data-target='true'] strong { color: var(--nier-info); }
-.commit-records .commit-record__summary[aria-current='true'] {
-  border-left-color: currentColor;
-  background: var(--nier-control);
+.commit-record__line .commit-record__summary:first-child { padding-left: calc(var(--log-row) + 8px); }
+.commit-record__subject, .commit-record__meta > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.commit-record__meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
-.commit-record__meta code { font-family: var(--nier-code-font); }
-.commit-record__body { margin: 0; padding: 4px 12px 12px; white-space: pre-wrap; font-size: 14px; line-height: 1.55; }
-.commit-record__merge { margin-left: auto; }
-@media (max-width: 600px) {
+.commit-record__subject { flex: 1; }
+.commit-record__line[data-target='true'] .commit-record__subject { color: var(--nier-info); }
+.commit-record__meta { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.commit-record__meta > span { max-width: 9em; }
+.commit-record__body { margin: 8px 0 0; white-space: pre-wrap; line-height: 1.55; }
+.commit-record__merge { flex: none; }
+@media (hover: hover) {
+  .commit-records button:hover { background: var(--nier-raised); }
+}
+.commit-record__line[data-selected='true'], .commit-record__line:has([aria-current='true']) {
+  background: color-mix(in srgb, var(--nier-control) 65%, var(--nier-surface));
+}
+.commit-record__line:has([aria-current='true']) { box-shadow: inset 3px 0 var(--nier-info); }
+@media (max-width: 720px), (any-pointer: coarse) {
+  .commit-records { --log-row: 44px; }
+  .commit-records .commit-records__toggle { min-height: 44px; }
+}
+@container (max-width: 560px) {
+  .commit-records .commit-record__summary { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; }
+  .commit-record__meta { flex-wrap: wrap; gap: 0 8px; }
+  .commit-record__subject { flex: none; white-space: pre-wrap; }
+}
+@media (max-width: 720px) {
+  .commit-records__splitter { height: 12px; inset-block-start: -6px; }
+  .commit-records__splitter:is(:hover, :active, :focus-visible)::before { inset-block: 5px; }
   .commit-records__branch[data-indent='true'] { margin-left: 6px; }
-  .commit-records .commit-record__summary { flex-basis: 9rem; }
-  .commit-records .commit-record__merge { min-height: 36px; padding-block: 4px; }
+  .commit-record__line .commit-record__summary:first-child { padding-left: 10px; }
+  .commit-record__meta { white-space: normal; }
+  .commit-record__body { margin: 0; padding: 4px 12px 10px; }
 }
 @media (forced-colors: active) {
-  .commit-records .commit-record__summary[aria-current='true'] { border-left-color: Highlight; }
+  .commit-record__line:has([aria-current='true']) { border-left: 3px solid Highlight; }
 }

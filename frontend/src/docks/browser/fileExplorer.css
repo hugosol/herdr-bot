@@ -1,5 +1,5 @@
-/* Constrain the shell only while browsing. The registration list and change review still scroll as pages. */
-.app-layout:has(#panel-files:not([hidden]) .browser[data-view='browse']) {
+/* Both Dock views fill the available viewport; the registration list scrolls normally. */
+.app-layout:has(#panel-files:not([hidden]) .browser[data-view]) {
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -12,7 +12,7 @@
   .panel.layout-content { align-self: stretch; height: 100%; min-height: 0; width: 100%; padding: 0; }
   #panel-files, .docks, .browser { height: 100%; min-height: 0; }
 }
-.browser[data-view='browse'] {
+.browser[data-view] {
   --tool-height: 36px;
   gap: 0;
   overflow: auto;
@@ -145,7 +145,7 @@
 .explorer-empty svg { width: 40px; height: 40px; stroke-width: 1; color: var(--nier-border); }
 .explorer-empty p { margin: 8px 0 0; }
 @media (max-width: 720px), (any-pointer: coarse) {
-  .browser[data-view='browse'] { --tool-height: 44px; }
+  .browser[data-view] { --tool-height: 44px; }
   .file-tab button:not([role]):not([hidden]) { min-width: 44px; }
 }
 @media (max-width: 720px) {

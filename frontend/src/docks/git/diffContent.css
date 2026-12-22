@@ -1,0 +1,119 @@
+.diff-reader {
+  --diff-tool: 30px;
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--nier-ink);
+}
+.diff-track { min-width: 100%; }
+.diff-toolbar, .diff-counts, .diff-nav, .diff-options { display: flex; align-items: center; }
+.diff-toolbar {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  width: 100cqw;
+  min-height: 36px;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  padding: 0 6px;
+  border-bottom: var(--nier-panel-edge);
+  background: var(--nier-surface);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.diff-counts { gap: 8px; margin: 0 auto 0 4px; font-family: var(--nier-code-font); }
+.diff-counts span:first-child { color: var(--browser-added); }
+.diff-counts span:last-child { color: var(--browser-deleted); }
+.diff-nav span { margin-inline: 4px; white-space: nowrap; }
+.diff-toolbar :is(button, select), .diff-context-toggle {
+  box-sizing: border-box;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  min-width: var(--diff-tool);
+  min-height: var(--diff-tool);
+  padding: 0 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.diff-toolbar button:not([hidden]) { display: inline-flex; gap: 5px; align-items: center; justify-content: center; }
+.diff-toolbar :disabled { opacity: .45; cursor: default; }
+.diff-nav button { font-size: 17px; }
+.diff-toolbar button[aria-pressed='true'] { background: var(--nier-control); color: var(--nier-info); }
+.diff-lines, .diff-side-by-side {
+  font: 13px/22px var(--nier-code-font);
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+.diff-context-toggle {
+  position: sticky;
+  left: 0;
+  display: block;
+  width: 100cqw;
+  scroll-margin-top: 44px;
+  border-block: var(--nier-panel-edge);
+  background: var(--nier-surface);
+  color: var(--nier-info);
+}
+@media (hover: hover) {
+  .diff-toolbar :is(button, select):enabled:hover, .diff-context-toggle:hover {
+    background: var(--nier-info-bg);
+  }
+}
+.diff-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diff-cell, .diff-line {
+  display: flex;
+  min-width: 0;
+  min-height: 22px;
+  background: var(--nier-raised);
+}
+.diff-gutter {
+  flex: none;
+  position: sticky;
+  left: 0;
+  display: flex;
+  background: inherit;
+  border-right: var(--nier-panel-edge);
+  color: var(--nier-muted);
+  font-variant-numeric: tabular-nums;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.diff-line__number { display: block; min-width: max(2ch, var(--diff-digits)); padding-inline: 6px; text-align: right; }
+.diff-line__marker { width: 2ch; text-align: center; font-weight: 600; }
+.diff-line__text { padding: 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-cell + .diff-cell .diff-gutter { left: 50cqw; border-left: var(--nier-panel-edge); }
+.diff-cell--empty { background: var(--nier-surface); }
+.diff-line--added, .diff-cell--added { --diff-color: var(--browser-added); background: #dcebd9; }
+.diff-line--removed, .diff-cell--removed { --diff-color: var(--browser-deleted); background: #f3d9d7; }
+.diff-hunk .diff-gutter { color: var(--diff-color); }
+.diff-hunk[aria-current] .diff-gutter { box-shadow: inset 2px 0 var(--nier-info); }
+.diff-hunk mark { color: inherit; background: color-mix(in srgb, var(--diff-color) 19%, transparent); }
+
+/* 两列共用父级原生滚动条。两格放在同一网格轨道并错开半个视口，
+   最长一行决定水平行程，裁切窗口随滚动移动。换行时由同一网格行自然等高。 */
+.diff-reader[data-wrap='false'] {
+  .diff-track { width: max-content; }
+  .diff-line__text { white-space: pre; overflow-wrap: normal; }
+  .diff-pair { grid-template-columns: 1fr; }
+  .diff-cell {
+    grid-area: 1 / 1;
+    clip-path: inset(0 calc(100% - 50cqw - var(--diff-scroll, 0px)) 0 var(--diff-scroll, 0px));
+  }
+  .diff-cell:first-child { margin-right: 50cqw; }
+  .diff-cell:last-child { margin-left: 50cqw; }
+}
+@media (max-width: 720px), (any-pointer: coarse) {
+  .diff-reader { --diff-tool: 44px; }
+  .diff-line__number { padding-inline: 4px; }
+  .diff-line__text { padding-inline: 5px; }
+  .diff-toolbar { padding: 0 3px; gap: 0 2px; }
+  .diff-context-toggle { scroll-margin-top: 92px; }
+}
+@media (forced-colors: active) {
+  .diff-toolbar button[aria-pressed='true'] { outline: 1px solid Highlight; }
+  .diff-hunk mark { text-decoration: underline; }
+}

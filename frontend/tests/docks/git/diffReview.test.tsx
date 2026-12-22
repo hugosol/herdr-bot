@@ -432,6 +432,63 @@ describe('自定义比较', () => {
     commits: [{ id, subject: '固定版本', author: 'Tester', date: '2026-01-01T00:00:00Z' }],
   }
 
+  it('临时标签替换与固定标签互不干扰，刷新淘汰当前文件时不自动跳转', async () => {
+    const user = userEvent.setup()
+    let changes = CHANGES
+    const calls = mockFetch(url => url.pathname === '/api/docks/git-status'
+      ? jsonResponse(200, gitStatus({ changes, pendingCount: changes.length })) : standardHandler(url))
+    render(<App />)
+    await openChanges(user)
+    const requests = () => calls.filter(url => url.pathname === '/api/docks/diff').map(url => url.searchParams.get('path'))
+    expect(requests()).toEqual([])
+    await user.click(screen.getByTestId('change:src/modified.txt'))
+    await screen.findByTestId('diff-view')
+    await user.click(screen.getByRole('button', { name: '固定 src/modified.txt' }))
+    const detail = screen.getByTestId('changes-detail')
+    detail.scrollTop = 92
+    fireEvent.scroll(detail)
+    await user.click(screen.getByTestId('change:src/gone.txt'))
+    await screen.findByTestId('diff-view')
+    expect(screen.queryByRole('button', { name: '打开文件' })).toBeNull()
+    await user.click(screen.getByTestId('change:src/added.txt'))
+    await screen.findByTestId('diff-view')
+    expect(screen.queryByRole('tab', { name: 'src/gone.txt' })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: 'src/modified.txt' }))
+    await screen.findByTestId('diff-view')
+    expect(detail.scrollTop).toBe(92)
+    expect(requests()).toEqual(['src/modified.txt', 'src/gone.txt', 'src/added.txt', 'src/modified.txt'])
+    changes = CHANGES.filter(change => change.path !== 'src/modified.txt')
+    await user.click(screen.getByTestId('browser-refresh'))
+    expect(await screen.findByTestId('diff-placeholder')).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'src/modified.txt' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'src/added.txt' })).toHaveAttribute('aria-selected', 'false')
+    await user.click(screen.getByRole('button', { name: '关闭 src/added.txt' }))
+    expect(screen.queryByRole('tab', { name: 'src/added.txt' })).toBeNull()
+  })
+
+  it('历史差异打开的是当前文件，文件浏览查看变更始终恢复默认比较', async () => {
+    const user = userEvent.setup()
+    const calls = mockFetch(url => {
+      if (url.pathname === '/api/docks/git-history') return jsonResponse(200, history)
+      if (url.pathname === '/api/docks/git-compare') return jsonResponse(200, { changes: [CHANGES[3]], head: null })
+      return standardHandler(url)
+    })
+    render(<App />)
+    await openChanges(user)
+    await user.click(screen.getByRole('button', { name: /^源/ }))
+    await user.click(await screen.findByText('固定版本'))
+    await user.click(await screen.findByTestId('change:src/modified.txt'))
+    await user.click(await screen.findByRole('button', { name: '打开工作树文件' }))
+    expect(await screen.findByTestId('file-path')).toHaveTextContent('src/modified.txt')
+    await user.click(screen.getByTestId('browser-view-changes'))
+    expect(screen.queryByTestId('commit-bar')).toBeNull()
+    await user.click(screen.getByTestId('browser-view-browse'))
+    await user.click(screen.getByRole('button', { name: '查看变更' }))
+    expect(await screen.findByTestId('diff-path')).toHaveTextContent('src/modified.txt')
+    expect(screen.getByTestId('commit-bar')).toBeVisible()
+    expect(calls.filter(url => url.pathname === '/api/docks/diff').map(url => url.searchParams.get('source'))).toEqual([id, null])
+  })
+
   it('固定当前 HEAD 也只读，恢复默认后迟到的比较响应不能替换待提交文件', async () => {
     const user = userEvent.setup()
     const { promise: pending, resolve: finish } = Promise.withResolvers<Response>()

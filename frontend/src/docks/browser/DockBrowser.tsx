@@ -2,10 +2,8 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from 'react'
 
 import {
@@ -15,27 +13,21 @@ import {
   type DockTree,
 } from '../../controllers/dockBrowserController'
 import type { ReaderLocation } from '../reader/readerLocation'
-import { FileExplorer, Icon } from './FileExplorer'
+import { FileExplorer, type FileNavigation } from './FileExplorer'
+import { Icon } from './ExplorerControls'
+import { ChangeWorkspace } from './ChangeWorkspace'
 import { NierButton } from '../../app/NierButton'
-import { InspectorHeading } from '../../app/InspectorHeading'
 import { dockDisplayName } from '../dockDisplay'
 import './dockBrowser.css'
 import { GitAheadIndicator } from '../git/GitAheadIndicator'
-import { DiffContent } from '../git/DiffContent'
-import { ComparisonBar, revisionLabel } from '../git/ComparisonBar'
-import { CommitRecords } from '../git/CommitRecords'
 import { useChangeReview } from '../git/useChangeReview'
 import {
   DEFAULT_COMPARISON,
   type GitComparison,
-  type ChangeDiff,
-  type DiffSide,
   checkDockRemote,
   commitDock,
   fetchGitStatus,
   syncDock,
-  type ChangeKind,
-  type GitChange,
   type GitStatus,
 } from '../../controllers/dockGitController'
 import type { ConnectionStatus } from '../../sessions/sessionFeed'
@@ -47,83 +39,6 @@ import {
 /** 窄屏断点：与 dockBrowser.css 的浏览器布局断点保持一致。 */
 const NARROW_LAYOUT_MAX_WIDTH = 720
 
-/** 变更视图的 Git 颜色；文件浏览视图独立展示工作树标记。 */
-const CHANGE_CLASS: Record<ChangeKind, string> = {
-  added: 'change-added',
-  modified: 'change-modified',
-  deleted: 'change-deleted',
-  renamed: 'change-modified',
-  conflicted: 'change-conflicted',
-}
-
-/** 给颜色补上非视觉文字，供读屏与测试使用；界面不显示 A/M/D 状态字母。 */
-const CHANGE_LABEL: Record<ChangeKind, string> = {
-  added: '新增',
-  modified: '修改',
-  deleted: '删除',
-  renamed: '重命名',
-  conflicted: '冲突',
-}
-
-/** 变更项身份：同一路径可能同时出现不同类别，比较时要把类别与旧路径一起纳入。 */
-function changeIdentity(change: GitChange): string {
-  return `${change.kind}:${change.path}<-${change.oldPath ?? ''}`
-}
-
-type ChangeDirectory = {
-  name: string
-  path: string
-  directories: ChangeDirectory[]
-  files: GitChange[]
-}
-
-function buildChangeTree(changes: GitChange[]): ChangeDirectory {
-  const root: ChangeDirectory = { name: '', path: '', directories: [], files: [] }
-  const directories = new Map<string, ChangeDirectory>([['', root]])
-  for (const change of changes) {
-    const parts = change.path.split('/')
-    let parent = root
-    for (const name of parts.slice(0, -1)) {
-      const path = parent.path ?         `${parent.path}/${name}` : name
-      let directory = directories.get(path)
-      if (directory === undefined) {
-        directory = { name, path, directories: [], files: [] }
-        directories.set(path, directory)
-        parent.directories.push(directory)
-      }
-      parent = directory
-    }
-    parent.files.push(change)
-  }
-  for (const directory of directories.values()) {
-    directory.directories.sort((a, b) => a.name.localeCompare(b.name))
-    directory.files.sort((a, b) => a.path.localeCompare(b.path))
-  }
-  return root
-}
-
-/** 单侧不能展示完整 diff 的原因；可展示时返回 null。 */
-function diffSideProblem(side: DiffSide, label: string): string | null {
-  if (side.kind === 'binary') return `${label}不可文本 diff：${side.reason}`
-  if (side.kind === 'too-large') {
-    return `${label}大小 ${side.size} 字节，超过预览上限 ${side.limit} 字节；未加载完整内容`
-  }
-  return null
-}
-
-/** 任一侧超限或二进制都不渲染完整 diff，而是明确说明限制发生在哪一侧。 */
-function diffUnavailableReason(diff: ChangeDiff): string {
-  const problems = [
-    diffSideProblem(diff.old, '旧侧'),
-    diffSideProblem(diff.new, '新侧'),
-  ].filter((problem): problem is string => problem !== null)
-  const detail =
-    problems.length > 0
-      ? problems.map((problem) => problem.replace(/。$/, '')).join('；')
-      : '没有可渲染的文本内容'
-  return `不可展示完整 diff：${detail}。`
-}
-
 function useNarrowLayout(): boolean {
   const [narrow, setNarrow] = useState(() => window.innerWidth <= NARROW_LAYOUT_MAX_WIDTH)
   useEffect(() => {
@@ -133,13 +48,6 @@ function useNarrowLayout(): boolean {
     return () => window.removeEventListener('resize', update)
   }, [])
   return narrow
-}
-
-/** 把非成功结果翻译成页面上的明确说明；未得到响应时不能冒充空目录或空内容。 */
-function failureMessage(result: BrowseResult<unknown>, target: string): string {
-  return result.kind === 'rejected'
-    ? result.message
-    : `无法确认 ${target} 的读取结果：请求没有得到可用响应。`
 }
 
 type GitAction = 'commit' | 'sync'
@@ -206,12 +114,9 @@ export function DockBrowser({
   const [gitError, setGitError] = useState<string | null>(null)
   const [view, setView] = useState<'browse' | 'changes'>('browse')
   const review = useChangeReview(dock, gitStatus)
-  const {
-    changes, selectedChange, isDefault, comparison, single, position,
-    changesShowingDiff, setChangesShowingDiff, collapsedChanges, setCollapsedChanges,
-  } = review
-  const [changesDisplay, setChangesDisplay] = useState<'tree' | 'list'>('tree')
-  const changeTree = useMemo(() => buildChangeTree(changes ?? []), [changes])
+  const { changes, isDefault, setChangesShowingDiff } = review
+  const navigation = useRef<FileNavigation>(null)
+  const [commitCollapsed, setCommitCollapsed] = useState(false)
   // 提交信息属于当前页面：内部视图与顶层 tab 往返都保持，整页刷新才丢弃。
   const [commitMessage, setCommitMessage] = useState('')
   const [confirmation, setConfirmation] = useState<GitAction | null>(null)
@@ -240,9 +145,6 @@ export function DockBrowser({
   // 同一时刻只跑一轮整树扫描；扫描期间的刷新合并为结束后的一次补跑，避免反复从头开始。
   const treeInFlight = useRef<Promise<void> | null>(null)
   const treeReloadRequested = useRef(false)
-  const changesListRef = useRef<HTMLDivElement>(null)
-  const detailRef = useRef<HTMLDivElement>(null)
-  const overallPageScroll = useRef<number | null>(null)
   const activePreviously = useRef(active)
   const seenWatchGeneration = useRef(watchGeneration)
   // 异步写操作返回时只更新仍属于同一个 Dock 的页面；切换 Dock 不能把旧结果贴到新目录。
@@ -344,8 +246,7 @@ export function DockBrowser({
     setGitError(null)
     setView('browse')
     setChangesShowingDiff(false)
-    setChangesDisplay('tree')
-    setCollapsedChanges(new Set())
+    setCommitCollapsed(false)
     setCommitMessage('')
     setConfirmation(null)
     setCommitRunning(false)
@@ -372,38 +273,10 @@ export function DockBrowser({
     void loadGitStatus()
   }, [watchGeneration, loadGitStatus])
 
-  // 变更列表在内部视图或窄屏 diff 往返后恢复滚动位置；列表本身不是当前事实的缓存。
-  useLayoutEffect(() => {
-    if (view !== 'changes') return
-    if (narrow && changesShowingDiff) return
-    const list = changesListRef.current
-    if (list !== null) list.scrollTop = position.current.list
-  }, [view, narrow, changesShowingDiff, changes, position])
-
-  useLayoutEffect(() => {
-    if (view !== 'changes') return
-    if (detailRef.current) detailRef.current.scrollTop = position.current.detail
-    if (!single && overallPageScroll.current !== null) {
-      document.scrollingElement?.scrollTo(0, overallPageScroll.current)
-      overallPageScroll.current = null
-    }
-  }, [view, single, position, review.preview])
-
   function changeComparison(next: GitComparison) {
-    overallPageScroll.current = null
     review.changeComparison(next)
     setConfirmation(null)
     if (next === DEFAULT_COMPARISON) void loadGitStatus()
-  }
-
-  function rememberChangesScroll() {
-    const list = changesListRef.current
-    if (list) position.current.list = list.scrollTop
-  }
-
-  function selectChange(change: GitChange) {
-    rememberChangesScroll()
-    review.selectChange(change)
   }
 
   const blockedReason =
@@ -595,343 +468,62 @@ export function DockBrowser({
     await refresh(false)
   }
 
-  function commitBar(): ReactNode {
-    if (!isDefault || gitStatus === null || !gitStatus.repository) return null
-    return (
-      <form
-        className="inspector-sheet commit-bar"
-        data-testid="commit-bar"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (commitMessage.trim() === '') {
-            setCommitFeedback({ tone: 'error', text: '提交信息不能为空。' })
-            return
-          }
-          if (canSubmitCommit) setConfirmation('commit')
-        }}
-      >
-        <label className="commit-bar__label" htmlFor="commit-message">
-          提交信息
-        </label>
-        <div className="commit-bar__row">
-          <input
-            id="commit-message"
-            className="commit-bar__input"
-            data-testid="commit-message"
-            type="text"
-            value={commitMessage}
-            onChange={(event) => setCommitMessage(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={commitRunning || syncRunning}
-          />
-          <NierButton variant="primary"
-            type="submit"
-            data-testid="commit-button"
-            disabled={!canSubmitCommit}
-          >
-            {commitRunning ? '提交中……' : 'Commit'}
-          </NierButton>
-        </div>
-        <div className="sync-bar" data-testid="sync-bar">
-          <div className="sync-bar__row">
-            <span className="sync-bar__upstream" data-testid="sync-upstream">
-              {upstream === null ? 'upstream：未配置' : `upstream：${upstream.short}`}
-            </span>
-            <span
-              className="sync-bar__checked"
-              data-testid="remote-checked-at"
-              data-checked-at={remoteCheckedAt ?? undefined}
-            >
-              {remoteCheckedAt === null
-                ? '最近检查：尚未检查'
-                : `最近检查：${new Date(remoteCheckedAt).toLocaleString()}`}
-            </span>
-            <NierButton
-              data-testid="check-remote-button"
-              disabled={!checkAvailable}
-              onClick={() => void runCheckRemote()}
-            >
-              {remoteChecking ? '检查中……' : '检查远端'}
-            </NierButton>
-            {worktreeClean && (
-              <NierButton variant="primary"
-                data-testid="sync-button"
-                data-state={syncButtonState}
-                disabled={!syncAvailable}
-                onClick={() => setConfirmation('sync')}
-              >
-                {syncRunning ? '同步中……' : syncButtonLabel}
-              </NierButton>
-            )}
-          </div>
-          <p className="sync-bar__state" data-testid="sync-state">
-            {syncStateHint}
-          </p>
-          {syncFeedback !== null && (
-            <p
-              className="commit-bar__feedback"
-              data-testid="sync-feedback"
-              data-tone={syncFeedback.tone}
-              role={syncFeedback.tone === 'success' ? 'status' : 'alert'}
-            >
-              {syncFeedback.text}
-            </p>
-          )}
-        </div>
-        {blockedReason !== null && (
-          <p
-            className="commit-bar__blocked"
-            data-testid="git-blocked-reason"
-            role="alert"
-          >
-            {blockedReason}
-          </p>
-        )}
-        {commitAvailable && commitMessage.trim() === '' && !commitRunning && (
-          <p className="commit-bar__hint" data-testid="commit-message-required">
-            请输入提交信息后即可 Commit。
-          </p>
-        )}
-        {!commitAvailable && blockedReason === null && (
-          <p className="commit-bar__hint" data-testid="commit-unavailable">
-            {gitStatus.pendingCount === 0
-              ? '当前没有待提交变更。'
-              : '当前没有可用的审查版本，无法提交。'}
-          </p>
-        )}
-        {commitFeedback !== null && (
-          <p
-            className="commit-bar__feedback"
-            data-testid="commit-feedback"
-            data-tone={commitFeedback.tone}
-            role={commitFeedback.tone === 'success' ? 'status' : 'alert'}
-          >
-            {commitFeedback.text}
-          </p>
-        )}
-      </form>
-    )
-  }
-
-  function changeRow(change: GitChange): ReactNode {
-    const selected = selectedChange !== null &&
-      changeIdentity(selectedChange) === changeIdentity(change)
-    const name = changesDisplay === 'tree' ? change.path.split('/').pop() : change.path
-    return (
-      <li key={changeIdentity(change)} className="change-item">
-        <button
-          type="button"
-          className={['change-row', CHANGE_CLASS[change.kind], selected ? 'is-selected' : ''].filter(Boolean).join(' ')}
-          data-testid={`change:${change.path}`}
-          data-change={change.kind}
-          aria-current={selected ? 'true' : undefined}
-          aria-label={`${change.path}：${CHANGE_LABEL[change.kind]}`}
-          title={change.path}
-          onClick={() => selectChange(change)}
-        >
-          <code className="change-row__path">
-            {change.kind === 'renamed' && change.oldPath !== undefined ? (
-              <>
-                <span className="change-row__old">{change.oldPath}</span>
-                <span aria-hidden="true"> → </span>
-                <span>{name}</span>
-              </>
-            ) : name}
-          </code>
-          {change.kind === 'renamed' && <span className="change-row__note">重命名</span>}
-          {change.kind === 'conflicted' && <span className="change-row__warning">冲突</span>}
+  function commitPanel() {
+    if (!isDefault || !gitStatus?.repository) return null
+    return <form className="commit-bar" data-testid="commit-bar" onSubmit={event => {
+      event.preventDefault()
+      if (canSubmitCommit) setConfirmation('commit')
+    }}>
+      {!worktreeClean && <button type="button" className="review-action commit-toggle" aria-expanded={!commitCollapsed}
+        onClick={() => setCommitCollapsed(value => !value)}>
+        提交信息 <span aria-hidden="true">{commitCollapsed ? '▸' : '▾'}</span>
+      </button>}
+      <div className="commit-editor" hidden={worktreeClean || commitCollapsed}>
+        <textarea aria-label="提交信息" data-testid="commit-message" rows={3} value={commitMessage}
+          placeholder="输入提交信息…" onChange={event => setCommitMessage(event.target.value)}
+          autoComplete="off" spellCheck={false} disabled={commitRunning || syncRunning || worktreeClean} />
+        <button className="review-action review-primary" type="submit" data-testid="commit-button" disabled={!canSubmitCommit}>
+          {commitRunning ? '提交中……' : '提交全部变更（' + gitStatus.pendingCount + '）'}
         </button>
-      </li>
-    )
+        {commitAvailable && !commitMessage.trim() && !commitRunning &&
+          <p data-testid="commit-message-required">请输入提交信息后即可提交。</p>}
+      </div>
+      {!commitAvailable && !blockedReason && <p className="commit-bar__hint" data-testid="commit-unavailable">
+        {worktreeClean ? '当前没有待提交变更。' : '当前没有可用的审查版本，无法提交。'}
+      </p>}
+      {commitFeedback && <p className="commit-bar__feedback" data-testid="commit-feedback" data-tone={commitFeedback.tone}
+        role={commitFeedback.tone === 'success' ? 'status' : 'alert'}>{commitFeedback.text}</p>}
+    </form>
   }
 
-  function changeTreeRows(directory: ChangeDirectory): ReactNode {
-    return (
-      <>
-        {directory.directories.map((child) => {
-          const expanded = !collapsedChanges.has(child.path)
-          return (
-            <li key={child.path} className="change-item">
-              <button
-                type="button"
-                className="change-row change-directory"
-                aria-label={`目录 ${child.path}`}
-                aria-expanded={expanded}
-                onClick={() => setCollapsedChanges((current) => {
-                  const next = new Set(current)
-                  if (next.has(child.path)) next.delete(child.path)
-                  else next.add(child.path)
-                  return next
-                })}
-              >
-                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-                <span className="change-row__path">{child.name}</span>
-              </button>
-              {expanded && <ul className="change-list inspector-branch">{changeTreeRows(child)}</ul>}
-            </li>
-          )
-        })}
-        {directory.files.map(changeRow)}
-      </>
-    )
-  }
-
-  function changesList(): ReactNode {
-    if (!gitStatus || !changes) return null
-    return (
-      <section className="changes" data-testid="changes-view">
-        <div className="changes-display" role="group" aria-label="变更文件显示方式">
-          <NierButton aria-pressed={changesDisplay === 'tree'} onClick={() => setChangesDisplay('tree')}>树形</NierButton>
-          <NierButton aria-pressed={changesDisplay === 'list'} onClick={() => setChangesDisplay('list')}>列表</NierButton>
-        </div>
-        {isDefault && gitStatus.conflict && (
-          <p className="change-conflict-warning" data-testid="conflict-warning" role="alert">
-            存在冲突文件：冲突不是普通修改，请先在外部工具中解决。
-          </p>
-        )}
-        {changes.length === 0 ? (
-          <p className="browser-empty" data-testid="changes-empty">
-            {isDefault ? '没有待提交变更。' : '两个版本没有差异。'}
-          </p>
-        ) : (
-          <ul className="change-list" data-testid="change-list">
-            {changesDisplay === 'tree' ? changeTreeRows(changeTree) : changes.map(changeRow)}
-          </ul>
-        )}
-      </section>
-    )
-  }
-
-  function diffBody(diff: ChangeDiff): ReactNode {
-    // 固定版本的上下文随阅读位置保留，工作树的内容则可能随时变化。
-    return <DiffContent key={diff.path} diff={diff} narrow={narrow}
-      context={comparison.target === 'worktree' ? undefined : review.context} />
-  }
-
-  function diffPane(): ReactNode {
-    if (selectedChange === null) {
-      return (
-        <p className="browser-placeholder" data-testid="diff-placeholder">
-          {isDefault ? '选择变更以审查从最新本地提交到最终本地内容的差异。' : '选择文件以审查两个版本的差异。'}
-        </p>
-      )
-    }
-    const { preview } = review
-    if (!preview) {
-      return (
-        <p className="browser-loading" data-testid="diff-loading" role="status">
-          正在读取 diff……
-        </p>
-      )
-    }
-    if (preview.kind !== 'ok') {
-      return (
-        <p className="browser-error" data-testid="diff-error" role="alert">
-          {failureMessage(preview, `变更 ${selectedChange.path} 的 diff`)}
-        </p>
-      )
-    }
-    const changeDiff = preview.value
-    const basis = single ?? comparison
-
-    return (
-      <section className="diff" data-testid="diff-pane">
-        <header className="inspector-bar file-view__header">
-          <code className="file-view__path" data-testid="diff-path">
-            {changeDiff.oldPath !== undefined ? (
-              <>
-                <span className="change-row__old">{changeDiff.oldPath}</span>
-                <span aria-hidden="true"> → </span>
-                <span>{changeDiff.path}</span>
-              </>
-            ) : (
-              changeDiff.path
-            )}
-          </code>
-          <span className="file-view__size" data-testid="diff-basis">
-            {isDefault ? '最新本地提交 → 最终本地内容' : revisionLabel(basis.source) + ' → ' + revisionLabel(basis.target)}
-          </span>
-        </header>
-        {changeDiff.complete ? (
-          diffBody(changeDiff)
-        ) : (
-          <p className="file-view__limited" data-testid="diff-unavailable" role="note">
-            {diffUnavailableReason(changeDiff)}
-          </p>
-        )}
-      </section>
-    )
-  }
-
-  function changesView(): ReactNode {
-    if (gitStatus === null) {
-      return (
-        <p className="browser-loading" data-testid="git-status-loading" role="status">
-          正在读取 Git 状态……
-        </p>
-      )
-    }
-    if (!gitStatus.repository) return null
-    if (review.error) return <p className="browser-error" role="alert">{review.error}</p>
-    if (!changes) return <p className="browser-loading" role="status">正在比较版本……</p>
-
-    if (narrow) {
-      if (changesShowingDiff && selectedChange !== null) {
-        return (
-          <div className="browser-mobile" data-testid="changes-mobile">
-            <NierButton
-              className="browser-mobile__back"
-              data-testid="back-to-changes-list"
-              onClick={() => setChangesShowingDiff(false)}
-            >
-              <span aria-hidden="true">←</span> 返回变更列表
-            </NierButton>
-            {diffPane()}
-            {commitBar()}
-          </div>
-        )
-      }
-      return (
-        <div className="browser-mobile" data-testid="changes-mobile">
-          {commitBar()}
-          <div
-            className="inspector-sheet browser-mobile__list"
-            data-testid="changes-list-scroll"
-            ref={changesListRef}
-            onScroll={rememberChangesScroll}
-          >
-            {changesList()}
-          </div>
-        </div>
-      )
-    }
-
-    return (
-      <>
-        {commitBar()}
-        <div className="inspector-sheet changes-layout" data-testid="changes-layout">
-          <div
-            className="changes-list"
-            data-testid="changes-list-scroll"
-            ref={changesListRef}
-            onScroll={rememberChangesScroll}
-          >
-            {changesList()}
-          </div>
-          <div className="changes-detail" data-testid="changes-detail" ref={detailRef}
-            onScroll={event => { position.current.detail = event.currentTarget.scrollTop }}>
-            {diffPane()}
-          </div>
-        </div>
-      </>
-    )
+  function syncPanel() {
+    if (!isDefault || !gitStatus?.repository) return null
+    return <footer className="sync-bar" data-testid="sync-bar">
+      <div className="sync-bar__row">
+        <span data-testid="sync-upstream" title={upstream?.short}><Icon name="branch" /> {upstream?.short ?? 'upstream：未配置'}</span>
+        {syncCounts && <span className="sync-counts">↑ {syncCounts.ahead}　↓ {syncCounts.behind}</span>}
+        <button type="button" className="review-action" data-testid="check-remote-button" disabled={!checkAvailable} onClick={runCheckRemote}>
+          {remoteChecking ? '检查中……' : '检查远端'}
+        </button>
+        {worktreeClean && <button type="button" className="review-action review-primary" data-testid="sync-button"
+          data-state={syncButtonState} disabled={!syncAvailable} onClick={() => setConfirmation('sync')}>
+          {syncRunning ? '同步中……' : syncButtonLabel}
+        </button>}
+        <span className="sync-bar__state" data-testid="sync-state" title={syncStateHint}>
+          {blockedReason ? <span data-testid="git-blocked-reason">{blockedReason}</span> : syncStateHint}
+        </span>
+        <time data-testid="remote-checked-at" data-checked-at={remoteCheckedAt ?? undefined}>
+          最近检查：{remoteCheckedAt === null ? '尚未检查' : new Date(remoteCheckedAt).toLocaleString()}
+        </time>
+      </div>
+      {syncFeedback && <p className="commit-bar__feedback" data-testid="sync-feedback" data-tone={syncFeedback.tone}
+        role={syncFeedback.tone === 'success' ? 'status' : 'alert'}>{syncFeedback.text}</p>}
+    </footer>
   }
 
   return (
     <section className="inspector browser" data-testid="dock-browser" data-view={view}>
-      {view === 'browse' ? (
-        <header className="explorer-heading">
+      <header className="explorer-heading">
           <button type="button" data-testid="back-to-docks" title="返回 Dock 列表" aria-label="返回 Dock 列表" onClick={onBack}>
             <Icon name="back" />
           </button>
@@ -956,23 +548,7 @@ export function DockBrowser({
             </button>
           </div>
         </header>
-      ) : <InspectorHeading title={dockDisplayName(dockId)} meta={<>
-        <code data-testid="browser-dock">{dock}</code>
-        {gitStatus?.repository && (
-          <span className="browser-branch" data-testid="browser-branch">
-            分支：{gitStatus.branch ?? (gitStatus.detached ? 'HEAD（已分离）' : '未知')}{' '}
-            <GitAheadIndicator sync={gitStatus.sync} />
-          </span>
-        )}
-      </>}>
-        <NierButton data-testid="back-to-docks" onClick={onBack}>
-          <span aria-hidden="true">←</span> 返回 Dock 列表
-        </NierButton>
-        <NierButton data-testid="browser-refresh" onClick={() => void refresh()} disabled={refreshing}>
-          {refreshing ? '刷新中……' : '刷新'}
-        </NierButton>
-      </InspectorHeading>}
-      {view === 'browse' && openError && <p role="alert" className="browser-error">{openError}</p>}
+      {openError && <p role="alert" className="browser-error">{openError}</p>}
 
       {(view === 'browse' || isDefault) && remoteChecking && (
         <p className="sync-bar__state" data-testid="remote-checking" role="status">
@@ -1051,32 +627,23 @@ export function DockBrowser({
         {treeLoading && <p className="browser-loading" data-testid="tree-loading" role="status">正在加载完整目录树……</p>}
         <FileExplorer key={dock} dock={dock} dockId={dockId} narrow={narrow} initialReader={initialReader}
           tree={tree?.kind === 'ok' ? tree.value : null}
-          treeError={tree && tree.kind !== 'ok' ? failureMessage(tree, '完整目录树') : null}
-          changes={gitStatus?.changes ?? []} />
+          treeError={!tree || tree.kind === 'ok' ? null : tree.kind === 'rejected'
+            ? tree.message : '无法确认完整目录树的读取结果：请求没有得到可用响应。'}
+          changes={gitStatus?.changes ?? []} navigation={navigation} onReview={change => {
+            review.changeComparison(DEFAULT_COMPARISON, change)
+            setView('changes')
+            void loadGitStatus()
+          }} />
       </div>
 
-      {gitStatus?.repository && (
-        <div className="browser-pane" hidden={view !== 'changes'}>
-          <ComparisonBar dock={dock} comparison={comparison} head={gitStatus.head ?? null} onChange={changeComparison}
-            disabled={commitRunning || syncRunning || confirmation !== null} />
-          <CommitRecords dock={dock} comparison={comparison} previewId={single?.target ?? null}
-            onPreview={record => {
-              if (!single) {
-                rememberChangesScroll()
-                if (detailRef.current) position.current.detail = detailRef.current.scrollTop
-                overallPageScroll.current = document.scrollingElement?.scrollTop ?? null
-              }
-              review.previewCommit(record)
-            }} />
-          {single && (
-            <div className="commit-preview">
-              <span>正在预览　<code>{revisionLabel(single.source)} → {revisionLabel(single.target)}</code></span>
-              <NierButton variant="quiet" onClick={review.returnToComparison}>返回整体比较</NierButton>
-            </div>
-          )}
-          {changesView()}
-        </div>
-      )}
+      {gitStatus?.repository && <ChangeWorkspace
+        visible={view === 'changes'} narrow={narrow} dock={dock} status={gitStatus} review={review}
+        tree={tree?.kind === 'ok' ? tree.value : null} busy={commitRunning || syncRunning || confirmation !== null}
+        onCompare={changeComparison} commit={commitPanel()} sync={syncPanel()}
+        onOpen={path => {
+          navigation.current?.open(path)
+          setView('browse')
+        }} />}
 
       {isDefault && confirmation && (
         <GitConfirmation
