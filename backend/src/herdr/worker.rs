@@ -205,7 +205,7 @@ impl Settings {
                 if let Ok(actual) = serde_json::from_str::<semver::Version>(&line)
                     && actual.cmp_precedence(minimum).is_lt()
                 {
-                    eprintln!("[herdr-bot] 警告：core.node 的 Node.js 版本 {actual} 低于 {minimum}，仍将尝试加载 AgentHost。");
+                    eprintln!("[pi-argonauts] 警告：core.node 的 Node.js 版本 {actual} 低于 {minimum}，仍将尝试加载 AgentHost。");
                 }
                 input.write_all(&settings.init)?;
                 input.write_all(b"\n")?;

@@ -5,7 +5,7 @@ use common::{TempDir, TestServer, get_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::fs;
 
-fn config(root: &TempDir) -> herdr_bot::Config {
+fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
     config.tasks.storage_file = root.path().join("tasks.json");
     let shared = common::write_suite(&config.suites.directory, "shared-omp", json!({"name":"Shared tools","harness":"omp"}));

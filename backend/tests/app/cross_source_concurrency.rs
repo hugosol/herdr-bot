@@ -3,7 +3,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure, clock::ManualClock, sessions::SessionsState};
+use pi_argonauts::{PowerOff, PowerOffFailure, clock::ManualClock, sessions::SessionsState};
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
 
@@ -81,11 +81,11 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         let mut config = common::config(Path::new("unused.bat"), root.path());
         config.agent_host = crate::common::tui(fixture.executable());
         config.tasks.storage_file = root.path().join("tasks.json");
-        config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(3600).unwrap();
+        config.shutdown.countdown_seconds = pi_argonauts::CountdownSeconds::new(3600).unwrap();
         let clock = Arc::new(ManualClock::new());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
         let power = Arc::new(RecordingPowerOff::default());
-        let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, power.clone(), sessions)).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, power.clone(), sessions)).await;
         fs::write(fixture.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
         let dock = root.path().join("dock"); fs::create_dir(&dock).unwrap();
         let docks = post(&server, "/api/docks", json!({"id": dock, "path":dock})).await;
@@ -174,7 +174,7 @@ async fn cross_source_write_failures_preserve_keep_alive_monitoring_and_countdow
         assert_eq!(saved["total"], 3);
         assert_eq!(power.0.load(Ordering::SeqCst),0);
         drop(server);
-        let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config,power.clone())).await;
+        let restarted = TestServer::start_app(pi_argonauts::app_with_power_off(&config,power.clone())).await;
         assert_eq!(history(&restarted).await,saved);
         let current = snapshot(&restarted).await;
         assert_eq!(current["sessions"],json!([]));

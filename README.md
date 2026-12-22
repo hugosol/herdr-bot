@@ -1,8 +1,10 @@
-# herdr-bot
+# Pi-Argonauts
 
 [中文文档](./README.cn.md)
 
-herdr-bot helps you organize and reuse your agent workflows. It's a **harness of harnesses** for [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) and [oh-my-pi (OMP)](https://www.npmjs.com/package/@oh-my-pi/pi-coding-agent) on Windows.
+Pi-Argonauts helps you organize and reuse your agent workflows. It's a **harness of harnesses** for [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) and [oh-my-pi (OMP)](https://www.npmjs.com/package/@oh-my-pi/pi-coding-agent) on Windows.
+
+Pi-Argonauts takes its name from the Argonauts, the heroes who sailed aboard the Argo in Greek mythology.
 
 When you find a good way to work with an agent, save it as a **Task**. The next time you need it, pick a repository and start a fresh session. You can also borrow someone else's approach by installing their skills and extensions. Choose which sessions load them instead of adding every tool to your global setup.
 
@@ -33,9 +35,9 @@ Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Bot or send a 
 
 ## Why a web interface?
 
-Your repositories, tools and sessions stay on your Windows machine. On the same LAN, open herdr-bot on your phone to launch a Task, check a diff or review a workflow approval. For the terminal itself, use the Herdr App client or connect over SSH and open Herdr TUI.
+Your repositories, tools and sessions stay on your Windows machine. On the same LAN, open Pi-Argonauts on your phone to launch a Task, check a diff or review a workflow approval. For the terminal itself, use the Herdr App client or connect over SSH and open Herdr TUI.
 
-Once you've allowed LAN access, open `http://herdr-bot.local:18787/` or use the host's LAN IP. Away from home, connect both devices through [Tailscale](https://tailscale.com/) and use the host's Tailscale IP on the same port. No public port forwarding is needed.
+Once you've allowed LAN access, open `http://pi-argonauts.local:18787/` or use the host's LAN IP. Away from home, connect both devices through [Tailscale](https://tailscale.com/) and use the host's Tailscale IP on the same port. No public port forwarding is needed.
 
 > **Only allow trusted devices to connect.** The web interface has no login. Anyone who can reach it can run agents and scripts, change Git repositories and shut down the host. Start on loopback. For remote access, restrict the listening interface and firewall rules to your trusted network.
 
@@ -62,12 +64,12 @@ For example, [Create Task](./meta-data/workflow-maps/create-task-v2.json) calls 
 
 ## Bootstrapping
 
-A system bootstraps when you can use its own rules and tools to extend what it can do. In herdr-bot, creating a workflow can itself be a workflow.
+A system bootstraps when you can use its own rules and tools to extend what it can do. In Pi-Argonauts, creating a workflow can itself be a workflow.
 
 - In `meta-task`, **Task 创建者** asks about the job, expected inputs, result and permissions, then saves a reusable Task.
 - In `meta-map`, [创建map](./meta-data/workflow-maps/plan_workflow.json) turns a request into a Map and refines the instructions for its steps. You can review the saved workflow before running it.
 
-You can work on herdr-bot itself, too. Register its checkout as a Dock and run **taste-skill页面重构**. This developer Task uses the [taste-skill Suite](./meta-data/suites/taste-skill-omp/) to inspect and redesign a page for desktop and mobile. Like any code change, you can review the diff before you keep it.
+You can work on Pi-Argonauts itself, too. Register its checkout as a Dock and run **taste-skill页面重构**. This developer Task uses the [taste-skill Suite](./meta-data/suites/taste-skill-omp/) to inspect and redesign a page for desktop and mobile. Like any code change, you can review the diff before you keep it.
 
 ## Share your workflows
 
@@ -83,21 +85,21 @@ Review commands, prompts and credentials before sharing. Keep `config.toml`, `co
 
 [Console with pi-durable](./docs/usage.md#console-平台支持与工具权限) runs on Windows only. Linux is not supported or tested.
 
-Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click `herdr-bot.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `herdr-bot.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
+Extract `pi-argonauts-<version>-windows-x64.zip` into an empty folder. Double-click `pi-argonauts.exe` to generate `config.toml`. Open **Config** and follow [setup.md](./setup.md) for the capabilities you use. An explicit `--config` takes priority. Otherwise, the service looks for `pi-argonauts.toml` beside the EXE first and in the working directory only if that file is absent. The release defaults to Direct and listens on `127.0.0.1:18787`. Follow the [installation guide in Chinese](./docs/GETTING-STARTED.md), also included as `GETTING-STARTED.md` beside the EXE.
 
-Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
+Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, Pi-Argonauts warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. For a version 1 database, first use the archived `migrate-orchestrate-history` from source commit `75dc3d07` on an offline copy and verify the imported history. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. Then use Python 3.11 or later to preview `python scripts/migrate-agents.py --root PATH` on the installation directory. Review the changes and repeat with `--apply` to convert the retained configuration and definitions and upgrade the database to version 3. For version 3, preview `python scripts/migrate-docks.py --root PATH`, then repeat with `--apply` to migrate Dock references and upgrade to version 4. Startup does not migrate data or move Tasks. Keep custom hosts in separate files.
+Stop all writers and back up the installation and runtime data. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. When switching from the previous name, follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) to migrate the version 4 database and Dock references offline with Python 3.11 or later. Maintainers should also follow the [repository rename guide](./docs/rename-repositories.md).
 
 ### Build on Windows
 
-Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), Bun, and Node.js with npm. Builds and tests use `toolchain.node.version` and `toolchain.bun.version` in [herdr-bot.toml](./herdr-bot.toml) as baselines. Older versions fail the check. A newer major version produces a warning but can proceed. JavaScript bundles always target the configured Node.js baseline. Run `node scripts/check-toolchain.mjs` to check your environment.
+Install Git, a [Rust toolchain with edition 2024 support](./backend/Cargo.toml), Bun, and Node.js with npm. Builds and tests use `toolchain.node.version` and `toolchain.bun.version` in [pi-argonauts.toml](./pi-argonauts.toml) as baselines. Older versions fail the check. A newer major version produces a warning but can proceed. JavaScript bundles always target the configured Node.js baseline. Run `node scripts/check-toolchain.mjs` to check your environment.
 
 In PowerShell, prepare a Git checkout:
 
 ```powershell
-git clone https://github.com/hugosol/herdr-bot.git
-cd herdr-bot
+git clone https://github.com/hugosol/pi-argonauts.git
+cd pi-argonauts
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix pi-durable ci --engine-strict
 ```
@@ -110,7 +112,7 @@ node scripts/release.mjs
 
 Run `node scripts/check-release.mjs` after the build to validate both packages.
 
-The release script takes the version from `backend/Cargo.toml` and the shared configuration, setup files, installation guide and initial `meta-data/` from `git archive HEAD`, excluding local edits and backups. It writes both ZIPs to `dist/`. Treat `dist/herdr-bot/` as disposable build output, not an installation.
+The release script takes the version from `backend/Cargo.toml` and the shared configuration, setup files, installation guide and initial `meta-data/` from `git archive HEAD`, excluding local edits and backups. It writes both ZIPs to `dist/`. Treat `dist/pi-argonauts/` as disposable build output, not an installation.
 
 ### Run from source
 
@@ -118,7 +120,7 @@ To run in the checkout instead, build the web UI in `backend/static/`, the backe
 
 ```powershell
 npm --prefix frontend run build
-cargo build --release --locked --manifest-path backend/Cargo.toml --bin herdr-bot
+cargo build --release --locked --manifest-path backend/Cargo.toml --bin pi-argonauts
 npm --prefix pi-durable run build
 ```
 
@@ -131,10 +133,10 @@ If the old checkout used `config.local.toml`, stop the service, back up the file
 From the repository root, run:
 
 ```powershell
-.\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
+.\backend\target\release\pi-argonauts.exe --config .\pi-argonauts.toml
 ```
 
-Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set `core.agent.toolkit` and the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set `core.agent.toolkit` and the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [pi-argonauts.toml](./pi-argonauts.toml) locally.
 
 | To use | Set up |
 | --- | --- |
@@ -152,7 +154,7 @@ If you use another name, set `workspace_name` to match it exactly.
 
 ### Start your first session
 
-1. Open [herdr-bot](http://127.0.0.1:18787/). In **dock**, choose **登记已有目录** to register a project directory.
+1. Open [Pi-Argonauts](http://127.0.0.1:18787/). In **dock**, choose **登记已有目录** to register a project directory.
 2. In **task**, create a normal Task with your harness and an available model. For a first run, leave the Suite and initial skill empty.
 3. Choose **Launch Agent** (**发起 Agent**), select the Dock, enter your request and click **发起**. Open **agent** for Pi or OMP, or **Console** for pi-durable.
 

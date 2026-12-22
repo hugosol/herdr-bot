@@ -3,20 +3,20 @@
 mod common;
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 use common::{HerdrFixture, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("Resume must not power off") }
 }
-fn config_for(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn config_for(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
     config
 }
-fn setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn setup(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let config = config_for(root, herdr);
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"agent-one","firstRecordedAt":1},{"agentId":"agent-two","firstRecordedAt":2}],
@@ -32,8 +32,8 @@ async fn resume(addr: SocketAddr, agent_id: &str, session_id: &str) -> common::H
     let selection = common::agent_selection(agent_id, session_id, "pi");
     post_json_over_tcp(addr, "/api/agents/resume", &selection.to_string()).await
 }
-async fn start(config: &herdr_bot::Config, herdr: &HerdrFixture) -> TestServer {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+async fn start(config: &pi_argonauts::Config, herdr: &HerdrFixture) -> TestServer {
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
     std::fs::write(herdr.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
@@ -176,7 +176,7 @@ async fn session_identity_fork_groups_pending_resume_cannot_preempt_an_admitted_
     assert_eq!(herdr.tabs().len(), 1, "losing requests must not spawn another terminal");
 }
 
-fn protected_setup(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn protected_setup(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let config = config_for(root, herdr);
     let protected = |id: &str| json!({"agentId":"agent-one","sessionId":id,"harness":"pi",
         "firstRecordedAt":1,"cwd":root.path(),"sourceTaskId":"report-task","launchOptions":{
@@ -235,14 +235,14 @@ async fn protected_resume_cannot_grant_business_access_to_an_ordinary_registrati
 // permit would let both launches through; a Agent-wide lock would reject ordinary siblings.
 #[tokio::test]
 async fn protected_resume_excludes_only_competing_admissions_through_offline_retention() {
-    use herdr_bot::{clock::ManualClock, sessions::SessionsState};
+    use pi_argonauts::{clock::ManualClock, sessions::SessionsState};
 
     let root = TempDir::new("protected resume scopes");
     let herdr = HerdrFixture::new("protected resume scopes");
     let config = protected_setup(&root, &herdr);
     let clock = Arc::new(ManualClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
-    let (app, _) = herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
+    let (app, _) = pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
     let server = TestServer::start_app(app).await;
     let addr = server.addr();
     std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();

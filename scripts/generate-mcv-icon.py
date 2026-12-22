@@ -82,7 +82,7 @@ for y in range(im.height):
         x = end
 
 svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">',
-       '<title>herdr-bot — pixel mobile construction vehicle</title>']
+       '<title>Pi-Argonauts — pixel mobile construction vehicle</title>']
 svg.extend(f'<path fill="{color}" d="{"".join(paths)}"/>' for color, paths in runs.items())
 svg.append("</svg>")
 (OUT / "favicon.svg").write_text("\n".join(svg) + "\n", encoding="utf-8")

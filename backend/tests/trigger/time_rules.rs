@@ -1,6 +1,6 @@
 // Approved S2 seam: time rules evaluated by an in-process clock, with UTC signals as output.
 use chrono::{DateTime, Utc};
-use herdr_bot::time_rules::TimeRule;
+use pi_argonauts::time_rules::TimeRule;
 
 fn utc(value: &str) -> DateTime<Utc> {
     value.parse().unwrap()

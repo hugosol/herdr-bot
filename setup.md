@@ -1,6 +1,6 @@
 # 首次启动与本机设置
 
-源码版和发布版首次启动时，都在 `herdr-bot.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。启动后打开 `http://127.0.0.1:18787`。
+源码版和发布版首次启动时，都在 `pi-argonauts.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。启动后打开 `http://127.0.0.1:18787`。
 
 **已有部署先停服备份**。若使用 `config.local.toml`，将它重命名为 `config.toml`。若两个文件都存在，先核对并合并设置，不要覆盖。服务不读取旧文件名，也不自动转换旧声明和入口覆盖。启动新版前，按源码版 `docs/usage.md` 的“升级前检查”或发布版 `GETTING-STARTED.md` 的“升级并保留数据”离线迁移保留的旧文件。
 
@@ -21,7 +21,7 @@ pi = 'D:/Agents/pi/agent'
 
 `toolkit` 指向 pi-pidgin 根目录，`omp` 和 `pi` 指向各自的原生数据目录。`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
 
-保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `herdr-bot.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
+保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `pi-argonauts.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
 
 ## 检查环境
 

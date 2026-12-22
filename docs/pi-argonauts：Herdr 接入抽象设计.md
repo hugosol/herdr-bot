@@ -1,4 +1,4 @@
-# herdr-bot：Herdr 接入抽象设计
+# Pi-Argonauts：Herdr 接入抽象设计
 
 ## 1. 当前范围
 
@@ -41,7 +41,7 @@ TypeScript 脚本实现进程间协议，不直接实现 Rust trait。多个脚�
 * 传输：宿主通过 `stdin` 发送一个带版本的 JSON 请求；`stdout` 只返回协议结果，`stderr` 留给日志。Bridge 校验版本、字段、退出状态、超时和结果大小，并把错误转成明确的接入错误。  
 * 计划模式：输入只给生成计划所需字段；输出示例为 { version: 1, kind: "command", program: "pi", args: \[\], cwd: "…" }。字段名仅用于讨论，不是已冻结的 ABI。参数用数组，不拼成 shell 命令。  
 * 确认语义：脚本返回计划不代表 agent 已启动；外部宿主已启动但回执丢失时，视为结果未知，先按同一次请求或运行引用查证，不直接再发起一次。  
-* 运行与信任：参考实现用 TS。已有动态 TS 部署可以复用 Bun；已有 pi-durable 的部署可复用[配置的 Node](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/README.md#L28-L47)，选择[兼容的 TS](https://nodejs.org/api/typescript.html#type-stripping) 或构建后的 .mjs。脚本应从服务主机的可信配置注册。子进程不是沙箱，不向脚本传递它不需要的认证材料。
+* 运行与信任：参考实现用 TS。已有动态 TS 部署可以复用 Bun；已有 pi-durable 的部署可复用[配置的 Node](https://github.com/hugosol/pi-argonauts/blob/996b446c352a83f460047f3e9d17ef8048237c54/README.md#L28-L47)，选择[兼容的 TS](https://nodejs.org/api/typescript.html#type-stripping) 或构建后的 .mjs。脚本应从服务主机的可信配置注册。子进程不是沙箱，不向脚本传递它不需要的认证材料。
 
 ## 5. 验收
 

@@ -1,6 +1,6 @@
 //! 启动期配置决定会话登记的两个独立窗口（契约 P1–P7）。
 //!
-//! 走交付运行时同一份装配：启动输入经 [`herdr_bot::Config::from_toml_at`] 解析（配置进入实例的唯一入口），
+//! 走交付运行时同一份装配：启动输入经 [`pi_argonauts::Config::from_toml_at`] 解析（配置进入实例的唯一入口），
 //! 窗口策略只由 `config.sessions.policy()` 注入会话表；会话事件经真实 TCP 写入，登记经真实 SSE 读取
 //! （页面收到的就是这些帧），时刻由受控时钟精确驱动。
 //!
@@ -22,11 +22,11 @@ use std::time::{Duration, Instant};
 
 use common::sse::SseConnection;
 use common::{HttpResponse, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::PowerOff;
-use herdr_bot::PowerOffFailure;
-use herdr_bot::clock::ManualClock;
-use herdr_bot::shutdown::ShutdownState;
-use herdr_bot::sessions::SessionsState;
+use pi_argonauts::PowerOff;
+use pi_argonauts::PowerOffFailure;
+use pi_argonauts::clock::ManualClock;
+use pi_argonauts::shutdown::ShutdownState;
+use pi_argonauts::sessions::SessionsState;
 use serde_json::{Value, json};
 
 /// 会话窗口用例绝不接触关机路径；这个动作只会在路由接错时立刻把用例打失败。
@@ -67,14 +67,14 @@ impl WindowServer {
     async fn start(sessions: &str) -> Self {
         let storage = TempDir::new("session window history");
         let config =
-            herdr_bot::Config::from_toml_at(&config_text(sessions), &storage.path().join("panel.toml")).expect("启动输入必须可解析");
+            pi_argonauts::Config::from_toml_at(&config_text(sessions), &storage.path().join("panel.toml")).expect("启动输入必须可解析");
         let clock = Arc::new(ManualClock::new());
         let sessions = Arc::new(SessionsState::with_policy_and_clock(
             config.sessions.policy(),
             clock.clone(),
         ));
         let (app, state) =
-            herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
+            pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
         Self {
             server: TestServer::start_app(app).await,
             sessions,
@@ -221,7 +221,7 @@ async fn assert_window_boundaries(sessions: &str, online: u64, retention: u64) {
 async fn the_default_windows_apply_when_the_sessions_section_is_absent() {
     // 先确认这一份启动输入确实没有给出任何会话窗口。
     let config =
-        herdr_bot::Config::from_toml_at(&config_text(""), Path::new("session-defaults.toml")).expect("缺 [sessions] 段仍必须可解析");
+        pi_argonauts::Config::from_toml_at(&config_text(""), Path::new("session-defaults.toml")).expect("缺 [sessions] 段仍必须可解析");
     assert_eq!(config.sessions.online_timeout_seconds.get(), 10);
     assert_eq!(config.sessions.offline_retention_seconds.get(), 30);
 
@@ -274,7 +274,7 @@ async fn the_smallest_legal_windows_take_effect_as_configured() {
 #[tokio::test]
 async fn the_largest_legal_windows_are_kept_instead_of_falling_back_to_defaults() {
     // 解析层：字段被如实保留。
-    let config = herdr_bot::Config::from_toml_at(&config_text(
+    let config = pi_argonauts::Config::from_toml_at(&config_text(
         "[sessions]\nonline_timeout_seconds = 4294967295\noffline_retention_seconds = 4294967295\n",
     ), Path::new("session-window-bounds.toml"))
     .expect("两个合法上界都必须可解析");
@@ -320,7 +320,7 @@ async fn the_two_largest_windows_sum_without_overflow_or_early_expiry() {
     const TOTAL_WINDOW_SECONDS: u64 = 8589934590;
 
     // 「启动成功」：两个上界都能被这份启动输入接受。
-    let config = herdr_bot::Config::from_toml_at(&config_text(
+    let config = pi_argonauts::Config::from_toml_at(&config_text(
         "[sessions]\nonline_timeout_seconds = 4294967295\noffline_retention_seconds = 4294967295\n",
     ), Path::new("session-window-bounds.toml"))
     .expect("两个合法上界都必须可启动");
@@ -495,12 +495,12 @@ fn process_config_text(sessions: &str, instance: &str) -> String {
 /// 改写同一配置文件，但每个实例独占一个运行数据目录。
 fn write_process_config(dir: &TempDir, instance: &str, sessions: &str) -> PathBuf {
     let directory = std::path::absolute(dir.path()).expect("解析临时目录的绝对路径");
-    let config_path = directory.join("herdr-bot.toml");
+    let config_path = directory.join("pi-argonauts.toml");
     std::fs::write(&config_path, process_config_text(sessions, instance)).expect("写临时配置");
     config_path
 }
 
-/// 受测的真实 herdr-bot 进程：交付二进制、真实端口、只经真 TCP／SSE 观察。
+/// 受测的真实 pi-argonauts 进程：交付二进制、真实端口、只经真 TCP／SSE 观察。
 struct Panel {
     child: Child,
     log: Arc<Mutex<Vec<u8>>>,
@@ -510,7 +510,7 @@ struct Panel {
 impl Panel {
     /// 用给定配置文件启动真实二进制；返回时已经拿到它实际监听的端口。
     fn start(config_path: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .current_dir(config_path.parent().expect("临时配置所在目录"))
             .arg("--config")
             .arg(config_path)
@@ -518,7 +518,7 @@ impl Panel {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("启动 herdr-bot 进程");
+            .expect("启动 pi-argonauts 进程");
 
         let log = Arc::new(Mutex::new(Vec::new()));
         for source in [
@@ -553,7 +553,7 @@ impl Panel {
             let text = self.log_text();
             if let Some(line) = text
                 .lines()
-                .find(|line| line.contains("[herdr-bot] 监听：http://"))
+                .find(|line| line.contains("[pi-argonauts] 监听：http://"))
             {
                 let host_port = line
                     .split("//")
@@ -640,7 +640,7 @@ fn capture(mut source: Box<dyn Read + Send>, log: Arc<Mutex<Vec<u8>>>) {
 ///
 /// 非法配置下它必须在服务可用之前就结束：超过 20 秒仍在运行即判失败并结束它，用例不会挂住。
 fn run_expecting_immediate_exit(config_path: &Path) -> (std::process::ExitStatus, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
         .current_dir(config_path.parent().expect("临时配置所在目录"))
         .arg("--config")
         .arg(config_path)
@@ -648,7 +648,7 @@ fn run_expecting_immediate_exit(config_path: &Path) -> (std::process::ExitStatus
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("启动 herdr-bot 进程");
+        .expect("启动 pi-argonauts 进程");
     let mut stdout = child.stdout.take().expect("stdout");
     let mut stderr = child.stderr.take().expect("stderr");
 
@@ -704,7 +704,7 @@ fn a_real_process_refuses_to_start_on_an_illegal_session_window() {
             "启动错误必须指出配置文件：\n{output}"
         );
         assert!(
-            !output.contains("[herdr-bot] 主界面已启动"),
+            !output.contains("[pi-argonauts] 主界面已启动"),
             "非法配置下不得出现可用实例：\n{output}"
         );
     }

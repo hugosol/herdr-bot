@@ -91,12 +91,12 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
   expect(new URL(page.url()).origin).toBe(new URL(lanURL).origin)
   const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
   await expect(brand).toBeVisible()
-  await expect(brand).toHaveText('herdr-bot')
+  await expect(brand).toHaveText('Pi-Argonauts')
   expect(await page.locator('input[type="password"]').count(), '页面不应要求登录或密码').toBe(0)
   await expectNoHorizontalOverflow(page)
 
   // 登记一个真实服务器目录；浏览器与接口都经局域网地址访问同一进程。
-  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot lan workflow '))
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts lan workflow '))
   const directory = path.join(dockRoot, 'alpha')
   fs.mkdirSync(directory)
   const listed = await jsonPost(lanURL, '/api/docks', { id: 'test/dock', path: directory })

@@ -3,11 +3,11 @@
 mod common;
 use std::{path::Path, sync::Arc};
 use common::{HerdrFixture, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") } }
-fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
+fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -21,8 +21,8 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
     }));
     config
 }
-async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+async fn resume(config: &pi_argonauts::Config) -> common::HttpResponse {
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
     std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "harness":"pi", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);

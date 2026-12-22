@@ -23,8 +23,8 @@ struct Panel {
 }
 
 fn command(root: &Path) -> Command {
-    let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_herdr-bot")));
-    command.arg("--config").arg(root.join("herdr-bot.toml"));
+    let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_pi-argonauts")));
+    command.arg("--config").arg(root.join("pi-argonauts.toml"));
     command
 }
 
@@ -141,7 +141,7 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     if let Some(storage) = storage {
         config.push_str(&format!("\n[tasks]\nstorage_file = '{storage}'\n"));
     }
-    fs::write(root.join("herdr-bot.toml"), config).unwrap();
+    fs::write(root.join("pi-argonauts.toml"), config).unwrap();
 }
 
 fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
@@ -153,7 +153,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
         ("dock_parent".into(), toml::Value::try_from(root).unwrap()),
     ]);
-    let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
+    let mut config: toml::Value = toml::from_str(include_str!("../../../pi-argonauts.toml")).unwrap();
     let local = json!({
         "core": {
             "server": {"listen_addr": "127.0.0.1:0"},
@@ -175,7 +175,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
             toml::Value::String(operations.to_string_lossy().into_owned());
     }
     fs::write(
-        root.join("herdr-bot.toml"),
+        root.join("pi-argonauts.toml"),
         toml::to_string(&config).unwrap(),
     )
     .unwrap();
@@ -252,7 +252,7 @@ async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() 
     let root = TempDir::new("relocated runtime markers");
     let herdr = HerdrFixture::new("relocated runtime calls");
     configure(root.path(), &herdr, None);
-    let config = root.path().join("herdr-bot.toml");
+    let config = root.path().join("pi-argonauts.toml");
     let raw = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("core.roots.data = 'separate runtime'\n{raw}")).unwrap();
     fs::create_dir_all(root.path().join(".data")).unwrap();
@@ -263,8 +263,8 @@ async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() 
     assert!(root.path().join("separate runtime/.runtime-layout-v1").is_file());
     assert!(root.path().join("separate runtime/.definition-layout-v1-tasks").is_file());
     assert!(!root.path().join(".data/.runtime-layout-v1").exists());
-    assert!(root.path().join("separate runtime/herdr-bot.db").is_file());
-    assert!(!root.path().join(".data/herdr-bot.db").exists());
+    assert!(root.path().join("separate runtime/pi-argonauts.db").is_file());
+    assert!(!root.path().join(".data/pi-argonauts.db").exists());
     assert_eq!(fs::read(root.path().join("separate runtime/docks.json")).unwrap(), b"{\"docks\":[]}\n");
     assert!(!root.path().join(".data/docks.json").exists());
     assert_eq!(fs::read(root.path().join("meta-data/tasks.json")).unwrap(), b"{\"tasks\":[]}\n");
@@ -454,7 +454,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
     let herdr = HerdrFixture::new("empty database calls");
     configure(root.path(), &herdr, None);
     let data = root.path().join(".data");
-    let database = data.join("herdr-bot.db");
+    let database = data.join("pi-argonauts.db");
     let source = data.join("session-history.json");
     let archive = data.join("archive/session-history.20261217-153000.json");
     let legacy = br#"{"version":1,"agents":[{"agentId":"old","firstRecordedAt":1}],"sessions":[{"harness":"pi","sessionId":"old-native","agentId":"old","firstRecordedAt":1}]}"#;
@@ -486,17 +486,37 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
 }
 
 #[test]
+fn startup_refuses_unmigrated_history_even_when_the_new_database_exists() {
+    let root = TempDir::new("project rename");
+    let herdr = HerdrFixture::new("project rename calls");
+    configure(root.path(), &herdr, None);
+    let data = root.path().join(".data");
+    fs::create_dir(&data).unwrap();
+    let old = data.join("herdr-bot.db");
+    let new = data.join("pi-argonauts.db");
+    fs::write(&old, b"original history").unwrap();
+    let diagnostic = startup_failure(root.path());
+    assert!(diagnostic.contains("migrate-pi-argonauts.py"), "{diagnostic}");
+    assert!(!new.exists());
+    common::seed_history(&data, json!({"agents": [], "sessions": []}));
+    let before = fs::read(&new).unwrap();
+    assert!(startup_failure(root.path()).contains("herdr-bot.db"));
+    assert_eq!(fs::read(&old).unwrap(), b"original history");
+    assert_eq!(fs::read(&new).unwrap(), before);
+}
+
+#[test]
 fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     let root = TempDir::new("invalid database startup");
     let herdr = HerdrFixture::new("invalid database calls");
     configure(root.path(), &herdr, None);
     let data = root.path().join(".data");
     fs::create_dir(&data).unwrap();
-    let database = data.join("herdr-bot.db");
+    let database = data.join("pi-argonauts.db");
     let rejected = || {
         let before = fs::read(&database).unwrap();
         let diagnostic = startup_failure(root.path());
-        assert!(diagnostic.contains("herdr-bot.db"), "{diagnostic}");
+        assert!(diagnostic.contains("pi-argonauts.db"), "{diagnostic}");
         assert_eq!(fs::read(&database).unwrap(), before);
         diagnostic
     };
@@ -509,7 +529,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     rejected();
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
     let diagnostic = rejected();
-    assert!(diagnostic.contains("75dc3d07") && diagnostic.contains("migrate-orchestrate-history"), "{diagnostic}");
+    assert!(diagnostic.contains("7865239f") && diagnostic.contains("docs/usage.md"), "{diagnostic}");
     fs::remove_file(&database).unwrap();
     common::seed_history(&data, json!({
         "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
@@ -615,10 +635,10 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         .unwrap();
     assert!(initialized.status.success());
     for file in [
-        ".data/herdr-bot.db",
-        ".data/herdr-bot.db-journal",
-        ".data/herdr-bot.db-wal",
-        ".data/herdr-bot.db-shm",
+        ".data/pi-argonauts.db",
+        ".data/pi-argonauts.db-journal",
+        ".data/pi-argonauts.db-wal",
+        ".data/pi-argonauts.db-shm",
         ".data/docks.json",
         ".data/docks.json.tmp",
         ".data/tasks.json",
@@ -713,7 +733,7 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_laun
     let root = TempDir::new("runtime transient lifecycle");
     let herdr = HerdrFixture::new("runtime transient calls");
     configure(root.path(), &herdr, None);
-    let config_path = root.path().join("herdr-bot.toml");
+    let config_path = root.path().join("pi-argonauts.toml");
     let mut config = fs::read_to_string(&config_path).unwrap();
     // Never risk an actual machine shutdown during acceptance.
     config.push_str("\n[shutdown]\ncountdown_seconds = 4294967295\n");
@@ -976,7 +996,7 @@ fn definition_migration_rejects_wrong_types_before_any_cutover_and_allows_retry(
 #[test]
 fn definition_migration_rejects_nested_directory_links_without_reading_external_content() {
     #[cfg(not(windows))]
-    if std::env::var("HERDR_BOT_MANUAL_SYMLINKS").as_deref() != Ok("1") {
+    if std::env::var("PI_ARGONAUTS_MANUAL_SYMLINKS").as_deref() != Ok("1") {
         eprintln!("manual-only: definition symbolic link migration check skipped");
         return;
     }
@@ -1151,7 +1171,7 @@ async fn custom_definition_targets_remain_authoritative_until_individually_chang
     let root = TempDir::new("definition custom targets");
     let herdr = HerdrFixture::new("definition custom calls");
     configure(root.path(), &herdr, Some("private/tasks.json"));
-    let config = root.path().join("herdr-bot.toml");
+    let config = root.path().join("pi-argonauts.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{text}\n[scheduler]\nbot_directory = 'private/bots'\nmap_directory = 'private/maps'\n")).unwrap();
     fs::create_dir_all(root.path().join(".data/bots")).unwrap();

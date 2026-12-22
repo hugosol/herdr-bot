@@ -1,5 +1,5 @@
 /**
- * 真实浏览器验收的支撑设施：启动隔离的真实 herdr-bot 进程。
+ * 真实浏览器验收的支撑设施：启动隔离的真实 pi-argonauts 进程。
  *
  * 每个测试使用独立临时目录与 Task 存储文件；页面、公开 HTTP 接口与进程重启都来自交付二进制，
  * 不经过任何前端 mock。Herdr / harness 控制不在本票范围，固定操作指向安全夹具即可。
@@ -22,7 +22,7 @@ const repoRoot = path.resolve(here, '../../..')
 const targetDirectory = process.env.CARGO_TARGET_DIR
   ? path.resolve(process.env.CARGO_TARGET_DIR)
   : path.join(repoRoot, 'backend', 'target')
-const binary = path.join(targetDirectory, 'debug', 'herdr-bot.exe')
+const binary = path.join(targetDirectory, 'debug', 'pi-argonauts.exe')
 const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
 const localConfigName = 'config.toml'
@@ -123,7 +123,7 @@ export function postWorkflowFixture(server: E2EServer, route: string, data: obje
 export function postAsAgent(server: E2EServer, route: string, { agentId, token }: AgentConnection, data: object): Promise<Response> {
   return fetch(`${server.baseURL}${route}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-herdr-agent-id': agentId, authorization: `Bearer ${token}` },
+    headers: { 'content-type': 'application/json', 'x-argo-agent-id': agentId, authorization: `Bearer ${token}` },
     body: JSON.stringify({ ...data, agentId }),
   })
 }
@@ -237,7 +237,7 @@ function writeConfig(
   listenAddr: string,
   cwd: string,
 ): string {
-  const configPath = path.join(directory, 'herdr-bot.toml')
+  const configPath = path.join(directory, 'pi-argonauts.toml')
   const command = herdr.executable ?? 'unused-herdr.exe'
   const herdrLines = [
     '[core.agent_host]',
@@ -303,7 +303,7 @@ async function waitForEndpoint(url: string): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  throw new Error(`herdr-bot 没有在 20 秒内开始提供接口：${url}`)
+  throw new Error(`pi-argonauts 没有在 20 秒内开始提供接口：${url}`)
 }
 
 type ServerProcess = {
@@ -321,7 +321,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
       ...process.env,
       ...Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR'].map(key => [key, path.join(path.dirname(configPath), 'environment', key)])),
       HERDR_FIXTURE_DIR: path.join(path.dirname(configPath), 'herdr'),
-      HERDR_BOT_FIXTURE_RECORD_DIR: path.join(path.dirname(configPath), 'operations'),
+      PI_ARGONAUTS_FIXTURE_RECORD_DIR: path.join(path.dirname(configPath), 'operations'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -333,7 +333,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
   const timer = setTimeout(() => {
     if (settled) return
     settled = true
-    listening.reject(new Error(`herdr-bot 没有在 30 秒内打印监听端口：\n${log.join('')}`))
+    listening.reject(new Error(`pi-argonauts 没有在 30 秒内打印监听端口：\n${log.join('')}`))
   }, 30_000)
 
   const reader = readline.createInterface({ input: child.stdout })
@@ -359,7 +359,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
     if (settled) return
     settled = true
     clearTimeout(timer)
-    listening.reject(new Error(`herdr-bot 提前退出（code ${code}）：\n${log.join('')}`))
+    listening.reject(new Error(`pi-argonauts 提前退出（code ${code}）：\n${log.join('')}`))
   })
   return { child, get port() { return port }, diagnostics: () => log.join(''), listening: listening.promise }
 }
@@ -381,8 +381,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<E2E
 
 /** 仅显式手动验收入口授权真实网卡监听；普通 helper 永不接受此授权。 */
 export async function startManualServer(options: StartServerOptions = {}): Promise<E2EServer> {
-  if (process.env.HERDR_BOT_MANUAL_NETWORK !== '1') {
-    throw new Error('真实网卡验收需要 HERDR_BOT_MANUAL_NETWORK=1；请运行 npm run test:browser:manual。')
+  if (process.env.PI_ARGONAUTS_MANUAL_NETWORK !== '1') {
+    throw new Error('真实网卡验收需要 PI_ARGONAUTS_MANUAL_NETWORK=1；请运行 npm run test:browser:manual。')
   }
   return startServerImpl(options, options.listenAddr ?? '127.0.0.1:0')
 }
@@ -402,7 +402,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     throw new Error('缺少打包页面；请先在 frontend 目录执行 npm run build。')
   }
 
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot browser '))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts browser '))
   const storageFile = path.join(directory, 'tasks.json')
   const metadataFile = path.join(directory, 'task-options.toml')
   const herdrDirectory = path.join(directory, 'herdr')
@@ -515,11 +515,11 @@ check_params = ["--version"]
 
     const server: E2EServer = {
       get baseURL() {
-        if (running === null) throw new Error('herdr-bot 进程未运行')
+        if (running === null) throw new Error('pi-argonauts 进程未运行')
         return `http://${localHost}:${running.port}`
       },
       urlForHost(host: string) {
-        if (running === null) throw new Error('herdr-bot 进程未运行')
+        if (running === null) throw new Error('pi-argonauts 进程未运行')
         return `http://${host}:${running.port}`
       },
       storageFile,
@@ -609,7 +609,7 @@ check_params = ["--version"]
       }
       await exited.promise
       if (child.exitCode === null && child.signalCode === null) {
-        throw new Error('herdr-bot 测试进程没有在 5 秒内退出')
+        throw new Error('pi-argonauts 测试进程没有在 5 秒内退出')
       }
       running = null
     } finally {

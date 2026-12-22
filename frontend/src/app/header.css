@@ -161,13 +161,18 @@
   .layout-brand { font-size: 18px; gap: 8px; letter-spacing: .035em; }
   .layout-header-actions { gap: 4px; }
 }
-@media (max-width: 389px) {
+@media (max-width: 430px) {
   .layout-header { --header-inset: 6px; }
   .layout-brand { font-size: 16px; letter-spacing: normal; gap: 5px; }
   .layout-brand svg { width: 15px; }
   .layout-header-start { gap: 6px; }
   .layout-header button[data-action] { font-size: 13px; padding-inline: 4px; gap: 3px; }
   .layout-header button[data-action] svg { width: 16px; }
+}
+@media (max-width: 359px) {
+  .layout-brand { font-size: 14px; }
+  .layout-header-actions button[data-action] { padding-inline: 2px; }
+  .layout-header-actions button[data-action] svg { width: 14px; }
 }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
   .layout-light, .layout-brand:hover::after { display: none; }

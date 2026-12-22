@@ -374,7 +374,7 @@ impl Backend {
         let log = fixture.path(&format!("backend-{}.log", addr.port()));
         let output = fs::File::create(&log).unwrap();
         drop(listener);
-        let process = Command::new(env!("CARGO_BIN_EXE_herdr-bot")).args(["--config"]).arg(saved)
+        let process = Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).args(["--config"]).arg(saved)
             .current_dir(fixture.root.path()).stdout(output.try_clone().unwrap()).stderr(output).spawn().unwrap();
         let mut backend = Self { process, addr };
         timeout(WAIT, async {

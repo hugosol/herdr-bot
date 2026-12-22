@@ -29,7 +29,7 @@ const WORKING: SessionView = {
   sessionId: 'native-working-session',
   displayName: '会话桥契约梳理',
   harness: 'omp',
-  cwd: 'E:\\Developer\\myhub\\herdr-bot',
+  cwd: 'E:\\Developer\\myhub\\pi-argonauts',
   model: 'claude-sonnet-4-5',
   online: true,
   state: 'working',
@@ -63,7 +63,7 @@ describe('会话列表（卡片流）', () => {
     expect(within(card).getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '在线')
     expect(within(card).getByTestId('session-name')).toHaveTextContent('会话桥契约梳理')
     expect(within(card).getByTestId('session-state')).toHaveTextContent('工作中')
-    expect(within(card).getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\herdr-bot')
+    expect(within(card).getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\pi-argonauts')
     expect(within(card).getByTestId('session-model')).toHaveTextContent('claude-sonnet-4-5')
 
   })
@@ -128,7 +128,7 @@ describe('会话列表（卡片流）', () => {
       agentId: 'cccccccc-1111-2222-3333-444455556666',
       sessionId: 'native-unsynced',
       displayName: 'native-unsynced',
-      cwd: 'E:\\Developer\\myhub\\herdr-bot',
+      cwd: 'E:\\Developer\\myhub\\pi-argonauts',
       online: true,
     }
 
@@ -276,7 +276,7 @@ describe('会话列表（卡片流）', () => {
       agentId: 'online-unsynced',
       sessionId: 'native-online-unsynced',
       displayName: '在线未同步会话',
-      cwd: 'E:\\Developer\\myhub\\herdr-bot',
+      cwd: 'E:\\Developer\\myhub\\pi-argonauts',
       online: true,
     }
 

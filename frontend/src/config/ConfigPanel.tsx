@@ -181,7 +181,7 @@ export function ConfigPanel({ configOnly = false }: { configOnly?: boolean }) {
 
   return <div className="inspector config-panel">
     <InspectorHeading title="Config" meta={configOnly ? <strong>仅配置模式</strong> : '只读配置'} />
-    <p className="config-panel__snapshot">配置诊断、主配置和本机配置为本次启动快照。修改后请重启 herdr-bot。</p>
+    <p className="config-panel__snapshot">配置诊断、主配置和本机配置为本次启动快照。修改后请重启 Pi-Argonauts。</p>
     {snapshot && snapshot.blockers.length > 0 && <div className="inspector-sheet config-diagnostics">
       <DiagnosticGroup kind="required" label="阻止正常启动" items={snapshot.blockers} />
     </div>}

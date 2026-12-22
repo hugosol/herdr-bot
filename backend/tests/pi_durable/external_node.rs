@@ -101,7 +101,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     fs::write(path("native.mjs"), r#"
         import {writeFileSync, watch} from 'node:fs';
         watch('.', (_, file) => { if (file === 'exit') process.exit(0); });
-        writeFileSync('agent', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+        writeFileSync('agent', JSON.stringify({pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             harness:'omp', cwd:process.cwd()}));
         setTimeout(() => process.exit(1), 30000);
     "#).unwrap();

@@ -28,7 +28,7 @@ use serde::de::{self, Deserializer};
 use crate::sessions::{DEFAULT_OFFLINE_RETENTION_SECONDS, DEFAULT_ONLINE_SECONDS, SessionPolicy};
 use crate::docks::DEFAULT_REGISTRY_FILE;
 
-/// herdr-bot 主界面运行配置。
+/// pi-argonauts 主界面运行配置。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -105,7 +105,7 @@ fn product_toolchain() -> &'static toml::Table {
     #[derive(Deserialize)]
     struct Product { toolchain: toml::Table }
     static PRODUCT: std::sync::LazyLock<Product> = std::sync::LazyLock::new(|| {
-        toml::from_str(include_str!("../../herdr-bot.toml")).expect("embedded product toolchain")
+        toml::from_str(include_str!("../../pi-argonauts.toml")).expect("embedded product toolchain")
     });
     &PRODUCT.toolchain
 }
@@ -807,7 +807,7 @@ fn mdns_enabled_by_default() -> bool {
     true
 }
 
-/// herdr-bot 主界面允许执行的固定操作集合：只有“启动”与“停止”两个，目标只能来自配置。
+/// pi-argonauts 主界面允许执行的固定操作集合：只有“启动”与“停止”两个，目标只能来自配置。
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operations {

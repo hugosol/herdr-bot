@@ -3,18 +3,18 @@
 mod common;
 use std::{path::Path, sync::Arc};
 use common::{AgentCredentials, HerdrFixture, TempDir, TestServer, agent_selection, get_over_tcp, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") }
 }
-fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }
-fn history(config: &herdr_bot::Config, cwd: &Path, kind: &str, id: &str, file: Option<&Path>) {
+fn history(config: &pi_argonauts::Config, cwd: &Path, kind: &str, id: &str, file: Option<&Path>) {
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"history-agent","firstRecordedAt":123}],
         "sessions":[{"agentId":"history-agent","sessionId":id,"sessionName":"Same name","harness":kind,"cwd":cwd,"firstRecordedAt":123,"sessionFile":file}]
@@ -73,8 +73,8 @@ async fn request_resume(addr: std::net::SocketAddr, selection: Value) -> common:
 async fn resume(server: &TestServer, id: &str, kind: &str) -> common::HttpResponse {
     request_resume(server.addr(), agent_selection("history-agent", id, kind)).await
 }
-async fn start_tui(config: &herdr_bot::Config) -> TestServer {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+async fn start_tui(config: &pi_argonauts::Config) -> TestServer {
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
     std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
@@ -284,7 +284,7 @@ async fn missing_selected_path_with_no_exact_id_fails_before_launch() {
 #[tokio::test]
 async fn session_identity_fork_groups_online_and_retained_offline_registration_block_until_authenticated_clear() {
     use common::sse::SseConnection;
-    use herdr_bot::{clock::ManualClock, sessions::SessionsState};
+    use pi_argonauts::{clock::ManualClock, sessions::SessionsState};
     use std::time::Duration;
 
     let root = TempDir::new("resume-registration-occupancy");
@@ -292,7 +292,7 @@ async fn session_identity_fork_groups_online_and_retained_offline_registration_b
     let config = config(&root, &herdr);
     let clock = Arc::new(ManualClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
-    let (app, _) = herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
+    let (app, _) = pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
     let server = TestServer::start_app(app).await;
     let addr = server.addr();
     std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
@@ -345,7 +345,7 @@ async fn session_identity_fork_groups_refuses_ambiguous_or_orphaned_history() {
         "sessions":[{"agentId":"history-agent","sessionId":"reused-id","harness":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]
     }));
     let before = common::history_snapshot(&config.data_directory);
-    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
     db.pragma_update(None, "foreign_keys", true).unwrap();
     for (statement, code) in [
         ("INSERT INTO sessions (harness, session_id, agent_id, first_recorded_at) VALUES ('omp','reused-id','foreign-agent',2)", rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY),
@@ -567,11 +567,11 @@ async fn app_resume_lost_combined_receipt_records_dispatch_without_a_target_or_r
     let native = root.path().join("selected.jsonl");
     std::fs::write(&native, format!("{}\n", json!({"type":"session","id":"selected","cwd":root.path()}))).unwrap();
     history(&config, root.path(), "pi", "selected", Some(&native));
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let pending = tokio::spawn(request_resume(server.addr(), agent_selection("history-agent", "selected", "pi")));
     assert!(common::wait_until(std::time::Duration::from_secs(5), || app.path().join("app-started.jsonl").exists()).await);
     let tab = &common::read_json_lines(&app.path().join("app-tabs.jsonl"))[0];
-    let report = json!({"launchId":tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"],"harness":"pi","cwd":root.path(),
+    let report = json!({"launchId":tab["request"]["env"]["PI_ARGONAUTS_LAUNCH_ID"],"harness":"pi","cwd":root.path(),
         "sessionFile":native,"pid":tab["request"]["pid"]});
     assert_eq!(report_app_identity(server.addr(), "selected", &report).await.status, 200);
     tokio::time::pause();
@@ -599,7 +599,7 @@ async fn app_launch_report(app: &HerdrFixture, offset: usize, kind: &str, cwd: &
             let calls = app.calls();
             if let Some(call) = calls[offset..].iter().find(|call| call["kind"] == "tab.new") {
                 let request = &call["request"];
-                break json!({"launchId":request["env"]["HERDR_BOT_LAUNCH_ID"],
+                break json!({"launchId":request["env"]["PI_ARGONAUTS_LAUNCH_ID"],
                     "harness":kind,"cwd":cwd,"pid":request["pid"],"sessionFile":file});
             }
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
@@ -675,7 +675,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             "get":{"address":"t27","state":"live","cwd":actual,
                 "labels":{"herdr.space":expected,"herdr.tab":"tab-owned"}},
         }}));
-        let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let before = common::get_over_tcp(server.addr(), "/api/agents/history").await;
         assert_eq!(before.status, 200);
         let history: Value = serde_json::from_str(&before.body).unwrap();
@@ -758,7 +758,7 @@ async fn app_original_lookup_fault_never_falls_back_to_a_valid_default() {
             "sessions":[{"agentId":"history-agent","sessionId":"app-fault","harness":"pi","cwd":root.path(),
                 "firstRecordedAt":123}]}));
         let original = common::history_snapshot(&config.data_directory);
-        let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let before = common::get_over_tcp(server.addr(), "/api/agents/history").await;
         let invocations = app.path().join("invocations.jsonl");
         let offset = common::read_json_lines(&invocations).len();
@@ -833,7 +833,7 @@ async fn app_resume_with_correlated_identity(harness: &str, scenario: &str) {
     }});
     app.set_behavior(app_behavior("tab-real", "pane-real", "t27"));
     core.set_behavior(core_behavior("t27", "tab-real"));
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let stored = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"App origin","harness":harness, "model":"default", "thinking":"default","prompt":""}).to_string()).await;
     assert!((200..300).contains(&stored.status), "{}", stored.body);
     let stored: Value = serde_json::from_str(&stored.body).unwrap();
@@ -1144,7 +1144,7 @@ async fn ah20_missing_default_refuses_before_contacting_the_host() {
     assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), &rebound));
 }
 
-fn launched_history(config: &herdr_bot::Config, cwd: &Path, kind: &str, id: &str, origin: Option<Value>) {
+fn launched_history(config: &pi_argonauts::Config, cwd: &Path, kind: &str, id: &str, origin: Option<Value>) {
     let mut options = json!({"harness":kind,"taskType":"normal","role":"standalone",
         "trigger":{"model":"default","thinking":"default","prompt":""},"providerModel":null,"suite":null});
     if let Some(origin) = origin { options["origin"] = origin; }

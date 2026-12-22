@@ -293,7 +293,7 @@ fn local(peer: SocketAddr, headers: &HeaderMap) -> bool {
         let Ok(host) = host.to_str() else { return false };
         let Ok(authority) = host.parse::<axum::http::uri::Authority>() else { return false };
         let name = authority.host().trim_matches(['[', ']']);
-        if !matches!(name, "localhost" | "herdr-bot.local")
+        if !matches!(name, "localhost" | "pi-argonauts.local")
             && !name.parse().is_ok_and(crate::sessions::is_local_source)
         {
             return false;

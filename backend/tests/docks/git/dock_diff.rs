@@ -14,17 +14,17 @@ use std::process::Command;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> herdr_bot::Config {
+fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.preview_limit_bytes =
-        herdr_bot::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
+        pi_argonauts::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
     config
 }
 
-fn config_with_registry(registry: &Path) -> herdr_bot::Config {
+fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
     config_with_registry_and_limit(registry, 1024 * 1024)
 }
 
@@ -471,12 +471,12 @@ async fn diff_entry_enforces_the_dock_root_boundary() {
     let junction = root.join("junction-out");
     assert!(create_junction(&junction, &outside), "目录联接必须真实创建");
     let file_link = root.join("filelink-out");
-    let manual_symlinks = std::env::var("HERDR_BOT_MANUAL_SYMLINKS").as_deref() == Ok("1");
+    let manual_symlinks = std::env::var("PI_ARGONAUTS_MANUAL_SYMLINKS").as_deref() == Ok("1");
     let file_link_created = manual_symlinks
         && (try_native_file_symlink(&file_link, &outside.join("secret.txt"))
             || try_wsl_symlink(&file_link, &outside.join("secret.txt")));
     if !manual_symlinks {
-        eprintln!("跳过手动文件符号链接反例：设置 HERDR_BOT_MANUAL_SYMLINKS=1 后才尝试创建");
+        eprintln!("跳过手动文件符号链接反例：设置 PI_ARGONAUTS_MANUAL_SYMLINKS=1 后才尝试创建");
     } else if !file_link_created {
         eprintln!("跳过文件符号链接反例：当前环境无法创建真实符号链接");
     }

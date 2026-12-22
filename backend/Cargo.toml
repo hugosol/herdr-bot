@@ -1,10 +1,10 @@
 [package]
-name = "herdr-bot"
+name = "pi-argonauts"
 version = "0.1.0"
 edition = "2024"
 publish = false
 autotests = false
-description = "herdr-bot 主界面后端：Axum 服务，提供打包页面与固定脚本操作"
+description = "pi-argonauts 主界面后端：Axum 服务，提供打包页面与固定脚本操作"
 
 [dependencies]
 aes-gcm = "0.10"

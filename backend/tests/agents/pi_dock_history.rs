@@ -5,11 +5,11 @@ use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp
 use serde_json::{Value, json};
 use std::{fs, sync::Arc, time::Duration};
 struct NeverPowerOff;
-impl herdr_bot::PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("history must not power off") }
+impl pi_argonauts::PowerOff for NeverPowerOff {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> { panic!("history must not power off") }
 }
 async fn start(herdr: &HerdrFixture, root: &TempDir) -> TestServer {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&configuration(herdr, root), Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&configuration(herdr, root), Arc::new(NeverPowerOff))).await;
     fs::write(herdr.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
@@ -24,9 +24,9 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     assert!((200..300).contains(&response.status), "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-fn configuration(herdr: &HerdrFixture, root: &TempDir) -> herdr_bot::Config {
+fn configuration(herdr: &HerdrFixture, root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
-    config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(600).unwrap();
+    config.shutdown.countdown_seconds = pi_argonauts::CountdownSeconds::new(600).unwrap();
     config.agent_host = crate::common::tui(herdr.executable());
     config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");

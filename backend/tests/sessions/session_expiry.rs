@@ -15,7 +15,7 @@ mod common;
 mod input_receiver;
 
 use common::AgentCredentials;
-use herdr_bot::sessions::input::{InputError, Recipient};
+use pi_argonauts::sessions::input::{InputError, Recipient};
 use input_receiver::Receiver;
 
 // AH06: even an authenticated success beyond the response budget is not
@@ -165,11 +165,11 @@ use std::time::{Duration, Instant};
 
 use common::sse::SseConnection;
 use common::{HttpResponse, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::PowerOff;
-use herdr_bot::PowerOffFailure;
-use herdr_bot::clock::ManualClock;
-use herdr_bot::shutdown::ShutdownState;
-use herdr_bot::sessions::{EXPIRY_SCAN_INTERVAL, SessionPolicy, SessionsState, spawn_expiry_scan};
+use pi_argonauts::PowerOff;
+use pi_argonauts::PowerOffFailure;
+use pi_argonauts::clock::ManualClock;
+use pi_argonauts::shutdown::ShutdownState;
+use pi_argonauts::sessions::{EXPIRY_SCAN_INTERVAL, SessionPolicy, SessionsState, spawn_expiry_scan};
 use serde_json::{Value, json};
 
 /// 会话维护用例绝不接触关机路径；这个动作只会在路由接错时立刻把用例打失败。
@@ -201,7 +201,7 @@ impl LifecycleServer {
             clock.clone(),
         ));
         let (app, state) =
-            herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
+            pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
         Self {
             server: TestServer::start_app(app).await,
             sessions,
@@ -604,7 +604,7 @@ async fn clearing_a_registration_leaves_the_isolated_conversation_file_untouched
     assert_eq!(after, original, "清除登记不得改写对话文件内容");
 }
 
-/// `unregister` 立即删除登记（不等窗口），herdr-bot 重启（另一份全新的会话表）即清空。
+/// `unregister` 立即删除登记（不等窗口），pi-argonauts 重启（另一份全新的会话表）即清空。
 #[tokio::test]
 async fn unregister_removes_immediately_and_a_restart_starts_empty() {
     let server = LifecycleServer::start().await;
@@ -632,7 +632,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
     let config = common::config(Path::new("unused.bat"), storage.path());
     let sessions = Arc::new(SessionsState::new());
     let (app, state) =
-        herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
+        pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
     let server = TestServer::start_app(app).await;
 
     let registered_at = Instant::now();

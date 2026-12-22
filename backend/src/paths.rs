@@ -22,7 +22,7 @@ pub(crate) struct Setting {
 #[derive(Clone, Debug, Default)]
 pub struct Roots(pub(crate) Arc<BTreeMap<String, Setting>>, pub(crate) Arc<crate::environment::Catalog>);
 
-// herdr-paths prints only path inputs, never the private service configuration.
+// pi-argonauts-paths prints only path inputs, never the private service configuration.
 impl Serialize for Roots {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;

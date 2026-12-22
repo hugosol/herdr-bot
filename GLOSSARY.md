@@ -1,6 +1,8 @@
-# herdr-bot
+# Pi-Argonauts
 
-Windows 上的 Agent 对话主界面。Task 是可复用的发起预设，Harness 是运行会话的宿主，Session 是原生会话。Dock 是由各 server 绑定本地目录的稳定工作位置。
+[Pi-Argonauts](docs/adr/0035-rename-project-to-pi-argonauts.md) 是 Windows 上的 Agent 对话主界面。项目名为 `pi-argonauts`，名称取自古希腊神话中的阿尔戈英雄们。
+
+Task 是可复用的发起预设，Harness 是运行会话的宿主，Session 是原生会话。Dock 是由各 server 绑定本地目录的稳定工作位置。
 
 Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-bot 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。[Console](docs/adr/0034-rename-orchestrate-to-console.md) 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
 
@@ -79,7 +81,7 @@ _Avoid_: 加载型 Skill, Suite 技能来源, 固定 Skill
 _Avoid_: task launch config, 环境变量配置, 静态快照
 
 **Agent**:
-herdr-bot 管理的持久对话身份。通过 connect-bot 接入时，一个 Agent 可包含多个原生会话，共享备忘和业务角色，但不保证包含完整的 fork 家族。
+Pi-Argonauts 管理的持久对话身份。通过 connect-bot 接入时，一个 Agent 可包含多个原生会话，共享备忘和业务角色，但不保证包含完整的 fork 家族。
 _Avoid_: Task, Harness, 一次发起, 单个原生会话, 会话登记, Herdr Tab, 进程
 
 **Agent ID**:
@@ -155,11 +157,11 @@ Pi 或 OMP 的原生对话单元，具有独立的原生身份，是恢复、定
 _Avoid_: Agent, 会话登记, 连接, 进程, 客户端
 
 **会话显示名称**:
-herdr-bot 为一条原生会话展示的名称，优先采用原生会话名称，其次采用发起名称，两者都没有时显示原生会话 ID。显示名称不决定分组、恢复或消息投递目标。
+Pi-Argonauts 为一条原生会话展示的名称，优先采用原生会话名称，其次采用发起名称，两者都没有时显示原生会话 ID。显示名称不决定分组、恢复或消息投递目标。
 _Avoid_: Agent 分组显示名称, 会话 ID, Herdr Tab 标识
 
 **原生会话名称**:
-Pi 或 OMP 为某条原生会话维护的名称。herdr-bot 只读取该名称用于展示，不向原生会话写回名称。
+Pi 或 OMP 为某条原生会话维护的名称。Pi-Argonauts 只读取该名称用于展示，不向原生会话写回名称。
 _Avoid_: 发起名称, Agent 分组名称
 
 **快捷标题**:
@@ -175,7 +177,7 @@ _Avoid_: 原生会话名称, Task 名称
 _Avoid_: Agent, 模型, Task 类型, Agent 托管方式
 
 **会话登记**:
-herdr-bot 当前跟踪某个 Session 的记录；登记消失不表示对话或聊天记录被删除。
+Pi-Argonauts 当前跟踪某个 Session 的记录；登记消失不表示对话或聊天记录被删除。
 _Avoid_: Agent, 会话历史, 连接
 
 **Agent 历史（agent-history）**:
@@ -195,7 +197,7 @@ _Avoid_: 根会话名称, 最近接入会话, 默认恢复会话
 _Avoid_: Agent, 原生会话, 在线状态
 
 **Agent 接入资格**:
-一个原生会话当前与 herdr-bot 交互的资格，不等于分组归属或 Agent 持有的业务角色。每个原生会话最多一份有效登记；普通接入可在同一 Agent 下并存，业务接入另受 Agent 级独占约束。离线保留暂停业务操作但保留原作用域的占用。裸连资格由其独立运行管理确认，不表示取得 connect-bot 的业务权限。
+一个原生会话当前与 Pi-Argonauts 交互的资格，不等于分组归属或 Agent 持有的业务角色。每个原生会话最多一份有效登记；普通接入可在同一 Agent 下并存，业务接入另受 Agent 级独占约束。离线保留暂停业务操作但保留原作用域的占用。裸连资格由其独立运行管理确认，不表示取得 connect-bot 的业务权限。
 _Avoid_: Agent 身份, chief 授权, 进程存活证明
 
 **普通接入**:
@@ -211,7 +213,7 @@ _Avoid_: Suite, 角色授权, Agent 管理入口
 _Avoid_: 普通登记, Agent 类型, 模型自报角色
 
 **裸连 Agent**:
-由 herdr-bot 直接管理、不承担 chief 或 Map 管理职责的 pi-durable 对话，具有独立的原生对话和运行占用，不通过 connect-bot。它不采用 connect-bot 的会话分组生命周期。
+由 Pi-Argonauts 直接管理、不承担 chief 或 Map 管理职责的 pi-durable 对话，具有独立的原生对话和运行占用，不通过 connect-bot。它不采用 connect-bot 的会话分组生命周期。
 _Avoid_: connect-bot 断开后的会话, 手动重连, 未分组会话
 
 **durable 编排运行**:
@@ -227,7 +229,7 @@ _Avoid_: Map 定义, manager 回答完成, 独立后端 Run 记录
 _Avoid_: node 定义, 原生会话 ID, 最新报告
 
 **Agent 备忘**:
-用户为某个 Agent 手动维护的一份文字说明，由同一 herdr-bot 实例的访问设备共享；它不是聊天正文，也不是发给 Agent 的指示。
+用户为某个 Agent 手动维护的一份文字说明，由同一 Pi-Argonauts 实例的访问设备共享；它不是聊天正文，也不是发给 Agent 的指示。
 _Avoid_: 聊天消息, Agent 记忆, 备忘流水
 
 **Rerun（重新发起）**:
@@ -248,7 +250,7 @@ _Avoid_: Herdr Workspace, 历史代码现场
 
 ## 主界面与外部系统
 
-**herdr-bot 主界面**:
+**Pi-Argonauts 主界面**:
 本服务在浏览器中提供的整个页面，本机与局域网设备访问同一实例。
 _Avoid_: omp-bot 主界面, 管理后台, 仪表盘
 
@@ -257,20 +259,20 @@ _Avoid_: omp-bot 主界面, 管理后台, 仪表盘
 _Avoid_: Harness, Agent 接入资格, 发起模式
 
 **herdr**:
-独立的外部项目，负责托管 Agent 运行实例及其终端；herdr-bot 不重复实现其会话管理。
-_Avoid_: herdr-bot, 本项目
+独立的外部项目，负责托管 Agent 运行实例及其终端；Pi-Argonauts 不重复实现其会话管理。
+_Avoid_: Pi-Argonauts, 本项目
 
 **Herdr Workspace**:
 herdr 中承载 Tab 的分组，发起 Agent 时的新 Tab 归属于某个 Herdr Workspace；它不同于 Dock。
 _Avoid_: Dock, Git 工作树, 会话工作目录
 
 **Herdr Tab 标题**:
-herdr-bot 创建 Herdr Tab 时使用的名称。发起时取发起名称，恢复时取所选会话当时已知的显示名称，打开后不随会话改名而更新。
+Pi-Argonauts 创建 Herdr Tab 时使用的名称。发起时取发起名称，恢复时取所选会话当时已知的显示名称，打开后不随会话改名而更新。
 _Avoid_: 原生会话名称, Agent 分组显示名称, Herdr Tab 标识
 
 **connect-bot**:
 独立于 herdr 的原生会话接入机制，不要求会话由 herdr 创建或托管；裸连 Agent 不通过它接入。原生身份切换结束旧接入并申请新资格，同一原生会话重新接入复用已有分组，不因连接中断而创建新 Agent。
-_Avoid_: herdr, herdr-bot
+_Avoid_: herdr, Pi-Argonauts
 
 **agent 入口**:
 主界面查看当前会话登记和 Agent 历史的 tab。
@@ -289,11 +291,11 @@ _Avoid_: 浏览器目录列表, 控制面板
 _Avoid_: Task 发起配置, 执行监控, 降级规则编辑器
 
 **源码版**:
-从源码构建并直接在源码仓库中运行的 herdr-bot。是否启用编译优化不改变这一称呼。
+从源码构建并直接在源码仓库中运行的 Pi-Argonauts。是否启用编译优化不改变这一称呼。
 _Avoid_: 调试版, 开发版
 
 **发布版（Release 版）**:
-以预先构建好的安装包交付、解压后在安装目录中运行的 herdr-bot。使用升级包更新后仍是发布版。
+以预先构建好的安装包交付、解压后在安装目录中运行的 Pi-Argonauts。使用升级包更新后仍是发布版。
 _Avoid_: 便携版, 免安装版
 
 **依赖**:
@@ -309,7 +311,7 @@ _Avoid_: 间接环境依赖, 配置值引用
 _Avoid_: 安装记录, 本机配置, 安装脚本
 
 **产品默认值**:
-herdr-bot 在本机没有明确覆盖时采用的配置值。未覆盖的配置随产品默认值的变化而变化，不需要在本机保存副本。
+Pi-Argonauts 在本机没有明确覆盖时采用的配置值。未覆盖的配置随产品默认值的变化而变化，不需要在本机保存副本。
 _Avoid_: 本机初始值, 配置样例, 不可更改的常量
 
 **配置声明**:
@@ -321,23 +323,23 @@ _Avoid_: 配置样例, 本机配置副本, 强制覆盖值
 _Avoid_: 配置声明, 安装说明, 环境检测结果
 
 **内置能力（core）**:
-由 herdr-bot 自身提供、用户无法仅通过添加 Suite 引入的能力，例如 Herdr App 托管。Suite 可以调用内置能力，但不能自行提供它。
+由 Pi-Argonauts 自身提供、用户无法仅通过添加 Suite 引入的能力，例如 Herdr App 托管。Suite 可以调用内置能力，但不能自行提供它。
 _Avoid_: 启动必需能力, 高频能力
 
 **扩展能力（features）**:
-用户可以通过 Suite 添加、无需修改 herdr-bot 源码的能力，例如借助 codebase-memory-mcp 探索代码。即使大多数 Suite 都提供同一项扩展能力，它仍是扩展能力。
+用户可以通过 Suite 添加、无需修改 Pi-Argonauts 源码的能力，例如借助 codebase-memory-mcp 探索代码。即使大多数 Suite 都提供同一项扩展能力，它仍是扩展能力。
 _Avoid_: 低频能力, 第三方程序
 
 **依赖声明来源**:
-提出依赖要求的 herdr-bot 自身（`builtin`）或具体的 Suite。引用已有依赖不会增加声明来源，本机选择的入口也不改变声明来源。
+提出依赖要求的 Pi-Argonauts 自身（`builtin`）或具体的 Suite。引用已有依赖不会增加声明来源，本机选择的入口也不改变声明来源。
 _Avoid_: 安装来源, 产品默认值, 使用者
 
 **核心环境依赖（core）**:
-由 herdr-bot 统一声明和维护、供内置能力使用的环境依赖，不表示服务启动或每个 Task 都需要它。Suite 可以直接引用它，无需在包内重复声明，也不能改变它的验证方式。
+由 Pi-Argonauts 统一声明和维护、供内置能力使用的环境依赖，不表示服务启动或每个 Task 都需要它。Suite 可以直接引用它，无需在包内重复声明，也不能改变它的验证方式。
 _Avoid_: 启动必需依赖, 核心配置
 
 **功能环境依赖（features）**:
-由 herdr-bot 或 Suite 为扩展能力声明的环境依赖。多个 Suite 可以共用同一项依赖，但每个引用它的 Suite 都必须自行声明，不能借用其他包的声明。
+由 Pi-Argonauts 或 Suite 为扩展能力声明的环境依赖。多个 Suite 可以共用同一项依赖，但每个引用它的 Suite 都必须自行声明，不能借用其他包的声明。
 _Avoid_: Suite 私有依赖, 功能配置
 
 **环境依赖**:
@@ -397,11 +399,11 @@ _Avoid_: 功能可用, 宿主验收通过, 所有依赖已安装
 _Avoid_: 产品默认值, 示例值, 运行时推导值
 
 **核心配置（core）**:
-由 herdr-bot 为内置能力定义的配置，Suite 可以直接引用。核心配置不依赖功能配置，也不一定是启动必需项。
+由 Pi-Argonauts 为内置能力定义的配置，Suite 可以直接引用。核心配置不依赖功能配置，也不一定是启动必需项。
 _Avoid_: 启动必需项, 可自动生成的配置
 
 **启动必需项（startup requirement）**:
-herdr-bot 声明为正常启动所需的配置或环境要求。声明不代表服务已在启动时检查该项，也不代表用户必须手动填写。
+Pi-Argonauts 声明为正常启动所需的配置或环境要求。声明不代表服务已在启动时检查该项，也不代表用户必须手动填写。
 _Avoid_: 最小核心, 核心配置, 启动必填项
 
 **启动必需标记**:
@@ -615,7 +617,7 @@ _Avoid_: collect 输出, 成果预览, 完整日志
 _Avoid_: Console, 前端入口, 编排页面
 
 **conversation**:
-pi-durable 的持久对话单元，具有独立身份，可被委派或派生为其他 conversation；它不是 herdr-bot 的 Agent 分组，也不是一次进程运行。
+pi-durable 的持久对话单元，具有独立身份，可被委派或派生为其他 conversation；它不是 Pi-Argonauts 的 Agent 分组，也不是一次进程运行。
 _Avoid_: 对话, Agent, 原生会话
 
 ## Dock 与文件
@@ -637,7 +639,7 @@ _Avoid_: 文件同步, 仓库克隆
 _Avoid_: 独立提示词词典, Dock 本机绑定, 用户输入替换, 系统环境变量
 
 **Dock 登记列表**:
-同一 herdr-bot 实例保存并由电脑与手机共享的 Dock 集合；取消登记不删除目录或文件。
+同一 Pi-Argonauts 实例保存并由电脑与手机共享的 Dock 集合；取消登记不删除目录或文件。
 _Avoid_: 本机收藏夹, 浏览器目录列表
 
 **Dock 创建父目录**:
@@ -789,7 +791,7 @@ _Avoid_: 会话状态, 已关机
 _Avoid_: 返回, 关闭提醒
 
 **mDNS 主机名**:
-通过 mDNS 发布、供局域网设备访问主界面的 `.local` 主机名，例如 `herdr-bot.local`。
+通过 mDNS 发布、供局域网设备访问主界面的 `.local` 主机名，例如 `pi-argonauts.local`。
 _Avoid_: 域名, 网址
 
 **局域网设备**:

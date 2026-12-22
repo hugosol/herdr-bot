@@ -22,15 +22,15 @@ use std::time::Duration;
 
 use common::sse::{SseConnection, SseFrame};
 use common::TestServer;
-use herdr_bot::PowerOff;
-use herdr_bot::sessions::SessionsState;
+use pi_argonauts::PowerOff;
+use pi_argonauts::sessions::SessionsState;
 use serde_json::{Value, json};
 
 /// 读路径用例绝不接触关机路径；这个动作只会在路由接错时立刻把用例打失败。
 struct NeverPowerOff;
 
 impl PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         panic!("会话读路径用例不应触发关机");
     }
 }
@@ -45,7 +45,7 @@ impl SseServer {
     async fn start() -> Self {
         let storage = common::TempDir::new("session events stream");
         let config = common::config(Path::new("unused.bat"), storage.path());
-        let app = herdr_bot::app_with_sessions(
+        let app = pi_argonauts::app_with_sessions(
             &config,
             Arc::new(NeverPowerOff),
             Arc::new(SessionsState::new()),

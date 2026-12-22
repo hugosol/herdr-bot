@@ -21,8 +21,8 @@ use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
 use common::sse::SseConnection;
 use common::{FixtureTree, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
-use herdr_bot::sessions::SessionsState;
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::sessions::SessionsState;
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -54,11 +54,11 @@ impl PowerOff for RecordingPowerOff {
 }
 
 /// 隔离登记文件，并把自动刷新窗口压到 1 秒；其余配置取交付默认。
-fn config_with(directory: &Path) -> herdr_bot::Config {
+fn config_with(directory: &Path) -> pi_argonauts::Config {
     let script = common::repo_fixtures_dir().join("operations/success.bat");
     let mut config = common::config(&script, directory);
     config.docks.refresh_interval_seconds =
-        herdr_bot::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
+        pi_argonauts::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
     config
 }
 
@@ -431,7 +431,7 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
     let config = config_with(dir.path());
     let sessions = Arc::new(SessionsState::new());
     let power = RecordingPowerOff::new();
-    let app = herdr_bot::app_with_sessions(
+    let app = pi_argonauts::app_with_sessions(
         &config,
         Arc::clone(&power) as Arc<dyn PowerOff>,
         Arc::clone(&sessions),
@@ -582,7 +582,7 @@ async fn dock_activity_does_not_change_fixed_operations_sessions_or_shutdown() {
     let config = common::config(&fixtures.script("success.bat"), &fixtures.operations());
     let sessions = Arc::new(SessionsState::new());
     let power = RecordingPowerOff::new();
-    let server = TestServer::start_app(herdr_bot::app_with_sessions(
+    let server = TestServer::start_app(pi_argonauts::app_with_sessions(
         &config,
         Arc::clone(&power) as Arc<dyn PowerOff>,
         Arc::clone(&sessions),

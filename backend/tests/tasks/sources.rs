@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn package(config: &herdr_bot::Config, id: &str) -> PathBuf {
+fn package(config: &pi_argonauts::Config, id: &str) -> PathBuf {
     common::write_suite(&config.suites.directory, id, json!({"name":id, "harness":"omp"})).join("tasks.json")
 }
 

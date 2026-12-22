@@ -124,7 +124,7 @@ describe('文件列表：Dock 登记', () => {
     await screen.findByTestId('dock-list')
 
     expect(
-      screen.queryByText(/这里的路径指 herdr-bot 服务所在电脑上的目录/),
+      screen.queryByText(/这里的路径指 Pi-Argonauts 服务所在电脑上的目录/),
     ).toBeNull()
     expect(screen.queryByTestId('dock-path')).toBeNull()
 

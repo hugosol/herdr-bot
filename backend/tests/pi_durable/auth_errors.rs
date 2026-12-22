@@ -230,7 +230,7 @@ impl OwnedBackend {
         fs::create_dir(fixture.path("meta-data")).unwrap();
         fs::copy(super::super::common::test_metadata_file(), fixture.path("meta-data/task-options.toml")).unwrap();
         let mut log = fs::File::create(fixture.path("stdout.log")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot")).arg("--config").arg(source)
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).arg("--config").arg(source)
             .current_dir(fixture.root.path()).stdin(Stdio::null()).stdout(Stdio::piped())
             .stderr(fs::File::create(fixture.path("stderr.log")).unwrap()).spawn().unwrap();
         let stream = child.stdout.take().unwrap();
@@ -239,7 +239,7 @@ impl OwnedBackend {
             for line in BufReader::new(stream).lines() {
                 let line = line.unwrap();
                 writeln!(log, "{line}").unwrap();
-                if let Some(url) = line.strip_prefix("[herdr-bot] 监听：http://") {
+                if let Some(url) = line.strip_prefix("[pi-argonauts] 监听：http://") {
                     let _ = send.send(url.trim_end_matches('/').parse().unwrap());
                 }
             }
@@ -264,7 +264,7 @@ impl Drop for OwnedBackend {
 
 fn check_logs(fixture: &Fixture, secrets: &[&str]) {
     let stdout = fs::read_to_string(fixture.path("stdout.log")).unwrap();
-    assert!(stdout.contains("[herdr-bot] 监听："));
+    assert!(stdout.contains("[pi-argonauts] 监听："));
     assert_no_secret(&stdout, secrets);
     assert_no_secret(&fs::read_to_string(fixture.path("stderr.log")).unwrap(), secrets);
 }

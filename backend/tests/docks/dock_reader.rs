@@ -12,7 +12,7 @@ use std::path::Path;
 use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 
-fn config_with_registry(registry: &Path) -> herdr_bot::Config {
+fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, registry.parent().unwrap());

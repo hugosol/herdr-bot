@@ -21,7 +21,7 @@ test('P2/P4: keyboard opens a same-page server view and returns to each originat
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'server', exact: true })).toBeFocused()
   // Traverse the visible native controls rather than assuming an old tab count.
-  const navigation = page.getByRole('tablist', { name: 'herdr-bot 主界面分区' })
+  const navigation = page.getByRole('tablist', { name: 'Pi-Argonauts 主界面分区' })
   const selectedTab = navigation.getByRole('tab', { selected: true })
   const scheduler = navigation.getByRole('tab', { name: 'scheduler', exact: true })
   const controls = await page.locator('button').count()
@@ -211,6 +211,19 @@ test.describe('mobile navigation interruption', () => {
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
+
+test('the full product name fits beside the header controls on desktop and mobile', async ({ page }) => {
+  server = await startServer()
+  await page.goto(server.baseURL)
+  await expect(page).toHaveTitle('Pi-Argonauts')
+  const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
+  await expect(brand).toHaveText('Pi-Argonauts')
+  for (const width of [1280, 431, 390, 360, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(brand).toBeInViewport({ ratio: 1 })
+    await expect(page.getByTestId('server-button')).toBeInViewport({ ratio: 1 })
+  }
+})
 
 test('P1: desktop ignores a compact link and reload returns to Console with all tabs', async ({ page }) => {
   server = await startServer()

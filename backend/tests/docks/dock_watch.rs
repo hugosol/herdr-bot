@@ -18,13 +18,13 @@ use common::{
 use serde_json::{Value, json};
 
 /// 与交付配置同形，但把登记文件放进隔离目录，并把自动刷新窗口压到 1 秒。
-fn config_with_watch(registry: &Path) -> herdr_bot::Config {
+fn config_with_watch(registry: &Path) -> pi_argonauts::Config {
     let fixtures = repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.refresh_interval_seconds =
-        herdr_bot::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
+        pi_argonauts::config::RefreshIntervalSeconds::new(1).expect("测试窗口必须合法");
     config
 }
 

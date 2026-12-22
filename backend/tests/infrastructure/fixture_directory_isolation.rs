@@ -9,7 +9,7 @@ fn fixture_directory_does_not_reuse_a_previous_process_directory() {
     // This test binary has not allocated a common TempDir yet, so its first suffix is 0.
     let label = "fixture recycled process isolation";
     let stale = std::env::temp_dir()
-        .join("herdr-bot fixture checks")
+        .join("pi-argonauts fixture checks")
         .join(format!("{label} {}-0", std::process::id()));
     fs::create_dir_all(&stale).expect("prepare stale fixture directory");
     let sentinel = stale.join("previous-run.txt");

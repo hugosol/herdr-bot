@@ -9,11 +9,11 @@
 - 各根可指向不同磁盘上的绝对目录，也可引用其他根，例如 `data = '${core.roots.project}/.data'`。`${core.roots.name}` 只允许作为路径开头，后接可选的 `/相对位置`；不展开环境变量或提示词。根未定义、循环引用、空路径、非法表达式或指定根文件缺失，都会明确失败。
 - 普通相对路径以声明它的配置文件目录为基准。根相对根文件，服务配置路径相对服务 TOML，Task 扩展 `entrypoint` 相对选项目录 TOML。扩展路径交给 agent 前转为绝对路径，不受启动 cwd 或 Agent Dock 影响。
 - 服务启动时解析根快照。改根或服务路径后重启。Task 选项目录按使用时重新读取，但仍使用本次启动的根快照。
-- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。各 Suite 包内的 `codebase-memory-mcp` 定义用 `${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 herdr-bot 的根解析。
+- 裸程序名（如 `herdr`）从 `PATH` 查找；显式程序路径按声明文件解析。Git、Windows 工具和语言服务由本机环境提供。各 Suite 包内的 `codebase-memory-mcp` 定义用 `${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe` 定位程序，不依赖 PATH。若项目另有原生 `.omp/mcp.json`，它可按 OMP 原生优先级覆盖同名定义，不经过 Pi-Argonauts 的根解析。
 
 ## 提示词配置引用
 
-提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `herdr-bot.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 Dock 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
+提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `pi-argonauts.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 Dock 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
 - Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
 - agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
@@ -37,7 +37,7 @@ Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map
 
 ## Agent 显示编号与身份
 
-使用 Task 发起时，名称统一为 `[Task 名称] dock ID 末段 · 显示编号`。例如 `myhub/herdr-bot` 对应 `[审查] herdr-bot · a7f3c2`，与登记目录无关。快捷标题只替换末尾的编号。自动发起不设快捷标题；Map 管理者等原本独立命名的场景不变。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
+使用 Task 发起时，名称统一为 `[Task 名称] dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] Pi-Argonauts · a7f3c2`，与登记目录无关。快捷标题只替换末尾的编号。自动发起不设快捷标题；Map 管理者等原本独立命名的场景不变。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
 
 手动发起时，将预览返回的 `agentNo` 原样提交，确保显示名称与预览一致。`POST /api/agents` 和 `GET /api/agents/{launchId}` 的响应都用 `launchId` 标识本次发起。用它查询进度，不要把它当作 `agentId`。`agentId` 标识持久的 Agent，供历史、chief 和 Run 关联使用。Resume 和消息投递仍针对具体 Session。
 
@@ -45,7 +45,7 @@ Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map
 
 ## 本机 AgentHost 选择
 
-首次启动后，两版都修改 `herdr-bot.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+首次启动后，两版都修改 `pi-argonauts.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
 Direct 使用公共的 `core.node` 依赖，默认从服务的 `PATH` 查找 `node`。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
@@ -104,7 +104,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `herdr-bot.db`，升级前请先[迁移历史目录](../../docs/usage.md#升级前检查)。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `herdr-bot.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`，升级前请先[迁移历史目录](../../docs/usage.md#升级前检查)。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Agent 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -158,7 +158,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 使用绑定 pi-durable chief Task 的 Bot，按上述 `call_bot` 格式填写 Bot ID、已登记的 Dock 与本次输入。服务须配置 pi-durable 运行环境及可加载的原生 workflow 模块，不依赖 Herdr 终端。已有当前 chief，或 chief 正在发起／恢复时，返回可供降级匹配的 `agent/ChiefAlreadyExists`，不替换现有 chief。
 
-下次启动 herdr-bot 时生效；这是发起新对话，不是恢复旧 Agent。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
+下次启动 Pi-Argonauts 时生效；这是发起新对话，不是恢复旧 Agent。不需要自动发起时，在详情页停用并保存；也可以手工将 `enabled` 改为 `false` 后点击“重新加载规则”。启停或保存启动型规则不会立即发起，启动动作只在下次服务启动时执行。
 
 ## Trigger 发起 Map Run
 
@@ -252,7 +252,7 @@ export default async function (context) {
 
 Bot 绑定 `"script": "export-result.ts"`，node 声明 `"output_rule": [{"id":"result"}]`。脚本默认导出函数，可同步或异步返回；最小结果是 `{status:"success"}` 或 `{status:"failure"}`。有文件交付时返回 `outputs:[{id,path}]`；path 为本机绝对路径。后端校验状态、ID 唯一且已声明、文件实际可读；成功必须交齐 output_rule，失败可以登记有效的部分输出。非零退出、异常或结果格式错误均不能报告成功。handoff、说明正文和 canComplete 不是通用脚本必填字段。
 
-context 提供 runId、executionId、Dock（节点工作目录）、input（node.input 原文）、inputs（已解析命名地址）、outputRule、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 herdr-bot 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+context 提供 runId、executionId、Dock（节点工作目录）、input（node.input 原文）、inputs（已解析命名地址）、outputRule、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
 
 Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `dock_id` 决定 Bun 的工作目录和 `context.dock`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Agent、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
@@ -260,7 +260,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
 
-脚本是可信代码，不是沙箱：可以使用 Bun 的文件、网络和进程能力，拥有后端账户权限；外部程序和 npm 依赖需预先准备，执行时禁止 Bun 自动安装包。console 日志与结果协议分离。修改 herdr-bot 系统定义应通过 context.host，而不是直接覆盖内部 JSON。
+脚本是可信代码，不是沙箱：可以使用 Bun 的文件、网络和进程能力，拥有后端账户权限；外部程序和 npm 依赖需预先准备，执行时禁止 Bun 自动安装包。console 日志与结果协议分离。修改 Pi-Argonauts 系统定义应通过 context.host，而不是直接覆盖内部 JSON。
 
 两个发布业务脚本通过 host(operation,args) 复用宿主持久化：read_json({path})／parse_json({text}) 严格拒绝重复 JSON key，read_text({path}) 严格读取 UTF-8，target(唯一 Task／Map 定位) 读取完整目标，bot_read({id}) 返回 bot 与 revision，bot_save({id,content,revision}) 执行唯一绑定、活动定义保护和 revision 检查，material({id,document}) 安全新建并完整读回 JSON 材料。此处 content 不含顶层 id，revision 创建时为 null、修改时使用真实读回值。宿主操作失败会抛出带 code/message 的错误；它不是权限限制，也不是通用脚本的必经步骤。
 
@@ -276,7 +276,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 ## Chief 报告保存与通知
 
-角色工具请求必须携带当前接入的 `x-herdr-agent-id` 与 `Authorization: Bearer <token>`，正文的 `agentId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-bot、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
+角色工具请求必须携带当前接入的 `x-argo-agent-id` 与 `Authorization: Bearer <token>`，正文的 `agentId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-bot、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
 
 `omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Agent 装配对应入口；pi-durable Map 管理者使用原生模块接收报告，不再加载 `manager-chat`。普通独立 Agent 和内部节点不加载 chief-report。内部节点用 `report` 向本 Run 的 pi-durable manager 交接。
 
@@ -421,13 +421,13 @@ pi-durable manager 使用原生模块；pi/omp 只保留 node-agent。没有实�
 
 Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩展则按宿主逐行配置入口路径，不提供可选扩展勾选目录。固定区按 OMP／Pi 分组，展示名称、当前解析后的入口路径和适用执行角色；无需先选择某个 Suite 即可查看。Task 编辑页不再重复展示固定列表，仍保留 Suite 选择器。这只是展示位置迁移：未选择 Suite 的 Task 仍按既有宿主／角色规则加载固定扩展，固定区不是某个 Suite 的专属配置，也不表示扩展已运行或连接成功。
 
-`connect-bot` 已加入两宿主的固定扩展，分别使用 `${core.agent.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${core.agent.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Agent、manager 与 workflow node，不新增角色例外。herdr-bot 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Agent 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Agent，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Agent，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
+`connect-bot` 已加入两宿主的固定扩展，分别使用 `${core.agent.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${core.agent.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Agent、manager 与 workflow node，不新增角色例外。Pi-Argonauts 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Agent 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Agent，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Agent，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
 
 在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享前见[复制一个 Suite 到另一台机器](../../docs/usage.md#复制一个-suite-到另一台机器)。
 
 ### Suite 包格式
 
-`herdr-bot.toml` 的 `[suites]` 只有两个路径。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
+`pi-argonauts.toml` 的 `[suites]` 只有两个路径。普通相对路径以服务 TOML 所在目录为基准。默认值如下：
 
 ```toml
 [suites]
@@ -484,7 +484,7 @@ Pi Suite 示例：
 
 Herdr TUI 和 App 在发起或新进程 Resume 时按所选 ID 读取当前包。包损坏、宿主不匹配、路径变量无法解析或必要文件发布失败会阻止装配。固定来源即使不存在也照常传给宿主。启动不运行 **检查配置**，只对下述 `${cwd}` 技能来源判断入口是否存在。宿主报告实际加载和运行结果。保存定义不热更新已有进程。
 
-扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。herdr-bot 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。Task 固定扩展独立加载。
+扩展通过 `--extension` 直接使用源路径。Pi 填具体入口文件，OMP 可填宿主支持的文件或目录。依赖、脚本和相对资产留在原位置。Pi-Argonauts 不安装依赖，不展开扩展包清单，也不创建源码副本或链接。Task 固定扩展独立加载。
 
 ### 按宿主选择技能源路径
 
@@ -543,7 +543,7 @@ Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置�
 
 ### Task 默认 Dock
 
-Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/herdr-bot` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
+Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
 
 仅从 task 入口的卡片或列表选择 Task 发起 Agent 时，弹窗初始化会预选已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
 
@@ -604,7 +604,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 两个探索包各自声明 `codebase-memory-mcp`，可以共用同一台机器上的可执行文件。只有 OMP 包声明 LSP。宿主实际发现和消费结果须另行核实。
 
-`pstack-grilling-suite-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.agent].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Agent。herdr-bot 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
+`pstack-grilling-suite-omp` 是 OMP 专用 Suite，不叠加探索／实现 Suite 或其他场景技能集合，也不替代 Task 固定扩展、模型、初始指示或项目指令。将 `[core.agent].toolkit` 指向包含 `pstack-suite` 交付资源的 Toolkit，再用选中此 Suite 的 Task 发起 Agent。Pi-Argonauts 加载已生成的技能、持续模式入口和 OMP persona 目录，不生成资源，不写全局角色模型，不热更新已有进程。维护、角色绑定和待迁移专题见 Toolkit 的 `pstack-suite/README.md`。
 
 新 pstack 会话默认启用持续模式，`/poteto-mode` 切换并保存会话状态；`/skill:poteto-mode` 只调用一次技能。并行委派使用 OMP 原生子代理，不创建 herdr Map。Suite 和模式开关不授予宿主、外部工具、合并或部署权限。工作树隔离不是权限沙箱，也不代表有云执行、外部事件唤醒或会话退出后的持久调度。
 
@@ -754,7 +754,7 @@ Task 配置分为两组：
 
 初始 Skill 调用是随初始消息提交的动作，不是加载型 Skill；Task 固定 prompt 与本次 input 都属于用户输入，不是系统提示词注入。Task 自身不单独选择加载型 Skill 或系统提示词；加载型资源由所选 Suite 声明提供。
 
-原生会话文件和附属记录由 Harness 管理，herdr-bot 不搬动文件或修改 Harness 的原生配置。发起 Agent 不保证新建原生对话；Harness 自身的自动续接设置不属于 herdr-bot 的功能。
+原生会话文件和附属记录由 Harness 管理，Pi-Argonauts 不搬动文件或修改 Harness 的原生配置。发起 Agent 不保证新建原生对话；Harness 自身的自动续接设置不属于 Pi-Argonauts 的功能。
 
 ### Task 公开创建接口
 
@@ -782,13 +782,13 @@ Task 配置分为两组：
 
 原生会话与 Agent 都只允许一个有效登记。本次接入使用独立 token；离线保留期暂停业务操作并阻止 Resume，匹配 token 的心跳可以恢复在线。注销成功、超期清除和后端重启撤销旧资格。已知原生会话重新接入或恢复时仍沿用原分组。消息投递和定位只核验唯一的当前在线登记和对应宿主目标；原登记失效、会话已切换或目标无法核实，都不会按名称、目录或历史顺序改选。
 
-不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Agent 历史存入运行目录下的 `herdr-bot.db`。仍在使用旧历史 JSON 时，先做[升级前检查](../../docs/usage.md#升级前检查)。
+不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Agent 历史存入运行目录下的 `pi-argonauts.db`。仍在使用旧历史 JSON 时，先做[升级前检查](../../docs/usage.md#升级前检查)。
 
 ## Agent 会话名称
 
 当前会话卡片和历史中的原生记录都优先显示 Pi 或 OMP 的原生名称，其次是本次发起名称，两者都没有时显示原生会话 ID。历史列表的“名称”列显示 Agent 发起时确认的标题。OMP 自动生成标题、手动改名、fork 或 Resume 都不会改变 Agent 名称。没有保存标题或发起名称的手动接入 Agent，才使用组内首次收录时间最晚的会话名称，时间相同时取最后收录的一条。
 
-connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变化。清空原生名称会恢复显示发起名称或原生会话 ID；读取失败保留上次已知名称。herdr-bot 不改写原生名称。Herdr Tab 只在创建时命名：新发起用发起名称，Resume 用所选会话上次同步的显示名称，打开后不跟随改名。
+connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变化。清空原生名称会恢复显示发起名称或原生会话 ID；读取失败保留上次已知名称。Pi-Argonauts 不改写原生名称。Herdr Tab 只在创建时命名：新发起用发起名称，Resume 用所选会话上次同步的显示名称，打开后不跟随改名。
 
 ## 历史 Agent Retro
 
@@ -800,7 +800,7 @@ connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变�
 
 在 `agent` 历史中展开具体 Agent，从其原生会话记录选择 `Resume`。会话标题、Harness 类型、工作目录和收录时间直接显示；来源 Task、Suite、模型、思考级别、初始 Skill、原生会话 ID及文件路径放在默认折叠的“会话详情”中。请求为 `{agentId, sessionId, harness}`，后端校验记录归属及原生身份，不自动选择“最新分支”。所选 session 或其所属 Agent 仍有登记时，在线和离线保留期都阻止恢复；登记清除后允许新进程恢复，不核实旧进程是否已经退出。恢复沿用 Agent 身份、获得新 token，不自动继续中断任务，也不重放初始消息、Skill 调用或 input。
 
-新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。herdr-bot 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史库中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
+新启动的 omp / pi 会话可能尚未写入原生文件；pi 在首次用户或助手消息出现后才创建文件。Pi-Argonauts 可按[受限原生路径规则](../../docs/adr/0014-unpersisted-omp-startup-identity.md)保存身份及预期路径，但这不代表文件已落盘或当前可从磁盘恢复。历史库中的内部 `startupIdentityPath` 仅由可信发起流程写入，普通 register 上报不能设置或覆盖；历史列表不公开该字段。所选记录已保存文件地址时，缺失、损坏或文件头身份不符都拒绝恢复，不改用其他文件或退回到按 ID 启动。只有未保存文件地址的记录可按精确原生 ID 加载。未核实实际原生会话和有效接入不报告完整成功；不新增后台落盘检查。
 
 后端在调用宿主前按以下顺序选定本次工作目录：所选记录的原始目录、经原生身份核验的会话文件头目录、可唯一确认归属的 Git 主工作树、发起时所选 Dock ID 的当前本机绑定、全局缺省恢复目录。主工作树只认已登记仓库中 Git 仍保留的精确 checkout 关联，不按目录名或宿主位置推断。
 
@@ -820,6 +820,6 @@ connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变�
 
 历史记录支持多行纯文本备忘，电脑与手机共享；备忘不会发送给 agent 或修改原生聊天记录。
 
-App 的运行目标关联仅保存在本次 herdr-bot 服务器内存中。发起 Agent（包括 Run／chief 发起）与 Resume 共用启动及身份核验流程；取得可靠原生身份后保留目标关联，不以初始输入提交成功为前提。这些关联用于当前目标定位，不替代 connect-bot 登记占用。Resume 由登记是否清除决定能否启动，不保证唯一存活进程；登记清除或后端重启后旧进程可能仍存在，但旧接入凭据已失效。
+App 的运行目标关联仅保存在本次 Pi-Argonauts 服务器内存中。发起 Agent（包括 Run／chief 发起）与 Resume 共用启动及身份核验流程；取得可靠原生身份后保留目标关联，不以初始输入提交成功为前提。这些关联用于当前目标定位，不替代 connect-bot 登记占用。Resume 由登记是否清除决定能否启动，不保证唯一存活进程；登记清除或后端重启后旧进程可能仍存在，但旧接入凭据已失效。
 
 Resume 提示只显示恢复结果、降级影响及必要操作，不显示终端内部 ID 或启动名称。若页面显示“恢复结果未确认”，先在 Herdr 中检查会话，避免重复启动；服务不会自动清理或重试。未取得原生身份的启动不保留待确认记录；来源 Task 缺失不能绕过必需接入要求。这些情况下再次手动 Resume 可能另建 Tab／进程加载同一 Agent，并不意味着创建了不同的原生 Agent。此机制不保证发现服务器运行前或外部启动的所有 Agent，也不能仅凭终端存活证明同进程切换原生会话后的当前身份。

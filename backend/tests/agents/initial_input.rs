@@ -1,13 +1,13 @@
 use super::*;
-use herdr_bot::clock::ManualClock;
+use pi_argonauts::clock::ManualClock;
 use std::sync::Arc;
 
 const INPUT: &str = "Only this initial instruction";
 const SESSION: &str = "launch-native-session";
 
 struct NoPowerOff;
-impl herdr_bot::PowerOff for NoPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+impl pi_argonauts::PowerOff for NoPowerOff {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         panic!("Agent launch must not authorize power-off")
     }
 }
@@ -33,10 +33,10 @@ impl LaunchFixture {
             fs::write(host.path().join("agent-app-mode"), "").unwrap();
             config.agent_host = crate::common::official_host("app", "bot-playground", host.executable(), host.executable());
         }
-        let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
+        let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy_and_clock(
             config.sessions.policy(), clock.clone(),
         ));
-        let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NoPowerOff), sessions)).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NoPowerOff), sessions)).await;
         let cwd = storage.path().join("alpha");
         fs::create_dir(&cwd).unwrap();
         let dock = register(&server, &cwd).await;
@@ -49,7 +49,7 @@ impl LaunchFixture {
         let (launch, pid) = if app {
             let tabs = common::read_json_lines(&host.path().join("app-tabs.jsonl"));
             let request = &tabs[0]["request"];
-            (request["env"]["HERDR_BOT_LAUNCH_ID"].clone(), request["pid"].clone())
+            (request["env"]["PI_ARGONAUTS_LAUNCH_ID"].clone(), request["pid"].clone())
         } else {
             let correlations = common::read_json_lines(&host.path().join("tab-launches.jsonl"));
             (correlations[0]["launch"].clone(), common::read_json_lines(&host.path().join("started.jsonl"))[0]["pid"].clone())
@@ -231,7 +231,7 @@ async fn ah07_app_resume_after_initial_input_rejection_requires_releasing_the_ag
     let argv = restored_tab["request"]["args"].as_array().unwrap();
     assert!(argv.windows(2).any(|args| args[0] == "--session" && args[1] == json!(native)));
     let report = json!({"kind":"launch_identity", "sessionId":SESSION, "data":{
-        "launchId":restored_tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"], "harness":"pi", "cwd":cwd,
+        "launchId":restored_tab["request"]["env"]["PI_ARGONAUTS_LAUNCH_ID"], "harness":"pi", "cwd":cwd,
         "sessionFile":native, "pid":restored_tab["request"]["pid"],
     }});
     assert_eq!(f.send_event(report.clone()).await, 200);

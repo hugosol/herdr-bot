@@ -11,11 +11,15 @@ const VERSION: i64 = 4;
 /// Open before binding the listener. Only a new database gets initialized;
 /// opening a damaged or incompatible database must never recreate its tables.
 pub fn open(directory: &Path) -> Result<Connection> {
-    let path = directory.join("herdr-bot.db");
+    let path = directory.join("pi-argonauts.db");
     FileStore
         .with(&[directory.to_owned()], |files| -> Result<Connection> {
             files.check_directory_path(directory)?;
             files.create_dir_all(directory)?;
+            ensure!(
+                !files.try_exists(&directory.join("herdr-bot.db"))?,
+                "发现旧数据库 herdr-bot.db。请停服备份，在安装目录预览 python scripts/migrate-pi-argonauts.py --root .，核对后追加 --apply。"
+            );
             let existing = files.try_exists(&path)?;
             let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
             if existing {
@@ -35,9 +39,7 @@ pub fn open(directory: &Path) -> Result<Connection> {
                 transaction.commit()?;
             }
             let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            ensure!(version != 1, "数据库结构版本为 1。请停服备份，按升级指南在独立副本中使用源码提交 75dc3d07 的 migrate-orchestrate-history 升到版本 2，再依次升到版本 3 和 4。");
-            ensure!(version != 2, "数据库结构版本为 2，请停服并运行 python scripts/migrate-agents.py --root <安装目录> --apply");
-            ensure!(version != 3, "数据库结构版本为 3，请停服并运行 python scripts/migrate-docks.py --root <安装目录> --apply");
+            ensure!(!(1..VERSION).contains(&version), "数据库结构版本为 {version}，请停服备份，按源码提交 7865239f 的 docs/usage.md 升级到版本 {VERSION} 后再迁移。");
             ensure!(version == VERSION, "不支持的数据库结构版本 {version}，需要版本 {VERSION}");
             db.prepare("SELECT agents.agent_id, sessions.session_id FROM agents, sessions LIMIT 0")?;
             db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at FROM inner_agents LIMIT 0")?;

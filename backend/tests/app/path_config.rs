@@ -2,7 +2,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-use herdr_bot::config::Config;
+use pi_argonauts::config::Config;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -47,7 +47,7 @@ workspace_name = 'isolated'
 #[tokio::test]
 async fn declaration_comparisons_keep_typed_local_choices_and_redact_resolved_aliases() {
     use axum::{body::{Body, to_bytes}, http::Request};
-    use herdr_bot::config::Startup;
+    use pi_argonauts::config::Startup;
     use tower::ServiceExt;
 
     let fixture = Fixture::new();
@@ -89,7 +89,7 @@ choice = 'my choice'
 "#);
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("unexpected config-only") };
     std::fs::write(&local, "features.choice = 'edited later'").unwrap();
-    let response = herdr_bot::app(&config).oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
+    let response = pi_argonauts::app(&config).oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
     let json: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
     assert!(!json.to_string().contains("hide-"));
     let sources = json["diagnostics"].as_array().unwrap();
@@ -137,7 +137,7 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
 
 #[test]
 fn local_layer_overrides_leaves_and_arrays_without_replacing_other_table_entries() {
-    use herdr_bot::prompts::Field::TaskPrompt;
+    use pi_argonauts::prompts::Field::TaskPrompt;
 
     let fixture = Fixture::new();
     let main = config("local_file = '../machine/local.toml'") + &format!(r#"
@@ -178,10 +178,10 @@ label = '${core.values.retained}'
     assert_eq!(loaded.static_directory, fixture.0.join("deployment/backend/static"));
     assert_eq!(loaded.data_directory, fixture.0.join("machine/local-state"));
     assert_eq!(loaded.docks.registry_file, fixture.0.join("machine/local-state/docks.json"));
-    let (_, state) = herdr_bot::app_with_state(
+    let (_, state) = pi_argonauts::app_with_state(
         &loaded,
-        std::sync::Arc::new(herdr_bot::SystemPowerOff),
-        std::sync::Arc::new(herdr_bot::sessions::SessionsState::with_policy(loaded.sessions.policy())),
+        std::sync::Arc::new(pi_argonauts::SystemPowerOff),
+        std::sync::Arc::new(pi_argonauts::sessions::SessionsState::with_policy(loaded.sessions.policy())),
     );
     let dictionary = &state.prompts;
     fixture.write("machine/local.toml", "invalid after loading");
@@ -242,11 +242,11 @@ count = 2"#);
 
 #[test]
 fn missing_feature_entrypoint_only_disables_the_affected_fixed_extension() {
-    use herdr_bot::tasks::catalog::Catalog;
+    use pi_argonauts::tasks::catalog::Catalog;
 
     let fixture = Fixture::new();
     let settings = fixture.write("machine/paths.toml", "features.translate.root = '/*unset*/'");
-    let roots = herdr_bot::paths::Roots::load(&settings).unwrap();
+    let roots = pi_argonauts::paths::Roots::load(&settings).unwrap();
     let catalog = fixture.write("options.toml", r#"skills = []
 [[harnesses]]
 id = 'omp'
@@ -272,7 +272,7 @@ entrypoint = '${features.translate.root}/extension.ts'
     options.extensions[0].check_entrypoint().unwrap();
     let message = options.extensions[1].check_entrypoint().unwrap_err();
     assert!(message.contains("features.translate.root") && message.contains("未设置"), "{message}");
-    let options = Catalog::load(&catalog, &herdr_bot::paths::Roots::default()).unwrap();
+    let options = Catalog::load(&catalog, &pi_argonauts::paths::Roots::default()).unwrap();
     let message = options.extensions[1].check_entrypoint().unwrap_err();
     assert!(message.contains("features.translate.root") && message.contains("缺少配置键"), "{message}");
 }
@@ -434,7 +434,7 @@ fn merged_config_rejects_unknown_fields_and_nested_local_file() {
 #[cfg(windows)]
 #[tokio::test]
 async fn bound_api_url_reaches_each_service_without_changing_local_settings() {
-    use herdr_bot::prompts::Field::TaskPrompt;
+    use pi_argonauts::prompts::Field::TaskPrompt;
     use serde_json::Value;
     use std::{net::SocketAddr, sync::Arc};
 
@@ -477,9 +477,9 @@ operations.stop = {{script = 'unused.cmd', working_directory = '.'}}
         assert_eq!(config.listen_addr, configured);
         assert!(!config.values.contains_key("api_url"));
         assert!(config.roots.resolve(Path::new("${core.values.api_url}"), &fixture.0).is_err());
-        let (app, state) = herdr_bot::app_with_state(
-            &config, Arc::new(herdr_bot::SystemPowerOff),
-            Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy())),
+        let (app, state) = pi_argonauts::app_with_state(
+            &config, Arc::new(pi_argonauts::SystemPowerOff),
+            Arc::new(pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy())),
         );
         let prompts = state.prompts.clone();
         let template = "${core.values.api_url}/api/config";
@@ -597,7 +597,7 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     let loaded = Config::load(&main).unwrap();
     std::fs::write(&main, "edited main").unwrap();
     std::fs::write(&local, "edited local").unwrap();
-    let app = herdr_bot::app(&loaded);
+    let app = pi_argonauts::app(&loaded);
     let definitions = fixture.write("machine/entries.json", "hide-broken-task");
     let effective = read(&app, EFFECTIVE).await;
     let source = read(&app, SOURCE).await;

@@ -1,7 +1,7 @@
 //! Agent 实例身份、Task 快照与原生存储选择的公开接缝（HTTP / Herdr 控制）验收。
 //!
 //! 期望值来自独立预写的字面样例、真实的临时目录，以及受控 Herdr 夹具自己写下的外部调用记录；
-//! 不调用 herdr-bot 的命名函数生成期望，也不把受控记录当作真实 Herdr / harness 已验证。真实 Herdr
+//! 不调用 pi-argonauts 的命名函数生成期望，也不把受控记录当作真实 Herdr / harness 已验证。真实 Herdr
 //! 下的账号、模型、终端与会话文件仍属于人工 H1 覆盖。
 
 #[path = "../common/mod.rs"]
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 const STAGE_DEADLINE: Duration = Duration::from_secs(15);
 
 /// 与交付配置同一形状；Herdr 可执行文件指向受控副本，目标 Workspace 取显式名称。
-fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config {
+fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, storage_dir.path());

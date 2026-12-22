@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 use tower::ServiceExt;
 struct NeverPowerOff;
-impl herdr_bot::PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("memo never powers off") }
+impl pi_argonauts::PowerOff for NeverPowerOff {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> { panic!("memo never powers off") }
 }
-fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     common::seed_history(&config.data_directory, json!({"version":1,
@@ -42,7 +42,7 @@ async fn session_identity_fork_groups_memo_is_shared_without_changing_native_mem
         "sessionName":"Fork with its own title",
     }));
     common::seed_history(&config.data_directory, persisted);
-    let app = herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff));
+    let app = pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff));
     let server = TestServer::start_app(app.clone()).await;
     let before = read(&server).await;
     assert!(before["sessions"].as_array().unwrap().iter().all(|row| row.get("memo").is_none()));
@@ -55,7 +55,7 @@ async fn session_identity_fork_groups_memo_is_shared_without_changing_native_mem
     let result: Value = serde_json::from_slice(&to_bytes(response.into_body(), 8192).await.unwrap()).unwrap();
     assert_eq!(result, json!({"agentId":"agent-one","memo":text}));
     drop(server);
-    let restarted = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let restarted = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     fn group_mut<'a>(history: &'a mut Value, id: &str) -> &'a mut Value {
         history["sessions"].as_array_mut().unwrap().iter_mut().find(|group| group["agentId"] == id).unwrap()
     }
@@ -73,7 +73,7 @@ async fn missing_identity_and_failed_writes_preserve_existing_history() {
     let root = TempDir::new("memo persistence failure");
     let herdr = HerdrFixture::new("memo persistence failure");
     let config = config(&root, &herdr);
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     assert_eq!(save(&server, "agent-one", "saved").await.status, 200);
     let before = read(&server).await;
     let missing = save(&server, "native-one", "must not create").await;
@@ -88,7 +88,7 @@ async fn missing_identity_and_failed_writes_preserve_existing_history() {
     drop(blocked);
     assert_eq!(save(&server, "agent-one", "retry").await.status, 200);
     let saved = common::history_snapshot(&config.data_directory);
-    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
     db.execute_batch("ALTER TABLE agents RENAME TO unavailable_agents").unwrap();
     assert_eq!(save(&server, "agent-one", "must not replace").await.status, 500);
     db.execute_batch("ALTER TABLE unavailable_agents RENAME TO agents").unwrap();
@@ -99,7 +99,7 @@ async fn history_never_queries_display_labels() {
     let root = TempDir::new("history inventory labels");
     let herdr = HerdrFixture::new("history inventory labels");
     let config = config(&root, &herdr);
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     assert_eq!(save(&server, "agent-one", "note").await.status, 200);
     herdr.set_workspaces(json!([{"workspace_id":"w-target","label":"Renamed workspace"}]));
     let first = read(&server).await;

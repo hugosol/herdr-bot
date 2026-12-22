@@ -1,8 +1,10 @@
-# herdr-bot
+# Pi-Argonauts
 
 [English](./README.md)
 
-herdr-bot 帮你组织和复用 Agent 工作流。它是一个 **Harness of Harnesses**，在 Windows 上统一管理 [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) 和 [oh-my-pi（OMP）](https://www.npmjs.com/package/@oh-my-pi/pi-coding-agent) 会话。
+Pi-Argonauts 帮你组织和复用 Agent 工作流。它是一个 **Harness of Harnesses**，在 Windows 上统一管理 [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) 和 [oh-my-pi（OMP）](https://www.npmjs.com/package/@oh-my-pi/pi-coding-agent) 会话。
+
+Pi-Argonauts 的名字源自古希腊神话中的 Argonauts，意为「阿尔戈的英雄们」。
 
 和 Agent 磨合出一套顺手的做法后，你可以把它存成一个 **Task**。下次换个仓库，选中这个 Task 就能开始。想借鉴别人的经验，可以装上他们写的 Skill 和扩展，按需加载到指定会话里。你不用把每个工具都装进全局配置，也能让每次会话都有干净的工具环境。
 
@@ -35,7 +37,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 仓库、工具和会话都留在 Windows 主机上。在同一局域网里，掏出手机打开网页，就能发起 Task、查看代码差异、处理工作流审批。需要直接操作终端时，配合 Herdr App 客户端，或通过 SSH 连上主机使用 Herdr TUI。
 
-允许局域网访问后，手机打开 `http://herdr-bot.local:18787/`，也可以用主机的局域网 IP。出门在外，把手机和主机接入同一个 [Tailscale](https://tailscale.com/) 私有网络，换用主机的 Tailscale IP 和相同端口，不用把端口暴露到公网。
+允许局域网访问后，手机打开 `http://pi-argonauts.local:18787/`，也可以用主机的局域网 IP。出门在外，把手机和主机接入同一个 [Tailscale](https://tailscale.com/) 私有网络，换用主机的 Tailscale IP 和相同端口，不用把端口暴露到公网。
 
 > **只允许可信设备访问。** 网页没有登录验证。能访问服务的人可以启动 Agent、执行脚本、修改 Git 仓库，甚至关闭主机。首次运行只监听本机。需要远程访问时，用监听地址和防火墙规则限制访问范围。
 
@@ -62,12 +64,12 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ## 自举
 
-自举，就是一个系统可以用自己的规则和工具扩展自身的能力。在 herdr-bot 里，创建工作流这件事本身，也可以是一条工作流。
+自举，就是一个系统可以用自己的规则和工具扩展自身的能力。在 Pi-Argonauts 里，创建工作流这件事本身，也可以是一条工作流。
 
 - `meta-task` 组里的 **Task 创建者** 会和你确认职责、输入、交付物和权限，把讨论结果保存为可复用的 Task。
 - `meta-map` 组里的[创建map](./meta-data/workflow-maps/plan_workflow.json) 会把需求变成一张 Map，逐步优化各个节点的提示词。新流程保存后，你可以先检查，再决定什么时候运行。
 
-你还可以用 herdr-bot 改进它自己。把 herdr-bot 源码目录登记为 Dock，发起 **taste-skill页面重构**。这个开发用的 Task 会借助 [taste-skill Suite](./meta-data/suites/taste-skill-omp/) 检查和重做页面，同时考虑电脑与手机上的体验。和其他代码改动一样，你可以先看差异，再决定是否保留。
+你还可以用 Pi-Argonauts 改进它自己。把 Pi-Argonauts 源码目录登记为 Dock，发起 **taste-skill页面重构**。这个开发用的 Task 会借助 [taste-skill Suite](./meta-data/suites/taste-skill-omp/) 检查和重做页面，同时考虑电脑与手机上的体验。和其他代码改动一样，你可以先看差异，再决定是否保留。
 
 ## 分享你的工作流
 
@@ -83,21 +85,21 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 [Console 中的 pi-durable 对话](./docs/usage.md#console-平台支持与工具权限)目前仅支持 Windows，Linux 尚未适配或验收。
 
-将 `herdr-bot-<版本>-windows-x64.zip` 解压到空目录。双击 `herdr-bot.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)配置要用的功能。未指定 `--config` 时，服务先查找 EXE 旁的 `herdr-bot.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
+将 `pi-argonauts-<版本>-windows-x64.zip` 解压到空目录。双击 `pi-argonauts.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)配置要用的功能。未指定 `--config` 时，服务先查找 EXE 旁的 `pi-argonauts.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停止服务及其他写入者并备份，先按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)核对数据格式，再用 `herdr-bot-<版本>-windows-x64-update.zip` 覆盖安装目录。两个 ZIP 都不含本机配置，只有安装包带 `meta-data/`。升级包会替换产品文件和三个内置宿主，保留用户定义和 `.data/`，不会自动迁移或移动 Task。版本 1 的数据库须先用源码提交 `75dc3d07` 中的 `migrate-orchestrate-history` 在独立副本上升级并核对历史。保留的旧 Task 和 Trigger 定义用 `migrate-chat-names` 离线移除命名规则；旧本机配置和 Suite 声明用 `migrate-config` 迁移。最后用 Python 3.11 或更高版本执行 `python scripts/migrate-agents.py --root PATH`，把 `PATH` 换成安装目录。核对预览后追加 `--apply`，转换配置与定义并将数据库升至版本 3。版本 3 的安装运行 `python scripts/migrate-docks.py --root PATH`，核对后追加 `--apply`，转换 Dock 引用并升至版本 4。定制宿主请另存为新文件。
+升级前停服并备份安装目录和运行数据。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。从旧项目名升级时，按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)用 Python 3.11 或更高版本离线迁移版本 4 数据库和 Dock 引用。源码仓库维护者另见[仓库更名指引](./docs/rename-repositories.md)。
 
 ### 在 Windows 上编译
 
-安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、Bun 和带 npm 的 Node.js。构建和测试以 [herdr-bot.toml](./herdr-bot.toml) 的 `toolchain.node.version`、`toolchain.bun.version` 为基准。低于基准时停止，主版本更高时警告并继续。打包的 JavaScript 始终以 Node.js 基准版本为编译目标。用 `node scripts/check-toolchain.mjs` 单独检查当前环境。
+安装 Git、支持 [Rust 2024 edition](./backend/Cargo.toml) 的工具链、Bun 和带 npm 的 Node.js。构建和测试以 [pi-argonauts.toml](./pi-argonauts.toml) 的 `toolchain.node.version`、`toolchain.bun.version` 为基准。低于基准时停止，主版本更高时警告并继续。打包的 JavaScript 始终以 Node.js 基准版本为编译目标。用 `node scripts/check-toolchain.mjs` 单独检查当前环境。
 
 在 PowerShell 中准备 Git 仓库和依赖：
 
 ```powershell
-git clone https://github.com/hugosol/herdr-bot.git
-cd herdr-bot
+git clone https://github.com/hugosol/pi-argonauts.git
+cd pi-argonauts
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix pi-durable ci --engine-strict
 ```
@@ -110,7 +112,7 @@ node scripts/release.mjs
 
 构建完成后，运行 `node scripts/check-release.mjs` 检查两个发布包。
 
-发布脚本从 `backend/Cargo.toml` 读取版本号，用 `git archive HEAD` 提取共享配置、根声明与说明、安装指南及初始 `meta-data/`，不包含未提交的本机修改和备份。两个 ZIP 输出到 `dist/`。`dist/herdr-bot/` 是可重建的构建产物，不要把它当作安装目录。
+发布脚本从 `backend/Cargo.toml` 读取版本号，用 `git archive HEAD` 提取共享配置、根声明与说明、安装指南及初始 `meta-data/`，不包含未提交的本机修改和备份。两个 ZIP 输出到 `dist/`。`dist/pi-argonauts/` 是可重建的构建产物，不要把它当作安装目录。
 
 ### 从源码运行
 
@@ -118,7 +120,7 @@ node scripts/release.mjs
 
 ```powershell
 npm --prefix frontend run build
-cargo build --release --locked --manifest-path backend/Cargo.toml --bin herdr-bot
+cargo build --release --locked --manifest-path backend/Cargo.toml --bin pi-argonauts
 npm --prefix pi-durable run build
 ```
 
@@ -131,10 +133,10 @@ npm --prefix pi-durable run build
 在仓库根目录执行：
 
 ```powershell
-.\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
+.\backend\target\release\pi-argonauts.exe --config .\pi-argonauts.toml
 ```
 
-打开 [Config](http://127.0.0.1:18787/)。首次启动按部署根与 Suite 声明生成 `config.toml`。不填 toolkit、OMP 和 Pi 目录也可进入主界面。使用终端对话前，按[填写说明](./setup.md)设置 toolkit 和对应 Harness 的目录，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [herdr-bot.toml](./herdr-bot.toml) 中的共享默认值，在本机文件覆盖对应键。
+打开 [Config](http://127.0.0.1:18787/)。首次启动按部署根与 Suite 声明生成 `config.toml`。不填 toolkit、OMP 和 Pi 目录也可进入主界面。使用终端对话前，按[填写说明](./setup.md)设置 toolkit 和对应 Harness 的目录，保存后重启。不用的功能保留 `/*unset*/`。再次启动只补缺，不覆盖已填值。要修改 [pi-argonauts.toml](./pi-argonauts.toml) 中的共享默认值，在本机文件覆盖对应键。
 
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
@@ -152,7 +154,7 @@ npm --prefix pi-durable run build
 
 ### 发起第一次会话
 
-1. 打开 [herdr-bot](http://127.0.0.1:18787/)，进入 **dock → 登记已有目录**，登记一个项目目录。
+1. 打开 [Pi-Argonauts](http://127.0.0.1:18787/)，进入 **dock → 登记已有目录**，登记一个项目目录。
 2. 在 **task** 创建普通 Task，选好 Harness 和可用的模型。第一次可以先不选 Suite 和初始 Skill。
 3. 点击 **发起 Agent**，选择 Dock，填入本次要求，点击 **发起**。Pi 和 OMP 会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。
 

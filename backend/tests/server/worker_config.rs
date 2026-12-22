@@ -10,7 +10,7 @@ fn config(dir: &TempDir, settings: &str) -> PathBuf {
 }
 
 fn command(dir: &TempDir, path: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-bot"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"));
     command.current_dir(dir.path()).arg("--config").arg(path)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     command
@@ -89,7 +89,7 @@ async fn configuration_only(settings: &str, expected: &str) {
 
     let dir = TempDir::new("invalid host");
     let path = config(&dir, settings);
-    let herdr_bot::config::Startup::ConfigOnly(page) = herdr_bot::Config::load_for_startup(&path).unwrap() else {
+    let pi_argonauts::config::Startup::ConfigOnly(page) = pi_argonauts::Config::load_for_startup(&path).unwrap() else {
         panic!("an invalid selection must not start a different host");
     };
     let response = page.into_router().oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();

@@ -13,7 +13,7 @@ use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp
 use serde_json::{Value, json};
 
 /// 把 Task 存储文件放到隔离的临时目录里；除此之外与交付配置同一形状。
-fn config_with_tasks(storage: &Path) -> herdr_bot::Config {
+fn config_with_tasks(storage: &Path) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, storage.parent().unwrap());
@@ -793,7 +793,7 @@ impl Panel {
     fn start(config_path: &Path) -> Self {
         use std::process::{Command, Stdio};
 
-        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .current_dir(common::repo_fixtures_dir().parent().unwrap())
             .arg("--config")
             .arg(config_path)
@@ -801,7 +801,7 @@ impl Panel {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("启动 herdr-bot 进程");
+            .expect("启动 pi-argonauts 进程");
 
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         for source in [
@@ -839,7 +839,7 @@ impl Panel {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "herdr-bot 没有在 30 秒内打印监听端口：{text}"
+                "pi-argonauts 没有在 30 秒内打印监听端口：{text}"
             );
             std::thread::sleep(std::time::Duration::from_millis(25));
         };
@@ -864,7 +864,7 @@ fn write_process_config(dir: &TempDir, storage: &Path) -> std::path::PathBuf {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let operations = fixtures.join("operations");
-    let config_path = dir.path().join("herdr-bot.toml");
+    let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(

@@ -1,25 +1,25 @@
-# 在 Windows x64 上安装并初始化 herdr-bot
+# 在 Windows x64 上安装并初始化 Pi-Argonauts
 
-首次安装用 `herdr-bot-<版本>-windows-x64.zip`。已有发布版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
+首次安装用 `pi-argonauts-<版本>-windows-x64.zip`。已有发布版时，只用文件名以 `-update.zip` 结尾的包，按本文末尾的步骤升级。
 
 ## 1. 解压并准备 Node.js
 
-1. 新建一个当前账户可写的空目录，例如 `D:\Apps\herdr-bot`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `herdr-bot.exe`、`herdr-bot.toml`、`setup.toml` 和 `setup.md`。首次启动前没有 `config.toml`。不要只复制 EXE。
+1. 新建一个当前账户可写的空目录，例如 `D:\Apps\pi-argonauts`。把安装包完整解压到这里。ZIP 没有外层目录，解压后应直接看到 `pi-argonauts.exe`、`pi-argonauts.toml`、`setup.toml` 和 `setup.md`。首次启动前没有 `config.toml`。不要只复制 EXE。
 2. 安装 [Node.js](https://nodejs.org/)，推荐使用 LTS 版本。在新开的 PowerShell 中运行 `node --version`。即使只用网页，服务启动时也要用 Node.js 加载宿主入口。
 
-`herdr-bot.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，herdr-bot 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
+`pi-argonauts.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，Pi-Argonauts 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
 安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 pi-pidgin 均需自行准备。除 Node.js 外，按下文选择需要的工具。
 
 ## 2. 首次启动并填写 `config.toml`
 
-1. 双击 `herdr-bot.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\herdr-bot.exe` 查看端口或静态文件错误。
+1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
 2. 按 `setup.md` 填写要用的目录。终端对话需要 `core.agent.toolkit` 和对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
 3. 保存，关闭服务再启动。**Config** 显示这次启动的原值、来源和诊断。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
 
 **Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js、Pi 和 toolkit，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
 
-`herdr-bot.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
+`pi-argonauts.toml` 是升级会替换的系统配置。以下默认值不复制到本机文件。要覆盖某项，在 `config.toml` 添加对应的完整键，例如在文件开头写 `core.server.listen_addr = '127.0.0.1:19000'`，保存并重启。
 
 - 服务默认从 `PATH` 查找 `node`。要指定文件，在 `config.toml` 的 `[environment.core.node.executable]` 下分两行填写 `type = 'file'` 和 `entry = 'C:/Program Files/nodejs/node.exe'`。也可改用 `type = 'command'` 和 `command = 'node-dev'`。两种写法只选一种，换成本机实际入口。无效时不会回退。
 - `[core.roots]` 的 `project = '.'` 指向安装目录。保留默认的 `meta_data` 和 `data`，定义保存在 `meta-data/`，Dock 登记、对话历史和运行记录保存在 `.data/`。把 `[core.roots]` 下的 `dock_parent` 改为本机已有的项目父目录，例如 `'D:/Projects'`，用于新建 Dock。
@@ -77,7 +77,7 @@ bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-wor
 
 ## 4. 启动并发起第一次对话
 
-1. 双击 `herdr-bot.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\herdr-bot.exe`。默认先读取 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\herdr-bot\herdr-bot.exe --config D:\Apps\herdr-bot\herdr-bot.toml`。
+1. 双击 `pi-argonauts.exe`。如需查看报错，在安装目录的 PowerShell 中运行 `.\pi-argonauts.exe`。默认先读取 EXE 旁的 `pi-argonauts.toml`，仅在文件不存在时查找当前工作目录下的同名文件。显式指定 `--config` 时优先读取指定的**系统配置**，例如 `D:\Apps\pi-argonauts\pi-argonauts.exe --config D:\Apps\pi-argonauts\pi-argonauts.toml`。
 2. 打开 <http://127.0.0.1:18787/>。在 **config** 中核对两份 TOML。修改配置或宿主代码后重启服务。
 3. 在 **dock** 中点 **登记已有目录**，登记一个本机项目目录。在 **task** 中新建普通 Task，选择已配置的 Harness 和可用的模型。第一次先不选 Suite 或初始 Skill。
 4. 点击 **发起 Agent**，选中 Dock，输入要求并点 **发起**。Pi 和 OMP 的会话在 **agent** 中查看，pi-durable 对话在 **Console** 中查看。终端已打开但会话未接入时，先检查 `toolkit` 和 `connect-bot`，不要重复发起。
@@ -157,45 +157,23 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
-原 Orchestrate 入口现为 **Console**。升级前关闭旧页面，同步更新调用方的 `/api/agents/console` 路径、`kind: "console"` 发起结果和错误码。旧接口不再提供。使用原浏览器和地址重新打开页面时，已保存的待重传输入、审批决定和面板偏好会移到新名称下。仅此次更名不需要升级版本 4 数据库。
+**已有安装只使用升级包。** 安装包会带入一套新的定义，不能直接覆盖用户的 `meta-data/`。以下步骤适用于从旧项目名切换到 Pi-Argonauts。已经完成更名的安装不必重复迁移。
 
-使用 chief 或 Map 时，请停服备份数据和原有模块，并同时更新 herdr-bot 的 pi-durable 宿主与上文的 `durable-workflow.mjs`。新版只支持原生 Workflow deployment v4。旧版记录仍在历史目录中，但不能查看正文或恢复；请重新发起 chief 或 Map。要查看旧工作流，请在隔离副本中使用配套的旧宿主和旧模块。此限制不影响普通 Agent 和未启用工作流的裸连对话，`herdr-bot.db` 的版本 4 升级独立于 Workflow deployment。
-
-新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
-
-1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Agent 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。
-2. **版本 1 的数据库必须先升级到版本 2，即使没有 Console 历史。** 旧工具不再随包交付。使用源码提交 `75dc3d07` 的 `migrate-orchestrate-history`，按该版本的 `docs/usage.md` 在独立副本上先预览，再执行。只有旧 `pi-durable-native` 目录而没有数据库，或版本 2 仍需补导旧历史时，也用该工具。核对导入、重复和无效记录，再用核对过的副本继续升级。保留 `pi-durable-native`，查看正文和恢复仍需要原生数据库。版本 3 和 4 不要运行该工具。
-
-   从新升级包单独解压 `migrate-chat-names.exe`、`migrate-config.exe`、`scripts/migrate-agents.py`、`scripts/migrate-docks.py`、`backend/database/002_to_003_agents.sql` 和 `backend/database/003_to_004_docks.sql`，保留目录结构。
-
-   在安装目录中预览移除旧的命名规则，列出主 Task 文件、每个有 Task 的 Suite 和 Trigger 文件。只传实际存在的文件，可重复指定。核对后在命令末尾加 `--apply`；历史名称不变，不要传入运行数据。
-
-   ```powershell
-   .\migrate-chat-names.exe --tasks meta-data/tasks.json --tasks meta-data/suites/scrapling-pi/tasks.json --triggers meta-data/triggers.json
-   ```
-
-   如还需升级旧配置与声明，使用 `migrate-config.exe`。在安装目录中用 PowerShell 预览迁移。只列实际存在的旧文件，逐个追加同类参数。`--config` 指定本机或自管配置，`--suite-setup` 指定 Suite 声明，`--json` 指定含旧配置引用的定义。另有自管的根声明时才用 `--root-setup <文件>`。
-
-   ```powershell
-   .\migrate-config.exe --config config.toml --suite-setup meta-data/suites/scrapling-pi/setup.toml --json meta-data/suites/scrapling-pi/tasks.json
-   ```
-
-   默认只预览。核对归属、路径和引用，解决冲突后在同一命令末尾加 `--apply` 写入。工具把旧声明按依赖重组，把本机 `environment.<依赖键>.path` 转为 `executable` 下的 `type = 'file'` 和 `entry`。Suite 中的 `${environment.…}` 入口引用不改。更早的 `core.node`、`core.chat.pi-durable.node` 若仍存在，按 `setup.md` 核对并合并为一个 Node.js 入口，移除旧键。
-
-   工具仍将 streaming、Dock 父目录、代理和 pi-durable 原生工作流模块移至 `core`，更新对应引用，把 `requires` 改为 `dependencies`。不要把整个 `features` 表改为 `core`。
-
-3. 保持停服。在安装目录中用 Python 3.11 或更高版本预览 Agent 迁移。`--root` 指向安装根目录，不是 `.data` 或数据库文件。即使数据库已是版本 2，也要迁移。
+1. 关闭旧页面，停止服务和其他写入进程。备份完整安装目录、配置、定义和另行设置的运行数据根。按[自定义终端宿主](#自定义终端宿主)把内置入口上的定制另存到独立文件。
+2. 确认数据库结构版本为 4，配置、Task 和 Dock 已使用当前格式。更早的安装先在独立副本中按源码提交 `7865239f` 的 `docs/usage.md` 完成旧升级，版本 1 数据库须先用提交 `75dc3d07` 的工具升到版本 2。当前升级包不再提供旧工具。
+3. 将旧程序和旧产品默认配置移出安装目录，保留备份。将 `pi-argonauts-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件。不要覆盖 `config.toml` 或把旧主配置直接复制成 `pi-argonauts.toml`。核对自定义路径，尤其是 `core.roots.data`。升级包不含本机配置、定义、运行数据和自定义宿主。
+4. 保持停服。在安装根目录的 PowerShell 中用 Python 3.11 或更高版本预览迁移。`--root` 指向安装根目录，不是数据库所在目录。
 
 ```powershell
-python scripts/migrate-agents.py --root .
-python scripts/migrate-agents.py --root . --apply
+python scripts/migrate-pi-argonauts.py --root .
 ```
 
-脚本不跟随链接，也不处理根目录外的文件。如果本机配置、定义或运行数据在外部目录，先在独立的安装副本下放入这些文件的副本，将副本中的路径指向对应位置。迁移完成后恢复原路径设置，再将转换后的文件放回各自的目录。
+5. 核对数据根、待改文件和两个项目的 Dock 绑定。如有冲突，先查明每份数据的来源，解决后重新预览。确认无误后执行以下命令。脚本会把原库与待改文件备份到实际运行数据根的 `pre-adr0035-<随机后缀>/` 中。再次预览应无待改项。
 
-核对第一条命令列出的配置、定义、业务记录和数据库。确认目标无误后再执行第二条。脚本在运行数据目录的 `pre-adr0032-<唯一标识>/` 下备份原库和待改文件。脚本转换结构化引用，将版本 2 的数据库升至版本 3，保留已有标识、备忘、历史、委派关联和用户文本。数据库升级失败时事务回滚。服务启动不会自动迁移。
+```powershell
+python scripts/migrate-pi-argonauts.py --root . --apply
+python scripts/migrate-pi-argonauts.py --root .
+```
 
-4. 数据库为版本 3 时，保持停服，先运行 `python scripts/migrate-docks.py --root .`。核对清单，解决冲突后再追加 `--apply`。脚本备份到运行数据目录的 `pre-adr0033-<唯一标识>/`，转换配置、定义、脚本、登记和本安装目录中的业务材料，将数据库升至版本 4。其他仓库的内容不改。同步更新旧阅读器书签中的 `readerZone` 为 `readerDock`。
-5. 将 `herdr-bot-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件，不删除其他文件。升级包更新程序、主配置、根声明、使用说明、静态页面、运行库和内置宿主。它不含 `config.toml`、`meta-data/`、`.data/` 或自定义宿主。
-6. 不要用旧主配置覆盖新版 `herdr-bot.toml`。把必要的定制写入 `config.toml`。如需引入新版 Suite，另解压安装包，逐项比较后合并，避免复制同 ID 的 Task。自定义终端宿主请按[新版接口](#自定义终端宿主)更新，选择程序的字段为 `harness`。
-7. 同步更新 pi-pidgin 和接入工具，再重启服务。核对 **Config**、Task、Bot 引用、Dock 和历史。新声明只补缺，不替换已有选择。需要回退时，停服后从备份恢复配套程序、配置、定义及数据。
+6. 确认原库已迁移为 `pi-argonauts.db`。数据库结构仍为版本 4，历史工作目录不改写。服务启动不自动迁移，也不会把旧库当作备用库。若未找到新旧任一数据库，服务会创建空库，不能把空库当作迁移成功。
+7. 同步更新 pi-pidgin、启动命令、环境变量、书签与防火墙规则。使用 chief 或 Map 时，同时更新 pi-durable 宿主和 `durable-workflow.mjs`。仅支持原生 Workflow deployment v4，旧 Console 记录会保留，不保证可以恢复。启动 `pi-argonauts.exe` 后检查 **Config**、Task、Dock 及历史。局域网地址改用 `pi-argonauts.local`。需要回退时停服，保留切换后的新增数据，再从备份恢复配套程序、配置、定义及运行数据。

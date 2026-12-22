@@ -16,17 +16,17 @@ use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp
 use serde_json::{Value, json};
 
 /// 与交付配置同形，但把登记文件放到隔离临时目录，并显式给出预览上限。
-fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> herdr_bot::Config {
+fn config_with_registry_and_limit(registry: &Path, preview_limit: u64) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, registry.parent().unwrap());
     config.docks.registry_file = registry.to_path_buf();
     config.docks.preview_limit_bytes =
-        herdr_bot::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
+        pi_argonauts::config::PreviewLimitBytes::new(preview_limit).expect("测试上限必须合法");
     config
 }
 
-fn config_with_registry(registry: &Path) -> herdr_bot::Config {
+fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
     config_with_registry_and_limit(registry, 1024 * 1024)
 }
 
@@ -571,7 +571,7 @@ async fn rejects_real_junctions_and_symlinks_without_reading_outside_content() {
     let junction = root.join("junction-out");
     assert!(create_junction(&junction, &outside), "目录联接必须真实创建");
 
-    let manual_symlinks = std::env::var("HERDR_BOT_MANUAL_SYMLINKS").as_deref() == Ok("1");
+    let manual_symlinks = std::env::var("PI_ARGONAUTS_MANUAL_SYMLINKS").as_deref() == Ok("1");
     let symlink = root.join("symlink-out");
     let native_symlink = manual_symlinks && try_native_symlink(&symlink, &outside);
     let symlink_created = manual_symlinks
@@ -586,7 +586,7 @@ async fn rejects_real_junctions_and_symlinks_without_reading_outside_content() {
             symlink.display()
         );
     } else if !manual_symlinks {
-        eprintln!("跳过手动符号链接部分：设置 HERDR_BOT_MANUAL_SYMLINKS=1 后才尝试创建");
+        eprintln!("跳过手动符号链接部分：设置 PI_ARGONAUTS_MANUAL_SYMLINKS=1 后才尝试创建");
     } else {
         eprintln!("跳过符号链接部分：当前环境无法创建标准或 WSL 符号链接");
     }

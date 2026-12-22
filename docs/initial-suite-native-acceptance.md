@@ -2,7 +2,7 @@
 
 Set `$TESTER` and `$BOT` and follow the isolation and evidence rules in the [testing guide](agents/testing.md).
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-initial-suites` owns P11's exploration OMP directory-set,
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-initial-suites` owns P11's exploration OMP directory-set,
 exploration Pi explicit-skill and implementation OMP directory-set scenarios, P42's actual
 `hyper-auto-coding` command, and P44's complete two-repository delivery manifest
 and public-entrypoint consistency. The approved interfaces are isolated
@@ -27,15 +27,15 @@ $env:CARGO_TARGET_DIR = Join-Path $BOT 'backend/target'
 Set-Location $BOT
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix frontend run build
-cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-paths
-$env:HERDR_BOT_WORKTREE = $BOT
+cargo build --manifest-path backend/Cargo.toml --bin pi-argonauts --bin pi-argonauts-paths
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 python "$TESTER/scripts/accept-initial-suites.test.py"
 ```
 
 Supply a **dependency-only** paths file. Each root is an existing read-only
 program, source skill collection or individual installed Herdr integration;
 never point it at a user auth/config directory. Resolve roots using the delivered
-`herdr-paths` binary, not a second TOML/root-reference implementation.
+`pi-argonauts-paths` binary, not a second TOML/root-reference implementation.
 
 ```toml
 [core.roots]
@@ -75,17 +75,17 @@ Do not choose HEAD merely to conceal earlier contributions. Both baselines must
 be ancestors of their respective current source revisions. This evidence is not
 a new workflow scheduling gate or a claim that unrelated checks passed.
 
-Set `$HERDR_BOT_BEFORE_SUITES` and `$TOOLKIT_BEFORE_SUITES` to those revisions.
+Set `$PI_ARGONAUTS_BEFORE_SUITES` and `$TOOLKIT_BEFORE_SUITES` to those revisions.
 Replace the example paths with the paths for this run.
 
 ```powershell
 $TOOLKIT_WT = 'D:/worktrees/toolkit'
 $ISOLATED_DEPENDENCIES = 'D:/acceptance/initial-suite-paths.toml'
 $NEW_EXCLUSIVE_EVIDENCE_DIR = 'D:/acceptance/initial-suite-run-unique'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-initial-suites `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-initial-suites `
   --toolkit-worktree "$TOOLKIT_WT" `
-  --herdr-bot-base "$HERDR_BOT_BEFORE_SUITES" --toolkit-base "$TOOLKIT_BEFORE_SUITES" `
-  --backend "$env:CARGO_TARGET_DIR/debug/herdr-bot.exe" `
+  --pi-argonauts-base "$PI_ARGONAUTS_BEFORE_SUITES" --toolkit-base "$TOOLKIT_BEFORE_SUITES" `
+  --backend "$env:CARGO_TARGET_DIR/debug/pi-argonauts.exe" `
   --paths-file "$ISOLATED_DEPENDENCIES" --scenario all `
   --evidence-dir "$NEW_EXCLUSIVE_EVIDENCE_DIR"
 ```

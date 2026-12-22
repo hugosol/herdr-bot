@@ -16,9 +16,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{AgentCredentials, HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
-use herdr_bot::sessions::observation::Observation;
-use herdr_bot::sessions::{SessionPolicy, SessionsState};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::sessions::observation::Observation;
+use pi_argonauts::sessions::{SessionPolicy, SessionsState};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
@@ -46,7 +46,7 @@ impl SessionServer {
         let sessions = Arc::new(SessionsState::new());
         let frames = sessions.observation().subscribe();
         let app =
-            herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
+            pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
         Self {
             server: TestServer::start_app(app).await,
             sessions,

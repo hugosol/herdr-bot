@@ -14,7 +14,7 @@ use common::{HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp
 use serde_json::{Value, json};
 
 /// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
-fn config_with_registry(registry: &Path) -> herdr_bot::Config {
+fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, registry.parent().unwrap());
@@ -690,7 +690,7 @@ fn cached_status_shares_canonical_aliases_but_not_separate_worktrees() {
             linked.to_str().unwrap(),
         ],
     );
-    let state = herdr_bot::docks::git::sync::SyncState::with_ttl(std::time::Duration::from_secs(60));
+    let state = pi_argonauts::docks::git::sync::SyncState::with_ttl(std::time::Duration::from_secs(60));
     let timeout = std::time::Duration::from_secs(30);
     let root_name = root.to_str().unwrap();
     assert_eq!(

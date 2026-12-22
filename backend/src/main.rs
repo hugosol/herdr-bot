@@ -11,12 +11,12 @@ mod runtime_data;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config_path = config_path_from_args()?;
-    let config = match herdr_bot::Config::load_for_startup(&config_path)? {
-        herdr_bot::config::Startup::Normal(config) => config,
-        herdr_bot::config::Startup::ConfigOnly(page) => {
+    let config = match pi_argonauts::Config::load_for_startup(&config_path)? {
+        pi_argonauts::config::Startup::Normal(config) => config,
+        pi_argonauts::config::Startup::ConfigOnly(page) => {
             let listener = tokio::net::TcpListener::bind(page.listen_addr).await
                 .with_context(|| format!("绑定监听地址失败：{}", page.listen_addr))?;
-            println!("[herdr-bot] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
+            println!("[pi-argonauts] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
             return serve(listener, page.into_router()).await;
         }
     };
@@ -24,24 +24,24 @@ async fn main() -> anyhow::Result<()> {
     let static_dir = &config.static_directory;
     if !static_dir.join("index.html").is_file() {
         eprintln!(
-            "[herdr-bot] 警告：未找到打包页面 {}，请先在 frontend 目录执行 npm run build。",
+            "[pi-argonauts] 警告：未找到打包页面 {}，请先在 frontend 目录执行 npm run build。",
             static_dir.join("index.html").display()
         );
     }
 
-    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
+    let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy(
         config.sessions.policy(),
     ));
-    let (app, state) = match herdr_bot::try_prepared_app(
-        &config, Arc::new(herdr_bot::SystemPowerOff), Arc::clone(&sessions), |config| {
-            herdr_bot::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
+    let (app, state) = match pi_argonauts::try_prepared_app(
+        &config, Arc::new(pi_argonauts::SystemPowerOff), Arc::clone(&sessions), |config| {
+            pi_argonauts::tasks::catalog::Catalog::load(&config.tasks.metadata_file, &config.roots)
                 .map_err(|error| anyhow::anyhow!(error.message()))?;
             runtime_data::prepare(config)
         },
     ) {
         Ok(app) => app,
-        Err(error) if error.is::<herdr_bot::config::NodeStartupError>() => {
-            eprintln!("[herdr-bot] {error:#}");
+        Err(error) if error.is::<pi_argonauts::config::NodeStartupError>() => {
+            eprintln!("[pi-argonauts] {error:#}");
             return serve_config(config.node_failure_page(error)?).await;
         }
         Err(error) => return Err(error),
@@ -51,71 +51,71 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
     let local_addr = listener.local_addr().context("读取监听地址失败")?;
 
-    println!("[herdr-bot] 主界面已启动");
-    println!("[herdr-bot] 配置文件：{}", config_path.display());
-    println!("[herdr-bot] 打包页面：{}", static_dir.display());
-    println!("[herdr-bot] AgentHost：{}", config.agent_host.active);
+    println!("[pi-argonauts] 主界面已启动");
+    println!("[pi-argonauts] 配置文件：{}", config_path.display());
+    println!("[pi-argonauts] 打包页面：{}", static_dir.display());
+    println!("[pi-argonauts] AgentHost：{}", config.agent_host.active);
     println!(
-        "[herdr-bot] 会话窗口：在线 {} 秒、离线保留 {} 秒",
+        "[pi-argonauts] 会话窗口：在线 {} 秒、离线保留 {} 秒",
         config.sessions.online_timeout_seconds.get(),
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[herdr-bot] Dock 登记文件：{}",
+        "[pi-argonauts] Dock 登记文件：{}",
         config.docks.registry_file.display()
     );
     println!(
-        "[herdr-bot] Task 存储文件：{}",
+        "[pi-argonauts] Task 存储文件：{}",
         config.tasks.storage_file.display()
     );
     println!(
-        "[herdr-bot] Task 选项元数据：{}",
+        "[pi-argonauts] Task 选项元数据：{}",
         config.tasks.metadata_file.display()
     );
     println!(
-        "[herdr-bot] 单文件预览上限：{} 字节",
+        "[pi-argonauts] 单文件预览上限：{} 字节",
         config.docks.preview_limit_bytes.get()
     );
     println!(
-        "[herdr-bot] Git 命令执行上限：{} 秒/条",
+        "[pi-argonauts] Git 命令执行上限：{} 秒/条",
         config.git.command_timeout_seconds.get()
     );
-    println!("[herdr-bot] 监听：http://{local_addr}/");
+    println!("[pi-argonauts] 监听：http://{local_addr}/");
     if !local_addr.ip().is_loopback() {
         println!(
-            "[herdr-bot] 局域网设备请访问 http://<本机局域网 IPv4>:{}（ipconfig 查看地址）",
+            "[pi-argonauts] 局域网设备请访问 http://<本机局域网 IPv4>:{}（ipconfig 查看地址）",
             local_addr.port()
         );
     }
 
     // TCP 监听绑定成功后发布 mDNS：端口取实际监听端口，局域网设备于是能用固定主机名访问。
-    let mdns = herdr_bot::mdns::publish(&config.mdns, local_addr.port());
+    let mdns = pi_argonauts::mdns::publish(&config.mdns, local_addr.port());
 
-    if !herdr_bot::console_available() {
+    if !pi_argonauts::console_available() {
         eprintln!(
-            "[herdr-bot] 提示：本次启动没有连接控制台。脚本中依赖控制台输入的命令（例如现有脚本末尾的 \
+            "[pi-argonauts] 提示：本次启动没有连接控制台。脚本中依赖控制台输入的命令（例如现有脚本末尾的 \
              timeout）会以非交互方式失败，操作结果会如实显示为该退出码；要与手动运行脚本一致，\
-             请在控制台窗口中启动 herdr-bot 主界面。"
+             请在控制台窗口中启动 Pi-Argonauts 主界面。"
         );
     }
 
     state.attach_listener(&listener).context("登记服务地址失败")?;
     // 时钟驱动的会话维护跟随进程的生命周期：句柄不保留（丢弃句柄只是让任务脱管，任务本身继续跑），
     // 服务器关停时随运行时一起结束。它同时负责「心跳过期 → 移出完成后关机监听」这一遍重判。
-    herdr_bot::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
-    herdr_bot::trigger::start(state);
+    pi_argonauts::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
+    pi_argonauts::trigger::start(state);
 
     let result = serve(listener, app).await;
     if let Some(mdns) = mdns {
         mdns.shutdown();
-        println!("[herdr-bot] mDNS 发布已关闭");
+        println!("[pi-argonauts] mDNS 发布已关闭");
     }
     result
 }
 
-async fn serve_config(page: herdr_bot::config::ConfigOnly) -> anyhow::Result<()> {
+async fn serve_config(page: pi_argonauts::config::ConfigOnly) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
-    println!("[herdr-bot] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
+    println!("[pi-argonauts] 仅配置模式，修正配置后重启。监听：http://{}/", listener.local_addr()?);
     serve(listener, page.into_router()).await
 }
 
@@ -153,11 +153,11 @@ fn config_path_from_args() -> anyhow::Result<PathBuf> {
                 let value = args.next().context("--config 需要一个文件路径参数")?;
                 config_path = Some(PathBuf::from(value));
             }
-            other => anyhow::bail!("未知参数：{other}（用法：herdr-bot [--config <path>]）"),
+            other => anyhow::bail!("未知参数：{other}（用法：pi-argonauts [--config <path>]）"),
         }
     }
     if let Some(path) = config_path { return Ok(path); }
-    let name = "herdr-bot.toml";
+    let name = "pi-argonauts.toml";
     let beside_exe = std::env::current_exe().context("读取可执行文件路径失败")?.with_file_name(name);
     if beside_exe.try_exists().with_context(|| format!("检查配置文件失败：{}", beside_exe.display()))? {
         return Ok(beside_exe);

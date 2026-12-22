@@ -19,10 +19,10 @@ use std::time::Duration;
 
 use common::sse::{SseConnection, SseFrame};
 use common::{HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
-use herdr_bot::clock::ManualClock;
-use herdr_bot::shutdown::ShutdownState;
-use herdr_bot::sessions::{SessionPolicy, SessionsState};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::clock::ManualClock;
+use pi_argonauts::shutdown::ShutdownState;
+use pi_argonauts::sessions::{SessionPolicy, SessionsState};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 
 /// 会话事件写入路径。
@@ -82,7 +82,7 @@ impl ObservationServer {
         ));
         let double = RecordingPowerOff::new();
         let (app, state) =
-            herdr_bot::app_with_state(&config, double.clone(), Arc::clone(&sessions));
+            pi_argonauts::app_with_state(&config, double.clone(), Arc::clone(&sessions));
         Self {
             server: TestServer::start_app(app).await,
             double,

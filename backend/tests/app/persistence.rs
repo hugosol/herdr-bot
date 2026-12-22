@@ -2,7 +2,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 use common::TempDir;
-use herdr_bot::files::{FileStore, PublishMode};
+use pi_argonauts::files::{FileStore, PublishMode};
 use serde_json::{Value, json};
 use std::{fs, future::{Future, poll_fn}, io, pin::Pin, task::Poll, time::Duration};
 #[cfg(windows)]

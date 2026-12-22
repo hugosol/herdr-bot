@@ -1,7 +1,7 @@
 //! 从 Dock 发起 Agent 的公开接缝（S2 HTTP / S3 Herdr 控制）验收。
 //!
 //! 期望值来自独立预写的字面样例、真实的临时目录与受控 Herdr 夹具自己写下的调用记录；不调用
-//! herdr-bot 的命名函数生成页面侧期望，也不把受控记录当作真实 Herdr / harness 已验证。真实 Herdr
+//! pi-argonauts 的命名函数生成页面侧期望，也不把受控记录当作真实 Herdr / harness 已验证。真实 Herdr
 //! 下的账号、模型与终端行为仍属于人工 H1 覆盖。
 
 #[path = "../common/mod.rs"]
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 const STAGE_DEADLINE: Duration = Duration::from_secs(15);
 
 /// 与交付配置同一形状；Herdr 可执行文件指向受控副本，目标 Workspace 取显式名称。
-fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> herdr_bot::Config {
+fn config_with(herdr: &HerdrFixture, storage_dir: &TempDir) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, storage_dir.path());
@@ -151,7 +151,7 @@ fn calls_of_kind(herdr: &HerdrFixture, kind: &str) -> Vec<Value> {
 }
 
 /// 创建控制调用的步骤顺序；独立历史任务的只读 agent_get 不属于创建控制序列。
-/// `unsupported` 仍表示 herdr-bot 尝试了夹具不认识的命令，不能忽略。
+/// `unsupported` 仍表示 pi-argonauts 尝试了夹具不认识的命令，不能忽略。
 fn call_kinds(herdr: &HerdrFixture) -> Vec<String> {
     herdr
         .calls()
@@ -421,7 +421,7 @@ async fn creates_from_normal_and_git_docks_in_the_configured_workspace_with_dock
         assert_eq!(finished["dock"], dock);
         assert_eq!(finished["inputSubmitted"], true);
 
-        // 外部记录：受控 Herdr 自己写下的 Tab 与调用，不由 herdr-bot 的响应生成。
+        // 外部记录：受控 Herdr 自己写下的 Tab 与调用，不由 pi-argonauts 的响应生成。
         let last_tab = herdr
             .tabs()
             .into_iter()
@@ -628,7 +628,7 @@ fn is_six_lowercase_hex_characters(value: &str) -> bool {
 
 /// 四组显式 harness / model / thinking 的预写样例：选择值与外部启动参数分开写死。
 ///
-/// 期望值来自已确认的产品映射和目标源码能力事实，不由 herdr-bot 的映射函数生成：
+/// 期望值来自已确认的产品映射和目标源码能力事实，不由 pi-argonauts 的映射函数生成：
 /// - `openai-codex/gpt-6.1-sol`：OMP `thinking.efforts` 为 low/medium/high/xhigh/max；
 ///   Pi 1.3.0 的 map 为 off:null、minimal..max，`getSupportedThinkingLevels` 因此为
 ///   minimal/low/medium/high/xhigh/max（不接受 off）。
@@ -1003,7 +1003,7 @@ async fn app_launch_places_only_after_a_valid_inventory_and_ignores_legacy_termi
         let tab = &common::read_json_lines(&host.path().join("app-tabs.jsonl"))[0];
         assert_eq!(tab["space"], space);
         let mut report = json!({"kind":"launch_identity", "sessionId":"placement-native", "data":{
-            "launchId":tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"], "harness":"omp", "cwd":cwd, "pid":tab["request"]["pid"],
+            "launchId":tab["request"]["env"]["PI_ARGONAUTS_LAUNCH_ID"], "harness":"omp", "cwd":cwd, "pid":tab["request"]["pid"],
         }});
         let response = post_json_over_tcp(server.addr(), "/api/sessions/events", &report.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
@@ -1148,7 +1148,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         assert!(paths.contains(&format!("{harness}-model-cost.ts").as_str()), "{paths:?}");
         assert!(!paths.iter().any(|name| name.contains("herdr-agent-state") || name.contains("not-installed")));
         let session = format!("app-native-{harness}");
-        let data = json!({"launchId":tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"],"harness":harness,"cwd":dir,"pid":tab["request"]["pid"]});
+        let data = json!({"launchId":tab["request"]["env"]["PI_ARGONAUTS_LAUNCH_ID"],"harness":harness,"cwd":dir,"pid":tab["request"]["pid"]});
         let report = |kind: &str| json!({"kind":kind,"sessionId":session,"data":data});
         if harness == "omp" {
             for kind in ["launch_ready", "launch_ready"] {
@@ -1166,7 +1166,7 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         let mut receiver = input_receiver::Receiver::start().await;
         let registration = AgentCredentials::register(server.addr(), &session, json!({
             "cwd":dir, "harness":harness, "pid":tab["request"]["pid"], "inputPort":receiver.port(),
-            "launch":{"launchId":tab["request"]["env"]["HERDR_BOT_LAUNCH_ID"]},
+            "launch":{"launchId":tab["request"]["env"]["PI_ARGONAUTS_LAUNCH_ID"]},
         })).await;
         assert_eq!(registration.event(server.addr(), "heartbeat", None).await.status, 200);
         let mut expected = at_init;
@@ -1340,13 +1340,13 @@ async fn assert_current_launch_ready(child_owner: bool) {
     let session = "native-associated-omp";
     herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":session},"foreground_cwd":cwd,"descendant":child_owner}));
     struct NoPowerOff;
-    impl herdr_bot::PowerOff for NoPowerOff {
-        fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("launch must not authorize power-off") }
+    impl pi_argonauts::PowerOff for NoPowerOff {
+        fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> { panic!("launch must not authorize power-off") }
     }
-    let clock = std::sync::Arc::new(herdr_bot::clock::ManualClock::new());
-    let sessions = std::sync::Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
-        herdr_bot::sessions::SessionPolicy::from_seconds(1, 30), clock.clone()));
-    let app = herdr_bot::app_with_sessions(&config_with(&herdr, &storage), std::sync::Arc::new(NoPowerOff), sessions);
+    let clock = std::sync::Arc::new(pi_argonauts::clock::ManualClock::new());
+    let sessions = std::sync::Arc::new(pi_argonauts::sessions::SessionsState::with_policy_and_clock(
+        pi_argonauts::sessions::SessionPolicy::from_seconds(1, 30), clock.clone()));
+    let app = pi_argonauts::app_with_sessions(&config_with(&herdr, &storage), std::sync::Arc::new(NoPowerOff), sessions);
     let server = TestServer::start_app(app.clone()).await;
     let (dock, task) = prepare_dock_and_task(&server, &storage).await;
     let id = accept_launch(&server, &dock, &task, "/model literal-command").await;
@@ -1358,12 +1358,12 @@ async fn assert_current_launch_ready(child_owner: bool) {
             .find_map(|arg| arg.as_str()?.strip_prefix(key).map(str::to_owned))
             .unwrap_or_else(|| panic!("new terminal did not receive {key}: {invocations}"))
     };
-    let launch = export_value("HERDR_BOT_LAUNCH_ID=");
+    let launch = export_value("PI_ARGONAUTS_LAUNCH_ID=");
     let process = &common::read_json_lines(&herdr.path().join("started.jsonl"))[0];
     let owner_pid = &process["pid"];
     assert_eq!(owner_pid != &process["foreground"], child_owner);
     wait_stage(&server, &id, "initializing").await;
-    assert!(!invocations.contains("HERDR_BOT_LAUNCH_TARGET_ID="));
+    assert!(!invocations.contains("PI_ARGONAUTS_LAUNCH_TARGET_ID="));
     let report = |session: &str, kind: &str, launch: &str| json!({
         "sessionId":session,"kind":kind,"data":{"launchId":launch,"harness":"omp","cwd":cwd,"pid":owner_pid}
     });
@@ -1718,10 +1718,10 @@ async fn a_failed_agent_start_never_submits_input() {
     );
 }
 
-async fn launch_boundary_server(config: &herdr_bot::Config, host: &HerdrFixture) -> (TestServer, herdr_bot::AppState) {
-    let (app, state) = herdr_bot::app_with_state(
-        config, std::sync::Arc::new(herdr_bot::SystemPowerOff),
-        std::sync::Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy())),
+async fn launch_boundary_server(config: &pi_argonauts::Config, host: &HerdrFixture) -> (TestServer, pi_argonauts::AppState) {
+    let (app, state) = pi_argonauts::app_with_state(
+        config, std::sync::Arc::new(pi_argonauts::SystemPowerOff),
+        std::sync::Arc::new(pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy())),
     );
     let server = TestServer::start_with_state(app, &state).await;
     fs::write(host.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
@@ -1729,13 +1729,13 @@ async fn launch_boundary_server(config: &herdr_bot::Config, host: &HerdrFixture)
 }
 
 async fn accept_rust_launch(
-    server: &TestServer, state: herdr_bot::AppState, dock: &str, task: &str, input: &str,
-) -> herdr_bot::agents::AcceptedAgentLaunch {
+    server: &TestServer, state: pi_argonauts::AppState, dock: &str, task: &str, input: &str,
+) -> pi_argonauts::agents::AcceptedAgentLaunch {
     let preview = preview(server, dock, task).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview = serde_json::from_str(&preview.body).unwrap();
     let request = serde_json::from_value(launch_body(dock, task, &preview, input)).unwrap();
-    herdr_bot::agents::launch_agent(state, request).await.unwrap()
+    pi_argonauts::agents::launch_agent(state, request).await.unwrap()
 }
 
 // Seam: the Rust entry behind POST /api/agents and the controlled host's
@@ -1743,7 +1743,7 @@ async fn accept_rust_launch(
 // recording only the retained Tab would wrongly collapse this into Unknown.
 #[tokio::test(flavor = "multi_thread")]
 async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
-    use herdr_bot::agents::{AgentLaunchError, HarnessStartOutcome};
+    use pi_argonauts::agents::{AgentLaunchError, HarnessStartOutcome};
 
     let host = HerdrFixture::new("agent-launch-boundary");
     host.set_behavior(json!({"fail_agent_start": true}));
@@ -1771,7 +1771,7 @@ async fn launch_boundary_keeps_confirmed_agent_refusal_after_tab_creation() {
 // exit status nor Tab existence is proof that another launch would be safe.
 #[tokio::test(flavor = "multi_thread")]
 async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
-    use herdr_bot::agents::{AgentLaunchDiagnostic, AgentLaunchError, HarnessStartOutcome};
+    use pi_argonauts::agents::{AgentLaunchDiagnostic, AgentLaunchError, HarnessStartOutcome};
 
     for behavior in [json!({"agent_start_fault":"lost-reply"}), json!({"timeout_agent_start":true})] {
         let host = HerdrFixture::new("lost TUI receipt");
@@ -1804,7 +1804,7 @@ async fn launch_boundary_keeps_lost_or_timed_out_start_reply_unknown() {
 // the host's own CLI reply has not arrived.
 #[tokio::test(flavor = "multi_thread")]
 async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
-    use herdr_bot::agents::HarnessStartOutcome;
+    use pi_argonauts::agents::HarnessStartOutcome;
 
     for fault in ["lost-reply-after-admission", "lost-reply-after-identity"] {
         let host = HerdrFixture::new(fault);
@@ -1848,7 +1848,7 @@ async fn launch_boundary_keeps_verified_native_start_when_host_reply_is_lost() {
 // blocked on the expected terminal. A failed CLI Result must retain that start.
 #[tokio::test]
 async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
-    use herdr_bot::agents::{AgentLaunchDiagnostic, AgentLaunchError, HarnessStartOutcome};
+    use pi_argonauts::agents::{AgentLaunchDiagnostic, AgentLaunchError, HarnessStartOutcome};
 
     let host = HerdrFixture::new("agent-host-ready-failure");
     host.set_behavior(json!({"agent_start_fault":"not-ready"}));
@@ -1898,7 +1898,7 @@ async fn admitted_task_delivers_once_when_the_launch_terminal_becomes_unavailabl
 // failed core observation must not erase the successful bootstrap spawn.
 #[tokio::test]
 async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
-    use herdr_bot::agents::HarnessStartOutcome;
+    use pi_argonauts::agents::HarnessStartOutcome;
 
     let host = HerdrFixture::new("app-launch-boundary");
     fs::write(host.path().join("agent-app-mode"), "").unwrap();
@@ -1936,7 +1936,7 @@ async fn launch_boundary_keeps_app_spawn_when_core_observation_fails() {
 // Ending the launch before either gate opens preserves startup evidence.
 #[tokio::test(flavor = "multi_thread")]
 async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admission() {
-    use herdr_bot::agents::HarnessStartOutcome;
+    use pi_argonauts::agents::HarnessStartOutcome;
 
     for waiting_for in ["ready", "admission"] {
         let host = HerdrFixture::new(waiting_for);
@@ -1987,7 +1987,7 @@ async fn session_identity_fork_groups_launch_boundary_keeps_started_through_admi
 // are different outcomes, but both come after observed harness startup.
 #[tokio::test(flavor = "multi_thread")]
 async fn launch_boundary_keeps_started_on_submit_and_business_errors() {
-    use herdr_bot::agents::{AgentLaunchDiagnostic, AgentLaunchError, HarnessStartOutcome};
+    use pi_argonauts::agents::{AgentLaunchDiagnostic, AgentLaunchError, HarnessStartOutcome};
 
     for (task_prompt, expected_code) in [("", "initial-input-unknown"), ("${missing-resource}", "prompt-dictionary-invalid")] {
         let host = HerdrFixture::new(expected_code);
@@ -2861,7 +2861,7 @@ async fn ah07_shell_special_characters_reach_receiver_verbatim() {
     let inputs = input_fixture("task initial shell body").await;
     // 无空格路径，保证这里是一条真正的 Shell 重定向；如果包装层交给 Shell，它会被创建。
     let marker =
-        std::env::temp_dir().join(format!("herdr-bot-body-shell-{}.txt", std::process::id()));
+        std::env::temp_dir().join(format!("pi-argonauts-body-shell-{}.txt", std::process::id()));
     let _ = fs::remove_file(&marker);
     let prompt = format!(
         "固定 \"quoted\" %PATH% & echo injected > {} & $(echo pwned) `echo backtick` | ; ^\n第二行",

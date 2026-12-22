@@ -1,7 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 use common::TempDir;
-use herdr_bot::docks::Docks;
+use pi_argonauts::docks::Docks;
 
 #[tokio::test]
 async fn stable_ids_are_unique_but_directories_are_not() {

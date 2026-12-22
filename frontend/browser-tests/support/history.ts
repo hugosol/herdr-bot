@@ -23,7 +23,7 @@ export function historyAgent(record: Session, agent: Partial<Agent> = {}): Histo
 }
 
 function usingDatabase<T>(directory: string, run: (db: DatabaseSync) => T, readOnly = false): T {
-  const db = new DatabaseSync(path.join(directory, 'herdr-bot.db'), { readOnly })
+  const db = new DatabaseSync(path.join(directory, 'pi-argonauts.db'), { readOnly })
   try {
     db.exec('PRAGMA busy_timeout = 2000')
     return run(db)

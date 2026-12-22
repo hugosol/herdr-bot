@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use common::{TempDir, TestServer, get_over_tcp};
-use herdr_bot::clock::{Clock, ManualClock};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::clock::{Clock, ManualClock};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 
 struct NeverPowerOff;
@@ -36,7 +36,7 @@ impl Clock for HistoryClock {
     fn unix_millis(&self) -> u64 { 946684800000 + self.now().duration_since(self.started).as_millis() as u64 }
 }
 
-fn seed(root: &TempDir, count: usize, tied: bool) -> herdr_bot::Config {
+fn seed(root: &TempDir, count: usize, tied: bool) -> pi_argonauts::Config {
     let config = common::config(Path::new("unused.bat"), root.path());
     let (agents, sessions): (Vec<_>, Vec<_>) = (1..=count).map(|number| {
         let time = if tied { 946684800000_u64 } else { 946684800000 + number as u64 * 1000 };
@@ -69,7 +69,7 @@ fn ids(body: &Value) -> Vec<String> {
 async fn fifty_one_records_have_exact_first_and_last_pages() {
     let root = TempDir::new("history-pages-51");
     let config = seed(&root, 51, false);
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let first = page(&server, 1).await;
     assert_eq!(first["pageSize"], 50);
     assert_eq!(first["page"], 1);
@@ -90,7 +90,7 @@ async fn empty_full_and_multiple_pages_expose_every_record() {
     for count in [0, 50, 123] {
         let root = TempDir::new("history-page-boundaries");
         let config = seed(&root, count, false);
-        let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let expected_ranges = match count { 0 => vec![(0, 0)], 50 => vec![(1, 50)], _ => vec![(74, 123), (24, 73), (1, 23)] };
         for (offset, (low, high)) in expected_ranges.iter().enumerate() {
             let result = page(&server, offset + 1).await;
@@ -110,7 +110,7 @@ async fn empty_full_and_multiple_pages_expose_every_record() {
 async fn keyword_matches_the_whole_catalog_before_pagination() {
     let root = TempDir::new("history-global-search");
     let config = seed(&root, 153, false);
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let first = query(&server, "page=1&q=%20cONVERSATION%201%09").await;
     assert_eq!(first["total"], 65);
     assert_eq!(first["totalPages"], 2);
@@ -143,7 +143,7 @@ async fn search_counts_complete_groups_and_individual_ungrouped_sessions_without
             {"harness":"omp","sessionId":"native-only","sessionName":"Shared idea","firstRecordedAt":3}
         ]
     }));
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let shared = query(&server, "q=shared").await;
     assert_eq!(shared["total"], 3);
     let rows = shared["sessions"].as_array().unwrap();
@@ -176,7 +176,7 @@ async fn search_counts_complete_groups_and_individual_ungrouped_sessions_without
 async fn equal_first_times_have_stable_pages_and_an_exact_complete_set() {
     let root = TempDir::new("history-tied-pages");
     let config = seed(&root, 123, true);
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let pages = [page(&server, 1).await, page(&server, 2).await, page(&server, 3).await];
     assert_eq!(ids(&pages[0]).len(), 50);
     assert_eq!(ids(&pages[1]).len(), 50);
@@ -191,12 +191,12 @@ async fn equal_first_times_have_stable_pages_and_an_exact_complete_set() {
 
 #[tokio::test]
 async fn heartbeat_and_fork_registration_do_not_promote_old_history() {
-    use herdr_bot::sessions::SessionsState;
+    use pi_argonauts::sessions::SessionsState;
     let root = TempDir::new("history-fixed-order");
     let config = seed(&root, 0, false);
     let clock = Arc::new(HistoryClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
-    let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
     let first = common::AgentCredentials::register(server.addr(), "native-001", json!({"cwd":"C:/old","harness":"omp","sessionName":"Initial"})).await;
     let first_time = page(&server, 1).await["sessions"][0]["firstRecordedAt"].clone();
     clock.advance(Duration::from_secs(1));
@@ -232,13 +232,13 @@ async fn all_history(server: &TestServer) -> Vec<Value> {
 #[tokio::test]
 async fn unregister_dock_removal_expiry_age_and_growth_never_evict_history() {
     use common::sse::SseConnection;
-    use herdr_bot::sessions::{SessionPolicy, SessionsState};
+    use pi_argonauts::sessions::{SessionPolicy, SessionsState};
     let root = TempDir::new("history-independent-retention");
     let mut config = seed(&root, 0, false);
     config.docks.registry_file = root.path().join("docks.json");
     let clock = Arc::new(HistoryClock::new());
     let sessions = Arc::new(SessionsState::with_policy_and_clock(SessionPolicy::default(), clock.clone()));
-    let (app, state) = herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
+    let (app, state) = pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), sessions.clone());
     let server = TestServer::start_app(app).await;
     let mut agents = Vec::new();
     for number in 1..=123 {

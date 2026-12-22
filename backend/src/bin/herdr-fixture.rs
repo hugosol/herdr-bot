@@ -2,8 +2,8 @@
 //!
 //! 它模仿 herdr CLI 的命令行形状与新行分隔 JSON 响应，并按自己的可执行文件所在目录读取
 //! `workspaces.json` / `behavior.json`、写下 `calls.jsonl` 与 `tabs.jsonl`。测试把本二进制复制
-//! 到独立临时目录后，把 `[core.herdr] executable` 指向副本：于是 herdr-bot 走的是**同一套生产调用
-//! 包装层**（逐参数启动、无 Shell），而外部记录来自这个独立进程，不由 herdr-bot 的计算路径生成。
+//! 到独立临时目录后，把 `[core.herdr] executable` 指向副本：于是 pi-argonauts 走的是**同一套生产调用
+//! 包装层**（逐参数启动、无 Shell），而外部记录来自这个独立进程，不由 pi-argonauts 的计算路径生成。
 //!
 //! 支持的命令与行为：
 //! - `workspace list`
@@ -172,7 +172,7 @@ fn wait_for_gate(gate: &Value, subject: &str) {
     }
 }
 
-/// 追加一条外部调用记录；测试只读这个文件，不读 herdr-bot 的进程内状态。
+/// 追加一条外部调用记录；测试只读这个文件，不读 pi-argonauts 的进程内状态。
 fn record(file: &str, entry: Value) {
     let path = data_dir().join(file);
     let mut file = OpenOptions::new()
@@ -308,7 +308,7 @@ fn tab_create(args: &[String]) {
     let suffix = unique_suffix();
     let tab_id = format!("{workspace}:t{suffix}");
     let pane_id = format!("{workspace}:p{suffix}");
-    if let Some(launch) = args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_ID=")) {
+    if let Some(launch) = args.iter().find_map(|arg| arg.strip_prefix("PI_ARGONAUTS_LAUNCH_ID=")) {
         record("tab-launches.jsonl", json!({"pane":pane_id,"launch":launch}));
     }
     record(
@@ -581,7 +581,7 @@ fn post_session_event(
     // HTTP/1.0 with a closed connection keeps the response body unchunked.
     write!(stream, "POST /api/sessions/events HTTP/1.0\r\nHost: {peer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len()).ok()?;
     if let Some((agent_id, token)) = credentials {
-        write!(stream, "x-herdr-agent-id: {agent_id}\r\nauthorization: Bearer {token}\r\n").ok()?;
+        write!(stream, "x-argo-agent-id: {agent_id}\r\nauthorization: Bearer {token}\r\n").ok()?;
     }
     stream.write_all(b"\r\n").ok()?;
     stream.write_all(&body).ok()?;
@@ -726,7 +726,7 @@ fn fail(code: &str, message: &str) -> ! {
 
 fn usage(args: &[String]) -> ! {
     // 未预期的命令也记入外部调用记录：测试据此证明失败或超时之后没有额外的
-    // 删除、关闭、重建或重发动作，而不是只相信 herdr-bot 自己返回的结果。
+    // 删除、关闭、重建或重发动作，而不是只相信 pi-argonauts 自己返回的结果。
     record(
         "calls.jsonl",
         json!({

@@ -2,7 +2,7 @@
 
 Set `$TESTER` and `$BOT` and follow the isolation and evidence rules in the [testing guide](agents/testing.md).
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-lifecycle` owns P12/P13/P28/P29/P30/P31/P32 and
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-lifecycle` owns P12/P13/P28/P29/P30/P31/P32 and
 P35's **real concurrent startup consumption**. P35 assembly/publication tests
 remain separate. The approved boundaries are public Task/Suite/Agent/workflow HTTP
 (S2), isolated deployment/startup and restart (S3), and installed native agents
@@ -80,7 +80,7 @@ or a fresh directory for every launch cannot certify this matrix.
 
 Prepare frontend dependencies with `bun install --cwd=frontend --frozen-lockfile` and toolkit
 dependencies with `bun install --frozen-lockfile` using its declared Bun version.
-Use a Cargo target directory inside this herdr-bot worktree. Build frontend
+Use a Cargo target directory inside this Pi-Argonauts worktree. Build frontend
 assets before process-level backend checks; the backend embeds source identity.
 The runner verifies the Cargo depfile/source timestamps, binary hash, frontend
 freshness, both worktree revisions/diffs/file hashes, native package/launcher
@@ -104,19 +104,19 @@ npm --prefix frontend run test:browser:build
 Set-Location $TOOLKIT_WT
 bun install --frozen-lockfile
 $env:OMP_BASELINE_RECORD_ROOT = $ORIGINAL_TOOLKIT_ROOT
-$env:HERDR_BOT_REPO = $BOT
-$env:HERDR_BOT_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
-$env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
+$env:PI_ARGONAUTS_REPO = $BOT
+$env:PI_ARGONAUTS_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
+$env:PI_ARGONAUTS_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
 bun run typecheck
 bun run check:integrations
 bun run test
 
 $env:LIFECYCLE_TOOLKIT_WORKTREE = $TOOLKIT_WT
-$env:HERDR_BOT_WORKTREE = $BOT
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 python "$TESTER/scripts/accept-suite-lifecycle.test.py"
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-lifecycle `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-lifecycle `
   --toolkit-worktree "$TOOLKIT_WT" `
-  --backend "$env:CARGO_TARGET_DIR/debug/herdr-bot.exe" `
+  --backend "$env:CARGO_TARGET_DIR/debug/pi-argonauts.exe" `
   --paths-file "$ISOLATED_PATHS" --scenario all --host all `
   --evidence-dir "$EVIDENCE_DIR"
 ```

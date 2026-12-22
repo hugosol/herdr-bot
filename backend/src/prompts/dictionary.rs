@@ -94,7 +94,7 @@ impl PromptDictionary {
 
 pub(crate) fn config_instructions(origin: &str) -> String {
     const GUIDANCE: &str = "使用启动时加载的主配置和本机配置条目，不直接读取磁盘配置。直接读取 Task.prompt、Bot.when/description/input_rule/output_rule、Map.description 或 node.input 原始定义时，按条目的 key 查找实际使用的 ${key} 标量值；$${key} 表示字面 ${key}。只扫描原文一次，替换值不递归，不执行表达式或命令。后端合成的正文已完成替换，不再插值。用户 Agent 输入、Run mapInput.runInput、文件地址、报告、输出和任意文件内容不插值。保存定义保留原始占位符；缺少可用标量键或条目值被隐藏时，停止并报告字段和键，不猜测路径或地址。Bot/Map 原始定义中的指南不代表都应自动执行。";
-    format!("[Prompt config instructions]\n读取当前 herdr-bot 服务的 `GET {origin}/api/config`。{GUIDANCE}\n[/Prompt config instructions]")
+    format!("[Prompt config instructions]\n读取当前 pi-argonauts 服务的 `GET {origin}/api/config`。{GUIDANCE}\n[/Prompt config instructions]")
 }
 
 fn placeholders(source: &str) -> impl Iterator<Item = (usize, usize, bool)> + '_ {

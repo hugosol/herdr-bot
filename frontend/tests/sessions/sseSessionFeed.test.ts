@@ -9,7 +9,7 @@ function wireSession(agentId: string, overrides: Record<string, unknown> = {}) {
     agentId,
     sessionId: `native-${agentId}`,
     displayName: `会话 ${agentId}`,
-    cwd: 'E:\\Developer\\myhub\\herdr-bot',
+    cwd: 'E:\\Developer\\myhub\\pi-argonauts',
     model: 'claude-sonnet-4-5',
     online: true,
     state: 'working',

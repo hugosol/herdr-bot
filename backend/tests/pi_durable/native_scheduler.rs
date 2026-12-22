@@ -767,7 +767,7 @@ async fn durable_trigger_starts_a_manager_map() {
 #[tokio::test]
 async fn durable_trigger_launches_and_messages_one_native_chief() {
     use chrono::{DateTime, Utc};
-    use herdr_bot::trigger::{Clock, ClockSample, start_with_clock};
+    use pi_argonauts::trigger::{Clock, ClockSample, start_with_clock};
     use std::{future::pending, sync::Arc};
     use tokio::sync::mpsc;
 
@@ -808,8 +808,8 @@ for await (const line of lines) {
     let setup = SchedulerFixture::with_driver(PEER);
     let fixture = &setup.fixture;
     let config = Config::load(&setup.source).unwrap();
-    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy()));
-    let (app, state) = herdr_bot::app_with_state(&config, Arc::new(herdr_bot::SystemPowerOff), sessions);
+    let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy()));
+    let (app, state) = pi_argonauts::app_with_state(&config, Arc::new(pi_argonauts::SystemPowerOff), sessions);
     let server = TestServer::start_with_state(app, &state).await;
     let addr = server.addr();
     body(post_json_over_tcp(addr, "/api/docks", &json!({"id":"runtime-dock", "path":fixture.path("dock")}).to_string()).await, 200);

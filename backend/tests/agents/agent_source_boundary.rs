@@ -20,8 +20,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
-use herdr_bot::PowerOff;
-use herdr_bot::sessions::SessionsState;
+use pi_argonauts::PowerOff;
+use pi_argonauts::sessions::SessionsState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -32,7 +32,7 @@ const LAN_SOURCE: &str = "203.0.113.7:40000";
 struct NeverPowerOff;
 
 impl PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         panic!("来源边界用例不应触发关机");
     }
 }
@@ -87,7 +87,7 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
     config.agent_host = crate::common::tui(herdr.executable());
 
     let sessions = Arc::new(SessionsState::new());
-    let app = herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions);
+    let app = pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions);
     let local = common::TestServer::start_app(app.clone()).await;
     fs::write(herdr.path().join("launch_endpoint.txt"), local.addr().to_string()).unwrap();
     let lan = from_source(&app, LAN_SOURCE);
@@ -240,7 +240,7 @@ async fn session_identity_fork_groups_retro_submits_only_the_selected_verified_f
             {"agentId":"retro-group","sessionId":"later-decoy","harness":"omp","sessionName":"same name","cwd":root.path(),"sessionFile":decoy,"firstRecordedAt":2}
         ]
     }));
-    let app = herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff));
+    let app = pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff));
     let local = common::TestServer::start_app(app.clone()).await;
     fs::write(herdr.path().join("launch_endpoint.txt"), local.addr().to_string()).unwrap();
     let lan = from_source(&app, LAN_SOURCE);

@@ -26,7 +26,7 @@ async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
         let mut config = config(&root, &herdr);
         let roots = root.path().join("paths.toml");
         fs::write(&roots, "[core.roots]\nteam = 'team'\n").unwrap();
-        config.roots = herdr_bot::paths::Roots::load(&roots).unwrap();
+        config.roots = pi_argonauts::paths::Roots::load(&roots).unwrap();
         let absolute = root.path().join("absolute");
         let shared = root.path().join("shared");
         fs::create_dir(&shared).unwrap();
@@ -197,7 +197,7 @@ skills = '${{features.translate.base}}/skills'
 command = '{command}'
 invalid = '/*unset*/'
 "#)).unwrap();
-        config.roots = herdr_bot::paths::Roots::load(&file).unwrap();
+        config.roots = pi_argonauts::paths::Roots::load(&file).unwrap();
         let package = write_suite(&config.suites.directory, "translation", json!({
             "name":"Translate", "harness":"omp", "skills":["${features.translate.skills}"]
         }));
@@ -308,11 +308,11 @@ impl Drop for OwnedVolumeDirectory {
 // consumption must preserve both the declared link and its target.
 #[cfg(windows)]
 #[tokio::test]
-#[ignore = "requires HERDR_BOT_MANUAL_SYMLINKS=1 and HERDR_BOT_SYMLINK_SECOND_DRIVE (e.g. E:/)"]
+#[ignore = "requires PI_ARGONAUTS_MANUAL_SYMLINKS=1 and PI_ARGONAUTS_SYMLINK_SECOND_DRIVE (e.g. E:/)"]
 async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_failed_rebuild() {
     use std::os::windows::fs::{FileTypeExt, symlink_file};
-    assert_eq!(std::env::var("HERDR_BOT_MANUAL_SYMLINKS").as_deref(), Ok("1"), "explicit real symlink opt-in is required");
-    let second = PathBuf::from(std::env::var_os("HERDR_BOT_SYMLINK_SECOND_DRIVE")
+    assert_eq!(std::env::var("PI_ARGONAUTS_MANUAL_SYMLINKS").as_deref(), Ok("1"), "explicit real symlink opt-in is required");
+    let second = PathBuf::from(std::env::var_os("PI_ARGONAUTS_SYMLINK_SECOND_DRIVE")
         .expect("BLOCKED: supply an existing second disk root; do not install, mount or elevate"));
     let root = TempDir::new("true Suite symlinks");
     assert!(second.is_absolute() && second.is_dir(), "second volume must already exist");
@@ -513,7 +513,7 @@ async fn mcp_plugin_root_tokens_keep_per_launch_state_private() {
 
 #[test]
 fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_rewrite_it() {
-    use herdr_bot::{suites::Suites, tasks::{Task, Tasks}};
+    use pi_argonauts::{suites::Suites, tasks::{Task, Tasks}};
     use std::{sync::{Arc, Barrier}, thread, time::SystemTime};
 
     let root = TempDir::new("concurrent immutable cache");

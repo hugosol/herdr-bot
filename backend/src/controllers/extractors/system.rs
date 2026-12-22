@@ -51,7 +51,7 @@ impl<S: Send + Sync> FromRequestParts<S> for LocalSessionSource {
 }
 
 pub(crate) fn credentials(headers: &HeaderMap) -> Result<Option<sessions::Credentials<'_>>, sessions::SessionEventError> {
-    let mut ids = headers.get_all("x-herdr-agent-id").iter();
+    let mut ids = headers.get_all("x-argo-agent-id").iter();
     let mut tokens = headers.get_all(AUTHORIZATION).iter();
     let (id, token) = (ids.next(), tokens.next());
     if id.is_none() && token.is_none() { return Ok(None); }

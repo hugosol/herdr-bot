@@ -3,7 +3,7 @@ mod common;
 
 use std::{path::Path, sync::{Arc, atomic::{AtomicU64, Ordering}}};
 use common::{AgentCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
-use herdr_bot::{Config, PowerOff, PowerOffFailure};
+use pi_argonauts::{Config, PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 
 struct NeverPowerOff;
@@ -16,7 +16,7 @@ fn config(root: &TempDir) -> Config {
 }
 
 async fn start(config: &Config) -> TestServer {
-    TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await
+    TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await
 }
 
 async fn register(server: &TestServer, id: &str, name: &str, kind: &str) -> HttpResponse {
@@ -43,7 +43,7 @@ fn denied(response: &HttpResponse, status: u16, code: &str) {
 struct ManagedLaunch {
     server: TestServer,
     host: common::HerdrFixture,
-    clock: Arc<herdr_bot::clock::ManualClock>,
+    clock: Arc<pi_argonauts::clock::ManualClock>,
     id: String,
     cwd: std::path::PathBuf,
     correlation: Value,
@@ -60,10 +60,10 @@ impl ManagedLaunch {
         config.tasks.storage_file = root.path().join("tasks.json");
         config.docks.registry_file = root.path().join("docks.json");
         config.agent_host = crate::common::tui(host.executable());
-        let clock = Arc::new(herdr_bot::clock::ManualClock::new());
-        let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(
-            herdr_bot::sessions::SessionPolicy::from_seconds(120, 120), clock.clone()));
-        let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
+        let clock = Arc::new(pi_argonauts::clock::ManualClock::new());
+        let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy_and_clock(
+            pi_argonauts::sessions::SessionPolicy::from_seconds(120, 120), clock.clone()));
+        let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
         let addr = server.addr();
         let post = |path: &'static str, data: Value, status| async move {
             let response = post_json_over_tcp(addr, path, &data.to_string()).await;
@@ -173,7 +173,7 @@ async fn session_identity_fork_groups_committed_registration_without_receipt_sta
 }
 
 struct ServerClock(AtomicU64);
-impl herdr_bot::clock::Clock for ServerClock {
+impl pi_argonauts::clock::Clock for ServerClock {
     fn now(&self) -> std::time::Instant { std::time::Instant::now() }
     fn unix_millis(&self) -> u64 { self.0.load(Ordering::SeqCst) }
 }
@@ -185,8 +185,8 @@ async fn session_identity_fork_groups_explicit_retry_allocates_only_the_first_sa
     let root = TempDir::new("connect-history-time");
     let config = config(&root);
     let clock = Arc::new(ServerClock(AtomicU64::new(1_700_000_001_000)));
-    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
-    let server = TestServer::start_app(herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
+    let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy_and_clock(config.sessions.policy(), clock.clone()));
+    let server = TestServer::start_app(pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), sessions)).await;
     let blocked = common::HistoryWriteBlock::new(&config.data_directory);
     denied(&register(&server, "native-id", "Never saved", "root").await, 500, "history-save-failed");
     drop(blocked);
@@ -223,7 +223,7 @@ async fn session_identity_fork_groups_unreadable_and_invalid_storage_are_never_o
     let agent = AgentCredentials::from_registration(&register(&server, "preserved-native-id", "Exact original", "root").await);
     let original = common::history_snapshot(&config.data_directory);
     let expected = history(&server).await;
-    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
     db.execute_batch("ALTER TABLE sessions RENAME TO unavailable_sessions").unwrap();
     denied(&get_over_tcp(server.addr(), "/api/agents/history").await, 500, "history-unreadable");
     let update = agent.event(server.addr(), "session", Some(json!({
@@ -270,7 +270,7 @@ async fn session_identity_fork_groups_root_write_failure_preserves_prior_unresol
     denied(&register(&server, "last-unsolved", "Saved name", "unknown").await, 409, "session-ungrouped");
     let before = history(&server).await;
     let original = common::history_snapshot(&config.data_directory);
-    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
     db.execute_batch("
         CREATE TRIGGER deny_link BEFORE UPDATE ON sessions WHEN NEW.agent_id IS NOT NULL
         BEGIN SELECT RAISE(ABORT, 'membership unavailable'); END;

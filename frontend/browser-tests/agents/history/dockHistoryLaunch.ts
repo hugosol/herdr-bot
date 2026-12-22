@@ -28,7 +28,7 @@ export async function beginDockAgent(page: Page, server: E2EServer, dock: string
 export function launchReporter(server: E2EServer, harness: 'omp' | 'pi', cwd: string, sessionId: string, sessionFile?: string) {
   const argv = server.herdrCalls().findLast(c => c.kind === 'tab_create')?.argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
-  const launchId = env('HERDR_BOT_LAUNCH_ID')
+  const launchId = env('PI_ARGONAUTS_LAUNCH_ID')
   expect(launchId).toBeTruthy()
   const started = fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8')
   const facts = { harness, cwd, pid: JSON.parse(started.trim().split('\n').at(-1)!).pid, sessionFile }

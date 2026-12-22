@@ -22,7 +22,7 @@ for (const controls of [true, false]) {
         export default {
           ${controls ? 'focus() { throw Error("missing target") }, close() { throw Error("missing target") },' : ''}
           async launch({env, cwd}, config, bind) {
-            fs.appendFileSync(cwd + '/launches', env.HERDR_BOT_LAUNCH_ID + '\\n')
+            fs.appendFileSync(cwd + '/launches', env.PI_ARGONAUTS_LAUNCH_ID + '\\n')
             while (!fs.existsSync(cwd + '/pid')) await delay(10)
             bind({pid: Number(fs.readFileSync(cwd + '/pid'))})
             while (!fs.existsSync(cwd + '/admitted')) await delay(10)

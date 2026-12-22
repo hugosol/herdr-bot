@@ -2,64 +2,17 @@
 
 本页保留部署、页面操作、历史迁移与开发验收；执行所需的共享约定见 [Task、Suite 与 Agent 参考](../meta-data/docs/usage.md)。
 
-发布版见[安装、初始化与升级](GETTING-STARTED.md)。从源码构建或生成两个 ZIP 见 [README](../README.cn.md#构建与运行)。显式指定的 `--config` 优先。否则服务先查找 EXE 旁的 `herdr-bot.toml`，仅在文件不存在时查找当前工作目录。从仓库根目录执行 `cargo run --release --manifest-path backend/Cargo.toml --bin herdr-bot` 即可使用这一回退。
+发布版见[安装、初始化与升级](GETTING-STARTED.md)。从源码构建或生成两个 ZIP 见 [README](../README.cn.md#构建与运行)。显式指定的 `--config` 优先。否则服务先查找 EXE 旁的 `pi-argonauts.toml`，仅在文件不存在时查找当前工作目录。从仓库根目录执行 `cargo run --release --manifest-path backend/Cargo.toml --bin pi-argonauts` 即可使用这一回退。
 
-源码版与发布版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://herdr-bot.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
+源码版与发布版默认只监听 `127.0.0.1:18787`。允许局域网访问后，其他设备可使用服务启动日志中的 `http://pi-argonauts.local:<端口>/`。名称无法解析时，使用服务主机的局域网 IPv4 地址。手机上的 `127.0.0.1` 指向手机自身。服务没有身份验证，只在可信局域网使用。
 
 ## 升级前检查
 
-先停服，备份安装目录、配置、定义和运行数据。普通 Agent 和 Console 历史目录共用运行数据目录下的 `herdr-bot.db`。启动时缺库会新建版本 4 的空库，不导入旧 JSON，也不自动升级旧库。升级包不会转换旧 Suite 清单、旧配置键或搬移 Task。
+从旧项目名切换时，先停止所有写入进程，备份配置、定义、安装目录和实际的运行数据根。确认已使用版本 4 数据库及当前的配置、Task 和 Dock 格式。更早的安装先在独立副本中按源码提交 `7865239f` 的升级指南处理，版本 1 的历史导入工具在提交 `75dc3d07` 中。
 
-**版本 1 数据库必须先升级到版本 2，即使没有 Console 历史。** 只有旧原生目录或版本 2 需要补导时也可执行。此工具已退役。请在源码提交 `75dc3d07` 的根目录运行以下命令，将 `.data` 替换为运行数据目录独立副本的绝对路径。版本 3 和 4 不要执行。发布版见[升级并保留数据](GETTING-STARTED.md#升级并保留数据)。
+源码版先按[仓库更名指引](rename-repositories.md)处理仓库地址和目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新产品文件。两者都须在新根目录用 Python 3.11 或更高版本执行 `python scripts/migrate-pi-argonauts.py --root .`，核对预览后追加 `--apply`。若数据根为自定义路径，先核对它仍指向原数据，不能让服务在其他目录新建空库。
 
-```powershell
-cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-orchestrate-history -- --data .data
-cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-orchestrate-history -- --data .data --apply
-```
-
-先核对第一条命令的预览，再执行第二条。工具将版本 1 的库备份为同目录的 `herdr-bot.v1.<编号>.db`，升级到版本 2，并从 `pi-durable-native/<旧 ID>/chat.json` 导入历史目录。已有记录和无效格式会跳过。保留旧文件，不搬移原生对话。导入失败时数据库事务回滚，解决报错后可重跑。只有原生目录而没有数据库时，工具可新建库并导入。
-
-先移除旧定义中的命名规则。升级旧定义前，逐个列出主 Task 文件、各 Suite 的 Task 文件以及 Trigger 文件，先预览，再核对并追加 `--apply`。只传实际存在的文件；两类参数均可重复。迁移仅移除 Task 的 `chatName` 和 Trigger 主动作、降级动作发起快照的 `chatNameRule`，不要传入历史文件或数据库。
-
-```powershell
-cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-chat-names -- --tasks D:/Bot/meta-data/tasks.json --tasks D:/Bot/meta-data/suites/review/tasks.json --triggers D:/Bot/meta-data/triggers.json
-```
-
-新版只读取[按依赖组织的声明](adr/0030-unified-dependency-declarations.md)。仓库和新安装包中的根声明及随包 Suite 已更新。**只离线迁移自己保留的旧文件**，包括既有部署中继续使用的 Suite。不要用旧根声明覆盖新文件。没有旧文件可跳过这一步。
-
-在新版源码根目录运行以下命令预览。示例假定自定义部署放在 `D:/Bot`。按实际文件增删参数，每种都可重复。`--config` 用于本机配置或自管的主配置，`--root-setup` 仅用于自管的根声明，`--suite-setup` 用于各包声明，`--json` 用于含旧配置引用的定义。
-
-```powershell
-cargo run --locked --manifest-path backend/Cargo.toml --bin migrate-config -- --config D:/Bot/config.toml --root-setup D:/Bot/setup.toml --suite-setup D:/Bot/meta-data/suites/review/setup.toml --json D:/Bot/meta-data/suites/review/tasks.json
-```
-
-默认只预览。核对每个键的归属、引用和本机值，有冲突先解决，再在同一命令末尾追加 `--apply` 写入。工具转换旧声明和本机 `environment.<依赖键>.path`，仍支持[四项内置配置及其引用](adr/0029-capability-scope-and-startup-requirements.md#一次性迁移配置键)和旧 `requires` 的迁移。Suite JSON 的 `${environment.…}` 入口引用保持不变。更早的 `core.node`、`core.chat.pi-durable.node` 若仍存在，先核对要保留的程序，按[手动指定程序](../setup.md#手动指定程序)合并为一个入口，移除旧键。
-
-如果还在使用旧的集中式 Suite 清单或历史 JSON，先在独立副本中使用包含转换工具的历史版本（源码提交 `acba8eb`），按该版本的说明完成转换并核对数据。不要先用新版写入历史。已使用当前格式的部署不需要这一步。
-
-完成上述旧格式转换后，保持停服。用 Python 3.11 或更高版本在新版源码根目录运行以下命令。将 `D:/Bot` 换成安装根目录，不要指向 `.data`。
-
-```powershell
-python scripts/migrate-agents.py --root D:/Bot
-python scripts/migrate-agents.py --root D:/Bot --apply
-```
-
-脚本不跟随链接，也不处理根目录外的文件。如果本机配置、定义或运行数据在外部目录，先在独立的安装副本下放入这些文件的副本，将副本中的路径指向对应位置。迁移完成后恢复原路径设置，再将转换后的文件放回各自的目录。
-
-核对第一条命令列出的配置、定义、业务记录和数据库。确认目标无误后再执行第二条。脚本在运行数据目录的 `pre-adr0032-<唯一标识>/` 下备份原库和待改文件。脚本转换结构化引用，将版本 2 的数据库升至版本 3，保留已有标识、备忘、历史、委派关联和用户文本。数据库升级失败时事务回滚。服务启动不会自动迁移。
-
-### 从版本 3 升级到版本 4
-
-已是版本 3 的安装直接从这一步开始。保持停服，先预览，再核对并执行。服务启动不自动升级。
-
-```powershell
-python scripts/migrate-docks.py --root D:/Bot
-python scripts/migrate-docks.py --root D:/Bot --apply
-```
-
-脚本在运行数据目录的 `pre-adr0033-<唯一标识>/` 中备份数据库和待改文件。登记列表改为 `docks.json`，本机配置改用 `core.roots.dock_parent`。脚本同步转换定义、`meta-data/scripts/` 下的脚本、运行记录和安装目录内的 `.manager-dock/` 材料。其他仓库不在迁移范围。遇到同名目标或无法判定的引用时，解决列出的冲突后重新预览。回退时停服并一起恢复旧程序、配置、定义、材料和数据。
-
-同步更新 pi-pidgin 和验收工具。旧 `/api/zones` 接口及旧字段不再可用，阅读器书签要将 `readerZone` 改为 `readerDock`。
+服务不自动迁移。更名不提升数据库结构版本，不修改历史工作目录。同步更新 pi-pidgin 和验收工具。重新打开页面时改用 `pi-argonauts.local` 或原 IP 地址，浏览器最近使用的 Task 和 Dock 需要重新选择。
 
 ## Console 平台支持与工具权限
 
@@ -132,7 +85,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 
 ## 本机根目录与解析规则
 
-源码版和发布版首次启动时都在 `herdr-bot.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)设置要用的目录后重启。三个目录未填写时仍可正常启动，使用相应能力时再提示缺失的配置键。系统配置 `herdr-bot.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
+源码版和发布版首次启动时都在 `pi-argonauts.toml` 旁生成 `config.toml`。打开 **Config**，按[本机填写说明](../setup.md)设置要用的目录后重启。三个目录未填写时仍可正常启动，使用相应能力时再提示缺失的配置键。系统配置 `pi-argonauts.toml` 通过顶层 `local_file` 指定本机文件，位置相对服务配置目录。启动时按部署根和各 Suite 包的 `setup.toml` 补缺，不覆盖已填值。隔离部署可以省略 `local_file`，将全部设置放在自己的服务 TOML 中，服务不会将声明写入主文件。
 
 旧源码版如果只需更改文件名，停服备份后将 `config.local.toml` 重命名为 `config.toml`，再启动新版。若两个文件都存在，先核对并合并设置，不要直接覆盖。服务只读取 `local_file` 指定的文件，不自动查找旧名。
 
@@ -142,7 +95,7 @@ Map 的 Bot 引用继续选择目标。嵌套 Map 由 pi-durable 原生流程执
 - 交付配置中的 Task、Bot、Map、Suite 包及运行说明引用 `core.roots.meta_data`；历史、Dock 登记、Run 和迁移标记引用 `core.roots.data`。运行数据路径由此根目录统一推导。静态页面仍通过 `core.roots.project` 定位。已有部署先做[升级前检查](#升级前检查)。
 - Dock 本机绑定、Agent 历史及 Run 中的实际路径仍属于运行数据，不随配置迁移或改写。
 
-`core` 表示 herdr-bot 的内置能力，`features` 表示用户无需修改 herdr-bot 源码就能通过 Suite 添加的扩展能力。Suite 能引用内置能力，不代表它能提供这项能力。不要按 `core` 前缀判断启动必需项。例如 `core.node` 和 `core.hc` 都是核心环境依赖，正常启动需要 Node.js，只有 Herdr App 托管用到 `hc`。
+`core` 表示 Pi-Argonauts 的内置能力，`features` 表示用户无需修改 Pi-Argonauts 源码就能通过 Suite 添加的扩展能力。Suite 能引用内置能力，不代表它能提供这项能力。不要按 `core` 前缀判断启动必需项。例如 `core.node` 和 `core.hc` 都是核心环境依赖，正常启动需要 Node.js，只有 Herdr App 托管用到 `hc`。
 
 `core.roots` 保存基础目录，`core.server` 保存监听地址，`core.agent_host` 保存宿主设置，`core.agent` 保存固定接入工具与 Harness 数据目录。Suite 资源按 `features.suite.skills`、`mcp`、`lsp`、`dap`、`extensions`、`repositories` 分类，也可自行命名 `features` 分组。清理参考目录位于 `features.cleanup.temp`。
 
@@ -187,7 +140,7 @@ features.suite.dap.codelldb = "/*unset*/"
 
 共享文件中的 `[sessions]`、`[scheduler]`、`[tasks]` 等业务段保持原名，只更新其中的引用，例如 `${core.roots.meta_data}/tasks.json`。Config 页面按原始 TOML 层级显示这些分组。
 
-只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin herdr-paths -- --config herdr-bot.toml`。它输出 JSON，不启动服务或创建业务目录。`--paths` 仍用于隔离验收的独立依赖根清单，不是服务的第二套配置源。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
+只读查看根解析结果：`cargo run --quiet --manifest-path backend/Cargo.toml --bin pi-argonauts-paths -- --config pi-argonauts.toml`。它输出 JSON，不启动服务或创建业务目录。`--paths` 仍用于隔离验收的独立依赖根清单，不是服务的第二套配置源。隔离验收如何指定依赖位置见[测试指引](agents/testing.md)。
 
 ### Config 只读页面
 
@@ -287,7 +240,7 @@ App 模式下，`HERDR_APP_HOME` 指向所选窗口。新 Tab 中的启动包装
 
 新建或恢复 Agent 时，如果提示找不到指定名称的 Space 或 Workspace，请在所选宿主中创建这个本机容器，或将 `workspace_name` 改为已有的本机容器名称并重启后端。若提示无法查询列表，先确认宿主正在运行。查询失败不代表容器不存在。
 
-以下示例选用 App。TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见 `herdr-bot.toml`：
+以下示例选用 App。TUI 的 `executable` 为 `herdr` 命令。完整的三种注册见 `pi-argonauts.toml`：
 
 ```toml
 [core.agent_host]
@@ -302,7 +255,7 @@ implementations.app.config = { workspace_name = 'bot-playground', app_executable
 
 TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi 将原生 OSC 7501 写入所选 App Tab 的 core 终端，不加载 TUI 状态扩展。App 需要支持 OSC 7501 的 agent 与 core；OMP 保持 `terminal.programStatus` 启用（默认），Pi 默认与终端协商（不要设置 `PI_PROGRAM_STATUS=0`）。
 
-声音只由当前宿主决定。TUI 使用自己的 `[ui.sound]`，App 使用自己的 `settings.json` 中的 `sounds`；两端各自处理自定义声音和焦点抑制。herdr-bot 不播放声音；初始化 ready、connect-bot 会话状态和报告投递不是播音指令。复现和取证步骤见[原生提醒专项](agents/testing.md#原生提醒专项p47p48)。
+声音只由当前宿主决定。TUI 使用自己的 `[ui.sound]`，App 使用自己的 `settings.json` 中的 `sounds`；两端各自处理自定义声音和焦点抑制。Pi-Argonauts 不播放声音；初始化 ready、connect-bot 会话状态和报告投递不是播音指令。复现和取证步骤见[原生提醒专项](agents/testing.md#原生提醒专项p47p48)。
 
 ### server 固定操作
 
@@ -382,12 +335,12 @@ $ScraplingPython = Join-Path (uv tool dir) 'scrapling/Scripts/python.exe'
 
 ## 动态脚本验收
 
-产品内的 HTTP 和文件回归见[脚本测试指引](agents/testing.md#typescript-空白创建公开-http文件回归)。外部验证项目保留 `accept-rust-script-bots` 入口名；按[隔离与授权规则](agents/testing.md)设置 `$TESTER`、`$BOT`，并从对应产品 worktree 构建页面、`herdr-bot`、`herdr-fixture`、`herdr-paths` 和 `safe_shutdown_shell`，使用独占的绝对 `CARGO_TARGET_DIR`。Toolkit 也须使用本次指定 worktree 的已准备依赖和 OMP dock。
+产品内的 HTTP 和文件回归见[脚本测试指引](agents/testing.md#typescript-空白创建公开-http文件回归)。外部验证项目保留 `accept-rust-script-bots` 入口名；按[隔离与授权规则](agents/testing.md)设置 `$TESTER`、`$BOT`，并从对应产品 worktree 构建页面、`pi-argonauts`、`herdr-fixture`、`pi-argonauts-paths` 和 `safe_shutdown_shell`，使用独占的绝对 `CARGO_TARGET_DIR`。Toolkit 也须使用本次指定 worktree 的已准备依赖和 OMP dock。
 
 ```powershell
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-rust-script-bots `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-rust-script-bots `
   --toolkit-worktree $TOOLKIT_WT `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --static-dir (Join-Path $BOT 'backend/static') `
   --native-entry (Join-Path $TOOLKIT_WT 'scripts/rust-script-acceptance.ts') `
   --isolation-config $ISOLATION_JSON --evidence-dir $NEW_EVIDENCE_DIR

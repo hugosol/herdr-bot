@@ -2,7 +2,7 @@
 
 按[测试指引](agents/testing.md)设置 `$TESTER`、`$BOT`，并遵守通用隔离和取证规则。
 
-在 Windows 上用实际安装的 Herdr TUI 和 OMP，从当前 herdr-bot worktree 的公开 Task／Agent HTTP 发起和恢复。Runner 使用真实 OMP 原生交互及 Session 历史，受控模型只返回明确的本地工具调用，不替宿主执行工具，也不填写历史、状态或工具结果。它不使用用户 credential、既有会话或全局配置。不要同时运行其他占用已经配对的原生／全仓验收。
+在 Windows 上用实际安装的 Herdr TUI 和 OMP，从当前 Pi-Argonauts worktree 的公开 Task／Agent HTTP 发起和恢复。Runner 使用真实 OMP 原生交互及 Session 历史，受控模型只返回明确的本地工具调用，不替宿主执行工具，也不填写历史、状态或工具结果。它不使用用户 credential、既有会话或全局配置。不要同时运行其他占用已经配对的原生／全仓验收。
 
 ## 安装选择与构建
 
@@ -13,7 +13,7 @@ $Toolkit = 'C:/absolute/toolkit-worktree'
 $Config = 'C:/absolute/pstack-owned-installations.json'
 $Evidence = 'C:/absolute/pstack-new-evidence'
 $env:CARGO_TARGET_DIR = 'C:/absolute/fresh-exclusive-pstack-cargo'
-$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe'
+$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe'
 $SafeShell = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
 
 Set-Location "$BOT/frontend"
@@ -23,7 +23,7 @@ npm --prefix frontend run build
 cargo build --manifest-path backend/Cargo.toml --locked --bins --example safe_shutdown_shell --example recovery_herdr_proxy
 Set-Location $Toolkit
 bun install --frozen-lockfile
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-pstack-suite `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-pstack-suite `
   --toolkit-worktree $Toolkit `
   --backend $Backend --isolated-config $Config --cases all --evidence-dir $Evidence
 ```
@@ -59,9 +59,9 @@ npm --prefix frontend test
 npm --prefix frontend run test:browser:build
 
 Set-Location $Toolkit
-$env:HERDR_BOT_REPO = $BOT
-$env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
-$env:HERDR_BOT_BINARY = $SafeShell
+$env:PI_ARGONAUTS_REPO = $BOT
+$env:PI_ARGONAUTS_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
+$env:PI_ARGONAUTS_BINARY = $SafeShell
 $env:OMP_BASELINE_RECORD_ROOT = 'C:/absolute/original-toolkit-checkout'
 $env:HARNESS_ACCEPTANCE_EVIDENCE_DIR = 'C:/absolute/owned-toolkit-check-results'
 bun run typecheck
@@ -79,9 +79,9 @@ Toolkit 的 dock 使用安全关机壳；原生专项的 `--backend` 使用生�
 ```powershell
 $Toolkit = 'C:/absolute/toolkit-worktree'
 $NewPackageEvidence = 'C:/absolute/pstack-package-evidence-new'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" check-pstack-delivery `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" check-pstack-delivery `
   --toolkit-worktree $Toolkit --evidence-dir $NewPackageEvidence
-$env:HERDR_BOT_WORKTREE = $BOT
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 python "$TESTER/scripts/check-pstack-delivery.test.py" $Toolkit
 ```
 

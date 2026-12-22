@@ -3,13 +3,13 @@
 mod common;
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
 use common::{HerdrFixture, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("Resume must not power off") }
 }
-fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> herdr_bot::Config {
+fn setup(root: &TempDir, herdr: &HerdrFixture, kind: &str) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -44,7 +44,7 @@ async fn session_identity_fork_groups_pi_and_omp_mutating_timeouts_expose_only_o
             let mut behavior = json!({});
             behavior[if stage == "tab" { "tab_create_gate" } else { "agent_start_gate" }] = json!({"wait_for_file":root.path().join("never-release"),"timeout_ms":120000});
             herdr.set_behavior(behavior);
-            let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+            let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
             let addr = server.addr();
             let first = tokio::spawn(resume(addr, kind));
             wait_call(&herdr, if stage == "tab" { "tab_create" } else { "agent_start" }, 1).await;
@@ -83,7 +83,7 @@ async fn session_identity_fork_groups_lost_start_reply_is_unconfirmed_without_re
         let herdr = HerdrFixture::new("Resume lost start reply");
         let config = setup(&root, &herdr, kind);
         herdr.set_behavior(json!({"agent_start_fault":"lost-reply"}));
-        let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let reply = resume(server.addr(), kind).await;
         assert_eq!(reply.status, 502, "{kind}: {}", reply.body);
         let body: Value = serde_json::from_str(&reply.body).unwrap();
@@ -123,7 +123,7 @@ async fn session_identity_fork_groups_missing_evidence_retains_target_without_fo
         let config = setup(&root, &herdr, kind);
         let reference = json!({"agent":kind,"source":format!("herdr:{kind}"),"kind":"id","value":"timeout-native"});
         herdr.set_behavior(json!({"manual_launch_events":true,"native_session":report_native.then_some(&reference)}));
-        let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+        let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
         let addr = server.addr();
         std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
         let first = tokio::spawn(resume(addr, kind));

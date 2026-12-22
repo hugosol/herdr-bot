@@ -22,27 +22,27 @@ fn config_with_operations(
     start_working_directory: &Path,
     stop_script: &Path,
     stop_working_directory: &Path,
-) -> herdr_bot::Config {
-    herdr_bot::Config {
+) -> pi_argonauts::Config {
+    pi_argonauts::Config {
         listen_addr: "0.0.0.0:0".to_string(),
-        operations: herdr_bot::Operations {
-            start: herdr_bot::OperationBinding {
+        operations: pi_argonauts::Operations {
+            start: pi_argonauts::OperationBinding {
                 script: start_script.to_path_buf(),
                 working_directory: start_working_directory.to_path_buf(),
             },
-            stop: herdr_bot::OperationBinding {
+            stop: pi_argonauts::OperationBinding {
                 script: stop_script.to_path_buf(),
                 working_directory: stop_working_directory.to_path_buf(),
             },
             app: None,
         },
-        mdns: herdr_bot::MdnsConfig::default(),
-        shutdown: herdr_bot::ShutdownConfig::default(),
-        sessions: herdr_bot::SessionsConfig::default(),
-        docks: herdr_bot::DocksConfig::default(),
-        tasks: herdr_bot::TasksConfig::default(),
-        git: herdr_bot::GitConfig::default(),
-        scheduler: herdr_bot::SchedulerConfig::default(),
+        mdns: pi_argonauts::MdnsConfig::default(),
+        shutdown: pi_argonauts::ShutdownConfig::default(),
+        sessions: pi_argonauts::SessionsConfig::default(),
+        docks: pi_argonauts::DocksConfig::default(),
+        tasks: pi_argonauts::TasksConfig::default(),
+        git: pi_argonauts::GitConfig::default(),
+        scheduler: pi_argonauts::SchedulerConfig::default(),
         ..common::config(start_script, start_working_directory)
     }
 }
@@ -55,7 +55,7 @@ async fn selected_backend_uses_its_own_fixed_operation_pair() {
     let root = tree.root();
     let (success, failure) = scripts(&tree);
     for (backend, start_exit, stop_exit) in [("", 0, 3), ("backend = 'tui'", 0, 3), ("backend = 'app'", 3, 0)] {
-        let config = herdr_bot::Config::from_toml_at(&format!(r#"
+        let config = pi_argonauts::Config::from_toml_at(&format!(r#"
 core.server.listen_addr = '127.0.0.1:0'
 core.roots.project = '{}'
 [core.herdr]
@@ -75,7 +75,7 @@ script = '{}'
 working_directory = '{}'
 "#, common::repo_fixtures_dir().parent().unwrap().display(), success.display(), root.display(), failure.display(), root.display(),
     failure.display(), root.display(), success.display(), root.display()), &root.join("backend.toml")).unwrap();
-        let app = herdr_bot::app(&config);
+        let app = pi_argonauts::app(&config);
         for (operation, exit_code) in [("start", start_exit), ("stop", stop_exit)] {
             let (status, actual) = common::post_operation(app.clone(), operation).await;
             assert_eq!(status, StatusCode::OK);
@@ -104,14 +104,14 @@ async fn unresolved_streaming_only_blocks_the_selected_action() {
         if overrides {
             let mut stop = config.operations.stop.clone();
             stop.working_directory = "${core.operations.streaming}/private-directory".into();
-            config.operations.app = Some(herdr_bot::config::AppOperationBindings {
+            config.operations.app = Some(pi_argonauts::config::AppOperationBindings {
                 start: config.operations.start.clone(),
                 stop,
             });
         }
         config.operations.start.script = "${core.operations.streaming}/private-script.bat".into();
         let config = common::load_local_config(config, tree.root(), "core.operations.streaming = '/*unset*/'");
-        let app = herdr_bot::app(&config);
+        let app = pi_argonauts::app(&config);
 
         let (status, body) = common::post_operation(app.clone(), blocked).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -174,7 +174,7 @@ async fn two_operations_invoke_their_own_bound_scripts_with_their_configured_wor
     fs::create_dir_all(&stop_directory).expect("创建停止工作目录");
     let (start_script, stop_script) = scripts(&tree);
 
-    let app = herdr_bot::app(&config_with_operations(
+    let app = pi_argonauts::app(&config_with_operations(
         &start_script,
         &start_directory,
         &stop_script,
@@ -250,7 +250,7 @@ async fn two_operations_invoke_their_own_bound_scripts_with_their_configured_wor
 async fn unknown_operation_names_are_rejected_with_a_category_and_without_running_any_script() {
     let tree = FixtureTree::new("unknown-operation");
     let (start_script, stop_script) = scripts(&tree);
-    let app = herdr_bot::app(&config_with_operations(
+    let app = pi_argonauts::app(&config_with_operations(
         &start_script,
         &tree.operations(),
         &stop_script,
@@ -307,7 +307,7 @@ async fn unknown_operation_names_are_rejected_with_a_category_and_without_runnin
 async fn parameter_carrying_requests_are_rejected_without_running_any_script() {
     let tree = FixtureTree::new("override-attempts");
     let (start_script, stop_script) = scripts(&tree);
-    let app = herdr_bot::app(&config_with_operations(
+    let app = pi_argonauts::app(&config_with_operations(
         &start_script,
         &tree.operations(),
         &stop_script,
@@ -402,7 +402,7 @@ async fn parameter_carrying_requests_are_rejected_without_running_any_script() {
 async fn non_post_methods_never_run_the_bound_scripts() {
     let tree = FixtureTree::new("non-post");
     let (start_script, stop_script) = scripts(&tree);
-    let app = herdr_bot::app(&config_with_operations(
+    let app = pi_argonauts::app(&config_with_operations(
         &start_script,
         &tree.operations(),
         &stop_script,

@@ -242,7 +242,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     const operation = await page.request.post(`${server.baseURL}/api/operations/start`)
     expect(operation.ok()).toBe(false)
     expect(fs.existsSync(path.join(path.dirname(server.configPath), 'operations', 'calls.tsv'))).toBe(false)
-    expect(fs.existsSync(path.join(server.dataDirectory, 'herdr-bot.db'))).toBe(false)
+    expect(fs.existsSync(path.join(server.dataDirectory, 'pi-argonauts.db'))).toBe(false)
     expect(requests).toEqual(['GET /api/config/mode', 'GET /api/config/source'])
 
     fs.appendFileSync(server.localConfigPath, `\n[environment.core.node.executable]\ntype = 'file'\nentry = '${process.execPath}'\n`)

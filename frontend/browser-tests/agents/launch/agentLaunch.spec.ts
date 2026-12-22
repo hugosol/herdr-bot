@@ -47,7 +47,7 @@ async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
 
 /** 预建普通目录与 Git 工作树，并把它们登记到真实服务。 */
 async function prepareDocks(baseURL: string) {
-  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot docks '))
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts docks '))
   const normal = path.join(dockRoot, 'alpha')
   const git = path.join(dockRoot, 'beta')
   fs.mkdirSync(normal)
@@ -353,8 +353,8 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   fs.writeFileSync(path.join(directory, 'herdr', 'agent-app-mode'), '')
   let config = fs.readFileSync(server.configPath, 'utf8')
     .replace("active = 'tui'", "active = 'app'")
-  if (process.env.HERDR_BOT_ROUTING_STATIC !== undefined) {
-    config = config.replace(/^static_directory = .*$/m, `static_directory = '${process.env.HERDR_BOT_ROUTING_STATIC}'`)
+  if (process.env.PI_ARGONAUTS_ROUTING_STATIC !== undefined) {
+    config = config.replace(/^static_directory = .*$/m, `static_directory = '${process.env.PI_ARGONAUTS_ROUTING_STATIC}'`)
   }
   fs.writeFileSync(server.configPath, config)
   await server.restart()
@@ -380,7 +380,7 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   expect(tabs).toHaveLength(1)
   expect(tabs[0].space).toBe('space-default')
   const { env, pid } = tabs[0].request
-  const data = { launchId: env.HERDR_BOT_LAUNCH_ID, harness: 'omp', cwd: docks.normalPath, pid }
+  const data = { launchId: env.PI_ARGONAUTS_LAUNCH_ID, harness: 'omp', cwd: docks.normalPath, pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-app-native', data })
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const connection = await registerAgent(server, 'browser-app-native', { harness: data.harness, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
@@ -447,7 +447,7 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   const argv = callsOfKind('tab_create')[0].argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
-  const data = { launchId: env('HERDR_BOT_LAUNCH_ID'), harness: 'omp', cwd: docks.normalPath, pid: JSON.parse(fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8').trim()).pid }
+  const data = { launchId: env('PI_ARGONAUTS_LAUNCH_ID'), harness: 'omp', cwd: docks.normalPath, pid: JSON.parse(fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8').trim()).pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
   await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)

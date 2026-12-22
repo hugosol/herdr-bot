@@ -46,7 +46,7 @@ test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口
 
 test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', async ({ page }) => {
   server = await startServer()
-  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot ui docks '))
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts ui docks '))
   const first = path.join(dockRoot, 'one', 'alpha')
   const second = path.join(dockRoot, 'two', 'alpha')
   fs.mkdirSync(first, { recursive: true })

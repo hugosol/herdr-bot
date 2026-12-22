@@ -55,7 +55,7 @@ implementations.tui.config = {{ workspace_name = 'bot-playground', executable = 
 [tasks]
 metadata_file = '{}'
 "#, std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("agent-host/herdr-tui/index.mts").display(), host.executable().display(), crate::common::test_metadata_file().display());
-        fs::write(root.path().join("herdr-bot.toml"), config).unwrap();
+        fs::write(root.path().join("pi-argonauts.toml"), config).unwrap();
         fs::create_dir(root.path().join("page")).unwrap();
         fs::write(root.path().join("page/index.html"), "owned trigger page").unwrap();
         for dir in ["selected", "task-default", "disabled", "unrelated-cwd"] {
@@ -67,9 +67,9 @@ metadata_file = '{}'
     pub(super) fn path(&self) -> &Path { self.root.path() }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-bot"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"));
         command.current_dir(self.path().join("unrelated-cwd"))
-            .arg("--config").arg(self.path().join("herdr-bot.toml"))
+            .arg("--config").arg(self.path().join("pi-argonauts.toml"))
             .stdin(Stdio::null());
         command
     }
@@ -94,7 +94,7 @@ metadata_file = '{}'
             loop {
                 let log = fs::read_to_string(&stdout).unwrap();
                 if let Some(addr) = log.lines().find_map(|line| {
-                    line.strip_prefix("[herdr-bot] 监听：http://")?.strip_suffix('/')?.parse().ok()
+                    line.strip_prefix("[pi-argonauts] 监听：http://")?.strip_suffix('/')?.parse().ok()
                 }) { break addr; }
                 assert!(backend.child.try_wait().unwrap().is_none(), "{log}\n{}", fs::read_to_string(&stderr).unwrap());
                 tokio::time::sleep(Duration::from_millis(20)).await;

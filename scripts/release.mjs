@@ -8,9 +8,9 @@ if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('需
 
 const root = resolve(import.meta.dirname, '..');
 const dist = join(root, 'dist');
-const output = join(dist, 'herdr-bot');
+const output = join(dist, 'pi-argonauts');
 if (['.data', 'config.toml', 'config.local.toml'].some(file => existsSync(join(output, file)))) {
-    throw new Error('dist/herdr-bot 含本机配置或运行数据，请先将该目录移出 dist');
+    throw new Error('dist/pi-argonauts 含本机配置或运行数据，请先将该目录移出 dist');
 }
 
 function run(command, args, cwd = root) {
@@ -23,7 +23,7 @@ function replace(text, pattern, value) {
 }
 
 function configurePortable(dir) {
-    const path = join(dir, 'herdr-bot.toml');
+    const path = join(dir, 'pi-argonauts.toml');
     let system = replace(readFileSync(path, 'utf8'), /^static_directory = .*$/m, 'static_directory = "${core.roots.project}/static"');
     system = replace(system, /^active = .*$/m, "active = 'direct' # direct、app 或 tui");
     writeFileSync(path, system);
@@ -31,12 +31,11 @@ function configurePortable(dir) {
 
 const manifest = ['--locked', '--manifest-path', 'backend/Cargo.toml'];
 const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--format-version=1', '--no-deps', ...manifest], { cwd: root, encoding: 'utf8' }));
-const { version } = metadata.packages.find(pkg => pkg.name === 'herdr-bot');
-const stem = `herdr-bot-${version}-windows-x64`;
-const binaries = ['herdr-bot', 'migrate-chat-names', 'migrate-config'];
+const { version } = metadata.packages.find(pkg => pkg.name === 'pi-argonauts');
+const stem = `pi-argonauts-${version}-windows-x64`;
 const common = [
-    ...binaries.map(name => name + '.exe'), 'herdr-bot.toml',
-    'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host', 'scripts', 'backend',
+    'pi-argonauts.exe', 'pi-argonauts.toml',
+    'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host', 'scripts',
 ];
 const archives = new Map([
     [`${stem}.zip`, [...common, 'meta-data']],
@@ -44,28 +43,24 @@ const archives = new Map([
 ]);
 
 const target = 'x86_64-pc-windows-msvc';
-run('cargo', ['build', '--release', '--target', target, ...manifest, ...binaries.flatMap(name => ['--bin', name])]);
+run('cargo', ['build', '--release', '--target', target, ...manifest, '--bin', 'pi-argonauts']);
 run(process.execPath, ['build.mjs'], join(root, 'pi-durable'));
 
 mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.release-'));
 try {
-    const dir = join(stage, 'herdr-bot');
+    const dir = join(stage, 'pi-argonauts');
     mkdirSync(dir);
     await buildAgentHost(dir);
-    for (const binary of binaries) {
-        const name = binary + '.exe';
-        copyFileSync(join(metadata.target_directory, target, 'release', name), join(dir, name));
-    }
+    copyFileSync(join(metadata.target_directory, target, 'release', 'pi-argonauts.exe'), join(dir, 'pi-argonauts.exe'));
     copyFileSync(join(root, 'pi-durable/dist/cli.mjs'), join(dir, 'lib/pi-durable.mjs'));
-    run('cmd.exe', ['/d', '/c', `npm --prefix frontend run build -- --outDir ../dist/${basename(stage)}/herdr-bot/static`]);
+    run('cmd.exe', ['/d', '/c', `npm --prefix frontend run build -- --outDir ../dist/${basename(stage)}/pi-argonauts/static`]);
 
     // Use one committed snapshot for declarations, product defaults and mutable definitions.
     const defaults = join(stage, 'defaults.tar');
     run('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--',
-        'herdr-bot.toml', 'setup.toml', 'setup.md', 'docs/GETTING-STARTED.md',
-        'scripts/migrate-agents.py', 'backend/database/002_to_003_agents.sql',
-        'scripts/migrate-docks.py', 'backend/database/003_to_004_docks.sql',
+        'pi-argonauts.toml', 'setup.toml', 'setup.md', 'docs/GETTING-STARTED.md',
+        'scripts/migrate-pi-argonauts.py',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json',
         'meta-data/bots', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/scripts', 'meta-data/docs']);
     run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', defaults], dir);

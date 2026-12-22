@@ -13,7 +13,7 @@ function session(agentId: string, sessionName: string, rest: Partial<SessionView
     agentId,
     sessionId: `native-${agentId}`,
     displayName: sessionName,
-    cwd: 'E:\\Developer\\myhub\\herdr-bot',
+    cwd: 'E:\\Developer\\myhub\\pi-argonauts',
     online: true,
     state: 'idle',
     ...rest,

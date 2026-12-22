@@ -19,9 +19,9 @@ use std::time::Duration;
 use axum::extract::connect_info::MockConnectInfo;
 use common::sse::{SseConnection, SseFrame};
 use common::{HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
-use herdr_bot::clock::ManualClock;
-use herdr_bot::sessions::{SessionPolicy, SessionsState};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::clock::ManualClock;
+use pi_argonauts::sessions::{SessionPolicy, SessionsState};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 
 /// 监听命令的请求路径。
@@ -60,7 +60,7 @@ impl PowerOff for RecordingPowerOff {
 struct MonitoringServer {
     server: TestServer,
     double: Arc<RecordingPowerOff>,
-    shutdown: Arc<herdr_bot::shutdown::ShutdownState>,
+    shutdown: Arc<pi_argonauts::shutdown::ShutdownState>,
     sessions: Arc<SessionsState>,
     /// 受控时刻；`None` 表示这个装配走真实挂钟（用于「必须真的等窗口过去」的用例）。
     clock: Option<Arc<ManualClock>>,
@@ -95,7 +95,7 @@ impl MonitoringServer {
         };
         let double = RecordingPowerOff::new();
         let (app, state) =
-            herdr_bot::app_with_state(&config, double.clone(), Arc::clone(&sessions));
+            pi_argonauts::app_with_state(&config, double.clone(), Arc::clone(&sessions));
         Self {
             server: TestServer::start_app(app).await,
             double,
@@ -108,7 +108,7 @@ impl MonitoringServer {
 
     /// 启动交付运行时那份时钟驱动的维护循环（一遍维护 + 监听重判）。
     fn spawn_maintenance(&self) {
-        herdr_bot::sessions::spawn_expiry_scan(
+        pi_argonauts::sessions::spawn_expiry_scan(
             Arc::clone(&self.sessions),
             Arc::clone(&self.shutdown),
         );
@@ -1247,7 +1247,7 @@ async fn send(
         builder = builder.header("content-type", "application/json");
     }
     if let Some(agent) = agent {
-        builder = builder.header("x-herdr-agent-id", agent.agent_id.as_str())
+        builder = builder.header("x-argo-agent-id", agent.agent_id.as_str())
             .header("authorization", format!("Bearer {}", agent.token));
     }
     let response = app
@@ -1283,7 +1283,7 @@ async fn a_non_loopback_source_may_monitor_and_clear_but_not_write_session_event
     let config = common::config(Path::new("unused.bat"), storage.path());
     let sessions = Arc::new(SessionsState::new());
     let double = RecordingPowerOff::new();
-    let (app, _state) = herdr_bot::app_with_state(&config, double.clone(), Arc::clone(&sessions));
+    let (app, _state) = pi_argonauts::app_with_state(&config, double.clone(), Arc::clone(&sessions));
     let server = TestServer::start_manual_app_on(SocketAddr::from((address, 0)), app.clone()).await;
     let addr = server.addr();
     assert!(
@@ -1291,7 +1291,7 @@ async fn a_non_loopback_source_may_monitor_and_clear_but_not_write_session_event
         "这一次的连接源必须是回环之外的地址：{addr}"
     );
 
-    // 非回环来源（同机网卡地址，正是扩展经 `herdr-bot.local` 接入时服务端看到的形态）：会话写入可用。
+    // 非回环来源（同机网卡地址，正是扩展经 `pi-argonauts.local` 接入时服务端看到的形态）：会话写入可用。
     let agent = common::AgentCredentials::register(
         addr, "sess-1", json!({"cwd": "C:\\work", "harness": "pi"}),
     ).await;
@@ -1386,7 +1386,7 @@ fn local_nic_ipv4() -> Option<std::net::Ipv4Addr> {
         .ok()?
         .into_iter()
         .find_map(|interface| match interface.addr {
-            if_addrs::IfAddr::V4(address) if herdr_bot::mdns::is_publishable_ipv4(address.ip) => {
+            if_addrs::IfAddr::V4(address) if pi_argonauts::mdns::is_publishable_ipv4(address.ip) => {
                 Some(address.ip)
             }
             _ => None,

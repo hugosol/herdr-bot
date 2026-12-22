@@ -9,8 +9,8 @@ use tokio::sync::watch;
 
 use super::{AgentTarget, HerdrError, LaunchVerificationError, NativeSession, OwnerEvidence, herdr_host::LaunchProof, identity::native_error};
 
-pub(crate) const LAUNCH_ID_ENV: &str = "HERDR_BOT_LAUNCH_ID";
-pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "HERDR_BOT_CONNECT_BOT_ENTRYPOINT";
+pub(crate) const LAUNCH_ID_ENV: &str = "PI_ARGONAUTS_LAUNCH_ID";
+pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "PI_ARGONAUTS_CONNECT_BOT_ENTRYPOINT";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Bootstrap<'a> {

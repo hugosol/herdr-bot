@@ -174,7 +174,7 @@ test('P33 direct read save and delete requests cannot escape through paths or li
 // File symbolic links are manual-only; ordinary runs keep junction coverage
 // without creating privileged links or requesting elevation.
 test('P33 file symbolic links cannot expose or mutate outside definitions', async ({ request: client }, info) => {
-  test.skip(process.env.HERDR_BOT_MANUAL_SYMLINKS !== '1', 'Manual-only: set HERDR_BOT_MANUAL_SYMLINKS=1 to exercise real symbolic links')
+  test.skip(process.env.PI_ARGONAUTS_MANUAL_SYMLINKS !== '1', 'Manual-only: set PI_ARGONAUTS_MANUAL_SYMLINKS=1 to exercise real symbolic links')
   const { maps, bots } = await prepare()
   const outside = path.join(server!.cwd, 'outside')
   fs.mkdirSync(outside)

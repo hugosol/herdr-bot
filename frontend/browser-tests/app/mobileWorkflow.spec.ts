@@ -91,7 +91,7 @@ test.afterEach(async () => {
 
 /** 预建一个普通目录并登记到真实服务。 */
 async function prepareDock(baseURL: string) {
-  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot mobile workflow '))
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts mobile workflow '))
   const directory = path.join(dockRoot, 'alpha')
   fs.mkdirSync(directory)
   const listed = await jsonPost(baseURL, '/api/docks', { id: 'test/dock', path: directory })

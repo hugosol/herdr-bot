@@ -1279,7 +1279,7 @@ async fn release_agent(State(state): State<AppState>, AgentPath(id): AgentPath<S
         if let Some(child) = process.as_ref()
             && let Err(error) = child.release(EXIT_TIMEOUT)
         {
-            eprintln!("[herdr-bot] 无法确认 pi-durable 进程树退出（Agent {}）：{error}", agent.id);
+            eprintln!("[pi-argonauts] 无法确认 pi-durable 进程树退出（Agent {}）：{error}", agent.id);
             agent.status.send_modify(|view| {
                 view.status = Status::ReleaseUnconfirmed;
                 view.release_failure = Some(RELEASE_UNCONFIRMED);

@@ -1,6 +1,6 @@
 use crate::common::TestServer;
 use chrono::{DateTime, Utc};
-use herdr_bot::{
+use pi_argonauts::{
     Config, PowerOff, PowerOffFailure, app_with_state, sessions::SessionsState,
     trigger::{Clock, ClockSample, start_with_clock},
 };
@@ -109,7 +109,7 @@ async fn offline_fixed_agent_neither_launches_a_fallback_nor_replays_on_heartbea
     use std::io::Write;
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
-    let mut config = fs::OpenOptions::new().append(true).open(fixture.path().join("herdr-bot.toml")).unwrap();
+    let mut config = fs::OpenOptions::new().append(true).open(fixture.path().join("pi-argonauts.toml")).unwrap();
     writeln!(config, "\n[sessions]\nonline_timeout_seconds = 1\noffline_retention_seconds = 30").unwrap();
     let backend = fixture.start().await;
     let receiver = input_receiver::Receiver::start().await;
@@ -190,7 +190,7 @@ async fn controlled_backend(fixture: &Fixture, initial_wall: &str, behavior: Val
     let (tx, samples) = mpsc::unbounded_channel();
     let (waiting, rx) = mpsc::unbounded_channel();
     let clock = ControlledClock { current: ClockSample::new(utc(initial_wall), Duration::ZERO), samples, waiting };
-    let config = Config::load(&fixture.path().join("herdr-bot.toml")).unwrap();
+    let config = Config::load(&fixture.path().join("pi-argonauts.toml")).unwrap();
     let sessions = Arc::new(SessionsState::with_policy(config.sessions.policy()));
     let (app, state) = app_with_state(&config, Arc::new(ForbiddenPowerOff), sessions);
     let server = TestServer::start_with_state(app, &state).await;

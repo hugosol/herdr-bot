@@ -2,7 +2,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 use common::{TempDir, write_suite};
-use herdr_bot::{suites::Suites, tasks::{Task, Tasks}};
+use pi_argonauts::{suites::Suites, tasks::{Task, Tasks}};
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Arc};
 
@@ -93,7 +93,7 @@ fn pi_native_sources_and_mcp_use_the_package_base_without_touching_user_configur
 
 #[test]
 fn no_selection_does_not_need_package_storage_or_output_directories() {
-    use herdr_bot::tasks::Harness;
+    use pi_argonauts::tasks::Harness;
     let root = TempDir::new("no Suite selection");
     fs::write(root.path().join("packages"), "not a directory").unwrap();
     fs::write(root.path().join("generated"), "not a directory").unwrap();
@@ -111,7 +111,7 @@ fn no_selection_does_not_need_package_storage_or_output_directories() {
 
 #[test]
 fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role() {
-    use herdr_bot::tasks::{Harness, catalog::ExecutionRole};
+    use pi_argonauts::tasks::{Harness, catalog::ExecutionRole};
     let root = TempDir::new("fixed connect launch boundary");
     let directory = root.path().join("packages");
     write_suite(&directory, "web-omp", json!({"name":"Selected", "harness":"omp"}));
@@ -127,7 +127,7 @@ fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role
                 preset.env.suite_args = runtime.prepare_environment(&selected, root.path()).unwrap();
                 let connect = preset.env.extensions.iter().find(|extension| extension.id == format!("{}-connect-bot", harness.label())).unwrap();
                 let expected = connect.entrypoint.to_string_lossy().into_owned();
-                let args = herdr_bot::agents::agent_launch_args(&preset.env, None);
+                let args = pi_argonauts::agents::agent_launch_args(&preset.env, None);
                 assert_eq!(args.windows(2).filter(|pair| pair[0] == "--extension" && pair[1] == expected).count(), 1,
                     "{harness:?} {suite:?} {role:?}: {args:?}");
                 assert!(preset.env.extensions.iter().all(|extension| extension.harness == harness));

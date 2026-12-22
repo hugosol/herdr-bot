@@ -18,7 +18,7 @@ use common::{
 use serde_json::{Value, json};
 
 /// 与交付配置同形，但把 Dock 登记文件放到隔离临时目录。
-fn config_with_registry(registry: &Path) -> herdr_bot::Config {
+fn config_with_registry(registry: &Path) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let mut config = common::config(&script, registry.parent().unwrap());
@@ -1138,7 +1138,7 @@ async fn configured_timeout_stops_the_running_command_and_keeps_effective_pull_s
     // Leave ordinary local fetch/pull enough time on Windows so the deliberate
     // thirty-second pre-push hook, not setup work, exercises command termination.
     config.git.command_timeout_seconds =
-        herdr_bot::CommandTimeoutSeconds::new(5).expect("测试时限必须合法");
+        pi_argonauts::CommandTimeoutSeconds::new(5).expect("测试时限必须合法");
     let server = TestServer::start(&config).await;
     register(&server, &root).await;
 
@@ -1216,7 +1216,7 @@ async fn sync_runs_noninteractively_and_does_not_change_repository_configuration
     let registry = dir.path().join("docks.json");
     let mut config = config_with_registry(&registry);
     config.git.command_timeout_seconds =
-        herdr_bot::CommandTimeoutSeconds::new(20).expect("测试时限必须合法");
+        pi_argonauts::CommandTimeoutSeconds::new(20).expect("测试时限必须合法");
     let server = TestServer::start(&config).await;
     register(&server, &root).await;
 

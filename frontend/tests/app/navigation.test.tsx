@@ -137,7 +137,7 @@ describe('App navigation', () => {
 
   it('keeps the application brand and the active page heading', () => {
     render(<App />)
-    expect(screen.getByText('herdr-bot', { exact: true })).toBeVisible()
+    expect(screen.getByText('Pi-Argonauts', { exact: true })).toBeVisible()
     expect(screen.getByRole('heading', { level: 1, name: 'Console' })).toBeVisible()
   })
 })

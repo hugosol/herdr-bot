@@ -1,4 +1,4 @@
-# herdr-bot：用户自定义按钮设计
+# Pi-Argonauts：用户自定义按钮设计
 
 *设计草案 · 2026 年 12 月 15 日*
 
@@ -34,7 +34,7 @@
 }
 ```
 
-nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹窗，预选 task-retro，保留后端对 Agent 归属和原生会话身份的核验，不自动提交，也不猜测最新会话。普通 Agent 工具栏不能凭 Agent ID 复用这个动作；以后若要支持，先明确选哪条原生记录。参见[现有 Retro 契约](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L664-L674)。
+nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹窗，预选 task-retro，保留后端对 Agent 归属和原生会话身份的核验，不自动提交，也不猜测最新会话。普通 Agent 工具栏不能凭 Agent ID 复用这个动作；以后若要支持，先明确选哪条原生记录。参见[现有 Retro 契约](https://github.com/hugosol/pi-argonauts/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L664-L674)。
 
 ### Chief：复用当前 Chief 入口
 
@@ -50,7 +50,7 @@ nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹�
 }
 ```
 
-已有当前 Chief 就定位；正在发起、结果不明或查询失败就显示状态，不再新建。只有确认没有当前 Chief，才打开现有配置窗口；taskId 只在这时用于预选，且必须是兼容的 Chief Task。仍由服务端处理并发占位，不经普通 Agent 发起入口。参见[现有 Chief 入口](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L579-L603)。
+已有当前 Chief 就定位；正在发起、结果不明或查询失败就显示状态，不再新建。只有确认没有当前 Chief，才打开现有配置窗口；taskId 只在这时用于预选，且必须是兼容的 Chief Task。仍由服务端处理并发占位，不经普通 Agent 发起入口。参见[现有 Chief 入口](https://github.com/hugosol/pi-argonauts/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L579-L603)。
 
 ### 下一条验证：针对当前文件发起 Task
 
@@ -58,7 +58,7 @@ nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹�
 
 ## 4. 已打包应用怎么加载
 
-1. 首次发布时，在 Axum 增加清单读取与校验，在 React 的目标区域放置扩展渲染入口。仓库当前由 Axum 提供磁盘上的前端文件；Vite 构建会清空 backend/static，用户清单必须放在独立配置目录，如 ui-contributions/。参见[前端输出设置](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/frontend/vite.config.ts#L1-L10)和 [Axum 静态服务](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/backend/src/lib.rs#L348-L361)。  
+1. 首次发布时，在 Axum 增加清单读取与校验，在 React 的目标区域放置扩展渲染入口。仓库当前由 Axum 提供磁盘上的前端文件；Vite 构建会清空 backend/static，用户清单必须放在独立配置目录，如 ui-contributions/。参见[前端输出设置](https://github.com/hugosol/pi-argonauts/blob/996b446c352a83f460047f3e9d17ef8048237c54/frontend/vite.config.ts#L1-L10)和 [Axum 静态服务](https://github.com/hugosol/pi-argonauts/blob/996b446c352a83f460047f3e9d17ef8048237c54/backend/src/lib.rs#L348-L361)。  
 2. 服务端只把通过校验的清单提供给前端，不公开整个配置目录。React 渲染宿主提供的按钮组件，在点击时解析当下的行上下文，再分派到允许的宿主动作。运行时仍核验 Task、上下文和动作是否适用。  
 3. 建议第一版明确采用「改清单 → 重启服务 → 刷新页面」，无需重编译 Rust 或重打包 React。未知版本、重复 ID、未知插槽或不兼容的动作记录诊断，只影响对应按钮；缺必需上下文时不给出可执行的误导入口。暂不承诺热重载。
 

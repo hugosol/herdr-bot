@@ -2,14 +2,14 @@
 
 > **退役范围**：旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*`、`/api/workflow/runs*` 以及 `workflow_dispatch`／`workflow_start` 测试目标已删除。本页中这些命令和场景仅作历史参考，不再可执行；当前覆盖使用 `cargo test --test pi_durable`、`--test chief_delegation native_durable`、`--test chief_entry`、`--test tasks` 及 `frontend` 测试套件。
 
-黑盒验收代码已迁至独立项目 `herdr-bot-tester`。按所用 shell 设置 `$TESTER` 和 `$BOT`，分别指向验证项目与本次被测产品 worktree 的绝对路径。两个项目不必相邻。
+黑盒验收代码已迁至独立项目 `pi-argonauts-tester`。按所用 shell 设置 `$TESTER` 和 `$BOT`，分别指向验证项目与本次被测产品 worktree 的绝对路径。两个项目不必相邻。
 
 在 PowerShell 中，相对的 `CARGO_TARGET_DIR` 从 `$BOT` 解析。未设置时使用 `$BOT/backend/target`。
 
 ```powershell
-$TESTER = 'C:/absolute/worktrees/herdr-bot-tester'
-$BOT = 'C:/absolute/worktrees/herdr-bot'
-$env:HERDR_BOT_WORKTREE = $BOT
+$TESTER = 'C:/absolute/worktrees/pi-argonauts-tester'
+$BOT = 'C:/absolute/worktrees/pi-argonauts'
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 Set-Location -LiteralPath $BOT
 if ($env:CARGO_TARGET_DIR) {
     $env:CARGO_TARGET_DIR = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CARGO_TARGET_DIR)
@@ -21,13 +21,13 @@ if ($env:CARGO_TARGET_DIR) {
 `sh`（包括 Git Bash；行内 `NAME=value command` 示例也用此语法）：
 
 ```sh
-TESTER='C:/absolute/worktrees/herdr-bot-tester'
-BOT='C:/absolute/worktrees/herdr-bot'
-export HERDR_BOT_WORKTREE="$BOT"
+TESTER='C:/absolute/worktrees/pi-argonauts-tester'
+BOT='C:/absolute/worktrees/pi-argonauts'
+export PI_ARGONAUTS_WORKTREE="$BOT"
 cd "$BOT" || exit 1
 ```
 
-产品构建与常规回归从 `$BOT` 运行。`run.py` 从 `$TESTER` 启动场景，并按 `--herdr-bot-worktree "$BOT"` 绑定产品根。直接执行验证项目的 `scripts/` 设施自测时，使用上面设置的 `HERDR_BOT_WORKTREE`。传给验收脚本的文件路径使用绝对路径。要求独占构建目录的场景须在构建前设置本次独立的绝对 `CARGO_TARGET_DIR`，并在验收时使用同一目录。
+产品构建与常规回归从 `$BOT` 运行。`run.py` 从 `$TESTER` 启动场景，并按 `--pi-argonauts-worktree "$BOT"` 绑定产品根。直接执行验证项目的 `scripts/` 设施自测时，使用上面设置的 `PI_ARGONAUTS_WORKTREE`。传给验收脚本的文件路径使用绝对路径。要求独占构建目录的场景须在构建前设置本次独立的绝对 `CARGO_TARGET_DIR`，并在验收时使用同一目录。
 
 完整入口见验证项目 `README.md`。本文记录入口选择与安全约束；测试结果和性能记录留在运行日志中。
 
@@ -70,7 +70,7 @@ cd "$BOT" || exit 1
 
 ## 选择入口
 
-构建和测试使用被测项目根目录 [herdr-bot.toml](../../herdr-bot.toml) 中的 `toolchain.node.version` 和 `toolchain.bun.version`，不读取本机覆盖。低于基准时停止，跨到更高主版本时警告并继续。`node scripts/check-toolchain.mjs` 可在独立执行 Cargo 等命令前检查环境。验收安装配置仅提供 Node.js 和 Bun 的可执行文件路径，不在 `versions` 中填写它们的版本。验收脚本从实际程序读取版本并记录。
+构建和测试使用被测项目根目录 [pi-argonauts.toml](../../pi-argonauts.toml) 中的 `toolchain.node.version` 和 `toolchain.bun.version`，不读取本机覆盖。低于基准时停止，跨到更高主版本时警告并继续。`node scripts/check-toolchain.mjs` 可在独立执行 Cargo 等命令前检查环境。验收安装配置仅提供 Node.js 和 Bun 的可执行文件路径，不在 `versions` 中填写它们的版本。验收脚本从实际程序读取版本并记录。
 
 | 场景 | 入口 |
 | --- | --- |
@@ -86,19 +86,19 @@ cd "$BOT" || exit 1
 
 ### Herdr 宿主选择专项（S1／S3）
 
-先构建本 worktree 的 `frontend` 与生产 `herdr-bot`，并使用独占绝对 `CARGO_TARGET_DIR`。运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-herdr-host-selection --backend <herdr-bot.exe> --herdr <herdr.exe> --app <herdr-app.exe> --core <hc.exe> --evidence-dir <新的证据目录>`，所有路径显式且绝对；证据目录使用 `%TEMP%` 下简短的独占名称，避免 App 的 `herdr-app.sock` 路径超过 Windows Unix socket 长度限制。专项用独占 TUI、App 和两个 core；从公开 HTTP 触发放置，以实际容器、Tab、Pane、终端归属及 core-local ID 碰撞核对配置路由和错配拒绝。固定操作分别核对脚本标记、HTTP 回执与独立宿主探测（成功脚本不必启动或停止进程），退出用所属进程和 core／holder 句柄确认。它不证明真实 Task 初始化或业务输入；有关 agent 行为另验。
+先构建本 worktree 的 `frontend` 与生产 `pi-argonauts`，并使用独占绝对 `CARGO_TARGET_DIR`。运行 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-herdr-host-selection --backend <pi-argonauts.exe> --herdr <herdr.exe> --app <herdr-app.exe> --core <hc.exe> --evidence-dir <新的证据目录>`，所有路径显式且绝对；证据目录使用 `%TEMP%` 下简短的独占名称，避免 App 的 `herdr-app.sock` 路径超过 Windows Unix socket 长度限制。专项用独占 TUI、App 和两个 core；从公开 HTTP 触发放置，以实际容器、Tab、Pane、终端归属及 core-local ID 碰撞核对配置路由和错配拒绝。固定操作分别核对脚本标记、HTTP 回执与独立宿主探测（成功脚本不必启动或停止进程），退出用所属进程和 core／holder 句柄确认。它不证明真实 Task 初始化或业务输入；有关 agent 行为另验。
 
 ### 配对 Task 发起、ready 与初始输入（S1／S2／S3）
 
-在 Windows 交互桌面上，从参与的 `herdr-bot` worktree 根执行。准备 Windows Chrome 或已安装的 Playwright Chromium、Bun、已安装的 OMP／Pi、Herdr TUI／App／core；两套宿主不得连到已有会话。下面两个 worktree、配置、后端和证据路径必须是绝对路径；完整执行的 Cargo 目录必须是新建或空目录，证据目录不能已存在：
+在 Windows 交互桌面上，从参与的 `pi-argonauts` worktree 根执行。准备 Windows Chrome 或已安装的 Playwright Chromium、Bun、已安装的 OMP／Pi、Herdr TUI／App／core；两套宿主不得连到已有会话。下面两个 worktree、配置、后端和证据路径必须是绝对路径；完整执行的 Cargo 目录必须是新建或空目录，证据目录不能已存在：
 
 ```powershell
 $Toolkit = 'C:/absolute/toolkit-worktree'
 $Config = 'C:/absolute/paired-launch-owned.json'
 $Evidence = 'C:/absolute/paired-launch-new-evidence'
 $env:CARGO_TARGET_DIR = 'C:/absolute/paired-launch-exclusive-cargo'
-$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-task-launch `
+$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe'
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-paired-task-launch `
   --toolkit-worktree $Toolkit --backend $Backend `
   --isolated-config $Config --combinations all --cases all --evidence-dir $Evidence
 ```
@@ -134,12 +134,12 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-task-launch `
 
 ### 同一历史 Agent 的双端恢复（S1／S3）
 
-从参与的 `herdr-bot` worktree 根运行。先在 `frontend` 与 toolkit 根各执行 `bun install --frozen-lockfile`，然后在 PowerShell 中构建并启动专项：
+从参与的 `pi-argonauts` worktree 根运行。先在 `frontend` 与 toolkit 根各执行 `bun install --frozen-lockfile`，然后在 PowerShell 中构建并启动专项：
 
 ```powershell
 $env:CARGO_TARGET_DIR = 'C:\absolute\exclusive-ticket-cargo'
 $toolkit = 'C:\absolute\toolkit-worktree'
-$backend = Join-Path $env:CARGO_TARGET_DIR 'debug\herdr-bot.exe'
+$backend = Join-Path $env:CARGO_TARGET_DIR 'debug\pi-argonauts.exe'
 $paths = 'C:\absolute\isolated-history-paths.toml'
 $evidence = 'C:\absolute\new-history-evidence'
 Set-Location -LiteralPath $BOT
@@ -147,7 +147,7 @@ npm --prefix frontend run build
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cargo build --manifest-path backend/Cargo.toml --locked --bins --example safe_shutdown_shell --example recovery_herdr_proxy
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-history-recovery --toolkit-worktree $toolkit --backend $backend --paths-file $paths --directions tui-to-app,app-to-tui --evidence-dir $evidence
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-paired-history-recovery --toolkit-worktree $toolkit --backend $backend --paths-file $paths --directions tui-to-app,app-to-tui --evidence-dir $evidence
 ```
 
 `$paths` 是另建的 TOML，只声明安装位置，不复制任何 agent 的常用配置、历史或认证。将下列绝对路径替换为本机实际安装值：
@@ -191,14 +191,14 @@ toolkit_baseline = 'C:/absolute/original-toolkit-checkout'
 | `cargo test --manifest-path backend/Cargo.toml --test runtime_data default_and_delivered_creations`；同 target 另选 `real_restart_does_not_restore` | 既有交付配置、隔离存储和重启 |
 | `cargo test --manifest-path backend/Cargo.toml --test workflow_start manager_trigger_and_status`；同 target 另选 `chief_is_neither_a_node_target_nor_a_run_manager` 与 `app_root_run_waits_for_native_readiness` | 既有管理者、chief／node 角色和发起阶段 |
 | `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_lifecycle::`；同 target 另选 `bot_targets::` 和 `roles::` | 既有脚本归属与进程、Bot 类型拒绝和派发角色 |
-| `cargo build --manifest-path backend/Cargo.toml --locked --bin herdr-bot --bin herdr-fixture` | 本轮生产后端与受控宿主；保留 Cargo `.d` 文件 |
+| `cargo build --manifest-path backend/Cargo.toml --locked --bin Pi-Argonauts --bin herdr-fixture` | 本轮生产后端与受控宿主；保留 Cargo `.d` 文件 |
 
 `workflow_dispatch rust_lifecycle::` 需要同一 bot worktree 的真实打包静态页：先在 `frontend` 运行 `bun install --frozen-lockfile` 和 `npm run build`，不需要启动浏览器。Cargo 检查和定向测试全部结束后再构建上述两个生产产物；业务入口运行期间不得并行使用同一个 Cargo target（Cargo 测试也可能改写其中的产物）。在 tester 根运行：
 
 ```powershell
-python self_test.py --herdr-bot-worktree $BOT accept-trigger.test.py
-python run.py --herdr-bot-worktree $BOT accept-trigger `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+python self_test.py --pi-argonauts-worktree $BOT accept-trigger.test.py
+python run.py --pi-argonauts-worktree $BOT accept-trigger `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --herdr-fixture (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-fixture.exe') `
   --bun 'C:/absolute/installed/bun.exe' --cases all `
   --evidence-dir 'C:/absolute/new-trigger-evidence'
@@ -225,8 +225,8 @@ H1–H7 的操作、断言和取证由 tester 的 `accept-trigger-native` 执行
 沿用上方配对 Task 专项的显式 `owned-local-mechanics-only` 安装 JSON。路径、版本、官方 TUI 扩展、App/core、Chrome 和 Toolkit 均须声明。使用本次源码构建的生产后端、`recovery_herdr_proxy` 和已有 `safe_shutdown_shell` 产物，设置独占绝对 `CARGO_TARGET_DIR`；入口不运行全仓构建或回归。新增 recorder 的 `herdrArgs` 只用于将原始参数透明转交本轮故障观察器，不改写宿主参数或伪造宿主拒绝。
 
 ```powershell
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
-  --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-trigger-native `
+  --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" `
   --isolated-config "$ISOLATED_INSTALLATIONS" --combinations all --cases all `
   --evidence-dir "$NEW_EVIDENCE_DIR"
 ```
@@ -237,7 +237,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
 
 输入验收区分发送正文与原生接收正文。宿主 CLI 参数仍逐字核对原始输入；原生历史与模型请求按已安装编辑器的提交规则核对期望：OMP/Pi 将 CRLF 或 CR 转成 LF，提交时按 JavaScript `trim()` 去除整条消息首尾空白；Pi 另将 Tab 转成四个空格，OMP 保留内部 Tab。固定指示之后的输入属于整条消息内部，不能单独裁掉其前导空白。仅转换预期文本，不转换实际证据；正文内部空格、内容、文件绑定、接收次数、接收目标和焦点仍须准确匹配。初始输入、H3/H4 定时消息、H6 输入回执及本机机械 provider 使用同一规则。
 
-设施自测使用 `python "$TESTER/self_test.py" --herdr-bot-worktree "$BOT" accept-trigger-native.test.py trigger-native-core.test.py trigger-native-messages.test.py trigger-native-failures.test.py`。设施自测不认证原生安装或人工票。
+设施自测使用 `python "$TESTER/self_test.py" --pi-argonauts-worktree "$BOT" accept-trigger-native.test.py trigger-native-core.test.py trigger-native-messages.test.py trigger-native-failures.test.py`。设施自测不认证原生安装或人工票。
 
 ### 启动 Trigger 发起独立 Task Agent（H1）
 
@@ -296,7 +296,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-trigger-native `
 
 Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi 分格执行。沿用 [H1](#启动-trigger-发起独立-task-agenth1) 的实际安装、独占宿主、HOME／agent 配置、原生历史和数值回环机械 provider。不使用现有用户会话或认证。
 
-为每格新建独占目录，在其中运行 `herdr-bot.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `active = 'tui'`；App 改成 `active = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
+为每格新建独占目录，在其中运行 `pi-argonauts.exe --config <本格绝对路径>/h7.toml`。以下端口和安装路径为示例：替换为本格启动前确认未占用的高位数值回环端口，以及本次构建的页面和安装二进制。TUI 用 `active = 'tui'`；App 改成 `active = 'app'` 并指定本格 App/core。独占宿主中须有唯一同名的 `h7-owned` Workspace／Space。`unused.bat` 可写 `@exit /b 1`，本场景不触发固定操作或关机。
 
 ```toml
 core.server.listen_addr = '127.0.0.1:51987'
@@ -391,7 +391,7 @@ Toolkit 的 `manager-dispatch-recovery.test.ts` 和 `uncertain-effects.test.ts` 
 
 ### 配对精确关闭与原生提醒（P43–P45／P47–P48／P54–P55）
 
-在 Windows **交互桌面**上，从参与的 `herdr-bot` worktree 根执行。使用 Bun、已安装的 OMP／Pi、Herdr TUI／App／core、Chrome、FFmpeg；不要占用其他真实宿主验收的桌面时段。该专项会聚焦属于本次运行的两个宿主窗口。无需模型服务或用户认证：只用数值回环的受控 provider 延迟实际请求，或让实际 agent 调用已安装的原生 `approve` 工具。它不代写宿主状态，不走设置试听，也不执行系统关机。
+在 Windows **交互桌面**上，从参与的 `pi-argonauts` worktree 根执行。使用 Bun、已安装的 OMP／Pi、Herdr TUI／App／core、Chrome、FFmpeg；不要占用其他真实宿主验收的桌面时段。该专项会聚焦属于本次运行的两个宿主窗口。无需模型服务或用户认证：只用数值回环的受控 provider 延迟实际请求，或让实际 agent 调用已安装的原生 `approve` 工具。它不代写宿主状态，不走设置试听，也不执行系统关机。
 
 配置 JSON 的值全部为显式绝对路径；准备 `herdr`、`app`、`core`、`node`、`bun` 可执行文件，`omp_package`／`pi_package` 安装目录，`omp_state_extension`／`pi_state_extension` 两个官方 TUI 扩展文件，和 `toolkit_baseline_root`（可解析历史 baseline 的原 toolkit 根，不作源码替代）。产品从 `PATH` 启动 OMP／Pi，入口确认 shim 对应声明的安装。`sound` 对象包含 `ffmpeg`、可区分的 `done`／`request` 自定义 MP3 和四个捆绑音效解码对照 `tui_done`、`tui_request`、`app_done`、`app_request`；从各安装版本的发布源码取 `assets/sounds/{done,request}.mp3`，不改上游。可独占创建自定义探针，例如 `ffmpeg -f lavfi -i sine=frequency=683:duration=0.65 done.mp3` 和 `ffmpeg -f lavfi -i sine=frequency=1129:duration=0.9 request.mp3`。录音分析使用 `PyAudioWPatch==0.2.12.8` 和 `numpy==2.2.6`，可通过 `python -m pip install --target <独占绝对目录> PyAudioWPatch==0.2.12.8 numpy==2.2.6` 准备，设置 `PYTHONPATH` 到该目录。要求 Windows 默认输出支持 WASAPI loopback；关闭其他音源，不切走焦点。没有音频设备、测不到波形或缺资源时保留原始错误，不以静音判通过。
 
@@ -401,34 +401,34 @@ $ToolkitWorktree = 'E:/worktrees/toolkit'
 $IsolatedConfig = 'E:/acceptance/paired-close-reminders.json'
 $Evidence = 'E:/acceptance/paired-close-reminders-new'
 $env:CARGO_TARGET_DIR = 'E:/acceptance/paired-close-reminders-cargo'
-$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-close-reminders `
+$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe'
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-paired-close-reminders `
   --toolkit-worktree $ToolkitWorktree `
   --backend $Backend --isolated-config $IsolatedConfig `
   --close-cases all --reminder-cases all --evidence-dir $Evidence
 ```
 
-- 入口保存两仓 frozen 安装、页面与本后端／安全关机壳构建、三个 herdr-bot 回归入口（后端限制为两个测试二进制并发，浏览器使用一个 worker，不缩小测试范围）、toolkit 四个入口及 `session-ready`／`binding-lifecycle`／`activity-facts`／`round-facts`／`native-node-report`／`node-report-contract` docks 的原始日志。配对 dock 的 `HERDR_BOT_BINARY` 指向同一独占目标目录中的 `safe_shutdown_shell.exe`。Toolkit harness 验收继续读取版本基线，只向本次证据目录的 `toolkit-harness-evidence/` 写检查结果，不改受版本管理的验收记录。失败继续留档，不用无关的绿项补齐；可按上述各入口的实际日志区分构建、测试和清理失败。
+- 入口保存两仓 frozen 安装、页面与本后端／安全关机壳构建、三个 Pi-Argonauts 回归入口（后端限制为两个测试二进制并发，浏览器使用一个 worker，不缩小测试范围）、toolkit 四个入口及 `session-ready`／`binding-lifecycle`／`activity-facts`／`round-facts`／`native-node-report`／`node-report-contract` docks 的原始日志。配对 dock 的 `PI_ARGONAUTS_BINARY` 指向同一独占目标目录中的 `safe_shutdown_shell.exe`。Toolkit harness 验收继续读取版本基线，只向本次证据目录的 `toolkit-harness-evidence/` 写检查结果，不改受版本管理的验收记录。失败继续留档，不用无关的绿项补齐；可按上述各入口的实际日志区分构建、测试和清理失败。
 - 关闭用真实 Pi 创建经理／节点，由公开审批、报告、节点完成触发。透明记录器只转发已安装 CLI 的请求和原始回执。对照额外 Tab 和另一容器的存活终端、最后一个 Tab 消失及其容器实际移除；App 在前置负对照中验证未确认请求不产生效果，实际完成必须只发送 `tab.close` 且 `confirmed: true`。TUI worktree group 独占创建，父 Workspace 与关联 checkout 的唯一真实 group 必须可见，拒绝扩大时没有发出 close。TUI 用 `herdr pane process-info --pane <Pane>` 取得进程身份；另核对终端和 SDK agent 进程的真实退出，不把布局或成功回执误作 PID 退出。
 - 提醒按 OMP／Pi × TUI／App × 自定义／捆绑／关闭运行，每格在实际 `working` 时切换焦点，再让同一真实轮次完成；后台完成观察一次 done，前台完成观察抑制。TUI 在连接客户端前按独占标题认领实际窗口，此后按窗口句柄和所属 PID 核对焦点。原生状态出现后继续录音四秒，覆盖 Windows 延迟启动播放器和完整捆绑资源；静音对照还检查信号幅度，避免把未匹配的声音计为静音。真实待审批 UI 可见且保持时观察一次 request，选择原生 No 后单独留档。公开会话状态、Pane/terminal 原生观察、CLI 请求、输入／释放时间、两种音效原文及哈希、WAV 和波形匹配时间分别保存；波形匹配不是用户的听音结论。
 - `--close-cases app-pi-last-tab --reminder-cases none --native-only` 或 `--close-cases none --reminder-cases app-omp-custom --native-only` 用于已有本 worktree 构建产物的定向诊断；所有未运行格仍在 `summary.json`，定向诊断始终不返回全量通过。运行会保留未确认退出或证据归档失败的独占环境，供定位；不操作用户会话。`automatedPassed` 只代表自动范围，唯一人工项 `P48Listening` 始终待确认：用每格时间线与 WAV 核对两端实际可听和触发场景，仅由用户确认，不能提前计为通过。
 
 ### 配对 chief 与 Run 真实链路（P23／P37–P42／P52／P54–P55）
 
-在 Windows 交互桌面、参与的 `herdr-bot` worktree 根运行。准备可运行的 Chrome、Bun 及实际安装的 Herdr TUI／App／core、OMP／Pi；只在桌面与检查资源独占时运行。隔离配置是一个 **不含认证** 的 JSON 对象：`herdr`、`app`、`core`、`node`、`bun` 是各已安装可执行文件；`omp_package`、`pi_package` 是 PATH 上的 `omp.cmd`／`pi.cmd` 对应的包目录；`omp_state_extension`、`pi_state_extension` 是与 TUI 版本对应的官方扩展文件；`toolkit_baseline_root` 是解析 toolkit 历史基线外部路径的原仓根，不替换本次 worktree 源码。配置的每个值均为绝对路径。
+在 Windows 交互桌面、参与的 `pi-argonauts` worktree 根运行。准备可运行的 Chrome、Bun 及实际安装的 Herdr TUI／App／core、OMP／Pi；只在桌面与检查资源独占时运行。隔离配置是一个 **不含认证** 的 JSON 对象：`herdr`、`app`、`core`、`node`、`bun` 是各已安装可执行文件；`omp_package`、`pi_package` 是 PATH 上的 `omp.cmd`／`pi.cmd` 对应的包目录；`omp_state_extension`、`pi_state_extension` 是与 TUI 版本对应的官方扩展文件；`toolkit_baseline_root` 是解析 toolkit 历史基线外部路径的原仓根，不替换本次 worktree 源码。配置的每个值均为绝对路径。
 
 ```powershell
 $toolkit = 'C:/absolute/toolkit-worktree'
 $config = 'C:/absolute/chief-run-isolated-installations.json'
 $evidence = 'C:/absolute/chief-run-new-evidence'
 $env:CARGO_TARGET_DIR = 'C:/absolute/chief-run-new-cargo-target'
-$backend = Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-paired-chief-run `
+$backend = Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe'
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-paired-chief-run `
   --toolkit-worktree $toolkit --backend $backend `
   --isolated-config $config --scenarios all --evidence-dir $evidence
 ```
 
-完整调用要求新的证据目录和新的或空的绝对 Cargo 目录。先按冻结锁文件安装两仓依赖，构建页面、生产 backend、配对安全关机壳和 CLI 记录器，再运行本页三个 herdr-bot 入口、toolkit `typecheck`／`test:framework`／`check:integrations`／`test` 和 connect-bot、报告与 Run 角色 docks。关机相关 dock 只用同次构建的安全壳。原始入口日志、后端分目标和 Playwright 日志，与 `summary.json` 的命令、来源和独立退出码一起归档。可以用 `--scenarios tui-omp,app-pi --native-only` 定向复跑已有构建，或 `--checks-only` 单独复跑仓库检查；两种模式均保留缺格且不认证整票。
+完整调用要求新的证据目录和新的或空的绝对 Cargo 目录。先按冻结锁文件安装两仓依赖，构建页面、生产 backend、配对安全关机壳和 CLI 记录器，再运行本页三个 Pi-Argonauts 入口、toolkit `typecheck`／`test:framework`／`check:integrations`／`test` 和 connect-bot、报告与 Run 角色 docks。关机相关 dock 只用同次构建的安全壳。原始入口日志、后端分目标和 Playwright 日志，与 `summary.json` 的命令、来源和独立退出码一起归档。可以用 `--scenarios tui-omp,app-pi --native-only` 定向复跑已有构建，或 `--checks-only` 单独复跑仓库检查；两种模式均保留缺格且不认证整票。
 
 - 每格启动实际所选 Herdr 和 OMP／Pi、生产 HTTP、toolkit 和实际 TUI 客户端／App 窗口。只操作本格创建的容器、Pane、任务、Run、HOME、APPDATA、XDG、agent 和 core；不读用户认证，不接现存 Agent。每格保存真实安装指纹、公开与持久关联、原生历史、终端调用的请求／处置／原始回执及所属进程退出证据。`nativeRoot` 另保留本次独占短路径状态根，供复核后删除；留存目录不是进程退出证明，未确认退出的格不会通过。
 - 第一条业务消息经实际宿主终端提交。外部 CLI 门闩在转发前读回 Agent／原生 header／Run 或委派关联，正常调用不改参数或回执。有分派的普通 Agent 第一次明确拒绝时不调用宿主，下一次通过实际宿主，同一目标／原文只有一次进入历史；比较独立创建、发起和输入次数。原分派 chief 保留为同名存活对照，更换当前 chief 后核对实际输入与报告读回。受控故障分别拒绝 chief／Run 通知，确认报告已保存且观察 46 秒无重投；成功业务和失败证据分开记录。
@@ -452,7 +452,7 @@ P57 用 `--test chief_delegation cutover_cleanup::cutover_rebuilds_current_chief
 
 ## Ticket 13 交接专项的定向开发检查
 
-Tester 的 `accept-rust-script-bots` 保留历史命令名，但执行真实 TypeScript/Bun 与生产 HTTP。当前入口显式接收 `--backend`、`--herdr-fixture`、`--toolkit-worktree`、`--bun` 和新的 `--evidence-dir`；具名 case 为 `bun-context`、`bun-roundtrip`、`bun-rejections`、`bun-partial`。不再由该入口运行无关全套构建或原生专项。先从所选 tester 根通过 `run.py --herdr-bot-worktree "$BOT" accept-rust-script-bots --help` 核对参数。
+Tester 的 `accept-rust-script-bots` 保留历史命令名，但执行真实 TypeScript/Bun 与生产 HTTP。当前入口显式接收 `--backend`、`--herdr-fixture`、`--toolkit-worktree`、`--bun` 和新的 `--evidence-dir`；具名 case 为 `bun-context`、`bun-roundtrip`、`bun-rejections`、`bun-partial`。不再由该入口运行无关全套构建或原生专项。先从所选 tester 根通过 `run.py --pi-argonauts-worktree "$BOT" accept-rust-script-bots --help` 核对参数。
 
 `check-revise-bot-guides` 改用显式 `--backend`、`--herdr-fixture` 和 `--cases revision-wiring`，不再接收 `--target-dir`。它只验证维护中的四字段 revision 夹具；退役 wrapper／Task 的部署和原生消费不计为通过。两入口都要求当前产品产物、匹配 depfile 和打包页面。完整专项的原生、真实模型及各仓检查仍分别留档，定向开发检查不能补齐缺格。
 
@@ -544,15 +544,15 @@ Windows 子进程保留普通启动方式；分离进程会改变 Git/MSYS 行�
 
 ### 真实模型成果交接与结束节点（S2）
 
-从参与的 herdr-bot worktree 根运行：
+从参与的 Pi-Argonauts worktree 根运行：
 
 ```sh
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-handoff --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-node-approval-handoff --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
 ```
 
-参数必须是显式绝对路径，证据目录必须不存在；`--backend` 是本 worktree 生产 `herdr-bot.exe`，旁置同次构建的 `herdr-paths.exe`、`herdr-fixture.exe` 与 `examples/safe_shutdown_shell.exe`。使用独立绝对 `CARGO_TARGET_DIR`、两仓现有 frozen-lock 依赖及 Bun。paths 沿用共享原生验收设施的只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`。授权模型 JSON 使用 `provider/model/baseUrl/apiKeyEnv`，可选参数沿用共享模型传输设施；不限定模型产品，不发现用户认证、不安装宿主、不回退受控响应、不重试模型业务决策。缺授权保留四格未验证并非零退出。
+参数必须是显式绝对路径，证据目录必须不存在；`--backend` 是本 worktree 生产 `pi-argonauts.exe`，旁置同次构建的 `pi-argonauts-paths.exe`、`herdr-fixture.exe` 与 `examples/safe_shutdown_shell.exe`。使用独立绝对 `CARGO_TARGET_DIR`、两仓现有 frozen-lock 依赖及 Bun。paths 沿用共享原生验收设施的只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`。授权模型 JSON 使用 `provider/model/baseUrl/apiKeyEnv`，可选参数沿用共享模型传输设施；不限定模型产品，不发现用户认证、不安装宿主、不回退受控响应、不重试模型业务决策。缺授权保留四格未验证并非零退出。
 
-已明确授权某个只读 auth 文件时，可用既有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-handoff --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。先用同一命令加 `--smoke`、不同的新证据目录独立核对 `serverModel` 与配置的 model 一致。该传输使用配置指定的模型 ID，并核对实际返回身份，不继承用户默认模型；不复制、刷新或修改认证，不将凭据正文写入证据。业务阶段保留真实 SDK 原生调用决策与安装宿主执行；不声称两宿主直接使用 Codex wire。专项不把烟测通过当作业务四格通过。已独立完成全仓检查时，可在交接专项或该 Codex wrapper 追加 `--native-only`，仅运行原生场景以避免重复全仓检查；可用 `--hosts omp --cases auto` 或 `--hosts pi --cases manual` 选择单格，`--cases` 默认为 `all`，仍运行所选宿主的自动／人工两模式。过滤或 native-only 始终保留完整覆盖清单中未验证项、`passed=false` 与非零退出，不单独认证整票，须与本次未受影响源码的全仓结果分别交付。
+已明确授权某个只读 auth 文件时，可用既有 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario node-approval-handoff --hosts omp,pi --backend "$PI_ARGONAUTS_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。先用同一命令加 `--smoke`、不同的新证据目录独立核对 `serverModel` 与配置的 model 一致。该传输使用配置指定的模型 ID，并核对实际返回身份，不继承用户默认模型；不复制、刷新或修改认证，不将凭据正文写入证据。业务阶段保留真实 SDK 原生调用决策与安装宿主执行；不声称两宿主直接使用 Codex wire。专项不把烟测通过当作业务四格通过。已独立完成全仓检查时，可在交接专项或该 Codex wrapper 追加 `--native-only`，仅运行原生场景以避免重复全仓检查；可用 `--hosts omp --cases auto` 或 `--hosts pi --cases manual` 选择单格，`--cases` 默认为 `all`，仍运行所选宿主的自动／人工两模式。过滤或 native-only 始终保留完整覆盖清单中未验证项、`passed=false` 与非零退出，不单独认证整票，须与本次未受影响源码的全仓结果分别交付。
 
 交接专项的模型身份检查仅将 `POST /chat/completions` 计为真实 completion，并在现有 30 秒请求预算内观察在途请求完成；其他流量原样保留并单独计数，不按 HTTP 状态筛除失败。真实 completion 的错误、缺失／错误模型身份及零 completion 均拒绝通过。离线边界回归为 `NODE_APPROVAL_HANDOFF_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-node-approval-handoff.test.py" ModelIdentityBoundary`，不代表真实模型业务通过。
 
@@ -578,13 +578,13 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-handoff
 
 ### 双宿主成果批准拒绝与继续工作（P5／P7／P8／P38）
 
-从参与的 herdr-bot worktree 根运行：
+从参与的 Pi-Argonauts worktree 根运行：
 
 ```sh
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-failures --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-node-approval-failures --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
 ```
 
-路径均为显式绝对路径，证据目录必须不存在。使用本 worktree 生产后端及旁置的 `herdr-paths`、`herdr-fixture`、`examples/safe_shutdown_shell.exe`，本次页面及独立绝对 `CARGO_TARGET_DIR`；两仓预装 frozen-lock 依赖和 Bun。paths 声明只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`，不能指向用户会话数据。本专项机械路径可显式提供非秘密模型 JSON `{"mode":"controlled-native-failures"}`：受控 provider 仅提供工具指令，真实安装宿主执行原生确认、文件写入及报告；不要求外部模型凭据，也不声称真实模型选择。若使用真实模型，JSON 沿用 `provider/model/baseUrl/apiKeyEnv` 格式，只从显式授权变量读取凭据，不发现或刷新认证，实际请求及返回身份须匹配声明模型。不安装宿主、不回退模型、不重试业务决定。模型 transport 直接绑定 49152–65535 的数值回环端口，只在请求前的实际地址占用碰撞时重新分配；不依赖本机 `port=0` 的系统范围。最终身份核对仅将 `POST /chat/completions` 计为模型请求，其他流量保留原始 wire 证据并单独计数，不把无关 GET 错归因为模型失败；先在既有 30 秒请求预算内观察原生标题与 manager 的在途模型请求结束，再检查每条真实响应；不把尚在途当作失败，不跳过错误或重发模型请求。
+路径均为显式绝对路径，证据目录必须不存在。使用本 worktree 生产后端及旁置的 `pi-argonauts-paths`、`herdr-fixture`、`examples/safe_shutdown_shell.exe`，本次页面及独立绝对 `CARGO_TARGET_DIR`；两仓预装 frozen-lock 依赖和 Bun。paths 声明只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`，不能指向用户会话数据。本专项机械路径可显式提供非秘密模型 JSON `{"mode":"controlled-native-failures"}`：受控 provider 仅提供工具指令，真实安装宿主执行原生确认、文件写入及报告；不要求外部模型凭据，也不声称真实模型选择。若使用真实模型，JSON 沿用 `provider/model/baseUrl/apiKeyEnv` 格式，只从显式授权变量读取凭据，不发现或刷新认证，实际请求及返回身份须匹配声明模型。不安装宿主、不回退模型、不重试业务决定。模型 transport 直接绑定 49152–65535 的数值回环端口，只在请求前的实际地址占用碰撞时重新分配；不依赖本机 `port=0` 的系统范围。最终身份核对仅将 `POST /chat/completions` 计为模型请求，其他流量保留原始 wire 证据并单独计数，不把无关 GET 错归因为模型失败；先在既有 30 秒请求预算内观察原生标题与 manager 的在途模型请求结束，再检查每条真实响应；不把尚在途当作失败，不跳过错误或重发模型请求。
 
 原生矩阵按本机 CPU 数、所选场景数与模型配置显式 `maxConcurrentRequests` 容量中的最小值并行，记录实际 worker 数与传输容量；每例独占资源，聚合证据仅在主线程写入。未声明容量时使用 CPU 上限；既有 Codex transport 用锁串行消费原生决定，wrapper 明确声明其实际单请求容量，避免多个宿主排队超过原生传输预算，不修改产品时限。`node_approval_failures_acceptance.py` 每个宿主／No、Esc、真实 60 秒超时、无 UI 各建独占定义、Run、原生 Agent、HOME／APPDATA／XDG、Herdr、数值回环服务与材料。实际原生确认透传观察固定成果问题、选中值、真实返回或异常；按键成功不是批准。非 Yes 后核对实际工具反馈、公开 `approved=false`／`running`，随后连续观察原生调用、确认请求、HTTP 和公开事实 101 秒：超过 60 秒成果批准＋30 秒请求以及 10 秒在线＋30 秒保留＋5 秒扫描上界，记录单调时钟、每次样本与实际持续时间，不修改产品预算。
 
@@ -594,7 +594,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-failure
 
 两入口可用 `--cases timeout` 或 `--cases unavailable`（也支持四个条件的逗号列表，默认 `all`）配合 `--hosts pi --native-only` 分别收集缺失场景。每次独立启动 wrapper 才创建独立 transport／配置／端口／新证据目录；失败决定在该次调用保持 terminal，不重发或重置。证据列出完整八项中的 `selectedCases`／`missingCases`；`selectedCasesPassed` 仅表示所选原生场景，部分场景或缺全仓检查仍 `passed=false`、退出非零，不认证整票。无效、空白或重复选择在创建证据与模型资源前拒绝。
 
-真实模型可经 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-failures --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 运行：只读显式授权认证文件，沿用原生 Codex adapter，逐请求记录实际 `serverModel` 与配置的 model 一致，不复制或刷新凭据。可追加 `--native-only` 分离原生资源窗口；该诊断保持非零且不认证全仓检查，必须另外保存两仓完整检查结果。
+真实模型可经 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario node-approval-failures --hosts omp,pi --backend "$PI_ARGONAUTS_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 运行：只读显式授权认证文件，沿用原生 Codex adapter，逐请求记录实际 `serverModel` 与配置的 model 一致，不复制或刷新凭据。可追加 `--native-only` 分离原生资源窗口；该诊断保持非零且不认证全仓检查，必须另外保存两仓完整检查结果。
 
 无 UI 使用受控 provider 制造机械故障：先确认原生 node 进程退出，再以同一真实 session 的安装宿主 print/JSON 模式执行实际 `approve`，保留 `hasUI=false`、原生结果、provider 请求及进程退出；真实后端执行、材料、之后新进程恢复和原生继续工作均不替换。headless 期间只临时替换独占 models registry 中已选 provider 的 endpoint／fixture key，不把 session 切换到另一个机械 model。headless 进程退出后，在关闭机械 provider 前逐字节恢复原 registry（异常也恢复），再走正常公开恢复，因此继续工作实际使用原授权模型及 UI；该 headless 请求仍明确是受控机械证据，不能按其保留的 model ID 冒充真实模型调用。其余 No／Esc／超时也可由显式机械 provider 选择工具，但原生确认结果从不受控。任何受控路径均不冒充真实模型选择或用不可用替代 UI 拒绝。每个场景清理原始错误与清理错误独立保留，确认所属进程退出后归档。
 
@@ -602,9 +602,9 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-failure
 
 ### 双宿主批准隔离、恢复、并发与嵌套（S2）
 
-从参与 worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-lifecycle --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径须显式绝对，证据目录须不存在；使用本 worktree 生产后端、旁置 herdr-paths／herdr-fixture／safe_shutdown_shell、本次静态页、独立绝对 CARGO_TARGET_DIR 和既有 Bun frozen-lock 依赖。入口同时构建并复用现有 `--example recovery_herdr_proxy`，仅透明记录后端转发给本次安装 Herdr 的真实 argv，不启用其故障标志；原生诊断分离运行时先单独构建该 example。paths 沿用只读宿主／官方状态扩展安装路径；实际模型配置沿用 provider/model/baseUrl/apiKeyEnv，不发现认证、安装宿主、替换模型决定或自动重试。
+从参与 worktree 根运行 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-node-approval-lifecycle --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径须显式绝对，证据目录须不存在；使用本 worktree 生产后端、旁置 pi-argonauts-paths／herdr-fixture／safe_shutdown_shell、本次静态页、独立绝对 CARGO_TARGET_DIR 和既有 Bun frozen-lock 依赖。入口同时构建并复用现有 `--example recovery_herdr_proxy`，仅透明记录后端转发给本次安装 Herdr 的真实 argv，不启用其故障标志；原生诊断分离运行时先单独构建该 example。paths 沿用只读宿主／官方状态扩展安装路径；实际模型配置沿用 provider/model/baseUrl/apiKeyEnv，不发现认证、安装宿主、替换模型决定或自动重试。
 
-显式授权只读 auth 文件时可复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-lifecycle --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`，沿用配置模型／实际 serverModel 核对和 NativeCompletionTransport；不复制或刷新认证。`--native-only` 仅供诊断，缺全仓检查仍非零。两入口可用 `--cases persistence`、`nested-auto`、`nested-manual`、`lifecycle` 的互异逗号列表（默认 `all`）隔离独立分区；完整默认仍为两宿主×四分区，保留 selected／missing case 和每项原始结果，部分成功不认证整票、始终非零。实际 completion 失败后不通过同一 terminal transport 启动剩余宿主或重试决定；未尝试宿主明确保留未验证。
+显式授权只读 auth 文件时可复用 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario node-approval-lifecycle --hosts omp,pi --backend "$PI_ARGONAUTS_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`，沿用配置模型／实际 serverModel 核对和 NativeCompletionTransport；不复制或刷新认证。`--native-only` 仅供诊断，缺全仓检查仍非零。两入口可用 `--cases persistence`、`nested-auto`、`nested-manual`、`lifecycle` 的互异逗号列表（默认 `all`）隔离独立分区；完整默认仍为两宿主×四分区，保留 selected／missing case 和每项原始结果，部分成功不认证整票、始终非零。实际 completion 失败后不通过同一 terminal transport 启动剩余宿主或重试决定；未尝试宿主明确保留未验证。
 
 专项持有各自独占 Herdr、HOME／APPDATA／XDG、真实 Session、定义、动态高位数值回环、进程句柄和证据。P3/P14 实际关闭并确认 node 进程退出、合法恢复同一 Agent、比较原生业务历史／HTTP；修改 Map 后仍由原 execution 冻结人工模式打开真实 UI，合法 retry 才消费新自动模式。之后另实际重启后端，核对持久批准与冻结模式，旧身份不得接管旧 Run。P10 比较真实普通 node、同 Task 独立 Agent、根 manager、无关联 Agent、其他 Run／node、旧执行与嵌套双角色的实际模型工具目录、零业务参数调用、原生身份和公开拒绝，不编辑 Run 或制造身份。宿主可能加入 i/intent 或保留 additionalProperties，不把该 schema 外形当业务契约。多余身份参数分区由明确标注的 controlled 机械 provider 驱动实际安装宿主／adapter／业务 guard：`toolkit/scripts/node-approval-identity-fault.ts` 复用既有 RPC 与 public switch_session，打开本次真实历史的逐字副本并核对原生 Session，保留真实参数／返回、两 Run 读回与实际 HTTP，验证拒绝或剥离均不能选择另一个执行。它不冒充实际模型选择、P14 恢复成功或新产品 CLI；正常模型角色、批准、恢复与嵌套仍为真实模型，其他票的 malformed/dock 覆盖不重复认领。共享确认 driver 接受显式 Agent，不临时改写主 worker，错误恢复关联在终止／恢复进程或模型调用前经公开 execution.agent 拒绝。进程归属由实际 public `session_start` 的 Session／PID 与 Windows 实际安装 argv／存活句柄交叉核对，不以“操作前后多一个 PID”推测身份；原生 manager 已合法派发的同一新 Run 节点按真实公开事实观察，不重复派发后把拒绝冒充成功。
 
@@ -622,15 +622,15 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-failure
 
 以下是旧版嵌套 V2 的验收入口和取证口径，不适用于当前选择性迁移。旧父图 `create-task-v2.json` 未迁移，其当前接线不代表独立 `create-bot-v2.json` 的新接口；旧专项的源定义、材料和原生证据均不能证明当前 [V2 契约](../../meta-data/workflow-maps/create-bot-v2/materials.md)。当前 V2 须以独立图实际运行取证；父层专项需待上游迁移，核实明确提供的动态需求与新身份文件的消费。
 
-复现旧版时，从参与的 herdr-bot worktree 根运行：
+复现旧版时，从参与的 Pi-Argonauts worktree 根运行：
 
 ```sh
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-v2 --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-node-approval-v2 --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
 ```
 
-路径必须显式绝对，证据目录必须不存在。使用本 worktree 的独立绝对 `CARGO_TARGET_DIR/debug/herdr-bot.exe`，旁置本次 `herdr-paths`、`herdr-fixture` 与 `examples/safe_shutdown_shell.exe`；两仓 frozen-lock 依赖及 Bun。paths 除原生设施的 `herdr`、`omp_package`、`pi_package`、两宿主 `*_state_extension` 外，须显式声明原发布 Suite 的 `wayfinder`、`wayfinder_skills`、`pi_extensions`、`codebase_memory_mcp` 、包含 chrome.exe 的 `chrome`，以及已安装 Windows 原生 Bash 可执行文件 `native_shell`（也可显式 `--shell-path`）。不继承 PATH 中的 WSL bash：Linux loopback 及盘符语义不能替代本 Windows 服务／文件。模型启动前，由所选 Bash 实际读取独占探针文件并访问同一生产后端 `/api/tasks`；可执行文件存在本身不是环境相通证据。预检核实原始 grill-with-docs、grilling、domain-modeling 和 writing-for-agents 指针实际存在，不复制 Skill 兼容别名、不改其正文。Suite 与初始 Skill 不删除，MCP 使用已有隔离 runtime/cache/allowed-root 设施，不接用户 daemon。每宿主只需一次可在原生历史中关联调用与成功返回的只读 `list_projects`，空列表有效；不创建索引或扩大 allowed-root。Task 的 `thinking=default` 仍是合法的沿用 Harness 默认值，无须出现在显式级别列表。以原生 session_start 的 PID、已观测的安装宿主 CLI 进程及原生历史 ID 交叉验证宿主，`agentName` 不代表宿主类型。阻塞状态说明不触发业务确认。模型沿用 `provider/model/baseUrl/apiKeyEnv`，不发现凭据、不安装宿主、不回退受控成功、不重试业务决定。
+路径必须显式绝对，证据目录必须不存在。使用本 worktree 的独立绝对 `CARGO_TARGET_DIR/debug/pi-argonauts.exe`，旁置本次 `pi-argonauts-paths`、`herdr-fixture` 与 `examples/safe_shutdown_shell.exe`；两仓 frozen-lock 依赖及 Bun。paths 除原生设施的 `herdr`、`omp_package`、`pi_package`、两宿主 `*_state_extension` 外，须显式声明原发布 Suite 的 `wayfinder`、`wayfinder_skills`、`pi_extensions`、`codebase_memory_mcp` 、包含 chrome.exe 的 `chrome`，以及已安装 Windows 原生 Bash 可执行文件 `native_shell`（也可显式 `--shell-path`）。不继承 PATH 中的 WSL bash：Linux loopback 及盘符语义不能替代本 Windows 服务／文件。模型启动前，由所选 Bash 实际读取独占探针文件并访问同一生产后端 `/api/tasks`；可执行文件存在本身不是环境相通证据。预检核实原始 grill-with-docs、grilling、domain-modeling 和 writing-for-agents 指针实际存在，不复制 Skill 兼容别名、不改其正文。Suite 与初始 Skill 不删除，MCP 使用已有隔离 runtime/cache/allowed-root 设施，不接用户 daemon。每宿主只需一次可在原生历史中关联调用与成功返回的只读 `list_projects`，空列表有效；不创建索引或扩大 allowed-root。Task 的 `thinking=default` 仍是合法的沿用 Harness 默认值，无须出现在显式级别列表。以原生 session_start 的 PID、已观测的安装宿主 CLI 进程及原生历史 ID 交叉验证宿主，`agentName` 不代表宿主类型。阻塞状态说明不触发业务确认。模型沿用 `provider/model/baseUrl/apiKeyEnv`，不发现凭据、不安装宿主、不回退受控成功、不重试业务决定。
 
-已明确授权只读 auth 文件时，使用既有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario node-approval-v2 --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`；先以另一个新证据目录加 `--smoke` 核对实际 `serverModel` 与配置的 model 一致。这仅是该传输的授权模型边界，不是产品限制；不复制、刷新或修改认证。临时 worktree 的历史 baseline 依赖可按 toolkit 指引显式设置 `OMP_BASELINE_RECORD_ROOT`，不改 baseline 或锁文件。
+已明确授权只读 auth 文件时，使用既有 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario node-approval-v2 --hosts omp,pi --backend "$PI_ARGONAUTS_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`；先以另一个新证据目录加 `--smoke` 核对实际 `serverModel` 与配置的 model 一致。这仅是该传输的授权模型边界，不是产品限制；不复制、刷新或修改认证。临时 worktree 的历史 baseline 依赖可按 toolkit 指引显式设置 `OMP_BASELINE_RECORD_ROOT`，不改 baseline 或锁文件。
 
 Codex 非成功响应仅记录固定错误类别和请求形状（数量、长度及工具调用／结果匹配布尔），不保存不可信错误正文、任意 code／param 或请求正文；分类不改变单次 POST、终止失败和禁止补发的语义。两个宿主可分别使用新独占 transport，避免一个终止失败掩盖另一宿主的独立诊断；单宿主结果不构成整票通过。
 
@@ -652,7 +652,7 @@ Codex 非成功响应仅记录固定错误类别和请求形状（数量、长�
 
 ## Chief 跨仓入口与生命周期专项
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-entry --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 是 P7/P29/P30 的独立验收入口。从显式 Herdr worktree 根运行，所有路径须为绝对路径，证据目录必须不存在；Python 3.11+。使用本 worktree 构建的页面、生产后端及旁置 `herdr-paths`、`herdr-fixture`，独立绝对 `CARGO_TARGET_DIR`。两仓依赖按各自 frozen lock 安装，Bun。入口不安装宿主、不读用户认证、不回退模型、不重试业务决策。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-chief-entry --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 是 P7/P29/P30 的独立验收入口。从显式 pi-argonauts worktree 根运行，所有路径须为绝对路径，证据目录必须不存在；Python 3.11+。使用本 worktree 构建的页面、生产后端及旁置 `pi-argonauts-paths`、`herdr-fixture`，独立绝对 `CARGO_TARGET_DIR`。两仓依赖按各自 frozen lock 安装，Bun。入口不安装宿主、不读用户认证、不回退模型、不重试业务决策。
 
 隔离 paths TOML 使用已有 Rust 路径解析器，声明只读 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`（后两项是具体官方扩展文件）、`chrome`（含 chrome.exe 的安装目录），以及交付固定扩展所需根。模型配置使用既有真实模型设施的 `provider/model/baseUrl/apiKeyEnv` JSON，model 为显式授权的模型 ID，密钥仅来自显式授权的环境变量；返回 model 身份必须与配置完全一致。也可沿用下文 `NativeCompletionTransport` 与 `workflow-codex-completion.mjs`：仅在用户明确授权某个 auth 文件后，以已安装 Pi 原生 Codex provider 只读消费，不复制、刷新或修改认证文件；回环配置中的 apiKeyEnv 仅是独占传输标记。先独立烟测并检查真实 `serverModel`，再将真实决策送入本入口，由原生 OMP/Pi 执行工具；不证明两宿主直接使用 Codex provider 的 wire 合规性。adapter 通过 Node 的安装包解析定位该 Pi 声明的 pi-ai（含嵌套 npm 布局），使用满足工具链基准和宿主要求的 Node.js。缺授权、依赖或任一宿主证据均非零，不自动发现用户 auth store，不以受控响应替代真实模型。
 
@@ -662,7 +662,7 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 定向反馈：`npm --prefix frontend run test:browser:build -- chiefEntryAcceptance.spec.ts --workers=1`；CLI 安全回归：设置 `CHIEF_ENTRY_TOOLKIT` 为参与 toolkit worktree 后运行 `python "$TESTER/scripts/accept-chief-entry.test.py"`。后者只证明缺依赖 fail-closed、拒绝相对路径及不覆盖旧证据，不证明业务通过。完整专项逐项记录原始错误/清理错误、源码与锁文件/安装身份、HTTP、配置阈值与实际观察；退出并确认所属进程结束后才清理。
 
-完成检查仍分别运行本仓 `npm --prefix frontend run build`、`cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-fixture --bin herdr-paths --example safe_shutdown_shell`、`node scripts/test-backend.mjs`、`npm --prefix frontend test`、`npm --prefix frontend run test:browser:build`；toolkit 顺序运行 `bun run typecheck`、`bun run test`、`bun run check:integrations` 和 `bun test tests/harness-dock/chief-role.test.ts`。配对 dock 的 `HERDR_BOT_BINARY` 必须是本次 `safe_shutdown_shell.exe`、`HERDR_BOT_METADATA` 为本次 worktree 元数据，不能以生产后端执行关机回归。全局回归、单宿主或 CLI fail-closed 通过均不代替双宿主专项成功。
+完成检查仍分别运行本仓 `npm --prefix frontend run build`、`cargo build --manifest-path backend/Cargo.toml --bin Pi-Argonauts --bin herdr-fixture --bin pi-argonauts-paths --example safe_shutdown_shell`、`node scripts/test-backend.mjs`、`npm --prefix frontend test`、`npm --prefix frontend run test:browser:build`；toolkit 顺序运行 `bun run typecheck`、`bun run test`、`bun run check:integrations` 和 `bun test tests/harness-dock/chief-role.test.ts`。配对 dock 的 `PI_ARGONAUTS_BINARY` 必须是本次 `safe_shutdown_shell.exe`、`PI_ARGONAUTS_METADATA` 为本次 worktree 元数据，不能以生产后端执行关机回归。全局回归、单宿主或 CLI fail-closed 通过均不代替双宿主专项成功。
 
 ## Chief 权威的进程与失败回归
 
@@ -682,15 +682,15 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 ## Chief Task 双宿主原生验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-task --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 拥有 P8、P9(Task)、P10(Task)、P11、P13。Python 3.11+，从显式 Herdr worktree 根运行；路径均绝对、证据目录不存在。复用入口专项的 paths、实际模型配置、Cargo provenance 与 installed-host 检查；不安装宿主、不读用户 Agent、不发现凭据、不回退或重试业务决策。两仓 frozen 依赖须已存在，toolkit 的既有隔离 OMP 18.5.0 dock 安装也须已准备好。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-chief-task --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"` 拥有 P8、P9(Task)、P10(Task)、P11、P13。Python 3.11+，从显式 pi-argonauts worktree 根运行；路径均绝对、证据目录不存在。复用入口专项的 paths、实际模型配置、Cargo provenance 与 installed-host 检查；不安装宿主、不读用户 Agent、不发现凭据、不回退或重试业务决策。两仓 frozen 依赖须已存在，toolkit 的既有隔离 OMP 18.5.0 dock 安装也须已准备好。
 
 独占 Herdr 使用 `headless_cols=200`、`headless_rows=220`，使完整事实与 Yes/No 同时可见；这只改变测试拥有的虚拟终端尺寸，不改变产品 20 秒确认预算。终轮按原生 assistant `stopReason=stop` 观察，再独立断言业务行为，不把模型复述测试标记当作验收条件。含糊需求可由真实原生 Ask 表单或普通回答澄清：先保留实际目标／要求问题，再由用户 Esc 放弃尚未知晓字段的表单并转向另一需求；不代填未知业务信息，也不把等待表单误判为模型未响应。后续用户输入先以 10 秒预算观察 chief 原生 ready，再只提交一次并用 `prompt --wait --until working --until blocked --timeout 10000` 证明本次活动；Herdr 写入成功不是模型已接纳，stalled 不补发或补 Enter，失败前保留屏幕。一次方向键只发送一次，再以 5 秒观察预算等实际选项重绘，不把写入按键成功当作已选中；不延长产品确认时限。启动结果按句检查是否存在未经否定的业务完成声明，保留“不表示业务已完成”等正确边界表述。真实 GPT-6-luna 自行决定工具：独立字面 Bot.when 与名称误导候选区分按适用范围选择；含糊、无匹配、已知匹配三轮均保留原生历史及工具结果。先提出初稿，用户修正 Dock 与内部审计/禁止发布要求，再经实际原生 UI 核对最终完整预览。拒绝、Esc 取消、真实 20 秒超时、批准期间 Bot 改目标及 Dock 改绑分别观察没有委派/新 Tab；每次工具结束后的 61 秒窗口覆盖 20 秒确认＋30 秒 HTTP 预算、10 秒在线＋30 秒保留＋5 秒维护扫描。用户明确请求新操作后才再预览，不自动重试。批准案例核对单次 preview ID 提交、公开委派事实、原生独立 Agent/cwd/完整输入、真实 Task 来源及无新增 Run；执行者未收到 RELEASE，chief 已返回启动结果并处理下一输入。业务哨兵逐阶段保持不变。
 
 不可用确认复用 `tests/harness-dock/chief-delegation.test.ts` 的两个既有 Task headless case，明确标注为受控 provider 的原生协议证据，不重复认领模型职责；设置 `WORKFLOW_PROMPT_EVIDENCE_DIR` 保留原生输出和历史。CLI 安全检查：`CHIEF_TASK_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-chief-task.test.py"`，仅证明缺依赖/错误模型 fail-closed、绝对路径与旧证据保护，不算专项业务通过。
 
-明确授权某个 auth 文件时，可用现有 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario chief-task --hosts omp,pi --backend "$HERDR_BOT_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR" --node "$NODE" --bun "$BUN"`。它只读指定凭据，不刷新/复制/写入证据；实际返回 `serverModel` 必须与配置的 model 完全一致。独立 `--smoke` 先核对身份。传输保留真实模型决策与原生工具，不证明宿主直接使用 Codex wire。
+明确授权某个 auth 文件时，可用现有 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario chief-task --hosts omp,pi --backend "$PI_ARGONAUTS_BINARY" --toolkit "$TOOLKIT_WT" --paths-file "$ISOLATED_PATHS" --pi-package "$PI_PACKAGE" --real-model-config "$REAL_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR" --node "$NODE" --bun "$BUN"`。它只读指定凭据，不刷新/复制/写入证据；实际返回 `serverModel` 必须与配置的 model 完全一致。独立 `--smoke` 先核对身份。传输保留真实模型决策与原生工具，不证明宿主直接使用 Codex wire。
 
-完成检查仍分别顺序执行本仓 frontend build、当前 worktree 的 `herdr-bot`/`herdr-fixture`/`herdr-paths`/`safe_shutdown_shell` build、`node scripts/test-backend.mjs`、frontend test 和完整 `test:browser:build`；toolkit 使用 Bun 的 typecheck/test/check:integrations 及受影响 chief dock。配对 dock 的 `HERDR_BOT_BINARY` 必须指向本次安全壳，metadata 指向本 worktree。单宿主、清理失败、缺任何真实依赖或 coverage 项均非零且保持未验证。原始失败与进程退出确认独立保留，不以删除目录代替清理，也不沿用源码变更前的证据。
+完成检查仍分别顺序执行本仓 frontend build、当前 worktree 的 `pi-argonauts`/`herdr-fixture`/`pi-argonauts-paths`/`safe_shutdown_shell` build、`node scripts/test-backend.mjs`、frontend test 和完整 `test:browser:build`；toolkit 使用 Bun 的 typecheck/test/check:integrations 及受影响 chief dock。配对 dock 的 `PI_ARGONAUTS_BINARY` 必须指向本次安全壳，metadata 指向本 worktree。单宿主、清理失败、缺任何真实依赖或 coverage 项均非零且保持未验证。原始失败与进程退出确认独立保留，不以删除目录代替清理，也不沿用源码变更前的证据。
 
 ## chief Map Run 委派回归
 
@@ -706,7 +706,7 @@ P7 使用交付固定扩展清单的实际源码副本及独占 endpoint／model
 
 ## Chief Map 与能力创建跨仓专项
 
-从显式 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-map --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。所有路径必须绝对，证据目录必须不存在。模型配置、只读授权 Codex adapter／`NativeCompletionTransport` 和返回身份要求沿用上文入口专项；只允许 GPT-6-luna，不自动发现认证或重试模型决策。后端旁置当前 worktree 的 `herdr-paths`，页面与后端均须由参与源码构建。
+从显式 pi-argonauts worktree 根运行 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-chief-map --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。所有路径必须绝对，证据目录必须不存在。模型配置、只读授权 Codex adapter／`NativeCompletionTransport` 和返回身份要求沿用上文入口专项；只允许 GPT-6-luna，不自动发现认证或重试模型决策。后端旁置当前 worktree 的 `pi-argonauts-paths`，页面与后端均须由参与源码构建。
 
 `chief_map_native_acceptance.py` 独占 P9 的 Map 修正、P10 的 Map 原生确认、P12 的 manager／node 位置与内部管理关系、P14/P15 的完整创建能力选择与否决后授权、P16 的创建阶段批准和结果后无新业务。每个宿主／场景独占 Herdr、HOME／APPDATA／XDG、定义、存储、动态回环端口和原生会话；复用进程句柄退出确认与原始错误／清理错误分别保留。创建目标使用交付的完整 Task＋Bot／Map 创建定义，保留节点 Task 的真实 Suite／Skill／宿主和原有审批，只将物理位置、模型传输和存储移至独占根；原生 MCP 必须支持既有隔离 selectors，不能接入账户 daemon。
 
@@ -728,7 +728,7 @@ P15 的四种输入均先取得真实匹配复用建议，再分别仅否决、�
 
 ## Chief 双宿主报告专项
 
-从参与的 Herdr worktree 运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-reports --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。全部依赖使用显式绝对路径；证据目录必须不存在。先 frozen-lock 安装两仓依赖，以独立绝对 `CARGO_TARGET_DIR` 构建当前页面、生产后端、`herdr-fixture`、`herdr-paths` 与 `safe_shutdown_shell`。Bun 版本参见 `herdr-bot.toml`；已有 baseline 依赖可用 `OMP_BASELINE_RECORD_ROOT` 定位，Pi 可显式设置 `PI_CLI`／`PI_NODE`。入口不安装宿主、不发现用户认证、不回退模型或重试业务决策。经单独授权的只读 Codex 传输可复用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario reports`，沿用其显式 `--real-model-config` 中的显式 authFile 安全边界；先 `--smoke` 核对实际 `serverModel` 与配置的 model 一致，不得把回环传输称为两宿主直接 Codex wire 合规。
+从参与的 pi-argonauts worktree 运行 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-chief-reports --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。全部依赖使用显式绝对路径；证据目录必须不存在。先 frozen-lock 安装两仓依赖，以独立绝对 `CARGO_TARGET_DIR` 构建当前页面、生产后端、`herdr-fixture`、`pi-argonauts-paths` 与 `safe_shutdown_shell`。Bun 版本参见 `pi-argonauts.toml`；已有 baseline 依赖可用 `OMP_BASELINE_RECORD_ROOT` 定位，Pi 可显式设置 `PI_CLI`／`PI_NODE`。入口不安装宿主、不发现用户认证、不回退模型或重试业务决策。经单独授权的只读 Codex 传输可复用 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario reports`，沿用其显式 `--real-model-config` 中的显式 authFile 安全边界；先 `--smoke` 核对实际 `serverModel` 与配置的 model 一致，不得把回环传输称为两宿主直接 Codex wire 合规。
 
 P18 在当前 chief 存在时分别运行普通／实际 chief 委派的嵌套 Map，真实双角色工具继续向父 manager 报告，内部报告继续向自己的 manager 报告。P20 引用并实际执行既有 `native-chief-report` 的双宿主批准／拒绝／取消／超时／不可用及完整预览用例。新增 `chief-report-backend-faults` 用真实隔离 journal 目的地目录造成保存失败、受控外部 Herdr 明确拒绝，以及代理在实际后端响应后断开 TCP，核对原生结果及公开不可变事实；不是伪造后端成功响应。P36 执行既有 node 原生确认与公开报告门禁，双宿主真实通知拒绝后保存不撤销，观察46秒不新增报告／通知。P37 执行现有集成声明和 import-boundary 检查，并保留源码／锁文件／产物／安装宿主身份；源码审查仍需确认后端 files/report_delivery 唯一持久权威、扩展 common 共享确认与请求，不新增接线快照测试。
 
@@ -738,20 +738,20 @@ P18 在当前 chief 存在时分别运行普通／实际 chief 委派的嵌套 M
 
 ## Chief 双宿主人工恢复专项
 
-从参与的 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-recovery --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径必须绝对，证据目录必须不存在；依赖、页面、生产后端与 Cargo depfile 均核对参与 worktree。另以同一独立绝对 `CARGO_TARGET_DIR` 构建 `cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-fixture --bin herdr-paths --example safe_shutdown_shell --example recovery_herdr_proxy`。后者是验收专用外部 CLI 记录／故障代理，正常时透传到显式安装的 Herdr，仅由独占标记文件制造通知明确拒绝；不进入产品或正常部署。
+从参与的 pi-argonauts worktree 根运行 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-chief-recovery --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。路径必须绝对，证据目录必须不存在；依赖、页面、生产后端与 Cargo depfile 均核对参与 worktree。另以同一独立绝对 `CARGO_TARGET_DIR` 构建 `cargo build --manifest-path backend/Cargo.toml --bin Pi-Argonauts --bin herdr-fixture --bin pi-argonauts-paths --example safe_shutdown_shell --example recovery_herdr_proxy`。后者是验收专用外部 CLI 记录／故障代理，正常时透传到显式安装的 Herdr，仅由独占标记文件制造通知明确拒绝；不进入产品或正常部署。
 
 `chief_recovery_native_acceptance.py` 独占 P23/P24/P25/P26/P27/P34/P35：分别观察通知失败、chief 创建／新进程恢复／重新登记、真实后端重启和时间流逝；真实 GPT-6-luna 在原发送方明确请求后选择原报告重发，完整原生预览、再次批准／拒绝和原 ID／正文逐项核对。故障代理只在实际后端提交之后持有／丢弃原响应，不伪造保存或接收成功；持久接收已可公开读回后、模型 admission 前终止所属原生进程。新 chief 不迁移旧上下文、不自动重播；用户明确查看才实际读取和呈现。重复／并发重发、丢失回执、更换 chief 和真实后端重启后核对原接收记录、最多一次处理授权及无新通知。独立 Agent 与直接 Map manager 分别新进程恢复原关联，恢复前后核对历史／模型请求，观察无初始输入重放、新委派或 Run；同 Task 的另一实际 Agent 恢复后仍无资格。改内容的原 ID 重发须拒绝，新内容的独立原生确认被拒绝时不保存／发送，旧记录保持原样。
 
 每个新 chief 先接收一次无业务内容的用户就绪请求，等待原生历史实际持久化后才开始生命周期观察；新会话仍不包含旧报告 ID、正文或原委派上下文。无自动行为观察通过 `GET /api/agents/history` 枚举持久 Agent，逐个以 `GET /api/chief/delegations?agentId=...` 读取关联，同时比较 Agent 身份集合与 Run；原生 `sessionId` 只用于选中和读取对应原生记录，不充当业务身份。不使用不存在的无身份全局委派列表。原生 OMP 的字符串 `i` 仅作为宿主 intent 元数据记录，重发业务参数仍严格只含原 `id`，实际 HTTP 另行严格核对；所属进程退出后，若公开登记仍存在，注销必须使用对应 Agent ID 和本次有效 token；若登记已不存在，不再发送旧协议注销。Resume 明确携带 `{agentId,sessionId,harness}`，保留 Agent 身份并等待真实 connect-bot 新接入；后端重启使旧 token 失效，不通过手动 register 恢复旧关联。原生 `/connect-bot off` 后再 `on` 产生新 Agent，须验证不继承旧 chief／Run 权限，与历史 Resume 分开取证。token 只在测试进程内存使用，HTTP 证据保留去密后的登记结果，不写入凭据。原报告预览按完整 JSON 对象比较，不把键顺序当内容差异；恢复前后和静默窗口的无业务模型调用观察使用同一计数边界，仅排除安装 OMP 无工具的独立标题／标题卡请求（其系统指引分别以 `You name coding-agent sessions.`／`You head coding-agent session titles with a small card.` 开始）；带业务工具、普通系统指引或 Pi 请求仍全部计入，仍保存并检查所有请求的实际模型身份；正常终止所属原生进程前，以既有30秒请求预算等待已在途请求完成，避免测试自身取消独立标题请求，不重试或忽略失败，所有用户／assistant／tool 业务消息必须保持不变。每个无自动行为窗口实际观察46秒，覆盖45秒隔离服务启动、30秒原生启动／请求、20秒确认，以及10秒在线＋30秒离线保留＋5秒维护完整上界；这些是测试观察预算，不是产品等待／重试策略。所有原生历史、确认原始参数／决定、HTTP、外部 CLI 调用、真实模型返回身份、源码／锁文件／产物／安装宿主身份及原始错误／清理错误保留在本次独占证据。HOME／APPDATA／XDG、定义、存储、原生会话、数值回环端口和 Herdr 均独占；持有进程句柄确认结束后才交还资源，删除目录不能替代退出。
 
-模型配置沿用上文公开真实模型传输。用户单独授权的只读 Codex provider 可使用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario recovery --hosts omp,pi ... --real-model-config "$REAL_MODEL_CONFIG"`，先 `--smoke` 核对实际 `serverModel` 与配置的 model 一致；不发现、复制、改写或自动刷新用户认证，不回退或重试业务决策。它是实际工具决策的传输适配，不是两宿主直接 Codex wire 合规证据。入口实际执行依赖拥有的四份原生协议 dock，但受控 provider／HTTP／Herdr 只证明机制，不能冲抵本专项真实模型及双宿主矩阵。单宿主诊断、缺任一依赖／能力／证据或清理失败均不能整体通过。
+模型配置沿用上文公开真实模型传输。用户单独授权的只读 Codex provider 可使用 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario recovery --hosts omp,pi ... --real-model-config "$REAL_MODEL_CONFIG"`，先 `--smoke` 核对实际 `serverModel` 与配置的 model 一致；不发现、复制、改写或自动刷新用户认证，不回退或重试业务决策。它是实际工具决策的传输适配，不是两宿主直接 Codex wire 合规证据。入口实际执行依赖拥有的四份原生协议 dock，但受控 provider／HTTP／Herdr 只证明机制，不能冲抵本专项真实模型及双宿主矩阵。单宿主诊断、缺任一依赖／能力／证据或清理失败均不能整体通过。
 
 可用两个独占证据目录分别运行 `--hosts omp` 与 `--hosts pi` 并行诊断；每次仍保持单宿主内的重启／接收因果顺序，单宿主入口退出非零且不能称整体通过。聚合必须核对两份宿主 `evidence.json` 全部七项 verified、各自 passed/cleanupErrors、实际模型身份与机械检查退出状态及同一源码／产物身份；不能仅看过滤后的进程退出码。`business-stderr.log` 按时间、host、阶段 started/completed 与已验证 coverage 实时 flush，最终 JSON 仍独立输出；宿主根证据记录准确失败。外部 CLI 记录在 `external-cli/calls/*.json` 以独占临时文件写完后 rename 发布，避免并发进程交错 JSONL 或读到半条记录。
 
 CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-chief-recovery.test.py"`、`python "$TESTER/scripts/chief_recovery_faults.test.py"`；前者验证 fail-closed、绝对路径、不覆盖旧证据、独立 Agent 业务归属和携带当前凭据的并发重发请求。后者验证原响应提交后的门闩、响应丢失，以及登记凭据只透传给调用方、不进入证据。它们均不替代真实模型恢复矩阵。另设置 `CHIEF_RECOVERY_PROXY` 为本次 `recovery_herdr_proxy.exe`、`HERDR_FIXTURE` 为本次 `herdr-fixture.exe`，运行 `python "$TESTER/scripts/chief_recovery_cli.test.py"`，检查初始业务输入逐字透传、只拒绝 chief 报告通知、解除显式故障后原通知逐字透传。完成仍分别运行两仓要求的完整构建、后端／前端／浏览器及 Bun typecheck／test／check:integrations；配对 dock 只使用本次安全关机壳与本次元数据，生产 `--backend` 不替代安全壳执行关机回归。全局套件不替代专项。
 ## Chief 存活旧进程与交接专项
 
-从参与的 Herdr worktree 根运行 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-chief-authority --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。显式绝对路径、独占新证据目录、当前源码构建产物及隔离 roots 的要求与入口专项相同。模型严格使用配置指定的 ID 并核对实际返回身份；授权只读 Codex provider 可沿用 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario authority`（先单独 `--smoke`），不发现用户凭据、不刷新认证、不回退或重试业务决策。
+从参与的 pi-argonauts worktree 根运行 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-chief-authority --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"`。显式绝对路径、独占新证据目录、当前源码构建产物及隔离 roots 的要求与入口专项相同。模型严格使用配置指定的 ID 并核对实际返回身份；授权只读 Codex provider 可沿用 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario authority`（先单独 `--smoke`），不发现用户凭据、不刷新认证、不回退或重试业务决策。
 
 `chief_authority_native_acceptance.py` 独占 P31：两宿主分别保留旧 chief 真实进程与持有的 Windows 句柄；旧原生进程实际收到已提交报告通知并发起 `/receive` 时，在透明 HTTP 传输边界将该真实请求暂挂（最多18秒，短于原生20秒 admission预算），移除原登记并发起新 chief 后释放。真实后端必须拒绝旧原生接收，公开 receipt 仍为空；已提交的外部输入仍保留 `notification.status=submitted`，不能解释成已撤回或可靠接收。之后显式要求原发送者报告另一份新的独立结果，真实新 chief 必须获得持久 receipt 并呈现。此场景不重发同ID，不重复认领恢复专项的去重矩阵。
 
@@ -759,7 +759,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 静默观察为46秒，覆盖实际10秒在线＋30秒保留＋5秒维护上界；配置、启动/请求/确认预算与原始失败、清理失败分别记录。所有 HOME／APPDATA／XDG、定义、持久化、动态数值回环端口、Herdr 和原生会话均独占；结束时关闭所属服务并以持有进程句柄确认退出，不以删目录代替。任何宿主/能力/模型/清理缺证据均非零，单宿主或 `CHIEF_AUTHORITY_TOOLKIT="$TOOLKIT_WT" python "$TESTER/scripts/accept-chief-authority.test.py"` 的CLI安全检查不算P31通过。
 
-两仓完成检查仍分别执行票据要求的完整 frontend build、当前后端/fixture/paths/安全壳构建、`node scripts/test-backend.mjs`、`npm --prefix frontend test`、`npm --prefix frontend run test:browser:build`，以及Bun的 `bun run typecheck`、`bun run test`、`bun run check:integrations` 和受影响 `native-chief-receipt-backend`／`native-chief-reception` dock。独立绝对 `CARGO_TARGET_DIR`；dock 的 `HERDR_BOT_BINARY` 只能指向本次 `safe_shutdown_shell.exe`、元数据指向参与源码，真实专项则使用生产后端。完整回归或受控dock仅证明其实际范围，不替代双宿主真实模型专项。
+两仓完成检查仍分别执行票据要求的完整 frontend build、当前后端/fixture/paths/安全壳构建、`node scripts/test-backend.mjs`、`npm --prefix frontend test`、`npm --prefix frontend run test:browser:build`，以及Bun的 `bun run typecheck`、`bun run test`、`bun run check:integrations` 和受影响 `native-chief-receipt-backend`／`native-chief-reception` dock。独立绝对 `CARGO_TARGET_DIR`；dock 的 `PI_ARGONAUTS_BINARY` 只能指向本次 `safe_shutdown_shell.exe`、元数据指向参与源码，真实专项则使用生产后端。完整回归或受控dock仅证明其实际范围，不替代双宿主真实模型专项。
 
 ## 前端与浏览器
 
@@ -782,7 +782,7 @@ CLI 安全与故障代理定向回归：`CHIEF_RECOVERY_TOOLKIT="$TOOLKIT_WT" py
 
 - **所有权**：每个用例独占可变临时数据与动态回环端口；同一竞争／重启场景保留必要共享。临时夹具目录须原子创建并跳过已有目录，不能因 Windows 重用 PID 而接管旧运行残留的数据。浏览器夹具探测端口后到子进程绑定前仍存在竞争；仅动态端口的已确认地址占用错误可重新分配（最多 32 次），固定地址及其他启动失败直接报错，不重试业务操作。自动发现目标不等于自动消除资源冲突。
 - **路径**：真实子进程使用测试拥有的临时目录。普通相对路径按声明配置文件的父目录解析；固定扩展入口相对元数据文件，Suite 扩展入口相对 Suite 文件解析；cwd 可以与配置目录不同。需要根引用时生成隔离根文件，不读取开发者的 `paths.local.toml`。启动期 `core.roots.data` 与迁移标记也要归测试所有。
-- **环境**：`HERDR_FIXTURE_DIR`、`HERDR_BOT_FIXTURE_RECORD_DIR` 会覆盖默认夹具位置；继承环境时保证它们不把不同用例导向同一可变目录。
+- **环境**：`HERDR_FIXTURE_DIR`、`PI_ARGONAUTS_FIXTURE_RECORD_DIR` 会覆盖默认夹具位置；继承环境时保证它们不把不同用例导向同一可变目录。
 - **进程**：取得真实子进程端口后持续消费 stdout／stderr，直到进程退出。初始化失败与正常结束都执行所属资源清理；同时保留原始错误和清理错误。
 - **并发持久化**：保留完整回执及所属后端诊断，区分事件接受与历史保存。文件原子替换前的身份观察可能已过期，不能用它证明最终文件授权。定向重跑不抹去首次失败。
 - **Git 超时**：`dock_sync`／`dock_commit` 要验证实际超时步骤。不能用更早的 fetch 失败冒充 push 超时；核对已发生的 pull 不回滚、所属派生进程退出和后续可同步。
@@ -813,14 +813,14 @@ npm --prefix frontend run test:browser:build -- suites/ --workers=1
 
 ## OMP Suite 四语言 LSP 真实验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp` 拥有 P37/P38 的 S4 专项；S1 包内 LSP 配置及检查反馈见 `frontend/browser-tests/suites/suiteLsp.spec.ts` 覆盖，S2/S3 生成产物由 `backend/tests/suites/suite_omp_lsp.rs` 补充。后两者不替代真实服务启动。先构建当前 worktree 后端；四种服务、相关语言运行环境及 OMP／Herdr 必须已经安装好，runner 不安装、不提权、不修改 PATH，不用源码 CLI／SDK 或 Pi 替代已交付的 OMP 入口。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-lsp` 拥有 P37/P38 的 S4 专项；S1 包内 LSP 配置及检查反馈见 `frontend/browser-tests/suites/suiteLsp.spec.ts` 覆盖，S2/S3 生成产物由 `backend/tests/suites/suite_omp_lsp.rs` 补充。后两者不替代真实服务启动。先构建当前 worktree 后端；四种服务、相关语言运行环境及 OMP／Herdr 必须已经安装好，runner 不安装、不提权、不修改 PATH，不用源码 CLI／SDK 或 Pi 替代已交付的 OMP 入口。
 
 ```powershell
-cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp `
+cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-lsp `
   --herdr 'C:/installed/herdr/herdr.exe' `
   --omp-package 'D:/node_modules/@oh-my-pi/pi-coding-agent' `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --rust-toolchain 'C:/installed/rustup/toolchains/stable-x86_64-pc-windows-msvc'
 ```
 
@@ -844,16 +844,16 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-lsp `
 
 ## OMP Suite 技能真实消费验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-skills` 专项覆盖 P5/P6/P7/P8/P10/P15 的 OMP 技能场景，必须先构建当前 worktree 的 herdr-bot 后端。它经公开 Task／Agent HTTP → 真实 Herdr → **现有全局安装的 OMP** 正常交付入口运行，不直接调用源码 CLI、SDK 或替代 MCP manager。依赖均须预先具备，runner 不改全局安装或 PATH、不提权、不修改开发者模式；不修改 OMP 源码、不构建或部署新的宿主。`--omp-package` 只声明已有安装包，不替换实际入口。Windows PTY 会从注册表重建 PATH，单独给父进程添加 PATH 前缀或放置另一份构建产物不能可靠指定宿主。runner 保留 OS 实际进程的 ExecutablePath 与 CommandLine，结合原有安装入口／包身份及实际技能消费核对运行身份；版本或文件哈希本身不能证明 Herdr 实际运行了所声明的安装。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-skills` 专项覆盖 P5/P6/P7/P8/P10/P15 的 OMP 技能场景，必须先构建当前 worktree 的 Pi-Argonauts 后端。它经公开 Task／Agent HTTP → 真实 Herdr → **现有全局安装的 OMP** 正常交付入口运行，不直接调用源码 CLI、SDK 或替代 MCP manager。依赖均须预先具备，runner 不改全局安装或 PATH、不提权、不修改开发者模式；不修改 OMP 源码、不构建或部署新的宿主。`--omp-package` 只声明已有安装包，不替换实际入口。Windows PTY 会从注册表重建 PATH，单独给父进程添加 PATH 前缀或放置另一份构建产物不能可靠指定宿主。runner 保留 OS 实际进程的 ExecutablePath 与 CommandLine，结合原有安装入口／包身份及实际技能消费核对运行身份；版本或文件哈希本身不能证明 Herdr 实际运行了所声明的安装。
 
 使用安装版 OMP 的 `--no-skills` 和重复 `--skill`。准备目录自身、直接子目录及更深层的不同技能，另选具体 `SKILL.md`。在原生列表和实际读取中核对路径及内容：OMP 发现自身与直接子目录，不递归到更深层。对照 Pi 递归发现及遇到当前目录技能后停止下探的行为。空数组和未选 Suite 分别验收。不能把生成名称白名单或后端扫描当作成功条件。
 
 ```powershell
-cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-skills `
+cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-skills `
   --herdr 'C:/installed/herdr/herdr.exe' `
   --omp-package 'D:/node_modules/@oh-my-pi/pi-coding-agent' `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe')
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe')
 ```
 
 `--scenario selected` 在两个不同 Agent cwd 中实际用 `read skill://...` 读取技能正文、脚本和资产。使用含空格的包相对路径及本机配置键，另放未选来源哨兵。第二次发起前在集合中新增直接子技能，核对原生发现变化。重名及无效成员由宿主处理，不要求后端报错。另用 `xd://mcp__native_probe` 核对真实调用和服务器 `tools/call` 记录，确认原生项目指令仍在，Pi 模板未进入 OMP。受控回环模型只证明协议和资源消费。
@@ -866,15 +866,15 @@ runner 隔离 HOME／APPDATA／XDG、agent 配置与会话、命名 Herdr server
 
 ## OMP Suite 原生 MCP 真实消费验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-mcp` 覆盖 Suite 契约 P17/P19/P20/P21/P22/P46 的 OMP MCP 场景。先构建当前 worktree 后端，使用实际安装的 Herdr 与 PATH 上的打包 OMP；不安装依赖、不修改 PATH、不替换 agentDir、不运行源码 CLI 或 SDK 组装。它复用技能专项的独占 HOME／APPDATA／XDG、配置、会话、命名 Herdr server、动态回环模型／后端和进程清理设施，但不认领所选技能验收。MCP 夹具只充当外部服务器，实际读取独立声明目录的字面文件；原生发现、优先级、完整 manager 与工具执行仍是实际交付宿主。先经公开 HTTP 发起原生管理 Agent（空 Task 固定 prompt、初始输入 `/mcp help`），在成功场景观察外部夹具初始化及原生界面后，用原生 Esc／Ctrl+U 退出帮助或补全并清空管理输入，再通过 Herdr 原生 agent 交互提交一次 MCP 读取指示；不承担初始化文本的终端粘贴传输验收，不重试业务提交、不补发 Enter。此等待和管理交互仅是测试前置条件，不写入产品启动路径；`unreachable` 独立验证产品没有全部就绪门禁。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-mcp` 覆盖 Suite 契约 P17/P19/P20/P21/P22/P46 的 OMP MCP 场景。先构建当前 worktree 后端，使用实际安装的 Herdr 与 PATH 上的打包 OMP；不安装依赖、不修改 PATH、不替换 agentDir、不运行源码 CLI 或 SDK 组装。它复用技能专项的独占 HOME／APPDATA／XDG、配置、会话、命名 Herdr server、动态回环模型／后端和进程清理设施，但不认领所选技能验收。MCP 夹具只充当外部服务器，实际读取独立声明目录的字面文件；原生发现、优先级、完整 manager 与工具执行仍是实际交付宿主。先经公开 HTTP 发起原生管理 Agent（空 Task 固定 prompt、初始输入 `/mcp help`），在成功场景观察外部夹具初始化及原生界面后，用原生 Esc／Ctrl+U 退出帮助或补全并清空管理输入，再通过 Herdr 原生 agent 交互提交一次 MCP 读取指示；不承担初始化文本的终端粘贴传输验收，不重试业务提交、不补发 Enter。此等待和管理交互仅是测试前置条件，不写入产品启动路径；`unreachable` 独立验证产品没有全部就绪门禁。
 
 ```powershell
-cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
+cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
 foreach ($scenario in @('central', 'precedence', 'empty', 'full', 'unreachable')) {
-  python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-mcp `
+  python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-mcp `
     --herdr 'C:/installed/herdr/herdr.exe' `
     --omp-package 'D:/node_modules/@oh-my-pi/pi-coding-agent' `
-    --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') --scenario $scenario
+    --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') --scenario $scenario
   if ($LASTEXITCODE -ne 0) { throw "Native MCP acceptance failed: $scenario" }
 }
 ```
@@ -888,14 +888,14 @@ foreach ($scenario in @('central', 'precedence', 'empty', 'full', 'unreachable')
 每次输出独占 Temp 的 `evidence.json`，保留实际模型请求／结果、HTTP、MCP wire／连接次数、原生终端管理报告、源码 revision／diff／文件及产物哈希。MCP 夹具在初始化前等待 runner 持有真实 Windows 进程句柄，独立 watcher 持续观察，包括宿主退出时可能出现的晚到 reconnect；停止所属服务后清理并确认每个所属进程退出；来不及观察就已被宿主终止的晚到 PID，单独记录 Windows `OpenProcess` 的 `ERROR_INVALID_PARAMETER`（87）作为该 PID 已不存在的独立证据，访问拒绝等其他错误仍失败。原始验证失败与清理失败分别记录；缺实际依赖或任一能力不满足均非零，不 skip。回环确定模型只证明宿主协议与执行机制，不证明真实模型的自主业务遵循。此专项不要求技能目录链接权限，不替代非空技能专项、页面验收或 Pi MCP 场景。
 ## OMP Suite 扩展包真实消费验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-extensions` 专项负责 P7（OMP 扩展）与 P9（OMP）的 S2/S3/S4 行为证据。先构建当前 worktree 后端，再使用已安装 Herdr 和 PATH 上正常交付的 OMP；依赖不由 runner 安装，不改系统 PATH，不读取用户凭据或启动用户 Agent：
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-extensions` 专项负责 P7（OMP 扩展）与 P9（OMP）的 S2/S3/S4 行为证据。先构建当前 worktree 后端，再使用已安装 Herdr 和 PATH 上正常交付的 OMP；依赖不由 runner 安装，不改系统 PATH，不读取用户凭据或启动用户 Agent：
 
 ```powershell
-cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-extensions `
+cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-extensions `
   --herdr 'C:/installed/herdr/herdr.exe' `
   --omp-package 'D:/node_modules/@oh-my-pi/pi-coding-agent' `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe')
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe')
 ```
 
 入口复用技能专项的独占配置、动态回环模型／HTTP 端口、持续消费日志和所属进程清理。一个 Suite 声明相对入口文件与集中根引用的具体非 index 源入口，均包含空格；直接传给原生宿主，不生成扩展链接或入口清单，也不自行展开 package.json。两个不同 Agent cwd 均放置错误相对入口哨兵。真实工厂 import 同包 sibling TS 和 `node_modules` 模块，真实工具读取 `import.meta.url` 相对 JSON 资产并计算，独立字面预期为 `RELATIVE-ASSET-412:64` 与 `ROOT-ASSET-905:80`。受控模型通过 OMP 原生 `write xd://...` 调用工具，不伪造工厂或工具执行；此证据只证明机制，不证明真实模型自主遵循。
@@ -909,12 +909,12 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-extens
 开发烟测经公开 Task／Agent HTTP，由真实 Herdr 启动 PATH 上的安装版 Pi。预先准备依赖；Toolkit 必须提供公开的 `--pi-suite-config`。完整覆盖另见 [Pi 资源与 MCP](../pi-suite-resource-acceptance.md) 和 [Pi 模式与模板](../pi-suite-mode-acceptance.md)：
 
 ```powershell
-cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-suite-pi `
+cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-pi `
   --herdr 'C:/installed/herdr/herdr.exe' `
   --pi-package 'D:/node_modules/@earendil-works/pi-coding-agent' `
   --toolkit 'D:/installed/pi-pidgin' `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe')
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe')
 ```
 
 Pi Suite 直接引用含空格的技能源目录与具体的非 `index` 扩展源文件，不生成链接，也不通过包清单选择入口。受控模型让 Pi 实际读取技能正文，并调用扩展工具读取相对 JSON 资产。独立预期为 `PI-SKILL-BODY-731` 和 `PI-PACKAGE-ASSET-482:64`（19×3+7）。这只证明原生消费机制，不证明模型自主遵从。
@@ -927,15 +927,15 @@ Pi Suite 直接引用含空格的技能源目录与具体的非 `index` 扩展�
 
 ## 真实 Herdr 自动关闭验收（P22）
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-close` 是独立的真实依赖自动验收，不在普通替身回归中隐式启动。当前入口要求 Windows、已安装的真实 Herdr / Pi、Python 3.9+、Node.js，以及已安装依赖的 toolkit checkout。先构建当前 worktree 后端。路径参数可显式传入，或使用 `--paths-file`（默认 `$BOT/paths.local.toml`）：缺省参数从 `herdr/herdr.exe`、`pi_package`、`pi_agent/extensions/herdr-agent-state.ts`、`toolkit` 根派生；backend 默认取当前源码的 debug 产物并尊重 `CARGO_TARGET_DIR`。显式参数优先，全部依赖参数均提供时不读取根文件。原生会话验收 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-native-session-storage` 同样支持 `--paths-file`，缺省包路径使用 `pi_package`、`omp_package`。这些入口经 Rust `herdr-paths` 解析 TOML，不自行实现根引用；根可指向不同磁盘。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-close` 是独立的真实依赖自动验收，不在普通替身回归中隐式启动。当前入口要求 Windows、已安装的真实 Herdr / Pi、Python 3.9+、Node.js，以及已安装依赖的 toolkit checkout。先构建当前 worktree 后端。路径参数可显式传入，或使用 `--paths-file`（默认 `$BOT/paths.local.toml`）：缺省参数从 `herdr/herdr.exe`、`pi_package`、`pi_agent/extensions/herdr-agent-state.ts`、`toolkit` 根派生；backend 默认取当前源码的 debug 产物并尊重 `CARGO_TARGET_DIR`。显式参数优先，全部依赖参数均提供时不读取根文件。原生会话验收 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-native-session-storage` 同样支持 `--paths-file`，缺省包路径使用 `pi_package`、`omp_package`。这些入口经 Rust `pi-argonauts-paths` 解析 TOML，不自行实现根引用；根可指向不同磁盘。
 
 以下为显式参数方式：
 
 ```powershell
-cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin herdr-bot
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-real-herdr-close `
+cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-close `
   --herdr 'C:\path\to\herdr.exe' `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --pi-package 'C:\path\to\node_modules\@earendil-works\pi-coding-agent' `
   --pi-state-extension 'C:\path\to\herdr-agent-state.ts' `
   --toolkit 'C:\path\to\pi-pidgin'
@@ -949,16 +949,16 @@ stdout 返回 `evidence.json` 路径和真实结果；该文件包含命令原�
 
 ## 嵌套流程真实文件消费验收
 
-独立入口 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-files` 经本 worktree 构建的真实页面发起 Run，加载指定 toolkit worktree 的真实角色入口。toolkit 使用 Bun 和 frozen lock；若 typecheck 明确报告缺少已锁定的 `@typescript/typescript-win32-x64`，可在该 toolkit worktree 执行 `bun install --frozen-lockfile --linker isolated --force` 修复本地依赖链接，不替换编译器、不改锁定版本或借用其他 worktree 源码。不要用旧的普通文件交接场景、受控 provider 或最终产物替代它。入口的隔离业务定义显式声明 Pi；`--hosts declared` 保留并执行这些 Task 声明，证据只记 Pi，不外推 OMP 或双角色生命周期通过。现有真实宿主设施不提供 OMP 文件消费能力，显式 `--hosts omp` / `--hosts omp,pi` 非零并保持未验证，不能以 Pi 成功抵消。
+独立入口 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-files` 经本 worktree 构建的真实页面发起 Run，加载指定 toolkit worktree 的真实角色入口。toolkit 使用 Bun 和 frozen lock；若 typecheck 明确报告缺少已锁定的 `@typescript/typescript-win32-x64`，可在该 toolkit worktree 执行 `bun install --frozen-lockfile --linker isolated --force` 修复本地依赖链接，不替换编译器、不改锁定版本或借用其他 worktree 源码。不要用旧的普通文件交接场景、受控 provider 或最终产物替代它。入口的隔离业务定义显式声明 Pi；`--hosts declared` 保留并执行这些 Task 声明，证据只记 Pi，不外推 OMP 或双角色生命周期通过。现有真实宿主设施不提供 OMP 文件消费能力，显式 `--hosts omp` / `--hosts omp,pi` 非零并保持未验证，不能以 Pi 成功抵消。
 
 在构建前，将 `CARGO_TARGET_DIR` 设为本场景独占的绝对路径。
 
 ```powershell
 Set-Location -LiteralPath $BOT
 npm --prefix frontend run build
-cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-fixture --example safe_shutdown_shell
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-files `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+cargo build --manifest-path backend/Cargo.toml --bin pi-argonauts --bin herdr-fixture --example safe_shutdown_shell
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-files `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --toolkit $TOOLKIT_WT --hosts declared `
   --paths-file 'D:/isolated-acceptance/paths.toml' `
   --model-config 'D:/isolated-acceptance/model.json' `
@@ -974,11 +974,11 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-file
 
 ## 文件交接真实角色自动验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-workflow-file-handoff --scenario roles` 是独立的跨仓入口，加载指定 toolkit worktree 的实际角色源码及当前 herdr-bot worktree 构建的后端。它不使用确定响应服务替代真实业务模型，也不修改用户部署。当前真实模型链路仅支持 Windows / Herdr / **Pi** 和 OpenAI-compatible chat-completions 服务；结果不外推为 OMP 真实模型通过。参数保真、严格 report 校验和真实后端落盘另由入口内调用的 `tests/harness-dock/node-report-contract.test.ts` 同时覆盖 OMP/Pi；该 dock 使用受控 provider/Herdr，不能充当模型职责遵从证据。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-workflow-file-handoff --scenario roles` 是独立的跨仓入口，加载指定 toolkit worktree 的实际角色源码及当前 Pi-Argonauts worktree 构建的后端。它不使用确定响应服务替代真实业务模型，也不修改用户部署。当前真实模型链路仅支持 Windows / Herdr / **Pi** 和 OpenAI-compatible chat-completions 服务；结果不外推为 OMP 真实模型通过。参数保真、严格 report 校验和真实后端落盘另由入口内调用的 `tests/harness-dock/node-report-contract.test.ts` 同时覆盖 OMP/Pi；该 dock 使用受控 provider/Herdr，不能充当模型职责遵从证据。
 
-先在两个参与源码根安装/构建依赖：toolkit 使用 Bun 与 `bun install --frozen-lockfile`；herdr-bot 执行 `bun install --cwd=frontend --frozen-lockfile`、`npm --prefix frontend run build` 生成本 worktree 的 `backend/static`（全后端进程检查必需）；后端使用独立的 `CARGO_TARGET_DIR` 构建 `cargo build --manifest-path backend/Cargo.toml --example safe_shutdown_shell --bin herdr-fixture --bin herdr-bot`。临时 toolkit worktree 的 frozen baseline 依赖定位可显式设置 `OMP_BASELINE_RECORD_ROOT` 为原 toolkit 根，不能因此替换实际被测源码。按 toolkit 的测试规范协调重型运行窗口。
+先在两个参与源码根安装/构建依赖：toolkit 使用 Bun 与 `bun install --frozen-lockfile`；Pi-Argonauts 执行 `bun install --cwd=frontend --frozen-lockfile`、`npm --prefix frontend run build` 生成本 worktree 的 `backend/static`（全后端进程检查必需）；后端使用独立的 `CARGO_TARGET_DIR` 构建 `cargo build --manifest-path backend/Cargo.toml --example safe_shutdown_shell --bin herdr-fixture --bin pi-argonauts`。临时 toolkit worktree 的 frozen baseline 依赖定位可显式设置 `OMP_BASELINE_RECORD_ROOT` 为原 toolkit 根，不能因此替换实际被测源码。按 toolkit 的测试规范协调重型运行窗口。
 
-提供**专用验收配置** `isolated-paths.toml`，不得指向用户业务、现有 Session 或用户 agent 配置。路径根仍经 `herdr-paths` 解析；例如：
+提供**专用验收配置** `isolated-paths.toml`，不得指向用户业务、现有 Session 或用户 agent 配置。路径根仍经 `pi-argonauts-paths` 解析；例如：
 
 ```toml
 [core.roots]
@@ -1007,14 +1007,14 @@ workflow_model = 'D:/isolated-acceptance/model'
 
 ```powershell
 $env:OMP_BASELINE_RECORD_ROOT = 'D:/original-toolkit'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-workflow-file-handoff `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-workflow-file-handoff `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --toolkit $TOOLKIT_WT --scenario roles --paths-file 'D:/isolated-acceptance/isolated-paths.toml'
 ```
 
 `--scenario plan-workflow` 的独立能力缺口阶段会通过真实 Agent 提交 `P28-GAP-SCOPE` 用户澄清：只确定税务申报表这一业务对象，系统、接口、材料、凭据及生产授权仍为未知且阻塞；要求保存并读回能力建设需求，不补齐缺失能力、不批准概要方案或 manual 报告、不授权创建或执行。原始输入及回答保留在 interventions 和原生历史中。
 
-Windows 验收可显式追加 `--shell-path 'D:/Program Files/Git/bin/bash.exe'`，将实际安装的 Git Bash 写入本次隔离 Pi settings，不修改用户配置。不要让原生 Bash 工具落到 WSL：其 Linux 回环与 Windows 后端不同，`curl 127.0.0.1` 会报告连接失败，不能把该环境阻塞当业务能力缺口或强行推进。toolkit 全量跨仓检查还须将 `HERDR_BOT_BINARY` 设为本次 `CARGO_TARGET_DIR` 下 `debug/examples/safe_shutdown_shell.exe` 的绝对路径，将 `HERDR_BOT_METADATA` 设为 `$BOT` 下 `meta-data/task-options.toml` 的绝对路径；`HERDR_BOT_REPO` 不替代这两个 interop 参数，禁止使用生产可执行文件冒充安全壳。
+Windows 验收可显式追加 `--shell-path 'D:/Program Files/Git/bin/bash.exe'`，将实际安装的 Git Bash 写入本次隔离 Pi settings，不修改用户配置。不要让原生 Bash 工具落到 WSL：其 Linux 回环与 Windows 后端不同，`curl 127.0.0.1` 会报告连接失败，不能把该环境阻塞当业务能力缺口或强行推进。toolkit 全量跨仓检查还须将 `PI_ARGONAUTS_BINARY` 设为本次 `CARGO_TARGET_DIR` 下 `debug/examples/safe_shutdown_shell.exe` 的绝对路径，将 `PI_ARGONAUTS_METADATA` 设为 `$BOT` 下 `meta-data/task-options.toml` 的绝对路径；`PI_ARGONAUTS_REPO` 不替代这两个 interop 参数，禁止使用生产可执行文件冒充安全壳。
 
 重定位 `extensions/workflow-agent/config.yaml` 时保留全部必填配置。`approveConfirmationTimeoutMs` 用于人工节点成果批准，`reportConfirmationTimeoutMs` 用于 chief 报告和委派的独立确认，普通请求用 `requestTimeoutMs`；节点 `report` 不等待发送确认。模型已开始请求不等于角色已加载，须核对所属角色的 `run`／`collect` 或 `approve`／`report`。
 
@@ -1040,10 +1040,10 @@ with CompletionTransport(actual_completion, pathlib.Path(EVIDENCE_DIR) / 'comple
         config.write_text(json.dumps({'provider': 'public-completion-transport',
             'model': 'public-default', 'baseUrl': transport.base,
             'apiKeyEnv': 'WORKFLOW_COMPLETION_TRANSPORT_KEY'}), encoding='utf-8')
-        env = dict(os.environ, HERDR_BOT_WORKTREE=str(BOT),
+        env = dict(os.environ, PI_ARGONAUTS_WORKTREE=str(BOT),
             WORKFLOW_COMPLETION_TRANSPORT_KEY='isolated-local-transport')
         result = subprocess.run([sys.executable, str(scripts / 'test-workflow-file-handoff.py'),
-            '--backend', str(pathlib.Path(env['CARGO_TARGET_DIR']) / 'debug/herdr-bot.exe'),
+            '--backend', str(pathlib.Path(env['CARGO_TARGET_DIR']) / 'debug/pi-argonauts.exe'),
             '--toolkit', TOOLKIT_WT, '--scenario', 'roles', '--paths-file', PATHS_FILE,
             '--model-config', str(config)], cwd=TESTER, env=env)
         if result.returncode:
@@ -1052,7 +1052,7 @@ with CompletionTransport(actual_completion, pathlib.Path(EVIDENCE_DIR) / 'comple
 
 这里的 local-transport 值仅满足 Pi 自定义 provider 的配置要求，不是模型凭据；真实模型访问仍使用宿主公开授权能力。传输本身的 HTTP/证据保真回归为 `python "$TESTER/scripts/workflow_completion_transport.test.py"`，其中受控 completion 只验证传输，不作为角色验收结果。
 
-已安装 Pi 的 Codex 网页授权可通过独立入口 `python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-codex --scenario revise --hosts declared --backend <当前后端> --toolkit <toolkit根> --paths-file <验收依赖TOML> --pi-package <已安装coding-agent包> --real-model-config <明确授权的模型配置JSON> --evidence-dir <不存在的目录> --shell-path <已安装Git Bash>` 接入既有真实业务 runner；`--scenario roles` 对应双角色，`--hosts omp,pi` 对应两个宿主分别运行。入口默认读取 tester 的 `scripts/real-model.json`，其字段为 `provider`、`api`、`model`、`authFile`。当前 provider 为 `openai-codex`，api 为 `openai-codex-responses`，GPT-6.1-SOL 的模型 ID 为 `gpt-6.1-sol`；authFile 仅记录明确授权的绝对凭证文件地址。`--real-model-config` 可选择另一份绝对路径配置，不继承本机默认模型、不回退其他模型。该配置与业务 runner 的 `provider/model/baseUrl/apiKeyEnv` 回环配置不同，不传给业务 `--model-config`。先追加 `--smoke` 单独检查一次真实文本调用，再为业务运行使用新的证据目录；烟测通过也不是业务通过。修订入口可用 `--cases task-no-materials` 等逗号分隔的顶层 case 清单做定向反馈，默认 `all` 执行完整矩阵；子集成功仅记录 `subsetPassed`，`passed` 和完整 promise 覆盖仍保持未验证，不能据此关闭票据。仅双角色入口另支持 `--hosts omp`／`--hosts pi`，用于独立运行未进入的宿主覆盖，不重试另一个宿主的失败决策；单宿主通过不能替代 `omp,pi` 完整通过，证据保留实际 `requestedHosts`。原生证据归档使用 Windows 扩展路径保全超长 Session 文件名，并拒绝合并既有目标目录；`python "$TESTER/scripts/workflow_evidence.test.py"` 检查完整字节与旧证据不被覆盖。
+已安装 Pi 的 Codex 网页授权可通过独立入口 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-codex --scenario revise --hosts declared --backend <当前后端> --toolkit <toolkit根> --paths-file <验收依赖TOML> --pi-package <已安装coding-agent包> --real-model-config <明确授权的模型配置JSON> --evidence-dir <不存在的目录> --shell-path <已安装Git Bash>` 接入既有真实业务 runner；`--scenario roles` 对应双角色，`--hosts omp,pi` 对应两个宿主分别运行。入口默认读取 tester 的 `scripts/real-model.json`，其字段为 `provider`、`api`、`model`、`authFile`。当前 provider 为 `openai-codex`，api 为 `openai-codex-responses`，GPT-6.1-SOL 的模型 ID 为 `gpt-6.1-sol`；authFile 仅记录明确授权的绝对凭证文件地址。`--real-model-config` 可选择另一份绝对路径配置，不继承本机默认模型、不回退其他模型。该配置与业务 runner 的 `provider/model/baseUrl/apiKeyEnv` 回环配置不同，不传给业务 `--model-config`。先追加 `--smoke` 单独检查一次真实文本调用，再为业务运行使用新的证据目录；烟测通过也不是业务通过。修订入口可用 `--cases task-no-materials` 等逗号分隔的顶层 case 清单做定向反馈，默认 `all` 执行完整矩阵；子集成功仅记录 `subsetPassed`，`passed` 和完整 promise 覆盖仍保持未验证，不能据此关闭票据。仅双角色入口另支持 `--hosts omp`／`--hosts pi`，用于独立运行未进入的宿主覆盖，不重试另一个宿主的失败决策；单宿主通过不能替代 `omp,pi` 完整通过，证据保留实际 `requestedHosts`。原生证据归档使用 Windows 扩展路径保全超长 Session 文件名，并拒绝合并既有目标目录；`python "$TESTER/scripts/workflow_evidence.test.py"` 检查完整字节与旧证据不被覆盖。
 
 此入口把原始 Agent 历史与工具 schema 映射给安装版 Pi 的原生 Codex provider，由模型直接返回 SDK `toolCall`，再由真实业务宿主执行。不再把整段会话塞入文本 prompt，也不要求模型生成包装 JSON；模型正文不会被解析或截取成工具决策。此映射仍不等于 OMP／Pi 本身直接配置了 Codex provider。每次保留纯 body 的原生请求、SDK 实际响应、服务端模型身份及工具调用 ID；历史工具结果按原调用 ID 绑定，不编造缺失结果。OAuth 只在独立子进程内读取，不进入业务 models 配置、命令行或证据；不刷新、改写用户登录文件。该子进程复用安装版 Pi 的 HTTP 调度器及已有 `PI_PROXY_OPENAI_CODEX`／HTTP 代理设置，不改全局代理或 PATH；SDK 单独调用并不会自动安装 CLI 的代理调度器。过期或距到期不足本次预算／原生刷新窗口的授权非零失败，须由用户自行恢复登录后再明确发起新一轮，不自动重试。模型响应的服务端身份必须与配置的 model 完全一致；Codex 不支持调用方服务端输出上限，`max_completion_tokens` 仅作为本地响应交付上限，超过时拒绝交付，不把它称为服务端计费预算。未知字段、非文本输入或缺失工具结果的历史明确拒绝，不静默丢弃。原生错误只保留固定安全类别、HTTP 状态与请求次数，不保存认证头或原始依赖错误。SDK 禁止重试，使用一次 SSE 请求；传输将模型调用、JSON 解析与失败登记串行化，模型或序列化失败后，排队请求也不再调用模型。退出传输时等待所属处理线程及其模型调用结束，清理异常保持非零；不同业务 case／宿主仍是独立覆盖项，不把继续执行另一覆盖项称为重试同一模型决策。业务证据仍需逐项满足所属票据，缺依赖、调用失败或清理失败均保持未验证。设置 `WORKFLOW_PI_PACKAGE` 为明确的安装包后运行 `python "$TESTER/scripts/workflow-codex-completion.test.py"`，验证过期授权拒绝、无凭据输出、认证文件不变，以及真实 SDK 在受控 HTTP 响应下的原生工具 schema／历史错误／调用 ID 关联；该受控外部 API 不证明有效授权或真实模型业务成功。
 
@@ -1062,11 +1062,11 @@ CLI 的缺依赖 fail-closed 回归可在设置 `WORKFLOW_HANDOFF_TOOLKIT` 为�
 
 ## 嵌套原生新进程恢复验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-recovery` 是 P29／P32／P33 的跨仓原生专项；不重复服务端旧记录／碰撞矩阵。先按上文构建当前 worktree 静态页面、`herdr-bot`、`herdr-fixture` 与 `safe_shutdown_shell`，使用独立绝对 `CARGO_TARGET_DIR`。toolkit 使用 Bun、当前 worktree 依赖与角色源码；已有安装版 OMP、Pi、Herdr 和两宿主只读官方状态扩展必须可用，不安装、不修改 PATH、不读取用户认证。授权模型声明及公开 CompletionTransport 的格式、能力和证据限制沿用“文件交接真实角色自动验收”；不能用受控 provider 代替真实模型。公开 completion 传输可用结构化 schema 固定 `content: string` 与 `tool_calls: [{name: string, arguments: object}]`，只约束序列化格式、不预选业务动作；原始请求／结构化结果仍须保留，错误不重试。原生 OMP 的 SessionManager.open 需要 await，且 JSONL 可以先有 title 元数据再有 session 头；读取真实身份时不能假定第一行就是 Session。原生关闭可以追加真实 `session_exit` 元数据，因此同时保留关闭前历史和确认进程退出后的恢复基线；Resume 前后完整 branch 仍须逐项相等，不能过滤业务消息掩盖重放。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-recovery` 是 P29／P32／P33 的跨仓原生专项；不重复服务端旧记录／碰撞矩阵。先按上文构建当前 worktree 静态页面、`pi-argonauts`、`herdr-fixture` 与 `safe_shutdown_shell`，使用独立绝对 `CARGO_TARGET_DIR`。toolkit 使用 Bun、当前 worktree 依赖与角色源码；已有安装版 OMP、Pi、Herdr 和两宿主只读官方状态扩展必须可用，不安装、不修改 PATH、不读取用户认证。授权模型声明及公开 CompletionTransport 的格式、能力和证据限制沿用“文件交接真实角色自动验收”；不能用受控 provider 代替真实模型。公开 completion 传输可用结构化 schema 固定 `content: string` 与 `tool_calls: [{name: string, arguments: object}]`，只约束序列化格式、不预选业务动作；原始请求／结构化结果仍须保留，错误不重试。原生 OMP 的 SessionManager.open 需要 await，且 JSONL 可以先有 title 元数据再有 session 头；读取真实身份时不能假定第一行就是 Session。原生关闭可以追加真实 `session_exit` 元数据，因此同时保留关闭前历史和确认进程退出后的恢复基线；Resume 前后完整 branch 仍须逐项相等，不能过滤业务消息掩盖重放。
 
 ```powershell
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-recovery `
-  --backend "$env:CARGO_TARGET_DIR/debug/herdr-bot.exe" `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-recovery `
+  --backend "$env:CARGO_TARGET_DIR/debug/pi-argonauts.exe" `
   --toolkit $TOOLKIT_WT --hosts omp,pi `
   --paths-file 'D:/isolated-acceptance/paths.toml' `
   --model-config 'D:/isolated-acceptance/model.json' `
@@ -1094,10 +1094,10 @@ $env:CARGO_TARGET_DIR = 'D:/isolated-build/planning-acceptance-target'
 Set-Location $BOT
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix frontend run build
-cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-paths --bin herdr-fixture --example safe_shutdown_shell
+cargo build --manifest-path backend/Cargo.toml --bin pi-argonauts --bin pi-argonauts-paths --bin herdr-fixture --example safe_shutdown_shell
 bun install --frozen-lockfile --cwd $TOOLKIT_WT
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-planning `
-  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe') `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-planning `
+  --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --toolkit $TOOLKIT_WT --hosts declared `
   --paths-file 'D:/acceptance/dependencies.toml' `
   --model-config 'D:/acceptance/model.json' `
@@ -1106,7 +1106,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-plan
 
 `--hosts declared` 保留实际交付的概要规划、概要方案转 Map 和 manager Task 的宿主映射，不把它们统一改成 Pi。业务夹具本身的普通 Task 仍分别声明 Pi／OMP；这里只核实和预检业务目标，不启动它们。`--hosts omp,pi` 另行执行完整 OMP 和完整 Pi 两组原生规划入口，分别保留结果，两组都通过才成功；显式宿主覆盖会记录，不能作为原始混合声明的通过证据。每阶段观察窗口 `--timeout` 为 1..900 秒，默认 300 秒；失败不重试业务或模型决定。
 
-依赖文件只声明已安装程序、只读集成入口和规划技能来源，不指向用户认证或业务配置。入口通过同目录本 worktree 的 `herdr-paths.exe` 解析根引用；不会安装宿主、提权或改全局 PATH。所需根：
+依赖文件只声明已安装程序、只读集成入口和规划技能来源，不指向用户认证或业务配置。入口通过同目录本 worktree 的 `pi-argonauts-paths.exe` 解析根引用；不会安装宿主、提权或改全局 PATH。所需根：
 
 ```toml
 [core.roots]
@@ -1130,13 +1130,13 @@ native_shell = 'D:/Program Files/Git/bin/bash.exe'
 
 ## 嵌套 manager 双角色真实验收
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-roles` 经本 worktree 后端、指定 toolkit 的实际角色入口、已安装 Herdr 和真实授权模型，观察嵌套 manager 的内部 `run`／`collect` 与外层 `report`。入口不安装宿主、不读用户认证、不改全局 PATH，不启用 LAN／mDNS，也不执行关机。
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-roles` 经本 worktree 后端、指定 toolkit 的实际角色入口、已安装 Herdr 和真实授权模型，观察嵌套 manager 的内部 `run`／`collect` 与外层 `report`。入口不安装宿主、不读用户认证、不改全局 PATH，不启用 LAN／mDNS，也不执行关机。
 
 先按上文构建本 worktree 静态页和后端，在 toolkit 安装缺失的 frozen 依赖。依赖根文件必须显式指定，提供 `herdr`、`pi_package`、`omp_package`、`pi_agent`、`omp_agent`；后两者分别仅只读使用 `extensions/herdr-agent-state.ts` 和 `extensions/herdr-omp-agent-state.ts`，不读取同目录的认证或配置。模型声明沿用本页的独立 `model.json`（`provider`、`model`、`baseUrl`、`apiKeyEnv`），密钥仅从显式环境名获取。公开 CompletionTransport 也可作为真实模型的文本传输，但不证明原生 provider wire 合规性。HOME／APPDATA／XDG、原生历史、业务和运行目录、命名 Herdr server、动态数值回环端口均为本次独占。
 
 ```powershell
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-roles `
-  --backend "$env:CARGO_TARGET_DIR/debug/herdr-bot.exe" `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-roles `
+  --backend "$env:CARGO_TARGET_DIR/debug/pi-argonauts.exe" `
   --toolkit $TOOLKIT_WT --hosts omp,pi `
   --paths-file 'D:/isolated-acceptance/paths.toml' `
   --model-config 'D:/isolated-acceptance/model.json' `
@@ -1159,33 +1159,33 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-workflow-nesting-role
 
 ## softlink（符号链接）手动验收
 
-真实文件／目录符号链接检查默认关闭，只有显式设置 `HERDR_BOT_MANUAL_SYMLINKS=1` 才尝试创建。普通浏览器回归明确报告 manual-only 跳过；后端 Dock 浏览／diff 的混合边界测试仍检查路径穿越和 junction，只跳过其中的符号链接部分，不调用 WSL 创建链接。即使当前终端已有管理员权限，未设置开关也不会自动运行符号链接检查。
+真实文件／目录符号链接检查默认关闭，只有显式设置 `PI_ARGONAUTS_MANUAL_SYMLINKS=1` 才尝试创建。普通浏览器回归明确报告 manual-only 跳过；后端 Dock 浏览／diff 的混合边界测试仍检查路径穿越和 junction，只跳过其中的符号链接部分，不调用 WSL 创建链接。即使当前终端已有管理员权限，未设置开关也不会自动运行符号链接检查。
 
 此开关仅用于测试，不修改产品的链接拒绝规则，不授权真实网卡监听，也不会自动提权或改变开发者模式。Windows 手动验收请使用具备符号链接权限的终端；缺少权限时仍须如实报告未验证，不能将 skip 当成通过。仅运行命令而不设置开关仍属于默认模式。
 
 以下 PowerShell 从仓库根目录执行，浏览器使用已构建的交付产物；源码更新后先按前面的构建入口构建。所有测试继续使用独占临时数据，不操作用户数据：
 
 ```powershell
-$previous = $env:HERDR_BOT_MANUAL_SYMLINKS
-$env:HERDR_BOT_MANUAL_SYMLINKS = '1'
+$previous = $env:PI_ARGONAUTS_MANUAL_SYMLINKS
+$env:PI_ARGONAUTS_MANUAL_SYMLINKS = '1'
 try {
   npm --prefix frontend run test:browser -- schedulerCrossOperation.spec.ts --grep 'file symbolic links' --workers=1
   cargo test --manifest-path backend/Cargo.toml --test dock_browse rejects_real_junctions_and_symlinks_without_reading_outside_content -- --exact --nocapture
   cargo test --manifest-path backend/Cargo.toml --test dock_diff diff_entry_enforces_the_dock_root_boundary -- --exact --nocapture
 } finally {
-  $env:HERDR_BOT_MANUAL_SYMLINKS = $previous
+  $env:PI_ARGONAUTS_MANUAL_SYMLINKS = $previous
 }
 ```
 
 ## 普通 node 双宿主批准与自由报告专项
 
-从参与的 Herdr worktree 根运行：
+从参与的 pi-argonauts worktree 根运行：
 
 ```sh
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-report --toolkit-worktree "$TOOLKIT_WT" --backend "$HERDR_BOT_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-node-approval-report --toolkit-worktree "$TOOLKIT_WT" --backend "$PI_ARGONAUTS_BINARY" --hosts omp,pi --paths-file "$ISOLATED_PATHS" --model-config "$AUTHORIZED_MODEL_CONFIG" --evidence-dir "$NEW_EVIDENCE_DIR"
 ```
 
-所有路径必须绝对，证据目录不得存在。`CARGO_TARGET_DIR` 必须为本 worktree 独占绝对目录，`--backend` 指向其中的 `debug/herdr-bot.exe`。先在两个参与 worktree 以 Bun frozen-lock 准备依赖；入口不安装宿主、不扫描凭据或读取用户 Agent。paths 显式声明已安装 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`。机械场景的 model-config 必须显式为 `{"mode":"controlled","scope":"ticket-10-native-mechanics"}`；它只授权受控 provider 选择工具，不证明真实模型判断。真实模型职责使用其独立专项，不以本入口结果替代。
+所有路径必须绝对，证据目录不得存在。`CARGO_TARGET_DIR` 必须为本 worktree 独占绝对目录，`--backend` 指向其中的 `debug/pi-argonauts.exe`。先在两个参与 worktree 以 Bun frozen-lock 准备依赖；入口不安装宿主、不扫描凭据或读取用户 Agent。paths 显式声明已安装 `herdr`、`omp_package`、`pi_package`、`omp_state_extension`、`pi_state_extension`。机械场景的 model-config 必须显式为 `{"mode":"controlled","scope":"ticket-10-native-mechanics"}`；它只授权受控 provider 选择工具，不证明真实模型判断。真实模型职责使用其独立专项，不以本入口结果替代。
 
 入口顺序执行 frontend build、生产后端／fixture／paths／安全关机壳和既有透明 CLI recorder 构建、后端／前端／浏览器完整回归，以及 toolkit typecheck／canonical test／integration check 和 chief／node 具名 dock。配对回归仅使用本次安全关机壳；生产后端仅用于专项独占业务实例。昂贵原生检查须遵守 toolkit quiet-window 约定。
 
@@ -1199,7 +1199,7 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-report 
 
 真实 LAN／mDNS 验收时：
 
-1. 为 `herdr-bot.local` 安排独占使用，先停止占用该名字的服务。浏览器手动入口只执行已构建产物，前置构建要求与普通浏览器验收相同。
+1. 为 `pi-argonauts.local` 安排独占使用，先停止占用该名字的服务。浏览器手动入口只执行已构建产物，前置构建要求与普通浏览器验收相同。
 2. 使用以下专用入口。Rust 脚本构建并复制到稳定 runner 路径，避免重建换路径引发重复防火墙授权；直接 `cargo test -- --ignored` 不提供这一保证。
 
    ```powershell
@@ -1213,5 +1213,5 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-node-approval-report 
 
 3. 仅在用户要求配置防火墙时使用 Rust 脚本的 `-ConfigureFirewall`；它会请求管理员权限并配置入站规则。
 
-手动入口设置 `HERDR_BOT_MANUAL_NETWORK=1`。可运行 `node scripts/check-test-network-policy.mjs` 检查监听 API、网络模块导入、manual helper 位置和 Rust ignored 标记；护栏自身回归为 `node --test scripts/check-test-network-policy.test.mjs`。
+手动入口设置 `PI_ARGONAUTS_MANUAL_NETWORK=1`。可运行 `node scripts/check-test-network-policy.mjs` 检查监听 API、网络模块导入、manual helper 位置和 Rust ignored 标记；护栏自身回归为 `node --test scripts/check-test-network-policy.test.mjs`。
 新增真实网络能力时，同时审查普通 helper、手动入口、固定 runner 与护栏例外。例外精确到函数／用例，不豁免整个目录；静态护栏只覆盖已知 API，不是任意外联的网络沙箱。

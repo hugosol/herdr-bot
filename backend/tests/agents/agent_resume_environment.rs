@@ -10,7 +10,7 @@ use std::{fs, io::{BufRead, BufReader}, net::SocketAddr, path::{Path, PathBuf}, 
 struct Panel { child: Child, addr: SocketAddr }
 impl Panel {
     fn start(root: &Path, herdr: &HerdrFixture) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .args(["--config", "panel.toml"]).current_dir(root)
             .stdin(Stdio::null()).stdout(Stdio::piped())
             .stderr(Stdio::from(fs::File::create(root.join("server-stderr.log")).unwrap()))
@@ -20,7 +20,7 @@ impl Panel {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Some(address) = line.strip_prefix("[herdr-bot] 监听：http://") {
+                if let Some(address) = line.strip_prefix("[pi-argonauts] 监听：http://") {
                     let _ = tx.send(address.trim_end_matches('/').parse::<SocketAddr>().unwrap().port());
                 }
             }
@@ -491,8 +491,8 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         herdr.set_behavior(json!({"manual_launch_events":true,"native_session":{"source":format!("herdr:{harness}"),"agent":harness,"kind":"path","value":file}}));
         let before = herdr.calls().len();
         drop(panel);
-        let config = herdr_bot::Config::load(&root.path().join("panel.toml")).unwrap();
-        let server = common::TestServer::start_app(herdr_bot::app(&config)).await;
+        let config = pi_argonauts::Config::load(&root.path().join("panel.toml")).unwrap();
+        let server = common::TestServer::start_app(pi_argonauts::app(&config)).await;
         let addr = server.addr();
         let selection = agent.selection("native-empty-explicit", harness).to_string();
         let pending = tokio::spawn(async move { post_json_over_tcp(addr, "/api/agents/resume", &selection).await });
@@ -758,7 +758,7 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
         ]));
         herdr.set_behavior(json!({"fail_workspace_list":label.is_none()}));
         let panel = Panel::start(root.path(), &herdr);
-        let db = rusqlite::Connection::open(data_directory.join("herdr-bot.db")).unwrap();
+        let db = rusqlite::Connection::open(data_directory.join("pi-argonauts.db")).unwrap();
         let data_version = || db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0)).unwrap();
         let version = data_version();
         for _ in 0..3 {
@@ -782,7 +782,7 @@ async fn history_reads_are_independent_of_herdr_without_persistent_enrichment() 
     let empty_data = configure(empty_root.path(), &herdr);
     catalog(empty_root.path(), "pi", "empty", true);
     let panel = Panel::start(empty_root.path(), &herdr);
-    assert!(empty_data.join("herdr-bot.db").is_file());
+    assert!(empty_data.join("pi-argonauts.db").is_file());
     assert_eq!(read(&panel, "/api/agents/history").await["total"], 0);
     let empty = common::history_snapshot(&empty_data);
     assert_eq!(empty["agents"], json!([]));

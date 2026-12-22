@@ -21,7 +21,7 @@ export default {
 "#;
 
 fn configure_host(root: &Path, selection: &str) {
-    fs::write(root.join("herdr-bot.toml"), format!(r#"
+    fs::write(root.join("pi-argonauts.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
         mdns.enabled = false
         operations.start = {{script='unused.bat', working_directory='.'}}
@@ -147,7 +147,7 @@ export default {
         const target = {id, private: [config.marker, {owner:process.pid}]};
         writeFileSync('slot-' + id, JSON.stringify(target));
         if (id === 'staged') {
-            writeFileSync('start', request.env.HERDR_BOT_LAUNCH_ID);
+            writeFileSync('start', request.env.PI_ARGONAUTS_LAUNCH_ID);
             await bind({target});
             while (!existsSync('foreground')) await new Promise(r => setTimeout(r, 10));
             await bind({pid:Number(readFileSync('foreground')), allowDescendants:true});
@@ -175,7 +175,7 @@ fn targets_with(root: &Path, source: &str) -> Panel {
     fs::write(root.join("observer.mjs"), r#"
         import { writeFileSync, renameSync } from 'node:fs';
         const path = 'owned-' + process.argv[2];
-        writeFileSync(path + '.tmp', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+        writeFileSync(path + '.tmp', JSON.stringify({pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             cwd:process.cwd(), harness:'omp'}));
         renameSync(path + '.tmp', path);
         setTimeout(() => process.exit(1), 30000);
@@ -239,7 +239,7 @@ async fn p56_staged_launch_and_interrupted_focus_keep_the_admitted_descendant() 
     let result = resume(&panel, root, "staged").await;
     assert!(common::wait_until(Duration::from_secs(5), || root.join("start").exists()).await);
     let mut foreground = Command::new("node").current_dir(root)
-        .env("HERDR_BOT_LAUNCH_ID", fs::read_to_string(root.join("start")).unwrap())
+        .env("PI_ARGONAUTS_LAUNCH_ID", fs::read_to_string(root.join("start")).unwrap())
         .args(["-e", "require('child_process').spawn(process.execPath, ['observer.mjs', 'staged'])"]).spawn().unwrap();
     let native = Native::observe(root, "staged").await;
     fs::write(root.join("fg.tmp"), foreground.id().to_string()).unwrap();
@@ -396,13 +396,13 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
         const report = pid => fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
             method: 'POST', headers: {'content-type':'application/json'},
             body: JSON.stringify({sessionId:'local-session',kind:'launch_identity',data:{
-                harness:'omp', cwd:process.cwd(), pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             }}),
         }).then(response => response.status);
         const other = await report(process.ppid);
         const owner = await report(process.pid);
         writeFileSync('observed.tmp', JSON.stringify({pid:process.pid, other, owner, arg:process.argv[2],
-            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.HERDR_BOT_CONNECT_BOT_ENTRYPOINT)}));
+            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.PI_ARGONAUTS_CONNECT_BOT_ENTRYPOINT)}));
         renameSync('observed.tmp', 'observed');
         setTimeout(() => process.exit(1), 10000);
         process.stdin.resume();
@@ -444,7 +444,7 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
         const report = () => fetch(`http://${readFileSync('../endpoint','utf8')}/api/sessions/events`, {
             method:'POST', headers:{'content-type':'application/json'},
             body: JSON.stringify({sessionId:'owned-omp',kind:'launch_identity',data:{
-                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             }}),
         }).then(r => r.status);
         const run = mode => Bun.spawn([process.execPath, import.meta.filename, mode], {
@@ -461,7 +461,7 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
         }
     "#).unwrap();
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    fs::write(root.join("herdr-bot.toml"), format!(r#"
+    fs::write(root.join("pi-argonauts.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
         core.roots.project = '{}'
         mdns.enabled = false
@@ -508,7 +508,7 @@ async fn p50_built_js_client_can_bind_a_new_agent_process() {
         const response = await fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
             method: 'POST', headers: {'content-type':'application/json'},
             body: JSON.stringify({sessionId:'from-client',kind:'launch_identity',data:{
-                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             }}),
         });
         writeFileSync('response.tmp', String(response.status));
@@ -567,16 +567,16 @@ async fn p48_only_selected_host_and_private_settings_change_on_restart() {
 fn portable_config_defaults_to_executable_directory_but_respects_relative_override() {
     let dir = TempDir::new("portable startup");
     let root = dir.path();
-    let executable = root.join("herdr-bot.exe");
-    fs::copy(env!("CARGO_BIN_EXE_herdr-bot"), &executable).unwrap();
+    let executable = root.join("pi-argonauts.exe");
+    fs::copy(env!("CARGO_BIN_EXE_pi-argonauts"), &executable).unwrap();
     for name in ["other", "default"] {
         fs::write(root.join(format!("{name}.mts")), HOST).unwrap();
         configure_host(root, &format!("active='{name}'\nimplementations.{name}.entry='{name}.mts'"));
-        if name == "other" { fs::rename(root.join("herdr-bot.toml"), root.join("other.toml")).unwrap(); }
+        if name == "other" { fs::rename(root.join("pi-argonauts.toml"), root.join("other.toml")).unwrap(); }
     }
     let mut command = backend_command(root, &executable);
     let cwd = command.get_current_dir().unwrap().to_owned();
-    let local = cwd.join("herdr-bot.toml");
+    let local = cwd.join("pi-argonauts.toml");
     fs::write(&local, "invalid TOML").unwrap();
     let panel = Panel::spawn(&mut command);
     stop(panel, loaded(root, "default.mts").1);
@@ -584,12 +584,12 @@ fn portable_config_defaults_to_executable_directory_but_respects_relative_overri
     stop(panel, loaded(root, "other.mts").1);
 
     fs::remove_file(&local).unwrap();
-    fs::remove_file(root.join("herdr-bot.toml")).unwrap();
+    fs::remove_file(root.join("pi-argonauts.toml")).unwrap();
     let missing = command.output().unwrap();
     assert!(!missing.status.success());
     let error = String::from_utf8(missing.stderr).unwrap();
     assert!(error.contains(&local.display().to_string()), "{error}");
-    assert!(error.contains(&root.join("herdr-bot.toml").display().to_string()), "{error}");
+    assert!(error.contains(&root.join("pi-argonauts.toml").display().to_string()), "{error}");
 
     fs::rename(root.join("meta-data"), cwd.join("meta-data")).unwrap();
     fs::write(cwd.join("local.mts"), HOST).unwrap();
@@ -606,7 +606,7 @@ fn node_startup_log(version: &str, overrides: Option<(&str, &str)>) -> String {
         [core.agent.pi-durable]\nauth_file='owned.json'");
     if let Some((settings, local)) = overrides {
         fs::write(root.join("local.toml"), local).unwrap();
-        let path = root.join("herdr-bot.toml");
+        let path = root.join("pi-argonauts.toml");
         let base = fs::read_to_string(&path).unwrap();
         fs::write(path, format!("local_file='local.toml'\n{settings}\n{base}")).unwrap();
     }
@@ -632,7 +632,7 @@ fn p54_shared_node_only_warns_below_recommended_version() {
 
 #[test]
 fn p54_minimal_config_uses_the_shipped_node_minimum() {
-    let product: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
+    let product: toml::Value = toml::from_str(include_str!("../../../pi-argonauts.toml")).unwrap();
     let minimum = product["toolchain"]["node"]["minimum_version"].as_str().unwrap();
     let log = node_startup_log("1.0.0", None);
     assert!(log.contains(&format!("1.0.0 低于 {minimum}")), "{log}");

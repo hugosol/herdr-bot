@@ -4,11 +4,11 @@
 mod common;
 use std::{path::Path, sync::Arc};
 use common::{HerdrFixture, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff { fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("resume must not power off") } }
-fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot::Config {
+fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -22,11 +22,11 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> herdr_bot
     }));
     config
 }
-async fn resume(config: &herdr_bot::Config) -> common::HttpResponse {
+async fn resume(config: &pi_argonauts::Config) -> common::HttpResponse {
     resume_session(config, "omp-old-3b9f-exact").await
 }
-async fn resume_session(config: &herdr_bot::Config, session_id: &str) -> common::HttpResponse {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+async fn resume_session(config: &pi_argonauts::Config, session_id: &str) -> common::HttpResponse {
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
     std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let task = post_json_over_tcp(server.addr(), "/api/tasks", &json!({"name":"Distinct Task", "harness":"omp", "model":"task-model", "thinking":"high", "prompt":"TASK INITIAL MUST NEVER BE SUBMITTED"}).to_string()).await;
     assert_eq!(task.status,200,"{}",task.body);
@@ -225,7 +225,7 @@ async fn ah20_continuation_reissues_credentials_without_replacing_its_original_c
     std::fs::write(&actual, format!("{}\n", json!({"type":"session","id":"continued","cwd":old,
         "continuationOf":"omp-old-3b9f-exact"}))).unwrap();
     let config = setup(&root, &herdr, Some(&selected));
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let addr = server.addr();
     std::fs::write(herdr.path().join("launch_endpoint.txt"), addr.to_string()).unwrap();
     let previous = common::AgentCredentials::register(addr, "continued", json!({
@@ -261,7 +261,7 @@ async fn omp_continuation_resume_cannot_duplicate_an_admitted_actual_session() {
     let continued = root.path().join("continued.jsonl");
     std::fs::write(&continued, format!("{}\n", json!({"type":"session","id":"continued","cwd":root.path(),"continuationOf":"omp-old-3b9f-exact"}))).unwrap();
     let config = setup(&root, &herdr, Some(&original));
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     std::fs::write(crate::common::host_executable(&config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let registered = post_json_over_tcp(server.addr(), "/api/sessions/events", &json!({"kind":"register","sessionId":"continued","data":{
         "harness":"omp","cwd":root.path(),"sessionFile":continued,
@@ -444,7 +444,7 @@ async fn omp_id_only_history_resumes_only_the_selected_native_id() {
 const STARTUP_UUID: &str = "01a18564-c4a1-700b-81b2-4ffb35f043ed";
 const STARTUP_FILENAME: &str = "2026-10-29T02-02-16-097Z_01a18564-c4a1-700b-81b2-4ffb35f043ed.jsonl";
 
-fn startup_history(root: &TempDir, herdr: &HerdrFixture, file: &Path, with_provenance: bool) -> herdr_bot::Config {
+fn startup_history(root: &TempDir, herdr: &HerdrFixture, file: &Path, with_provenance: bool) -> pi_argonauts::Config {
     let config = setup(root, herdr, Some(file));
     let mut record = json!({"agentId":"omp-history-agent","sessionId":STARTUP_UUID,"sessionName":"New OMP before first write",
         "harness":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1});
@@ -497,7 +497,7 @@ async fn session_identity_fork_groups_omp_unmanaged_startup_path_variants_do_not
         let saved_file = root.path().join(STARTUP_FILENAME);
         let config = startup_history(&root, &herdr, &saved_file, !matches!(fault, "no-provenance" | "registered-provenance"));
         if fault == "registered-provenance" {
-            let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+            let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
             let data = json!({"harness":"omp","cwd":root.path(),"sessionFile":saved_file});
             let mut forged = data.clone();
             forged["startupIdentityPath"] = json!(saved_file);
@@ -562,7 +562,7 @@ async fn session_identity_fork_groups_omp_startup_path_cannot_confirm_a_new_rest
         "native_session":{"agent":"omp","source":"herdr:omp","kind":"path","value":file}
     }));
     let before = common::history_snapshot(&config.data_directory);
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff))).await;
     let address = server.addr();
     let request = common::agent_selection("omp-history-agent", STARTUP_UUID, "omp").to_string();
     let pending = tokio::spawn(async move { post_json_over_tcp(address, "/api/agents/resume", &request).await });

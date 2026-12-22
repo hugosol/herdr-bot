@@ -2,7 +2,7 @@
 //!
 //! 这里只使用公开 HTTP 入口与受控 Herdr 夹具自己写下的外部记录：创建被接受之后，观察连接的
 //! 断开不是取消；两个独立客户端同时提交时各自得到独立对象、Task 快照与输入。期望值来自预写的
-//! 字面样例与夹具记录，不由 herdr-bot 的命名或合成函数生成。受控屏障只让某一次创建停在
+//! 字面样例与夹具记录，不由 pi-argonauts 的命名或合成函数生成。受控屏障只让某一次创建停在
 //! 启动或提交之前，用来证明另一个创建不会被它排队等待，而不是用“先后各成功一次”冒充并发。
 
 #[path = "../common/mod.rs"]
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 const STAGE_DEADLINE: Duration = Duration::from_secs(20);
 
 /// 与交付配置同一形状；Herdr 可执行文件指向受控副本，目标 Workspace 取显式名称。
-fn config_with(herdr: &HerdrFixture, storage: &TempDir) -> herdr_bot::Config {
+fn config_with(herdr: &HerdrFixture, storage: &TempDir) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir();
     config_with_operations(
         herdr,
@@ -38,7 +38,7 @@ fn config_with_operations(
     storage: &TempDir,
     script: &Path,
     operations: &Path,
-) -> herdr_bot::Config {
+) -> pi_argonauts::Config {
     let mut config = common::config(script, operations);
     config.docks.registry_file = storage.path().join("docks.json");
     config.tasks.storage_file = storage.path().join("tasks.json");

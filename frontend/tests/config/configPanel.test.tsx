@@ -33,18 +33,18 @@ it.each([
 
 it('shows read-only key/value pairs under their file paths, including when another file fails', async () => {
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [
-    { path: 'C:/bot/herdr-bot.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
+    { path: 'C:/bot/pi-argonauts.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
     { path: 'C:/bot/config.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
     { path: 'C:/bot/task-options.toml', entries: [], error: 'Task 目录无法读取' },
   ] })))
   const { container } = render(<ConfigPanel />)
   expect(await screen.findByRole('group', { name: '配置浏览' })).not.toHaveAttribute('open')
   const user = await openFiles()
-  const main = within(await screen.findByRole('region', { name: 'C:/bot/herdr-bot.toml' }))
+  const main = within(await screen.findByRole('region', { name: 'C:/bot/pi-argonauts.toml' }))
   expect(main.getAllByRole('term').map(term => term.textContent)).toEqual(['enabled', 'limit'])
   expect(main.getAllByRole('definition').map(value => value.textContent)).toEqual(['false', '0'])
   await user.click(screen.getByRole('button', { name: 'config.toml' }))
-  expect(screen.queryByRole('region', { name: 'C:/bot/herdr-bot.toml' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'C:/bot/pi-argonauts.toml' })).not.toBeInTheDocument()
   const local = within(screen.getByRole('region', { name: 'C:/bot/config.toml' }))
   expect(local.getAllByRole('term').map(term => term.textContent)).toEqual(['project', 'note', '[0]', 'nested', 'empty'])
   expect(local.getAllByRole('definition').map(value => value.textContent)).toEqual(['C:/work/project with spaces', 'first line\nsecond line', 'one', 'true', '{}'])
@@ -102,7 +102,7 @@ it('keeps array members and nested lists together and distinguishes literal keys
 
 it('places root values before groups without reordering mixed array members', async () => {
   mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{
-    path: 'herdr-bot.toml', error: null, entries: [
+    path: 'pi-argonauts.toml', error: null, entries: [
       { key: 'core.agent_host.active', value: 'app' },
       { key: 'core.roots.data', value: 'state' },
       { key: 'core.values.mixed[0].id', value: 'first' },
@@ -113,7 +113,7 @@ it('places root values before groups without reordering mixed array members', as
   }] })))
   render(<ConfigPanel />)
   await openFiles()
-  const file = await screen.findByRole('region', { name: 'herdr-bot.toml' })
+  const file = await screen.findByRole('region', { name: 'pi-argonauts.toml' })
   const root = file.querySelector(':scope > .config-panel__tree')!
   expect(Array.from(root.children, child => child.firstElementChild?.textContent)).toEqual([
     'local_file', 'core',
@@ -144,7 +144,7 @@ it('shows startup blockers, differences by key and successful writes above the r
   const panel = within(await screen.findByRole('region', { name: '配置诊断' }))
   const group = (name: string) => within(panel.getByRole('group', { name }))
   expect(screen.getByText('仅配置模式')).toBeVisible()
-  expect(screen.getByText(/本次启动快照/)).toHaveTextContent('重启 herdr-bot')
+  expect(screen.getByText(/本次启动快照/)).toHaveTextContent('重启 Pi-Argonauts')
   const blockers = screen.getByRole('group', { name: '阻止正常启动' })
   expect(within(blockers).getByText('environment.core.node')).toBeVisible()
   expect(blockers.compareDocumentPosition(screen.getByRole('region', { name: '环境依赖' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

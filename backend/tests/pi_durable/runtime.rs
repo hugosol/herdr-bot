@@ -17,7 +17,7 @@ mod confirm;
 mod native_scheduler;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
-use herdr_bot::Config;
+use pi_argonauts::Config;
 use serde_json::{Value, json};
 use std::{env, fs, path::{Path, PathBuf}, process::Command, time::Duration};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -50,7 +50,7 @@ impl Fixture {
     fn durable_root(&self) -> PathBuf { self.data_root().join("pi-durable-native") }
 
     fn history_db(&self, flags: rusqlite::OpenFlags) -> rusqlite::Connection {
-        rusqlite::Connection::open_with_flags(self.data_root().join("herdr-bot.db"), flags).unwrap()
+        rusqlite::Connection::open_with_flags(self.data_root().join("pi-argonauts.db"), flags).unwrap()
     }
 
     fn history_record(&self, id: &str) -> Option<Value> {
@@ -445,8 +445,8 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     let source = fixture.config_source(&fixture.path("missing/node.exe"));
     // A business router requires the shared Node runtime.
     let config = Config::load(&source).unwrap();
-    let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
-    let Err(error) = herdr_bot::try_app_with_state(&config, std::sync::Arc::new(herdr_bot::SystemPowerOff), std::sync::Arc::new(sessions))
+    let sessions = pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy());
+    let Err(error) = pi_argonauts::try_app_with_state(&config, std::sync::Arc::new(pi_argonauts::SystemPowerOff), std::sync::Arc::new(sessions))
         else { panic!("missing configured Node must prevent startup"); };
     assert!(error.to_string().contains("environment.core.node"), "{error:#}");
     assert!(!fixture.path("workers").exists());

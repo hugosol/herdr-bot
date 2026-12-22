@@ -17,7 +17,7 @@ const STARTUP_DEADLINE: Duration = Duration::from_secs(20);
 
 /// 一份除 `[core.herdr]` 外可启动的配置；`herdr_section` 为空表示整段缺失。
 fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
-    let path = dir.path().join("herdr-bot.toml");
+    let path = dir.path().join("pi-argonauts.toml");
     let page = dir.path().join("page");
     std::fs::create_dir_all(&page).unwrap();
     std::fs::write(page.join("index.html"), "owned page").unwrap();
@@ -41,22 +41,22 @@ fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
 
 #[test]
 fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restarts() {
-    use herdr_bot::{Config, config::Startup};
+    use pi_argonauts::{Config, config::Startup};
     use std::fs;
     let dir = TempDir::new("shipped configuration");
     let root = dir.path();
-    let main = root.join("herdr-bot.toml");
+    let main = root.join("pi-argonauts.toml");
     let local = root.join("config.toml");
     fs::create_dir_all(root.join("backend/static")).unwrap();
     fs::write(root.join("backend/static/index.html"), "owned page").unwrap();
-    fs::write(&main, include_str!("../../../herdr-bot.toml")).unwrap();
+    fs::write(&main, include_str!("../../../pi-argonauts.toml")).unwrap();
     fs::write(root.join("setup.toml"), include_str!("../../../setup.toml")).unwrap();
     let Startup::Normal(initial) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
     assert!(initial.pi_durable.is_none());
     let reason = initial.feature_error("core.agent.pi-durable.auth_file").unwrap();
     assert!(reason.contains("core.agent.harnesses.pi"), "{reason}");
     let options = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/task-options.toml");
-    let catalog = herdr_bot::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
+    let catalog = pi_argonauts::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
     assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.agent.toolkit"))));
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
@@ -94,13 +94,13 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
 #[tokio::test]
 async fn startup_gates_business_routes_and_uses_only_published_configuration() {
     use axum::{body::{Body, to_bytes}, http::Request};
-    use herdr_bot::{Config, config::Startup};
+    use pi_argonauts::{Config, config::Startup};
     use std::fs;
     use tower::ServiceExt;
 
     let dir = TempDir::new("configuration-only deployment");
     let root = dir.path();
-    let main = root.join("herdr-bot.toml");
+    let main = root.join("pi-argonauts.toml");
     let machine = root.join("local.toml");
     fs::create_dir(root.join("page")).unwrap();
     fs::write(root.join("page/index.html"), "config page").unwrap();
@@ -255,7 +255,7 @@ check_params = ['--version']
 fn assert_startup_rejected(label: &str, section: &str) {
     let dir = TempDir::new(&format!("herdr config {label}"));
     let config_path = write_config(&dir, section);
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+    let output = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
         .current_dir(common::repo_fixtures_dir().parent().unwrap())
         .arg("--config")
         .arg(&config_path)
@@ -343,14 +343,14 @@ fn p47_local_override_preserves_source_paths_and_rejects_backup_conflicts() {
     std::fs::write(&local, machine).unwrap();
     let backup = local.with_added_extension("pre-agent-host");
     std::fs::write(&backup, "unrelated").unwrap();
-    let error = herdr_bot::Config::load_for_startup(&main).unwrap_err();
+    let error = pi_argonauts::Config::load_for_startup(&main).unwrap_err();
     assert!(format!("{error:#}").contains("machine.toml.pre-agent-host"));
     assert_eq!(std::fs::read_to_string(&main).unwrap(), original);
     assert_eq!(std::fs::read_to_string(&local).unwrap(), machine);
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), "unrelated");
     std::fs::remove_file(&backup).unwrap();
     start(&main, "app");
-    let host = herdr_bot::Config::load(&main).unwrap().agent_host;
+    let host = pi_argonauts::Config::load(&main).unwrap().agent_host;
     let app = &host.implementations["app"].config;
     assert_eq!(app["workspace_name"].as_str(), Some("Local Space"));
     assert_eq!(Path::new(app["app_executable"].as_str().unwrap()), dir.path().join("local/app.exe"));
@@ -416,7 +416,7 @@ fn start(config_path: &Path, active: &str) {
     let target = format!("AgentHost：{active}");
     let observed = config_path.with_extension("imports");
     std::fs::write(&observed, "").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
         .current_dir(common::repo_fixtures_dir().parent().unwrap())
         .arg("--config")
         .arg(&config_path)

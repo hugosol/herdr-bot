@@ -4,7 +4,7 @@ mod common;
 use common::{HerdrFixture, TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Arc, time::Duration};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 struct NeverPowerOff;
 impl PowerOff for NeverPowerOff {
     fn power_off(&self) -> Result<(), PowerOffFailure> { panic!("history must never power off") }
@@ -23,15 +23,15 @@ async fn post(server: &TestServer, path: &str, body: Value) -> Value {
     assert!([200, 202].contains(&response.status), "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
-fn configuration(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn configuration(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.docks.registry_file = root.path().join("docks.json");
     config.tasks.storage_file = root.path().join("tasks.json");
     config.agent_host = crate::common::tui(herdr.executable());
     config
 }
-async fn start(config: &herdr_bot::Config) -> TestServer {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+async fn start(config: &pi_argonauts::Config) -> TestServer {
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
     fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
@@ -335,7 +335,7 @@ async fn omp_history_outcomes_do_not_retime_or_persist_an_existing_countdown() {
         let release = root.path().join("release");
         herdr.set_behavior(json!({"manual_launch_events":outcome != "success","native_session":{"source":"herdr:omp","agent":"omp","kind":"id","value":"omp-countdown-history"},"native_session_gate":{"wait_for_file":release,"timeout_ms":60000}}));
         let mut config = configuration(&root,&herdr);
-        config.shutdown.countdown_seconds = herdr_bot::CountdownSeconds::new(3600).unwrap();
+        config.shutdown.countdown_seconds = pi_argonauts::CountdownSeconds::new(3600).unwrap();
         let server = start(&config).await;
         let (dock,task) = setup(&server,&root).await;
         let started = common::post_over_tcp(server.addr(),"/api/shutdown/start").await;

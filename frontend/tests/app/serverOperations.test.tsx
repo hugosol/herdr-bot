@@ -8,7 +8,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('App（herdr-bot 主界面）', () => {
+describe('App（Pi-Argonauts 主界面）', () => {
   it('渲染标题、两个固定操作与初始反馈', async () => {
     render(<App />)
     await userEvent.setup().click(screen.getByTestId('server-button'))

@@ -88,7 +88,7 @@ impl Panel {
             let text = self.log_text();
             if let Some(line) = text
                 .lines()
-                .find(|line| line.contains("[herdr-bot] 监听：http://"))
+                .find(|line| line.contains("[pi-argonauts] 监听：http://"))
             {
                 let host_port = line
                     .split("//")
@@ -253,7 +253,7 @@ fn write_config(dir: &TempDir, countdown_seconds: u32) -> PathBuf {
     let fixtures = common::repo_fixtures_dir();
     let script = fixtures.join("operations").join("success.bat");
     let operations = fixtures.join("operations");
-    let config_path = dir.path().join("herdr-bot.toml");
+    let config_path = dir.path().join("pi-argonauts.toml");
     std::fs::write(
         &config_path,
         format!(

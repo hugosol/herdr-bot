@@ -2,7 +2,7 @@ use crate::common::{self, HerdrFixture, TempDir, TestServer};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
-pub fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+pub fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -13,7 +13,7 @@ pub async fn post(server: &TestServer, path: &str, value: Value) -> common::Http
     common::request_json_over_tcp(server.addr(), "POST", path, Some(&value.to_string())).await
 }
 
-pub async fn start(config: &herdr_bot::Config, root: &TempDir) -> TestServer {
+pub async fn start(config: &pi_argonauts::Config, root: &TempDir) -> TestServer {
     let server = TestServer::start(config).await;
     let dock = post(&server, "/api/docks", json!({"id":"owned", "path":root.path()})).await;
     assert_eq!(dock.status, 200, "{}", dock.body);

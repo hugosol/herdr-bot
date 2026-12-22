@@ -46,10 +46,10 @@ async function createInPage(page: Page, dock: string) {
 test('isolated browser server removes its temporary data when initialization rejects', async () => {
   const marker = `startup-cleanup-${process.pid}-${Date.now()}`
   const ownedDirectories = () => fs.readdirSync(os.tmpdir(), { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && entry.name.startsWith('herdr-bot browser '))
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('pi-argonauts browser '))
     .map(entry => path.join(os.tmpdir(), entry.name))
     .filter(directory => {
-      try { return fs.readFileSync(path.join(directory, 'herdr-bot.toml'), 'utf8').includes(marker) }
+      try { return fs.readFileSync(path.join(directory, 'pi-argonauts.toml'), 'utf8').includes(marker) }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
         throw error

@@ -2,8 +2,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use herdr_bot::Config;
-use herdr_bot::files::{FileAccess, FileStore, PublishMode};
+use pi_argonauts::Config;
+use pi_argonauts::files::{FileAccess, FileStore, PublishMode};
 
 pub fn prepare(config: &Config) -> anyhow::Result<()> {
     // The old definition sources stay beside the main config even when runtime data moves.

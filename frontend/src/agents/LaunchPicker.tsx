@@ -18,7 +18,7 @@ type PickerProps = {
 
 type Entry = Task | DockRegistration
 type Section = { name: string; items: readonly Entry[] }
-const recentKeys = { task: 'herdr-bot:launch:tasks', dock: 'herdr-bot:launch:docks' }
+const recentKeys = { task: 'pi-argonauts:launch:tasks', dock: 'pi-argonauts:launch:docks' }
 
 function recentIds(key: string): string[] {
   try {

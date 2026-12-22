@@ -1,4 +1,4 @@
-//! herdr-bot 主界面后端。
+//! pi-argonauts 主界面后端。
 //!
 //! 同一个 Axum 服务提供三件东西：打包后的 React 页面（静态资源）、固定操作 HTTP interface，
 //! 以及会话事件 HTTP interface。页面与接口同源同端口，本机与局域网设备访问同一服务。
@@ -37,7 +37,7 @@
 //! 也不提前释放资格，脚本继续执行到它自己的结束；断线只意味着这一次的结果没有接收者（不恢复、不重放、不留操作历史）。
 
 #[cfg(test)]
-extern crate self as herdr_bot;
+extern crate self as pi_argonauts;
 
 pub mod agents;
 pub(crate) mod controllers;
@@ -287,7 +287,7 @@ pub fn app_with_sessions(
 /// 与 [`app_with_sessions`] 完全同一份装配，但把运行状态（[`AppState`]）一并交回调用者。
 ///
 /// 交付运行时（`main.rs`）与安全外壳用它拿到关机倒计时的句柄，再交给时钟驱动的维护循环
-/// （`herdr_bot::sessions::spawn_expiry_scan`）；于是「过期扫描 + 监听重判」的接线与用例看到的
+/// （`pi_argonauts::sessions::spawn_expiry_scan`）；于是「过期扫描 + 监听重判」的接线与用例看到的
 /// 是同一份，不需要为测试另造一条装配。
 pub fn app_with_state(
     config: &Config,

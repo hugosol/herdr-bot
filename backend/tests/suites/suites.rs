@@ -6,7 +6,7 @@ use common::{TempDir, TestServer, request_json_over_tcp, write_suite};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-fn config(root: &TempDir) -> herdr_bot::Config {
+fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.suites.directory = root.path().join("portable packages");
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -424,7 +424,7 @@ async fn cwd_skills_are_unbound_during_checks_and_do_not_define_a_machine_root()
     fs::write(package.join("mcp.json"), json!({"mcpServers":{"tool":{"cwd":entry,"args":[entry]}}}).to_string()).unwrap();
     let roots = root.path().join("roots.toml");
     fs::write(&roots, format!("[core.roots]\nproject = '{entry}'\n")).unwrap();
-    assert!(herdr_bot::paths::Roots::load(&roots).is_err());
+    assert!(pi_argonauts::paths::Roots::load(&roots).is_err());
     let server = TestServer::start(&config).await;
     let result = api(&server, "POST", "/api/suites/checked/check", None, 200).await;
     let warnings = result["warnings"].as_array().unwrap();
@@ -457,13 +457,13 @@ async fn check_reports_native_commands_unresolved_roots_and_malformed_files_with
     assert!(!config.suites.generated_directory.exists());
 }
 
-fn shared_metadata(root: &TempDir, config: &mut herdr_bot::Config) -> String {
+fn shared_metadata(root: &TempDir, config: &mut pi_argonauts::Config) -> String {
     let directory = root.path().join("metadata elsewhere");
     fs::create_dir_all(&directory).unwrap();
     config.tasks.metadata_file = directory.join("options.toml");
     let roots_file = root.path().join("isolated-core.roots.toml");
     fs::write(&roots_file, "[features.suite.extensions]\npi_extensions = 'unavailable dependencies'\n").unwrap();
-    config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
+    config.roots = pi_argonauts::paths::Roots::load(&roots_file).unwrap();
     let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
     let extensions = metadata["extensions"].as_array_mut().unwrap();
     extensions.retain(|extension| extension["kind"].as_str() == Some("fixed"));

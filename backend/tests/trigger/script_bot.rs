@@ -46,7 +46,7 @@ async fn invalid_optional_proxy_rejects_script_before_any_direct_connection() {
     let fixture = fixture().await;
     bind(&fixture, "probe", "probe.ts");
     source(&fixture, "probe.ts", "export default () => ({status:'success'})");
-    let path = fixture.path().join("herdr-bot.toml");
+    let path = fixture.path().join("pi-argonauts.toml");
     let main = fs::read_to_string(&path).unwrap();
     let request = json!({"action":action("probe", "selected", "probe", json!([]))}).to_string();
     for proxy in ["http://user:private@127.0.0.1:8080", "${features.missing}", "/*unset*/"] {

@@ -5,9 +5,9 @@ use common::{TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-fn configuration(root: &Path) -> herdr_bot::Config {
+fn configuration(root: &Path) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir().join("operations");
-    herdr_bot::Config::from_toml_at(&format!(
+    pi_argonauts::Config::from_toml_at(&format!(
         r#"
 core.server.listen_addr = "127.0.0.1:0"
 [operations.start]
@@ -39,7 +39,7 @@ metadata_file = '{}'
 fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadata() {
     let dir = TempDir::new("catalog startup rejection");
     let metadata = dir.path().join("options.toml");
-    let config = dir.path().join("herdr-bot.toml");
+    let config = dir.path().join("pi-argonauts.toml");
     let fixtures = common::repo_fixtures_dir().join("operations");
     fs::write(
         &config,
@@ -89,7 +89,7 @@ metadata_file = '{}'
         if let Some(content) = content {
             fs::write(&metadata, content).unwrap();
         }
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .arg("--config")
             .arg(&config)
             .current_dir(dir.path())
@@ -123,7 +123,7 @@ metadata_file = '{}'
             .share_mode(0)
             .open(&metadata)
             .unwrap();
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .arg("--config")
             .arg(&config)
             .current_dir(dir.path())
@@ -155,7 +155,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::write(dir.path().join("agent-options.toml"), "not TOML").unwrap();
     let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
-    let config_path = dir.path().join("herdr-bot.toml");
+    let config_path = dir.path().join("pi-argonauts.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");
     for shape in [&delivered, &defaulted] {
         fs::write(
@@ -166,7 +166,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
             ),
         )
         .unwrap();
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .arg("--config")
             .arg(&config_path)
             .current_dir(unrelated_cwd.path())
@@ -215,7 +215,7 @@ async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() 
     let config = common::load_local_config(configuration(root.path()), root.path(), "[core.roots]\nextensions = 'original extensions'\n");
     fs::write(config.local_file.as_ref().unwrap(), "[core.roots]\nextensions = 'changed extensions'\n").unwrap();
     fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.extensions}/fixed.ts")).unwrap();
-    let server = TestServer::start_app(herdr_bot::app(&config)).await;
+    let server = TestServer::start_app(pi_argonauts::app(&config)).await;
     let response = get_over_tcp(server.addr(), "/api/tasks").await;
     assert_eq!(response.status, 200, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();

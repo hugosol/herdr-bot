@@ -80,7 +80,7 @@ const WORKING: SessionView = {
   agentId: 'sess-1',
   sessionId: 'native-first',
   displayName: '工作中会话',
-  cwd: 'E:\\Developer\\myhub\\herdr-bot',
+  cwd: 'E:\\Developer\\myhub\\pi-argonauts',
   online: true,
   state: 'working',
 }
@@ -268,7 +268,7 @@ describe('完成后关机监听的选择与撤销', () => {
     const working = monitorButton('工作中会话')
     expect(working.getByTestId('session-state')).toHaveTextContent('工作中')
     expect(working.getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '在线')
-    expect(working.getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\herdr-bot')
+    expect(working.getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\pi-argonauts')
     expect(working.getByTestId('session-name')).toHaveTextContent('工作中会话')
   })
 

@@ -382,7 +382,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
             json!({"kind":"console","agent":agent})
         };
         if save(&state, &id, &Receipt::Accepted { result: result.clone() }).is_err() {
-            eprintln!("[herdr-bot] cannot cache accepted Map launch receipt {id}");
+            eprintln!("[pi-argonauts] cannot cache accepted Map launch receipt {id}");
         }
         Ok(result)
     }).await.map_err(journal_error)?

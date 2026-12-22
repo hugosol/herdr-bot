@@ -36,7 +36,7 @@ async fn terminal(server: &TestServer, id: &str) -> Value {
 
 struct Fixture {
     server: TestServer,
-    config: herdr_bot::Config,
+    config: pi_argonauts::Config,
     worker: Value,
     herdr: HerdrFixture,
     root: TempDir,

@@ -65,7 +65,7 @@ pause 只拒绝新的 dispatch／retry，不取消已开始的脚本工作；原
 
 ## 公开接口与持久字段参考
 
-所有 agent 角色请求均携带 `x-herdr-agent-id` 与 `Authorization: Bearer <token>`，正文中的 `agentId` 必须与头部一致。token 来自当前 connect-bot 登记，不是工具参数，不写入提示词、历史或日志。离线保留期暂停业务权限，仅匹配 token 的心跳可恢复在线。普通页面读取和页面操作不使用 agent token。角色工具使用 `/api/tools` 前缀。例如，当前 chief 通过 `GET /api/tools/scheduler/bots` 查询可委派的 Bot，不能用页面的查询入口代替。
+所有 agent 角色请求均携带 `x-argo-agent-id` 与 `Authorization: Bearer <token>`，正文中的 `agentId` 必须与头部一致。token 来自当前 connect-bot 登记，不是工具参数，不写入提示词、历史或日志。离线保留期暂停业务权限，仅匹配 token 的心跳可恢复在线。普通页面读取和页面操作不使用 agent token。角色工具使用 `/api/tools` 前缀。例如，当前 chief 通过 `GET /api/tools/scheduler/bots` 查询可委派的 Bot，不能用页面的查询入口代替。
 
 以下是公开 HTTP/文件 interface，不要求用户手填请求；日常操作从 scheduler 发起、workflow 查看，再在已关联管理者 Agent 表达意图。静态 Map/Bot 的 snake_case 格式见 [scheduler](scheduler.md#定义职责与唯一格式)；运行 HTTP 与记录使用 **camelCase**，不要混用。
 
@@ -192,7 +192,7 @@ Map 型 Bot 只保存 `map_file`，不固化管理者。具体 node 的 `manager
 
 Herdr 确认 `agent start` 不代表已经发布原生身份。对刚启动的管理者或 node，后端在同一次 `identity` 阶段的 **30 秒总期限**内，仅当 `agent_session` 缺失或为 null 时，每隔 100 毫秒只读查询同一个 agent；身份出现后才校验并保存关联、提交初始化输入。命令失败、响应结构错误、身份不匹配或原生文件错误不会被当成“尚未就绪”反复查询。期限耗尽则报告 identity 失败并保留已发生的外部效果，不再次启动、不补发输入，也不自动接管旧失败 Run。
 
-新启动的 omp 可能已分配原生身份、但尚未创建会话文件。herdr-bot 仅在官方 `herdr:omp` 上报绝对原生路径、实际文件打开为 NotFound、文件名符合 omp 的时间戳与 UUID 约定且有实际进程 cwd 时，接受路径中的身份；文件存在时仍读取文件头，权限、损坏及非标准路径错误不降级。管理者、节点和节点 retry 均先保存身份关联与历史，再提交初始指示；不会为取得身份提前发送任务或创建原生文件。身份及历史中的预期文件路径不代表已经落盘或当前可恢复，信任边界见 [ADR 0014](../../docs/adr/0014-unpersisted-omp-startup-identity.md)。没有后台落盘轮询、自动修复或对旧失败 Run 的补关联。
+新启动的 omp 可能已分配原生身份、但尚未创建会话文件。Pi-Argonauts 仅在官方 `herdr:omp` 上报绝对原生路径、实际文件打开为 NotFound、文件名符合 omp 的时间戳与 UUID 约定且有实际进程 cwd 时，接受路径中的身份；文件存在时仍读取文件头，权限、损坏及非标准路径错误不降级。管理者、节点和节点 retry 均先保存身份关联与历史，再提交初始指示；不会为取得身份提前发送任务或创建原生文件。身份及历史中的预期文件路径不代表已经落盘或当前可恢复，信任边界见 [ADR 0014](../../docs/adr/0014-unpersisted-omp-startup-identity.md)。没有后台落盘轮询、自动修复或对旧失败 Run 的补关联。
 
 管理者 Task 的固定 prompt 定义职能与限制；初始 Skill、model/thinking 和固定 prompt 按 Task 原配置生效。本次输入提供 Run ID、该 Run 的 Map 副本路径、本说明、三份记录的路径及管理者 Dock 下 `.manager-dock/.workflow/<Run ID>` 的中间资料位置，最后以独立段落附上非空本次要求的原文。空要求不附段落。Bot 文档、完整 Map 正文与 node.input 不隐式注入管理者。
 

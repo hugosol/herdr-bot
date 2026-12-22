@@ -53,7 +53,7 @@ async function jsonPost(baseURL: string, endpoint: string, body: unknown) {
 
 /** 预建普通目录并登记到真实服务。 */
 async function prepareDock(baseURL: string) {
-  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot detach docks '))
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts detach docks '))
   const dock = path.join(dockRoot, 'alpha')
   fs.mkdirSync(dock)
   const registered = await jsonPost(baseURL, '/api/docks', { id: 'test/dock', path: dock })

@@ -5,7 +5,7 @@ mod common;
 use std::{path::Path, sync::Arc, time::Duration};
 use axum::{body::{Body, to_bytes}, extract::connect_info::MockConnectInfo, http::Request};
 use common::{AgentCredentials, HttpResponse, TempDir, TestServer, get_over_tcp, post_json_over_tcp, request_json_over_tcp};
-use herdr_bot::{Config, PowerOff, PowerOffFailure};
+use pi_argonauts::{Config, PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -19,7 +19,7 @@ fn config(root: &TempDir) -> Config {
 }
 
 async fn start(config: &Config) -> TestServer {
-    TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await
+    TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await
 }
 
 async fn history(server: &TestServer) -> Value {
@@ -385,7 +385,7 @@ async fn session_identity_fork_groups_bounds_unavailable_sources_then_allows_exp
 async fn session_identity_fork_groups_rejects_invalid_write_sources_without_collecting_history() {
     let root = TempDir::new("history-boundary");
     let config = config(&root);
-    let app = herdr_bot::app_with_power_off(&config, Arc::new(NeverPowerOff));
+    let app = pi_argonauts::app_with_power_off(&config, Arc::new(NeverPowerOff));
     let server = TestServer::start_app(app.clone()).await;
     for (event, status) in [
         (json!({"sessionId":"missing-cwd", "kind":"register", "data":{}}), 400),

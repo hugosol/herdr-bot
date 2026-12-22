@@ -42,7 +42,7 @@ struct OwnedRejection { code: &'static str, message: String }
 /// 或执行任务没能送回结果（`500`，内部故障）。
 /// 这些路径都不接受请求、不排队，也从不接触服务端配置绑定的脚本。
 pub(crate) fn rejected(status: StatusCode, code: &'static str, message: &'static str) -> Response {
-    eprintln!("[herdr-bot] 请求被拒绝：{code}（HTTP {}）", status.as_u16());
+    eprintln!("[pi-argonauts] 请求被拒绝：{code}（HTTP {}）", status.as_u16());
     (status, Json(RejectedResponse { code, message })).into_response()
 }
 

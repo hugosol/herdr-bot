@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use herdr_bot::{Config, paths::Roots};
+use pi_argonauts::{Config, paths::Roots};
 
 fn main() {
     if let Err(error) = run() {
@@ -14,7 +14,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    const USAGE: &str = "usage: herdr-paths --config <main-file> | --paths <dependency-roots-file>";
+    const USAGE: &str = "usage: pi-argonauts-paths --config <main-file> | --paths <dependency-roots-file>";
     let option = args.next().context(USAGE)?;
     let file = PathBuf::from(args.next().context(USAGE)?);
     if args.next().is_some() {

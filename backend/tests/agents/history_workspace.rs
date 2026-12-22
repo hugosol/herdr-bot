@@ -5,10 +5,10 @@ use common::{AgentCredentials, HerdrFixture, TempDir, TestServer, agent_selectio
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 struct NeverPowerOff;
-impl herdr_bot::PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> { panic!("history must not power off") }
+impl pi_argonauts::PowerOff for NeverPowerOff {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> { panic!("history must not power off") }
 }
-fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -19,8 +19,8 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
     std::fs::write(&config.tasks.metadata_file, format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n", integration.display())).unwrap();
     config
 }
-async fn start(config: &herdr_bot::Config) -> TestServer {
-    let server = TestServer::start_app(herdr_bot::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
+async fn start(config: &pi_argonauts::Config) -> TestServer {
+    let server = TestServer::start_app(pi_argonauts::app_with_power_off(config, Arc::new(NeverPowerOff))).await;
     std::fs::write(crate::common::host_executable(config).with_file_name("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     server
 }
@@ -251,7 +251,7 @@ async fn migrated_history_remains_readable_and_resumable_without_rewriting() {
     let migrated = common::history_snapshot(&config.data_directory);
     let server = start(&config).await;
     let selection = agent_selection("migrated-agent", "legacy-native-001", "pi");
-    let db = rusqlite::Connection::open(config.data_directory.join("herdr-bot.db")).unwrap();
+    let db = rusqlite::Connection::open(config.data_directory.join("pi-argonauts.db")).unwrap();
     db.execute_batch("ALTER TABLE sessions RENAME TO unavailable_sessions").unwrap();
     let rejected = post_json_over_tcp(server.addr(), "/api/agents/resume", &selection.to_string()).await;
     assert_eq!(rejected.status, 500, "{}", rejected.body);

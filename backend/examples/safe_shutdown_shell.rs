@@ -29,13 +29,13 @@ struct RecordingPowerOff {
     fails: bool,
 }
 
-impl herdr_bot::PowerOff for RecordingPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+impl pi_argonauts::PowerOff for RecordingPowerOff {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         let outcome = if self.fails { "failed" } else { "ok" };
-        println!("[herdr-bot] 安全壳：记录到关机动作调用 #{call}（结果 {outcome}）");
+        println!("[pi-argonauts] 安全壳：记录到关机动作调用 #{call}（结果 {outcome}）");
         if self.fails {
-            Err(herdr_bot::PowerOffFailure::Privilege(
+            Err(pi_argonauts::PowerOffFailure::Privilege(
                 "安全壳的失败结果（不会真的关机）".to_string(),
             ))
         } else {
@@ -47,28 +47,28 @@ impl herdr_bot::PowerOff for RecordingPowerOff {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let (config_path, fails) = arguments()?;
-    let config = match herdr_bot::Config::load_for_startup(&config_path)? {
-        herdr_bot::config::Startup::Normal(config) => config,
-        herdr_bot::config::Startup::ConfigOnly(page) => {
+    let config = match pi_argonauts::Config::load_for_startup(&config_path)? {
+        pi_argonauts::config::Startup::Normal(config) => config,
+        pi_argonauts::config::Startup::ConfigOnly(page) => {
             let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
-            println!("[herdr-bot] 仅配置模式。监听：http://{}/", listener.local_addr()?);
+            println!("[pi-argonauts] 仅配置模式。监听：http://{}/", listener.local_addr()?);
             return axum::serve(listener, page.into_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
         }
     };
 
-    let sessions = Arc::new(herdr_bot::sessions::SessionsState::with_policy(
+    let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy(
         config.sessions.policy(),
     ));
     let power_off = Arc::new(RecordingPowerOff {
         calls: AtomicUsize::new(0),
         fails,
     });
-    let (app, state) = match herdr_bot::try_app_with_state(&config, power_off, Arc::clone(&sessions)) {
+    let (app, state) = match pi_argonauts::try_app_with_state(&config, power_off, Arc::clone(&sessions)) {
         Ok(app) => app,
         Err(error) => {
             let page = config.node_failure_page(error)?;
             let listener = tokio::net::TcpListener::bind(page.listen_addr).await?;
-            println!("[herdr-bot] 仅配置模式。监听：http://{}/", listener.local_addr()?);
+            println!("[pi-argonauts] 仅配置模式。监听：http://{}/", listener.local_addr()?);
             return axum::serve(listener, page.into_router().into_make_service_with_connect_info::<std::net::SocketAddr>()).await.context("Axum 服务异常退出");
         }
     };
@@ -77,30 +77,30 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("绑定监听地址失败：{}", config.listen_addr))?;
     let local_addr = listener.local_addr().context("读取监听地址失败")?;
 
-    println!("[herdr-bot] 安全壳已启动（关机动作为记录型替身，绝不真的关机）");
-    println!("[herdr-bot] 配置文件：{}", config_path.display());
+    println!("[pi-argonauts] 安全壳已启动（关机动作为记录型替身，绝不真的关机）");
+    println!("[pi-argonauts] 配置文件：{}", config_path.display());
     println!(
-        "[herdr-bot] 倒计时配置：{} 秒",
+        "[pi-argonauts] 倒计时配置：{} 秒",
         config.shutdown.countdown_seconds.get()
     );
     println!(
-        "[herdr-bot] 会话窗口：在线 {} 秒、离线保留 {} 秒",
+        "[pi-argonauts] 会话窗口：在线 {} 秒、离线保留 {} 秒",
         config.sessions.online_timeout_seconds.get(),
         config.sessions.offline_retention_seconds.get()
     );
     println!(
-        "[herdr-bot] Dock 登记文件：{}",
+        "[pi-argonauts] Dock 登记文件：{}",
         config.docks.registry_file.display()
     );
     println!(
-        "[herdr-bot] 到期结果：{}",
+        "[pi-argonauts] 到期结果：{}",
         if fails { "failed" } else { "ok" }
     );
-    println!("[herdr-bot] 监听：http://{local_addr}/");
+    println!("[pi-argonauts] 监听：http://{local_addr}/");
 
 
     state.attach_listener(&listener).context("登记服务地址失败")?;
-    herdr_bot::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
+    pi_argonauts::sessions::spawn_expiry_scan(sessions, Arc::clone(&state.shutdown));
 
     axum::serve(
         listener,
@@ -113,7 +113,7 @@ async fn main() -> anyhow::Result<()> {
 /// 解析 `--config <path>` 与可选的 `--outcome ok|failed`。
 fn arguments() -> anyhow::Result<(PathBuf, bool)> {
     let mut args = std::env::args().skip(1);
-    let mut config_path = PathBuf::from("herdr-bot.toml");
+    let mut config_path = PathBuf::from("pi-argonauts.toml");
     let mut fails = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
