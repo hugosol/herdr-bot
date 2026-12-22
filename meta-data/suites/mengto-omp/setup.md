@@ -16,7 +16,7 @@
 
 ## 准备开发工具
 
-- 将 `core.chat.toolkit` 指向 [hugosol/pi-pidgin](https://github.com/hugosol/pi-pidgin) 根目录，在该目录执行 `bun install --frozen-lockfile`。Suite 自动加载 `entrypoints/omp-auto/codebase-tools.ts`。
+- 将 `core.agent.toolkit` 指向 [hugosol/pi-babel](https://github.com/hugosol/pi-babel) 根目录，在该目录执行 `bun install --frozen-lockfile`。Suite 自动加载 `entrypoints/omp-auto/codebase-tools.ts`。
 - 下载并解压 Windows x64 的 `codebase-memory-mcp-ui-windows-amd64.zip`。本包启用 UI，端口为 `9749`。
 - 在示例目录 `D:/tools/lsp` 中执行 `npm install typescript-language-server typescript@6`。npm 会在 `node_modules/.bin` 下生成启动文件。
 - 执行 `rustup component add rust-analyzer` 安装 [rust-analyzer](https://github.com/rust-lang/rust-analyzer)。默认从 `PATH` 查找它。

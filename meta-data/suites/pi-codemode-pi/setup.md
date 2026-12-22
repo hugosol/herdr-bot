@@ -10,6 +10,6 @@
 
 ## codemode 来源
 
-本包通过 [pi-pidgin 的 pi-suite 扩展](https://github.com/hugosol/pi-pidgin/tree/master/extensions/pi-suite) 启用 `codemode: "only"`。`core.chat.toolkit` 指向 pi-pidgin 根目录，在那里执行 `bun install --frozen-lockfile`。无需另行编译 codemode 或手写 `pi-suite.json`。
+本包通过 [Pi-Babel 的 pi-suite 扩展](https://github.com/hugosol/pi-babel/tree/master/extensions/pi-suite) 启用 `codemode: "only"`。`core.agent.toolkit` 指向 Pi-Babel 根目录，在那里执行 `bun install --frozen-lockfile`。无需另行编译 codemode 或手写 `pi-suite.json`。
 
 `features.cleanup.temp` 是本机目录，没有对应的 GitHub 下载项。

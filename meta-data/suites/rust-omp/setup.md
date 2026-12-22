@@ -12,7 +12,7 @@
 
 ## 准备 Rust 技能
 
-`core.chat.toolkit` 指向 [hugosol/pi-pidgin](https://github.com/hugosol/pi-pidgin)，不要直接填上游 [actionbook/rust-skills](https://github.com/actionbook/rust-skills)。在 toolkit 根目录执行 `bun install --frozen-lockfile`。
+`core.agent.toolkit` 指向 [hugosol/pi-babel](https://github.com/hugosol/pi-babel)，不要直接填上游 [actionbook/rust-skills](https://github.com/actionbook/rust-skills)。在 toolkit 根目录执行 `bun install --frozen-lockfile`。
 
 仓库已提交 `rust-suite/generated/skills`。运行 `bun run rust:check` 校验生成文件。需要重新生成时，在 toolkit 根目录执行 `bun run rust:build`，再运行 `bun run rust:check`。
 

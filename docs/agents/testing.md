@@ -913,7 +913,7 @@ cargo build --manifest-path "$BOT/backend/Cargo.toml" --bin pi-argonauts
 python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-suite-pi `
   --herdr 'C:/installed/herdr/herdr.exe' `
   --pi-package 'D:/node_modules/@earendil-works/pi-coding-agent' `
-  --toolkit 'D:/installed/pi-pidgin' `
+  --toolkit 'D:/installed/pi-babel' `
   --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe')
 ```
 
@@ -938,7 +938,7 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-real-herdr-close `
   --backend (Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe') `
   --pi-package 'C:\path\to\node_modules\@earendil-works\pi-coding-agent' `
   --pi-state-extension 'C:\path\to\herdr-agent-state.ts' `
-  --toolkit 'C:\path\to\pi-pidgin'
+  --toolkit 'C:\path\to\pi-babel'
 ```
 
 入口创建独占 Temp 根目录，清除继承的 Herdr 定位及模型凭证环境，显式隔离 HOME、APPDATA、XDG 配置/状态、Pi 原生存储、命名 Herdr server 和后端持久数据；不连接现有 Herdr，不读取用户 Agent。真实 toolkit 的角色入口及配置复制到临时目录，只修改副本的后端地址；官方 Pi Herdr 状态扩展使用显式只读路径。模型使用数值回环的确定响应服务，不访问真实模型或使用真实密钥。后端仅监听动态回环端口，关闭 mDNS。

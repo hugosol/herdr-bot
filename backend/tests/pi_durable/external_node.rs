@@ -341,7 +341,7 @@ async fn provider(fixture: &Fixture) -> TestServer {
 }
 
 #[tokio::test]
-#[ignore = "requires HERDR_TEST_NATIVE_WORKFLOW pointing to the matching pi-pidgin native-workflow build"]
+#[ignore = "requires HERDR_TEST_NATIVE_WORKFLOW pointing to the matching pi-babel native-workflow build"]
 async fn real_durable_dispatch() {
     for end in [false, true] {
         dispatch(end, false, json!({}), None).await;

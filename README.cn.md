@@ -87,7 +87,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 将 `pi-argonauts-<版本>-windows-x64.zip` 解压到空目录。双击 `pi-argonauts.exe` 生成 `config.toml`，打开 **Config**，按[安装与初始化指南](./docs/GETTING-STARTED.md)配置要用的功能。未指定 `--config` 时，服务先查找 EXE 旁的 `pi-argonauts.toml`，文件不存在时再查找当前工作目录。发布版默认使用 Direct，只监听 `127.0.0.1:18787`。EXE 旁也有同一份 `GETTING-STARTED.md`。
 
-另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 pi-pidgin。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
+另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 Pi-Babel。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
 升级前停服并备份安装目录和运行数据。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。从旧项目名升级时，按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)用 Python 3.11 或更高版本离线迁移版本 4 数据库和 Dock 引用。源码仓库维护者另见[仓库更名指引](./docs/rename-repositories.md)。
 
@@ -141,8 +141,8 @@ npm --prefix pi-durable run build
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
 | 在 Console 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
-| 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。获取 [pi-pidgin](https://github.com/hugosol/pi-pidgin)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.agent.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
-| 使用 chief 或 Map | 配好 pi-durable 后，在 pi-pidgin 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs`，将 `core.agent.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
+| 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。获取 [Pi-Babel](https://github.com/hugosol/pi-babel)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.agent.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
+| 使用 chief 或 Map | 配好 pi-durable 后，在 Pi-Babel 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs`，将 `core.agent.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
 在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。仍在使用 `[core.herdr]` 的部署，请在升级前把宿主选择及命令显式写入 `core.agent_host`。
 
@@ -162,9 +162,9 @@ npm --prefix pi-durable run build
 
 作者可在 `setup.toml` 中[按依赖声明入口和关联配置](./docs/usage.md#随包配置声明)，在 `setup.md` 中说明安装方法。重启后补齐新声明的配置键。[随包 Task](./meta-data/docs/usage.md#随包-task) 和根 Task 一起显示，编辑写回原文件。删除 Suite 前请核对预览。确认后包内 Task 一并删除，包外引用和本机配置保留。
 
-要用 Rust，在 pi-pidgin 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Agent 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
+要用 Rust，在 Pi-Babel 根目录执行 `bun run rust:build`，再给 OMP Task 选择 [Rust](./meta-data/suites/rust-omp/)。不需要 pstack 或 Claude Code。在 Agent 中用 `/rust-mode` 切换自动路由，用 `/sync-crate-skills` 按需生成项目技能。外部工具和 workspace 技能发现规则见 [Rust Suite 配置](./meta-data/docs/usage.md#rust-omp)。
 
-要用 pstack，在 pi-pidgin 根目录执行 `bun run pstack:build`。在 `config.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-grilling-suite-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-grilling-suite-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-grilling-suite-omp/dap.json) 的路径。将 `features.suite.dap.codelldb` 指向 VSIX 解压目录。
+要用 pstack，在 Pi-Babel 根目录执行 `bun run pstack:build`。在 `config.toml` 中填好 [codebase-memory-mcp](./meta-data/suites/pstack-grilling-suite-omp/mcp.json)、[语言服务器](./meta-data/suites/pstack-grilling-suite-omp/lsp.json)和 [CodeLLDB](./meta-data/suites/pstack-grilling-suite-omp/dap.json) 的路径。将 `features.suite.dap.codelldb` 指向 VSIX 解压目录。
 
 pstack Suite 还需要 [Matt Pocock 的技能集](https://github.com/mattpocock/skills)和 [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder)。在 `config.toml` 中，将 `features.suite.skills.matt_pocock` 和 `features.suite.skills.wayfinder` 分别指向这两个仓库的根目录。
 

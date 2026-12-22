@@ -612,7 +612,7 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 ### rust-omp
 
-在 pi-pidgin 根目录执行 `bun run rust:build`。在 `config.toml` 的 `[core.agent]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
+在 Pi-Babel 根目录执行 `bun run rust:build`。在 `config.toml` 的 `[core.agent]` 下将 `toolkit` 指向该目录。修改配置后重启后端。给 OMP Task 选择 `rust-omp`，无需安装 pstack 或 Claude Code。Pi Task 不能选择该包。
 
 `codebase-tools` 随会话自动启用。代码图谱和 Rust 调试复用与 `pstack-grilling-suite-omp` 相同的本机路径配置：`[features.suite.mcp]` 的 `codebase_memory_mcp` 指向包含 `codebase-memory-mcp.exe` 的目录，`[features.suite.dap]` 的 `codelldb` 指向包含 `extension/adapter/codelldb.exe` 的解压目录。CodeLLDB 以 `Cargo.toml` 定位项目，支持启动和附加，启动时默认停在入口。
 
@@ -731,7 +731,7 @@ pi-durable chief Task 经 `POST /api/agents/console`（`purpose=chief`）发起�
 
 角色扩展的适用规则由代码固定：pi/omp 只保留 node-agent 与 chief-report；pi-durable chief/manager 由原生模块装配。workflow 派发普通工作节点时强制加载对应宿主的 node-agent；显式结束节点例外，启动和恢复均使用普通 Agent 环境，不加载 node-agent。角色扩展不能勾选、取消或混装；Task 编辑器不展示节点角色固定项。其他固定项仍沿用 Task 选项目录；场景资源只由 `suite` 引用提供。Task 不再接受、保存或运行旧 `extensions` 选择，空数组同样被拒绝。
 
-扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-node-agent`、`pi-node-agent`、`omp-chief-report`、`pi-chief-report` 识别固定角色；`manager-chat`、`chief-chat` 已退役。实际工具、Prompt 和原生扩展运行能力须由 pi-pidgin 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
+扩展入口位置仍位于 `meta-data/task-options.toml`；代码按稳定 ID `omp-node-agent`、`pi-node-agent`、`omp-chief-report`、`pi-chief-report` 识别固定角色；`manager-chat`、`chief-chat` 已退役。实际工具、Prompt 和原生扩展运行能力须由 Pi-Babel 及宿主环境提供；配置保存或页面展示成功不代表原生加载已验证。缺失或不可用入口在发起时明确报错；Resume 沿既有规则报告扩展降级，不伪称已加载。
 
 需要新进程的 Resume 使用 Agent 已记录的发起选项；缺少记录的旧 Agent 才读取来源 Task 的最新环境。执行归属沿用原 Agent 的持久 Run 和节点关联，包括 retry 前保留的旧执行。报告能力单独按保存的 chief 委派关联装配。子 Run 管理者保留管理者与父节点双角色；结束节点保留执行关联，但与独立普通 Agent 一样不加载节点角色。不能装配会话环境而改用原生默认发现时，反馈会列出未显式装配的原角色扩展；默认发现不代表这些扩展已加载，也不改变原执行归属。Resume 不新建 Run、执行或委派，不重放初始消息、Skill 或 input，也不接管或跨宿主迁移 Run。有发起选项记录时重新应用已保存的 model、thinking；不冻结 Suite 资源内容，也不热更新现有进程。
 

@@ -1,6 +1,6 @@
 # 手动将两个 GitHub 仓库更名为 Pi-Argonauts 系列名称
 
-按 [ADR 0035](adr/0035-rename-project-to-pi-argonauts.md) 原地更名。本文使用 `hugosol` 账号下的 SSH 远端。GitHub 操作由仓库管理员手动执行。`pi-pidgin` 要配套更新代码，不改仓库名、目录名或远端。
+按 [ADR 0035](adr/0035-rename-project-to-pi-argonauts.md) 原地更名。本文使用 `hugosol` 账号下的 SSH 远端。GitHub 操作由仓库管理员手动执行。本文只操作主项目和验收项目。Pi-Babel 的仓库、目录和远端按[独立迁移指引](https://github.com/hugosol/pi-babel/blob/master/docs/rename-repository.md)处理。
 
 ## 1. 更名前准备
 
@@ -66,5 +66,5 @@ python scripts/migrate-pi-argonauts.py --root .
 python scripts/migrate-pi-argonauts.py --root . --apply
 python scripts/migrate-pi-argonauts.py --root .
 ```
-- [ ] 同步启用配套的 `pi-pidgin` 和主程序。通过原端口访问主界面，局域网书签改用 `pi-argonauts.local`。检查已有 Agent、备忘和两个 Dock 的绑定，核对迁移前后的 Console 历史记录未丢失。旧 Console 会话能否恢复不作为更名验收条件。再验证一次新 Agent 接入，通过后恢复发布任务。
+- [ ] 同步启用配套的 `pi-babel` 和主程序。通过原端口访问主界面，局域网书签改用 `pi-argonauts.local`。检查已有 Agent、备忘和两个 Dock 的绑定，核对迁移前后的 Console 历史记录未丢失。旧 Console 会话能否恢复不作为更名验收条件。再验证一次新 Agent 接入，通过后恢复发布任务。
 - [ ] 若迁移或验收失败，停止新版写入，保留失败现场及切换后新增的数据。用备份在独立目录恢复旧版配置、定义、数据及配套程序。核对旧版路径和接入后再恢复使用。恢复旧程序不要求立即改回 GitHub 仓库名。

@@ -9,7 +9,7 @@
 
 `pi-argonauts.toml` 中的 `toolchain.node.minimum_version` 是历史验证下限，不是当前版本的兼容性保证。运行时低于此版本，Pi-Argonauts 会警告并继续尝试运行。若 Node.js 缺少原生 TypeScript 类型擦除等能力，按报错升级。
 
-安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 pi-pidgin 均需自行准备。除 Node.js 外，按下文选择需要的工具。
+安装包已含网页 `static/`、宿主 SDK 和 `lib/pi-durable.mjs`。无需安装 Rust，也无需在安装目录执行 `npm install`。Node.js、Bun、Git、Pi、OMP、Herdr 和 Pi-Babel 均需自行准备。除 Node.js 外，按下文选择需要的工具。
 
 ## 2. 首次启动并填写 `config.toml`
 
@@ -34,19 +34,19 @@
 
 ### 在终端中使用 Pi 或 OMP
 
-1. 安装 [Bun](https://bun.sh/)。OMP 和脚本型 Bot 运行时需要 Bun，安装 pi-pidgin 的依赖也用 Bun。
+1. 安装 [Bun](https://bun.sh/)。OMP 和脚本型 Bot 运行时需要 Bun，安装 Pi-Babel 的依赖也用 Bun。
 2. 在 PowerShell 中按需执行 `npm install -g @earendil-works/pi-coding-agent` 或 `npm install -g @oh-my-pi/pi-coding-agent`。确保 `npm prefix -g` 输出的目录在服务的 `PATH` 中。先单独启动 `pi` 或 `omp`，完成登录并确认模型可用。
-3. 在安装目录之外准备 [pi-pidgin](https://github.com/hugosol/pi-pidgin)。例如在 `D:\Projects` 下执行以下命令，安装 `connect-bot` 等固定扩展所需的依赖：
+3. 在安装目录之外准备 [Pi-Babel](https://github.com/hugosol/pi-babel)。例如在 `D:\Projects` 下执行以下命令，安装 `connect-bot` 等固定扩展所需的依赖：
 
    ```powershell
-   git clone https://github.com/hugosol/pi-pidgin.git
-   cd pi-pidgin
+   git clone https://github.com/hugosol/pi-babel.git
+   cd Pi-Babel
    bun install --frozen-lockfile
    ```
 
-4. 在 `config.toml` 的 `[core.agent]` 中把 `toolkit` 改为该仓库根目录，例如 `'D:/Projects/pi-pidgin'`。在 `[core.agent.harnesses]` 中把 `pi` 和 `omp` 分别指向各自的原生数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
+4. 在 `config.toml` 的 `[core.agent]` 中把 `toolkit` 改为该仓库根目录，例如 `'D:/Projects/pi-babel'`。在 `[core.agent.harnesses]` 中把 `pi` 和 `omp` 分别指向各自的原生数据目录，例如 `'C:/Users/Alice/.pi/agent'` 或 `'C:/Users/Alice/.omp/agent'`，不要填写命令路径。
 
-在 `[core.agent_host]` 中选择终端宿主。App 和 TUI 也需要上面的 Harness 与 pi-pidgin。发起 Agent 前先打开对应宿主。
+在 `[core.agent_host]` 中选择终端宿主。App 和 TUI 也需要上面的 Harness 与 Pi-Babel。发起 Agent 前先打开对应宿主。
 
 | `active` | 入口 | 额外准备 |
 | --- | --- | --- |
@@ -58,7 +58,7 @@
 
 ### 在 Console 中使用 pi-durable
 
-普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 pi-pidgin。准备可用的 Pi `auth.json`。`config.toml` 已包含以下设置，确认 `core.agent.harnesses.pi` 指向存放认证文件的目录：
+普通网页对话不需要 Herdr、外部 Pi 或 OMP 进程或 Pi-Babel。准备可用的 Pi `auth.json`。`config.toml` 已包含以下设置，确认 `core.agent.harnesses.pi` 指向存放认证文件的目录：
 
 ```toml
 [core.agent.pi-durable]
@@ -67,13 +67,13 @@ auth_file = '${core.agent.harnesses.pi}/auth.json'
 
 也可将 `auth_file` 改为已有认证文件的绝对路径。使用 OAuth 时，服务账户需要能更新认证文件。使用自定义模型时，将 Pi 的 `models.json` 放在同一目录。若配置 `[core.server]` 的 `proxy`，pi-durable 需要 HTTP 代理，不支持 SOCKS。
 
-要使用 chief 或 Map，按上节准备 pi-pidgin，在其根目录执行以下命令：
+要使用 chief 或 Map，按上节准备 Pi-Babel，在其根目录执行以下命令：
 
 ```powershell
-bun run build:native-workflow -- --outfile D:/Tools/pi-pidgin/native/durable-workflow.mjs
+bun run build:native-workflow -- --outfile D:/Tools/pi-babel/native/durable-workflow.mjs
 ```
 
-在 `[core.agent.pi-durable.native_workflow]` 中设置 `module = 'D:/Tools/pi-pidgin/native/durable-workflow.mjs'`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
+在 `[core.agent.pi-durable.native_workflow]` 中设置 `module = 'D:/Tools/pi-babel/native/durable-workflow.mjs'`，路径与输出文件一致。含 Pi 或 OMP 节点的流程仍需相应的终端配置。脚本型 Bot 要能从 `PATH` 找到 `bun.exe`。
 
 ## 4. 启动并发起第一次对话
 
@@ -176,4 +176,4 @@ python scripts/migrate-pi-argonauts.py --root .
 ```
 
 6. 确认原库已迁移为 `pi-argonauts.db`。数据库结构仍为版本 4，历史工作目录不改写。服务启动不自动迁移，也不会把旧库当作备用库。若未找到新旧任一数据库，服务会创建空库，不能把空库当作迁移成功。
-7. 同步更新 pi-pidgin、启动命令、环境变量、书签与防火墙规则。使用 chief 或 Map 时，同时更新 pi-durable 宿主和 `durable-workflow.mjs`。仅支持原生 Workflow deployment v4，旧 Console 记录会保留，不保证可以恢复。启动 `pi-argonauts.exe` 后检查 **Config**、Task、Dock 及历史。局域网地址改用 `pi-argonauts.local`。需要回退时停服，保留切换后的新增数据，再从备份恢复配套程序、配置、定义及运行数据。
+7. 同步更新 Pi-Babel、启动命令、环境变量、书签与防火墙规则。使用 chief 或 Map 时，同时更新 pi-durable 宿主和 `durable-workflow.mjs`。仅支持原生 Workflow deployment v4，旧 Console 记录会保留，不保证可以恢复。启动 `pi-argonauts.exe` 后检查 **Config**、Task、Dock 及历史。局域网地址改用 `pi-argonauts.local`。需要回退时停服，保留切换后的新增数据，再从备份恢复配套程序、配置、定义及运行数据。

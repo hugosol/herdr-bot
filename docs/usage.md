@@ -12,7 +12,7 @@
 
 源码版先按[仓库更名指引](rename-repositories.md)处理仓库地址和目录。发布版按[升级并保留数据](GETTING-STARTED.md#升级并保留数据)更新产品文件。两者都须在新根目录用 Python 3.11 或更高版本执行 `python scripts/migrate-pi-argonauts.py --root .`，核对预览后追加 `--apply`。若数据根为自定义路径，先核对它仍指向原数据，不能让服务在其他目录新建空库。
 
-服务不自动迁移。更名不提升数据库结构版本，不修改历史工作目录。同步更新 pi-pidgin 和验收工具。重新打开页面时改用 `pi-argonauts.local` 或原 IP 地址，浏览器最近使用的 Task 和 Dock 需要重新选择。
+服务不自动迁移。更名不提升数据库结构版本，不修改历史工作目录。同步更新 Pi-Babel 和验收工具。重新打开页面时改用 `pi-argonauts.local` 或原 IP 地址，浏览器最近使用的 Task 和 Dock 需要重新选择。
 
 ## Console 平台支持与工具权限
 
@@ -52,7 +52,7 @@ pi-durable 裸连 Agent 目前仅支持 Windows；Linux 尚未适配或验收。
 
 ### Console 中的 chief 与 Map 编排
 
-普通裸连 Agent 不加载业务角色。要使用原生 chief 或 Map，先在配对的 pi-pidgin 仓库构建模块：
+普通裸连 Agent 不加载业务角色。要使用原生 chief 或 Map，先在配对的 Pi-Babel 仓库构建模块：
 
 ```sh
 bun run build:native-workflow -- --outfile C:/owned/native/durable-workflow.mjs
