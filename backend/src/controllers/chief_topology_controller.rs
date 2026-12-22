@@ -17,7 +17,7 @@ pub(crate) struct TopologyQuery {
 
 /// Read-only view of the chief-rooted dispatch tree. Missing nodes are
 /// backfilled from the independent delegation journal; an empty projection is
-/// also rebuilt from Run files so task-spawned chats survive its loss.
+/// also rebuilt from Run files so task-spawned agents survive its loss.
 pub(crate) async fn topology(
     State(state): State<AppState>,
     Query(query): Query<TopologyQuery>,
@@ -26,15 +26,15 @@ pub(crate) async fn topology(
         let delegations = state.delegations.nodes().unwrap_or_default();
         let nodes = delegations.clone();
         if let Err(error) = state.topology.backfill(nodes) {
-            eprintln!("chat topology backfill failed: {error:?}");
+            eprintln!("agent topology backfill failed: {error:?}");
         }
     } else if let Ok(nodes) = state.delegations.nodes() {
         if let Err(error) = state.topology.merge(nodes) {
-            eprintln!("chat topology rebuild failed: {error:?}");
+            eprintln!("agent topology rebuild failed: {error:?}");
         }
     }
     match state.topology.view(query.root.as_deref()) {
-        Ok(chats) => Json(json!({"version": crate::chief_topology::TOPOLOGY_VERSION, "chats": chats})).into_response(),
+        Ok(agents) => Json(json!({"version": crate::chief_topology::TOPOLOGY_VERSION, "agents": agents})).into_response(),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     }
 }

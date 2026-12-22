@@ -22,15 +22,15 @@ use std::time::Duration;
 
 use common::sse::{SseConnection, SseFrame};
 use common::TestServer;
-use herdr_bot::PowerOff;
-use herdr_bot::sessions::SessionsState;
+use pi_argonauts::PowerOff;
+use pi_argonauts::sessions::SessionsState;
 use serde_json::{Value, json};
 
 /// 读路径用例绝不接触关机路径；这个动作只会在路由接错时立刻把用例打失败。
 struct NeverPowerOff;
 
 impl PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         panic!("会话读路径用例不应触发关机");
     }
 }
@@ -45,7 +45,7 @@ impl SseServer {
     async fn start() -> Self {
         let storage = common::TempDir::new("session events stream");
         let config = common::config(Path::new("unused.bat"), storage.path());
-        let app = herdr_bot::app_with_sessions(
+        let app = pi_argonauts::app_with_sessions(
             &config,
             Arc::new(NeverPowerOff),
             Arc::new(SessionsState::new()),
@@ -56,12 +56,12 @@ impl SseServer {
         }
     }
 
-    async fn register(&self, id: &str, cwd: &str) -> common::ChatCredentials {
-        common::ChatCredentials::register(self.server.addr(), id, json!({"cwd":cwd,"agentType":"omp"})).await
+    async fn register(&self, id: &str, cwd: &str) -> common::AgentCredentials {
+        common::AgentCredentials::register(self.server.addr(), id, json!({"cwd":cwd,"harness":"omp"})).await
     }
 
-    async fn event(&self, chat: &common::ChatCredentials, kind: &str, data: Option<Value>) {
-        let response = chat.event(self.server.addr(), kind, data).await;
+    async fn event(&self, agent: &common::AgentCredentials, kind: &str, data: Option<Value>) {
+        let response = agent.event(self.server.addr(), kind, data).await;
         assert_eq!(response.status, 200, "{kind}: {}", response.body);
     }
 
@@ -90,7 +90,7 @@ fn assert_view_shape(view: &Value) {
         assert!(
             matches!(
                 key.as_str(),
-                "chatId" | "sessionId" | "sessionName" | "displayName" | "agentType" | "cwd" | "model" | "online" | "state" | "business" | "deliverable" | "roundSequence"
+                "agentId" | "sessionId" | "sessionName" | "displayName" | "harness" | "cwd" | "model" | "online" | "state" | "business" | "deliverable" | "roundSequence"
             ),
             "会话视图不得出现契约外的字段：{key}（视图：{view}）"
         );
@@ -99,7 +99,7 @@ fn assert_view_shape(view: &Value) {
         object["sessionId"].is_string(),
         "视图必须带 sessionId：{view}"
     );
-    assert!(object["chatId"].is_string(), "视图必须带 chatId：{view}");
+    assert!(object["agentId"].is_string(), "视图必须带 agentId：{view}");
     assert!(object["cwd"].is_string(), "视图必须带 cwd：{view}");
     assert!(object["business"].is_boolean(), "视图必须带 business：{view}");
     assert!(object["online"].is_boolean(), "视图必须带 online：{view}");
@@ -185,27 +185,27 @@ async fn ah06_input_capability_and_rounds_belong_to_this_registration() {
     let port = receiver.local_addr().unwrap().port();
     let mut stream = server.connect().await;
     stream.next_frame().await.named("snapshot");
-    let chat = common::ChatCredentials::register(server.server.addr(), "input", json!({
-        "cwd":"C:/work", "agentType":"omp", "inputPort":port
+    let agent = common::AgentCredentials::register(server.server.addr(), "input", json!({
+        "cwd":"C:/work", "harness":"omp", "inputPort":port
     })).await;
     let frame = stream.next_frame().await;
-    assert!(!frame.raw.contains(&chat.token) && !frame.raw.contains("inputPort"));
+    assert!(!frame.raw.contains(&agent.token) && !frame.raw.contains("inputPort"));
     let view = upsert_session(&frame);
     assert_eq!(view["deliverable"], true);
     assert_eq!(view["roundSequence"], 0);
     for (kind, sequence) in [("state", 1), ("heartbeat", 2)] {
         let data = json!({"value":"awaiting-input", "roundSequence":sequence});
-        server.event(&chat, kind, Some(data.clone())).await;
+        server.event(&agent, kind, Some(data.clone())).await;
         assert_eq!(upsert_session(&stream.next_frame().await)["roundSequence"], sequence);
-        server.event(&chat, "heartbeat", Some(data)).await;
+        server.event(&agent, "heartbeat", Some(data)).await;
     }
     let snapshot = server.connect().await.next_frame().await;
     assert_eq!(snapshot_sessions(&snapshot)[0]["roundSequence"], 2);
-    assert!(!snapshot.raw.contains(&chat.token) && !snapshot.raw.contains("inputPort"));
-    let history = common::get_over_tcp(server.server.addr(), "/api/chats/history").await;
+    assert!(!snapshot.raw.contains(&agent.token) && !snapshot.raw.contains("inputPort"));
+    let history = common::get_over_tcp(server.server.addr(), "/api/agents/history").await;
     assert_eq!(history.status, 200);
-    assert!(!history.body.contains(&chat.token) && !history.body.contains("inputPort"));
-    server.event(&chat, "unregister", None).await;
+    assert!(!history.body.contains(&agent.token) && !history.body.contains("inputPort"));
+    server.event(&agent, "unregister", None).await;
     stream.next_frame().await.named("remove");
     server.register("input", "C:/work").await;
     let new_view = upsert_session(&stream.next_frame().await);
@@ -226,16 +226,16 @@ async fn the_snapshot_carries_every_view_in_registration_order() {
         ("session-y", "/work/upsilon"),
         ("session-c", "/work/gamma"),
     ];
-    let mut chats = Vec::new();
+    let mut agents = Vec::new();
     for (id, cwd) in registrations {
-        let mut data = json!({"cwd":cwd,"agentType":"omp"});
+        let mut data = json!({"cwd":cwd,"harness":"omp"});
         if id == "session-a" {
             data["sessionName"] = json!("一号会话");
             data["model"] = json!("展示名模型");
             data["sessionFile"] = json!("/sessions/a.jsonl");
             data["pid"] = json!(4242);
         }
-        chats.push(common::ChatCredentials::register(server.server.addr(), id, data).await);
+        agents.push(common::AgentCredentials::register(server.server.addr(), id, data).await);
     }
 
     let mut connection = server.connect().await;
@@ -248,11 +248,11 @@ async fn the_snapshot_carries_every_view_in_registration_order() {
         .map(|view| view["sessionId"].as_str().expect("视图必须带 sessionId"))
         .collect();
     assert_eq!(ids, registrations.map(|(id, _)| id));
-    for (view, chat) in sessions.iter().zip(&chats) {
+    for (view, agent) in sessions.iter().zip(&agents) {
         assert_view_shape(view);
-        assert_eq!(view["chatId"], chat.chat_id);
+        assert_eq!(view["agentId"], agent.agent_id);
         assert_eq!(view["online"], true);
-        assert!(!frame.raw.contains(&chat.token));
+        assert!(!frame.raw.contains(&agent.token));
     }
     let named = sessions
         .iter()
@@ -302,7 +302,7 @@ async fn only_visible_changes_are_pushed_as_increments_after_the_snapshot() {
     let frame = connection.next_named_frame().await;
     frame.named("upsert");
     let view = upsert_session(&frame);
-    assert_eq!(view["chatId"], three.chat_id);
+    assert_eq!(view["agentId"], three.agent_id);
     assert_eq!(view["sessionId"], "s-three");
     assert_eq!(view["online"], json!(true));
     assert!(view.get("state").is_none(), "新会话还没有状态：{view}");
@@ -311,7 +311,7 @@ async fn only_visible_changes_are_pushed_as_increments_after_the_snapshot() {
     server.event(&two, "unregister", None).await;
     let frame = connection.next_named_frame().await;
     frame.named("remove");
-    assert_eq!(frame.json(), json!({"chatId":two.chat_id,"agentType":"omp","sessionId":"s-two"}));
+    assert_eq!(frame.json(), json!({"agentId":two.agent_id,"harness":"omp","sessionId":"s-two"}));
 
     server.event(&one, "state", Some(json!({"value":"idle"}))).await;
     let frame = connection.next_named_frame().await;
@@ -358,13 +358,13 @@ async fn reconnecting_converges_on_a_fresh_snapshot_and_ignores_any_cursor() {
     server.event(&two, "state", Some(json!({"value":"working"}))).await;
     let frame = second.next_named_frame().await;
     frame.named("upsert");
-    assert_eq!(upsert_session(&frame)["chatId"], two.chat_id);
+    assert_eq!(upsert_session(&frame)["agentId"], two.agent_id);
 }
 
 /// 把一帧应用到读者本地的视图表——这就是页面要做的事：快照全量替换，增量就地生效，
 /// 注释帧（keep-alive）什么也不改。整个过程不需要事件日志，也不需要游标。
 fn native_key(view: &Value) -> (String, String) {
-    (view["agentType"].as_str().expect("agentType").into(), view["sessionId"].as_str().expect("sessionId").into())
+    (view["harness"].as_str().expect("harness").into(), view["sessionId"].as_str().expect("sessionId").into())
 }
 
 fn apply(views: &mut BTreeMap<(String, String), Value>, frame: &SseFrame) {
@@ -390,9 +390,9 @@ fn apply(views: &mut BTreeMap<(String, String), Value>, frame: &SseFrame) {
 #[tokio::test]
 async fn a_reader_converges_without_a_cursor_while_writes_are_in_flight() {
     let server = SseServer::start().await;
-    let mut chats = Vec::new();
+    let mut agents = Vec::new();
     for id in ["a", "b", "c", "d"] {
-        chats.push(server.register(id, &format!("/work/{id}")).await);
+        agents.push(server.register(id, &format!("/work/{id}")).await);
     }
 
     let ids = ["a", "b", "c", "d"].map(|id| ("omp".to_owned(), id.to_owned()));
@@ -400,8 +400,8 @@ async fn a_reader_converges_without_a_cursor_while_writes_are_in_flight() {
     let writer = tokio::spawn(async move {
         for round in 0..30 {
             let value = if round % 2 == 0 { "working" } else { "awaiting-input" };
-            for chat in &chats {
-                let response = chat.event(addr, "state", Some(json!({"value":value}))).await;
+            for agent in &agents {
+                let response = agent.event(addr, "state", Some(json!({"value":value}))).await;
                 assert_eq!(response.status, 200, "写入应被接受：{}", response.body);
             }
         }
@@ -438,7 +438,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
     // 每帧都很大：读者不读时，服务端写这条连接会很快堵在 socket 缓冲上，
     // 于是订阅者的有界缓冲（64 帧）必然溢出。
     let long_cwd = format!("/work/{}", "x".repeat(4000));
-    let chat = server.register("s-big", &long_cwd).await;
+    let agent = server.register("s-big", &long_cwd).await;
 
     let mut connection = server.connect().await;
     let snapshot = connection.next_frame().await;
@@ -454,7 +454,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
         } else {
             "awaiting-input"
         };
-        server.event(&chat, "state", Some(json!({"value":last}))).await;
+        server.event(&agent, "state", Some(json!({"value":last}))).await;
     }
 
     // 落后太多时读路径丢弃错过的增量、重发一帧快照：读者于是直接收敛到当下，而不是去追历史。
@@ -488,7 +488,7 @@ async fn a_lagged_subscriber_gets_a_fresh_snapshot_instead_of_the_missed_increme
 async fn an_idle_read_path_keeps_alive_and_reports_stale_sessions_as_offline() {
     let server = SseServer::start().await;
     let registered_at = tokio::time::Instant::now();
-    let chat = server.register("s-idle", "/work/idle").await;
+    let agent = server.register("s-idle", "/work/idle").await;
 
     let mut connection = server.connect().await;
     let first = connection.next_frame().await;
@@ -522,7 +522,7 @@ async fn an_idle_read_path_keeps_alive_and_reports_stale_sessions_as_offline() {
     stale.named("snapshot");
     let sessions = snapshot_sessions(&stale);
     assert_eq!(sessions.len(), 1, "离线行保留到登记被清除：{sessions:?}");
-    assert_eq!(sessions[0]["chatId"], chat.chat_id);
+    assert_eq!(sessions[0]["agentId"], agent.agent_id);
     assert_eq!(
         sessions[0]["online"],
         json!(false),
@@ -530,6 +530,6 @@ async fn an_idle_read_path_keeps_alive_and_reports_stale_sessions_as_offline() {
     );
     assert!(
         sessions[0].get("state").is_none(),
-        "离线不改写 agent 状态：{sessions:?}"
+        "离线不改写 Session 状态：{sessions:?}"
     );
 }

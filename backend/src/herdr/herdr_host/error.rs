@@ -10,14 +10,14 @@ pub enum HerdrError {
     /// 命令在时限内没有返回；不能据此断言操作没有发生。
     Timeout(&'static str),
     NativeSessionMismatch,
-    ChatAdmission { code: &'static str, message: &'static str },
+    AgentAdmission { code: &'static str, message: &'static str },
     /// Herdr 明确返回了失败。
     CommandFailed {
         command: &'static str,
         message: String,
     },
     /// The TUI refused agent start because the target pane was not an available shell.
-    AgentStartRejected { message: String },
+    HarnessStartRejected { message: String },
     /// Herdr 成功退出但响应缺少本 adapter 需要的对象标识。
     UnexpectedResponse {
         command: &'static str,
@@ -73,9 +73,9 @@ impl HerdrError {
             Self::NotStarted(_) | Self::Unavailable(_) => "herdr-unavailable",
             Self::Timeout(_) => "herdr-timeout",
             Self::NativeSessionMismatch => "native-session-mismatch",
-            Self::ChatAdmission { code, .. } => code,
+            Self::AgentAdmission { code, .. } => code,
             Self::CommandFailed { .. }
-            | Self::AgentStartRejected { .. } => "herdr-command-failed",
+            | Self::HarnessStartRejected { .. } => "herdr-command-failed",
             Self::UnexpectedResponse { .. } => "herdr-unexpected-response",
         }
     }
@@ -95,8 +95,8 @@ impl HerdrError {
                 format!("Herdr 的 {command} 在时限内没有返回；无法确认这一步是否已经产生效果。")
             }
             Self::NativeSessionMismatch => "已观察到的原生会话标识或文件与所选历史记录不一致。".into(),
-            Self::ChatAdmission { message, .. } => (*message).into(),
-            Self::AgentStartRejected { message } => {
+            Self::AgentAdmission { message, .. } => (*message).into(),
+            Self::HarnessStartRejected { message } => {
                 format!("Herdr 的 agent start 失败：{message}")
             }
             Self::CommandFailed { command, message } => {
@@ -112,7 +112,7 @@ impl HerdrError {
 pub(crate) enum StartError {
     Workspace(HerdrError),
     Tab(HerdrError),
-    Agent(HerdrError),
+    Harness(HerdrError),
 }
 
 pub(crate) enum LaunchVerificationError {

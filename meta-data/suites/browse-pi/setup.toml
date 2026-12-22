@@ -1,5 +1,6 @@
-[config.features.suite.mcp]
-browse = "/*unset*/"
+[features.browse.executable]
+type = "file"
+entry = "${features.suite.mcp.browse}/browse.exe"
 
-[environment.features.browse]
-path = "${features.suite.mcp.browse}/browse.exe"
+[features.browse.config]
+features.suite.mcp.browse = "/*unset*/"

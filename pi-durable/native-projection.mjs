@@ -17,9 +17,9 @@ function confirmation({ id, tool, target, plan }, { calls }) {
   };
 }
 
-function projectExecution({ kind, conversationId, chatId, pid }) {
+function projectExecution({ kind, conversationId, agentId, pid }) {
   return { kind, ...(conversationId === undefined ? {} : { conversationId }),
-    ...(chatId === undefined ? {} : { chatId }), ...(pid === undefined ? {} : { pid }) };
+    ...(agentId === undefined ? {} : { agentId }), ...(pid === undefined ? {} : { pid }) };
 }
 
 function projectCall(call, { calls, roles }) {

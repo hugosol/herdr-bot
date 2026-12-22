@@ -8,12 +8,12 @@ import type { ConnectionStatus, SessionFeed, SessionFeedSnapshot, SessionView } 
 import { NO_SHUTDOWN } from '../../src/server/shutdown/shutdownView'
 
 /** 造一个会话；只写这条用例关心的字段，其余走缺省值。 */
-function session(chatId: string, sessionName: string, rest: Partial<SessionView> = {}): SessionView {
+function session(agentId: string, sessionName: string, rest: Partial<SessionView> = {}): SessionView {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
+    agentId,
+    sessionId: `native-${agentId}`,
     displayName: sessionName,
-    cwd: 'E:\\Developer\\myhub\\herdr-bot',
+    cwd: 'E:\\Developer\\myhub\\pi-argonauts',
     online: true,
     state: 'idle',
     ...rest,
@@ -44,7 +44,7 @@ function liveFeed(sessions: SessionView[]) {
 async function showSessions(feed: SessionFeed) {
   const user = userEvent.setup()
   render(<App sessionFeed={feed} />)
-  await user.click(screen.getByTestId('tab-sessions'))
+  await user.click(screen.getByTestId('tab-agent'))
   return user
 }
 

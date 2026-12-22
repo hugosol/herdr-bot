@@ -5,7 +5,7 @@
 //!
 //! 来源经 `ConnectInfo` 这一接缝驱动，两侧各用一半：
 //! - **真 TCP**：用例起一个真实监听端口，连接它的源地址由内核决定——回环地址一份、本机网卡地址一份
-//!   （正是扩展经 `herdr-bot.local` 接入时服务端看到的样子），断言同机来源通过校验。
+//!   （正是扩展经 `pi-argonauts.local` 接入时服务端看到的样子），断言同机来源通过校验。
 //! - **受控来源**：在应用上套 axum 的 `MockConnectInfo`，把对端地址设成 RFC 5737 的文档地址（本机
 //!   不可能拥有），代表局域网设备，断言写入被拒、读取照常。
 //!
@@ -25,8 +25,8 @@ use axum::body::Body;
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode};
 use common::{TestServer, post_json_over_tcp};
-use herdr_bot::PowerOff;
-use herdr_bot::sessions::SessionsState;
+use pi_argonauts::PowerOff;
+use pi_argonauts::sessions::SessionsState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -34,7 +34,7 @@ use tower::ServiceExt;
 struct NeverPowerOff;
 
 impl PowerOff for NeverPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         panic!("写入边界用例不应触发关机");
     }
 }
@@ -45,7 +45,7 @@ const LAN_SOURCE: &str = "203.0.113.7:40000";
 /// 与会话用例同一份装配：路由注册与交付运行时一致，会话表由用例持有。
 fn app_with(sessions: &Arc<SessionsState>, storage: &common::TempDir) -> Router {
     let config = common::config(Path::new("unused.bat"), storage.path());
-    herdr_bot::app_with_sessions(&config, Arc::new(NeverPowerOff), Arc::clone(sessions))
+    pi_argonauts::app_with_sessions(&config, Arc::new(NeverPowerOff), Arc::clone(sessions))
 }
 
 /// 把应用装上受控的 TCP 对端地址：这批请求不来自真 socket，来源就是这里指定的地址。
@@ -64,7 +64,7 @@ fn local_nic_ipv4() -> Option<Ipv4Addr> {
         .ok()?
         .into_iter()
         .find_map(|interface| match interface.addr {
-            if_addrs::IfAddr::V4(address) if herdr_bot::mdns::is_publishable_ipv4(address.ip) => {
+            if_addrs::IfAddr::V4(address) if pi_argonauts::mdns::is_publishable_ipv4(address.ip) => {
                 Some(address.ip)
             }
             _ => None,
@@ -73,7 +73,7 @@ fn local_nic_ipv4() -> Option<Ipv4Addr> {
 
 /// 一条 `register` 事件；展示字段只需一个必填的 `cwd`。
 fn register(session_id: &str, cwd: &str) -> String {
-    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"agentType":"omp",
+    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"harness":"omp",
         "forkSources":[{"kind":"root","sessionId":session_id}]}}).to_string()
 }
 
@@ -159,7 +159,7 @@ async fn first_sse_frame(app: Router, uri: &str) -> (StatusCode, String) {
 }
 
 // S1 / P21, P47: only the admission response may contain the token. Old
-// mutations name the new registration's Chat but must not update or remove it.
+// mutations name the new registration's Agent but must not update or remove it.
 #[tokio::test]
 async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() {
     let storage = common::TempDir::new("stale credential history");
@@ -169,18 +169,18 @@ async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() 
     let addr = server.addr();
     let event = "/api/sessions/events";
     let admission = |id| json!({"kind":"register","sessionId":id,"data":{
-        "agentType":"omp","cwd":"C:/work","forkSources":[{"kind":"root","sessionId":id}]
+        "harness":"omp","cwd":"C:/work","forkSources":[{"kind":"root","sessionId":id}]
     }}).to_string();
     let first = post_json_over_tcp(addr, event, &admission("initial")).await;
-    let old = common::ChatCredentials::from_registration(&first);
+    let old = common::AgentCredentials::from_registration(&first);
     assert!(first.headers.iter().any(|(name, value)| name == "cache-control" && value == "no-store"));
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
     let mut stream = common::sse::SseConnection::open(addr, event, &[]).await;
     let _ = stream.next_event("snapshot").await;
-    let fresh = common::ChatCredentials::register(addr, "fork", json!({"agentType":"omp","cwd":"C:/work",
+    let fresh = common::AgentCredentials::register(addr, "fork", json!({"harness":"omp","cwd":"C:/work",
         "forkSources":[{"kind":"fork","sessionId":"fork","parentSessionId":"initial"}]
     })).await;
-    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(fresh.agent_id, old.agent_id);
     assert!(fresh.token != old.token, "a new admission must get a fresh token");
     let upsert = stream.next_event("upsert").await.json();
     assert_eq!(upsert["session"]["sessionId"], "fork");
@@ -196,17 +196,17 @@ async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() 
     let rejected = [
         old.event(addr, "heartbeat", Some(json!({"value":"working"}))).await,
         old.event(addr, "unregister", None).await,
-        post_json_over_tcp(addr, event, &json!({"kind":"unregister","chatId":fresh.chat_id}).to_string()).await,
+        post_json_over_tcp(addr, event, &json!({"kind":"unregister","agentId":fresh.agent_id}).to_string()).await,
     ];
     for response in rejected {
         assert_eq!(response.status, 401);
-        assert_eq!(body_of(response.status, &response.body)["code"], "invalid-chat-credentials");
+        assert_eq!(body_of(response.status, &response.body)["code"], "invalid-agent-credentials");
         assert!(!response.body.contains(&old.token) && !response.body.contains(&fresh.token));
         assert!(response.headers.iter().all(|(_, value)| !value.contains(&old.token) && !value.contains(&fresh.token)));
     }
     let (status, frame) = first_sse_frame(from_source(&app, LAN_SOURCE), event).await;
     assert_eq!(status, StatusCode::OK);
-    let history = common::get_over_tcp(addr, "/api/chats/history").await;
+    let history = common::get_over_tcp(addr, "/api/agents/history").await;
     assert_eq!(history.status, 200);
     let mut observer = common::sse::SseConnection::open(addr, event, &[]).await;
     let snapshot = observer.next_event("snapshot").await.json();
@@ -245,7 +245,7 @@ async fn loopback_source_write_is_accepted() {
     );
 }
 
-/// 同机经本机网卡地址接入（扩展连 `herdr-bot.local:8787` 时的真实形态）能通过校验，不被误拒。
+/// 同机经本机网卡地址接入（扩展连 `pi-argonauts.local:8787` 时的真实形态）能通过校验，不被误拒。
 #[tokio::test]
 #[ignore = "真实网卡验收：通过 scripts/run-mdns-tests.ps1 手动运行"]
 async fn same_host_access_via_local_nic_address_is_accepted() {
@@ -330,13 +330,13 @@ async fn reads_are_open_to_lan_sources() {
         written.status, written.body
     );
 
-    let chat = common::ChatCredentials::from_registration(&written);
+    let agent = common::AgentCredentials::from_registration(&written);
     let lan = from_source(&app, LAN_SOURCE);
 
     let (status, page) = send(lan.clone(), "GET", "/", String::new()).await;
     assert_eq!(status, StatusCode::OK, "页面读取不该受来源校验影响");
     assert!(
-        page.contains("<title>herdr-bot</title>"),
+        page.contains("<title>Pi-Argonauts</title>"),
         "局域网来源读到的应是打包页面：{page}"
     );
 
@@ -346,6 +346,6 @@ async fn reads_are_open_to_lan_sources() {
         frame.contains("event: snapshot"),
         "首帧必须是快照：{frame:?}"
     );
-    assert!(frame.contains("lan-read-1") && frame.contains(&chat.chat_id));
-    assert!(!frame.contains(&chat.token));
+    assert!(frame.contains("lan-read-1") && frame.contains(&agent.agent_id));
+    assert!(!frame.contains(&agent.token));
 }

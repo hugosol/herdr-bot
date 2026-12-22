@@ -78,7 +78,7 @@ export function SuiteRemoval({ id, dirty, onRemoved }: { id: string; dirty: bool
   return <div className="suites-danger">
     <p className="scope-note">删除前可查看受影响的 Task。</p>
     <NierButton variant="danger" aria-haspopup="dialog" onClick={preview}>删除 Suite</NierButton>
-    {state && <dialog className="zone-dialog nier-dialog suites-removal" ref={dialog} aria-labelledby="suite-removal-title"
+    {state && <dialog className="dock-dialog nier-dialog suites-removal" ref={dialog} aria-labelledby="suite-removal-title"
       aria-describedby="suite-removal-summary" onCancel={event => { event.preventDefault(); cancel() }}>
       <h2 id="suite-removal-title">删除 Suite「{id}」？</h2>
       <div className="suites-removal-body" tabIndex={state.kind === 'ready' ? 0 : undefined}>
@@ -89,7 +89,7 @@ export function SuiteRemoval({ id, dirty, onRemoved }: { id: string; dirty: bool
         {state.kind === 'error' && <div role="alert" className="suites-alert">{state.message}</div>}
         {'preview' in state && <Impact preview={state.preview} />}
       </div>
-      <div className="zone-dialog__actions">
+      <div className="dock-dialog__actions">
         <NierButton disabled={deleting} onClick={cancel}>取消</NierButton>
         {state.kind === 'error' && <NierButton variant="primary" onClick={preview}>重新预览</NierButton>}
         {'preview' in state && <NierButton variant="danger-confirm" disabled={deleting} onClick={remove}>{deleting ? '正在删除…' : '确认删除'}</NierButton>}

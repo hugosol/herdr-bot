@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test'
 /**
  * 真实浏览器验收：页面、公开 HTTP 接口与进程重启都来自交付产物。
  *
- * 测试自己启动隔离的 herdr-bot 进程，因此不使用 Playwright 的 webServer 配置。
+ * 测试自己启动隔离的 pi-argonauts 进程，因此不使用 Playwright 的 webServer 配置。
  * 运行前需先构建前端（生成 backend/static）与后端二进制。
  */
 export default defineConfig({

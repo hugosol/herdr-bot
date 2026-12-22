@@ -57,22 +57,22 @@ test('projects unknown tools, bounds all three details, and leaves native record
 
 test('emits the same recorded error and business payload for incremental live and replay views', () => {
   const entries = [calls(1, [
-    ['d', 'chief_delegate', { botId: 'map-bot', zoneId: 'work', input: 'first line\nsecond line', managerTaskId: 'manager' }],
+    ['d', 'chief_delegate', { botId: 'map-bot', dockId: 'work', input: 'first line\nsecond line', managerTaskId: 'manager' }],
     ['f', 'chief_definitions', { kind: 'maps', id: 'sample' }],
     ['r', 'run', { action: 'dispatch', nodes: ['review'] }],
     ['s', 'chief_report', { body: { summary: 'Needs review', result: 'blocked' } }],
     ['u', 'chief_resend_report', { id: 'saved-1' }],
     ['v', 'chief_read_report', { id: 'saved-2' }],
-    ['l', 'chief_delegate', { botId: 'unknown-bot', zoneId: 'work' }],
-    ['t', 'chief_delegate', { botId: 'task-bot', zoneId: 'work' }],
+    ['l', 'chief_delegate', { botId: 'unknown-bot', dockId: 'work' }],
+    ['t', 'chief_delegate', { botId: 'task-bot', dockId: 'work' }],
   ]), result(2, 'f', { map: { title: 'Example' } }), result(3, 'd', { targetKind: 'map', status: 'accepted', callId: 'map-42' }),
   result(4, 'r', { status: 'accepted', mapTitle: 'Example', attempts: [{ nodeId: 'review', attemptId: 'attempt-1' }] }),
   result(5, 's', { saved: true, report: { id: 'saved-1' }, notification: { status: 'uncertain' } }),
   result(6, 'u', { code: 'confirmation-refused', message: 'Operator declined' }, true),
   result(7, 'v', { report: { id: 'saved-2', body: { summary: 'Read\nthis report', result: 'blocked' } } }),
   result(8, 'l', { code: 'launch-unknown', message: 'Receipt lost' }, true),
-  result(9, 't', { id: 'native-task-1', name: 'Delegated chat', zone: 'work', taskId: 'leaf-task',
-    chatId: 'child-chat', stage: 'starting', inputSubmitted: false })];
+  result(9, 't', { launchId: 'native-task-1', name: 'Delegated agent', dock: 'work', taskId: 'leaf-task',
+    agentId: 'child-agent', stage: 'starting', inputSubmitted: false })];
   const live = toolTranscript(42);
   const pending = live([entries[0]], { tools: [{ callId: 'd', status: 'waiting' }] }).tools;
   assert.equal(pending[0].status, 'waiting');
@@ -83,7 +83,7 @@ test('emits the same recorded error and business payload for incremental live an
   assert.match(definitions.summary, /Map.*sample/);
   assert.match(definitions.resultText, /Example/);
   assert.deepEqual(delegate.target, { kind: 'map', callId: 'map-42' });
-  assert.deepEqual(task.target, { kind: 'task', botId: 'task-bot', taskId: 'leaf-task', chatId: 'child-chat' });
+  assert.deepEqual(task.target, { kind: 'task', botId: 'task-bot', taskId: 'leaf-task', agentId: 'child-agent' });
   assert.equal(unresolved.target, undefined);
   assert.match(delegate.summary, /map-bot.*work.*Map.*已接纳/);
   assert.doesNotMatch(delegate.summary, /已完成/);
@@ -104,7 +104,7 @@ test('keeps script attempts attached to their recorded dispatch, including inter
     result(12, 'reused-call-id', { attemptId: 'dispatch:31', pid: 991 }),
     calls(17, [['reused-call-id', 'run', args]]),
     result(19, 'reused-call-id', 'Tool interrupted', true),
-    calls(23, [['external', 'run', args]]), result(24, 'external', { attemptId: 'dispatch:38', chatId: 'external-chat' })];
+    calls(23, [['external', 'run', args]]), result(24, 'external', { attemptId: 'dispatch:38', agentId: 'external-agent' })];
   const history = toolTranscript(42, { native: true, taskIds: new Map([['17:reused-call-id', 36], ['23:external', 38]]) });
   assert.deepEqual(history(entries).tools.map(({ entryId, dispatchAttempt }) => [entryId, dispatchAttempt]), [
     [11, { attemptId: 'dispatch:31', script: true }],

@@ -1,12 +1,12 @@
 //! Task：由后端以文件持久保存，电脑与手机共享同一份。
 //!
-//! Task 是创建 Chat 时复用的预设：显示名、Chat 自动命名规则、agent、模型、思考级别、可选 Skill
-//! 与固定 prompt。新 Chat 的 Resume 使用发起时选定的模型、思考级别和 Suite ID，不重放初始指示。
-//! 没有发起配置记录的历史 Chat 仍按来源 Task 恢复。编辑或删除不改变已经运行的 Chat。
+//! Task 是创建 Agent 时复用的预设：显示名、harness、模型、思考级别、可选 Skill
+//! 与固定 prompt。新 Agent 的 Resume 使用发起时选定的模型、思考级别和 Suite ID，不重放初始指示。
+//! 没有发起配置记录的历史 Agent 仍按来源 Task 恢复。编辑或删除不改变已经运行的 Agent。
 //!
 //! 根文件和各 Suite 包按来源顺序汇总。损坏文件和重号 Task 不参与选择，保存只写回目标来源。
 //!
-//! agent / model / thinking / Skill 的可用选项由独立 TOML 目录维护；每次保存按当前元数据校验。
+//! harness / model / thinking / Skill 的可用选项由独立 TOML 目录维护；每次保存按当前元数据校验。
 //! 持久文件只保留稳定标识，不保存映射副本；读取不因单个选择失效而丢弃其他 Task。
 
 pub mod catalog;
@@ -26,23 +26,23 @@ use serde::{Deserialize, Serialize};
 /// Task 存储文件在配置缺省时的相对路径（由配置加载按服务配置文件所在目录解析）。
 pub const DEFAULT_STORAGE_FILE: &str = "meta-data/tasks.json";
 
-/// Task 可选的 agent 类型。
+/// Task 可选的 harness 类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Agent {
+pub enum Harness {
     Omp,
     Pi,
     #[serde(rename = "pi-durable")]
     PiDurable,
 }
 
-impl Agent {
+impl Harness {
     /// 序列化后的固定值（存入存储文件、HTTP 响应也使用同一个值）。
     pub fn label(self) -> &'static str {
         match self {
-            Agent::Omp => "omp",
-            Agent::Pi => "pi",
-            Agent::PiDurable => "pi-durable",
+            Harness::Omp => "omp",
+            Harness::Pi => "pi",
+            Harness::PiDurable => "pi-durable",
         }
     }
 
@@ -62,18 +62,16 @@ pub enum TaskType { Normal, Manager, Chief }
 pub struct Task {
     /// 稳定标识；编辑以它为定位，不依赖可改动的显示名。
     pub id: String,
-    /// Task 显示名，不是新 Chat 的固定名字。
+    /// Task 显示名，不是新 Agent 的固定名字。
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_style: Option<TaskCardStyle>,
-    /// Task 列表发起 Chat 时的初始 zone ID；允许保留未登记的 ID。
+    /// Task 列表发起 Agent 时的初始 Dock ID；允许保留未登记的 ID。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_zone: Option<String>,
-    /// Chat 自动命名规则：单行固定文字与占位符。
-    pub chat_name: String,
-    pub agent: Agent,
+    pub default_dock: Option<String>,
+    pub harness: Harness,
     pub task_type: TaskType,
     // Flattening preserves the existing HTTP and persisted Task format; these
     // are distinct execution inputs, not a new disk format or legacy aliases.
@@ -124,9 +122,8 @@ pub struct TaskInput {
     #[serde(default, deserialize_with = "nullable_change")]
     group: Option<Option<String>>,
     card_style: Option<TaskCardStyle>,
-    default_zone: Option<String>,
-    chat_name: Option<String>,
-    agent: Option<String>,
+    default_dock: Option<String>,
+    harness: Option<String>,
     task_type: Option<String>,
     model: Option<String>,
     thinking: Option<String>,
@@ -142,9 +139,8 @@ struct TaskFields {
     name: String,
     group: Option<Option<String>>,
     card_style: Option<TaskCardStyle>,
-    default_zone: Option<String>,
-    chat_name: String,
-    agent: Agent,
+    default_dock: Option<String>,
+    harness: Harness,
     task_type: TaskType,
     model: String,
     thinking: String,
@@ -175,35 +171,27 @@ impl TaskInput {
             return Err(TaskError::NameRequired);
         }
 
-        let chat_name = self.chat_name.unwrap_or_default();
-        if chat_name.trim().is_empty() {
-            return Err(TaskError::ChatNameRequired);
-        }
-        if chat_name.contains(|c| c == '\n' || c == '\r') {
-            return Err(TaskError::ChatNameNotSingleLine);
-        }
-
-        let agent = self
-            .agent
+        let harness = self
+            .harness
             .as_deref()
-            .ok_or(TaskError::AgentRequired)?
+            .ok_or(TaskError::HarnessRequired)?
             .trim();
-        let agent = catalog
-            .agents
+        let harness = catalog
+            .harnesses
             .iter()
-            .find(|candidate| candidate.id.label() == agent)
+            .find(|candidate| candidate.id.label() == harness)
             .map(|candidate| candidate.id)
-            .ok_or_else(|| TaskError::UnknownAgent(agent.to_string()))?;
+            .ok_or_else(|| TaskError::UnknownHarness(harness.to_string()))?;
 
         let task_type = match self.task_type.as_deref().unwrap_or("normal") {
             "normal" => TaskType::Normal, "manager" => TaskType::Manager, "chief" => TaskType::Chief,
             _ => return Err(TaskError::InvalidTaskType),
         };
 
-        if agent != Agent::PiDurable && task_type != TaskType::Normal {
+        if harness != Harness::PiDurable && task_type != TaskType::Normal {
             return Err(TaskError::RoleRetired);
         }
-        if agent == Agent::PiDurable && matches!(&self.suite, Some(Some(_))) {
+        if harness == Harness::PiDurable && matches!(&self.suite, Some(Some(_))) {
             return Err(TaskError::DurableOptionsUnsupported);
         }
 
@@ -225,7 +213,7 @@ impl TaskInput {
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .map(|v| v.strip_prefix('/').unwrap_or(v).to_owned()));
-        catalog.validate_selection(agent, &model, &thinking, skill.as_ref().and_then(|value| value.as_deref()))?;
+        catalog.validate_selection(harness, &model, &thinking, skill.as_ref().and_then(|value| value.as_deref()))?;
 
         if !valid_group(self.group.as_ref().and_then(|group| group.as_deref())) {
             return Err(TaskError::InvalidGroup);
@@ -234,9 +222,8 @@ impl TaskInput {
             name,
             group: self.group,
             card_style: self.card_style,
-            default_zone: self.default_zone,
-            chat_name,
-            agent,
+            default_dock: self.default_dock,
+            harness,
             task_type,
             model,
             thinking,
@@ -252,16 +239,14 @@ impl TaskInput {
 pub enum TaskError {
     NameRequired,
     InvalidGroup,
-    ChatNameRequired,
-    ChatNameNotSingleLine,
-    AgentRequired,
-    UnknownAgent(String),
+    HarnessRequired,
+    UnknownHarness(String),
     InvalidTaskType,
     UnknownModel(String),
     UnknownThinking(String),
     ThinkingRequiresDefaultModel,
     ThinkingUnsupported {
-        agent: Agent,
+        harness: Harness,
         model: String,
         thinking: String,
         supported: Vec<String>,
@@ -285,10 +270,8 @@ impl TaskError {
         match self {
             Self::NameRequired => "task-name-required",
             Self::InvalidGroup => "group-invalid",
-            Self::ChatNameRequired => "task-chat-name-required",
-            Self::ChatNameNotSingleLine => "task-chat-name-not-single-line",
-            Self::AgentRequired => "task-agent-required",
-            Self::UnknownAgent(_) => "task-agent-invalid",
+            Self::HarnessRequired => "task-harness-required",
+            Self::UnknownHarness(_) => "task-harness-invalid",
             Self::InvalidTaskType => "invalid-task-type",
             Self::UnknownModel(_) => "task-model-invalid",
             Self::UnknownThinking(_) => "task-thinking-invalid",
@@ -313,17 +296,13 @@ impl TaskError {
         match self {
             Self::NameRequired => "Task显示名不能为空。".to_string(),
             Self::InvalidGroup => "分组名称不能为空或包含首尾空白。".to_string(),
-            Self::ChatNameRequired => "chat-name 命名规则不能为空。".to_string(),
-            Self::ChatNameNotSingleLine => {
-                "chat-name 必须是单行规则：固定文字与占位符不能包含换行。".to_string()
-            }
-            Self::AgentRequired => "请选择当前选项目录中的 agent。".to_string(),
+            Self::HarnessRequired => "请选择当前选项目录中的 harness。".to_string(),
             Self::InvalidTaskType => "Task 类型必须为 normal、manager 或 chief。".to_string(),
-            Self::UnknownAgent(value) => {
-                format!("agent 不在当前选项目录中，收到：{value}。")
+            Self::UnknownHarness(value) => {
+                format!("harness 不在当前选项目录中，收到：{value}。")
             }
             Self::UnknownModel(value) => {
-                format!("model 不在当前 Agent 的可用选项目录中，收到：{value}。")
+                format!("model 不在当前 Harness 的可用选项目录中，收到：{value}。")
             }
             Self::UnknownThinking(value) => {
                 format!(
@@ -334,7 +313,7 @@ impl TaskError {
                 "model 沿用默认值时，thinking 也必须沿用默认值。".to_string()
             }
             Self::ThinkingUnsupported {
-                agent,
+                harness,
                 model,
                 thinking,
                 supported,
@@ -347,7 +326,7 @@ impl TaskError {
                 format!(
                     "thinking「{}」不适用于 {} / {}；该组合可用：{}。",
                     thinking,
-                    agent.label(),
+                    harness.label(),
                     model,
                     if options.is_empty() {
                         "沿用默认值"
@@ -361,7 +340,7 @@ impl TaskError {
             }
             Self::RoleRetired => "pi/omp 的 chief 与 manager Task 已退役；请改选 normal，或使用 pi-durable。".into(),
             Self::DurableOptionsUnsupported => "pi-durable 不支持 Suite、扩展或初始 Skill。".into(),
-            Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用 Orchestrate 入口。".into(),
+            Self::DurableExecutionUnsupported => "pi-durable 不支持原生 Herdr 或 Trigger 执行；请使用 Console 入口。".into(),
             Self::InvalidSuite(detail) | Self::Conflict(detail) => detail.clone(),
             Self::Metadata(detail) => detail.clone(),
             Self::NotFound => "目标Task不存在：可能已被删除。".to_string(),
@@ -446,32 +425,32 @@ impl Tasks {
     }
 
     pub(crate) fn validate_suite(&self, task: &Task) -> Result<(), TaskError> {
-        self.resolve_environment_suite(task.env.suite.as_deref(), task.agent).map(|_| ())
+        self.resolve_environment_suite(task.env.suite.as_deref(), task.harness).map(|_| ())
     }
 
     pub(crate) fn roots(&self) -> &crate::paths::Roots { &self.roots }
 
     pub(crate) fn validate_environment(&self, task: &Task) -> Result<(), TaskError> {
-        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.agent)?;
-        self.suites.validate_environment(suite.as_ref(), task.agent, &self.roots)
+        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.harness)?;
+        self.suites.validate_environment(suite.as_ref(), task.harness, &self.roots)
     }
 
     /// Re-read authority immediately before launch; do not hold coordination
     /// across Herdr or any other external effect.
     pub fn prepare_environment(&self, task: &Task, cwd: &Path) -> Result<Vec<String>, TaskError> {
-        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.agent)?;
-        self.prepare_selected_environment(suite.as_ref(), task.agent, cwd)
+        let suite = self.resolve_environment_suite(task.env.suite.as_deref(), task.harness)?;
+        self.prepare_selected_environment(suite.as_ref(), task.harness, cwd)
     }
 
-    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, agent: Agent) -> Result<Option<crate::suites::Suite>, TaskError> {
+    pub(crate) fn resolve_environment_suite(&self, suite: Option<&str>, harness: Harness) -> Result<Option<crate::suites::Suite>, TaskError> {
         if suite.is_none() { return Ok(None); }
         self.files.with(std::slice::from_ref(&self.suites.directory), |access| {
-            self.suites.resolve_selection(access, suite, agent)
+            self.suites.resolve_selection(access, suite, harness)
         }).map_err(TaskError::Unreadable)?
     }
 
-    pub(crate) fn prepare_selected_environment(&self, suite: Option<&crate::suites::Suite>, agent: Agent, cwd: &Path) -> Result<Vec<String>, TaskError> {
-        self.suites.prepare_environment(suite, agent, &self.roots, cwd)
+    pub(crate) fn prepare_selected_environment(&self, suite: Option<&crate::suites::Suite>, harness: Harness, cwd: &Path) -> Result<Vec<String>, TaskError> {
+        self.suites.prepare_environment(suite, harness, &self.roots, cwd)
     }
 
     /// 新增一个 Task；成功返回保存后的完整列表。
@@ -479,15 +458,14 @@ impl Tasks {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
         self.change(|access, tasks| {
-            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
+            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
             tasks.create(&self.storage_file, |id| Task {
                 id,
                 name: fields.name,
                 group: fields.group.flatten(),
                 card_style: fields.card_style,
-                default_zone: fields.default_zone,
-                chat_name: fields.chat_name,
-                agent: fields.agent,
+                default_dock: fields.default_dock,
+                harness: fields.harness,
                 task_type: fields.task_type,
                 trigger: TriggerConfig {
                     model: fields.model,
@@ -509,8 +487,8 @@ impl Tasks {
         let fields = input.validate(self.catalog()?.as_ref())?;
 
         self.change(|access, tasks| tasks.modify(id, |target| {
-            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.agent)?;
-            if fields.agent == Agent::PiDurable && (
+            self.suites.resolve_selection(access, fields.suite.as_ref().and_then(|value| value.as_deref()), fields.harness)?;
+            if fields.harness == Harness::PiDurable && (
                 fields.suite.is_none() && target.env.suite.is_some()
                 || fields.skill.is_none() && target.trigger.skill.is_some()
             ) {
@@ -519,9 +497,8 @@ impl Tasks {
             target.name = fields.name;
             if let Some(group) = fields.group { target.group = group; }
             if let Some(style) = fields.card_style { target.card_style = Some(style); }
-            target.default_zone = fields.default_zone;
-            target.chat_name = fields.chat_name;
-            target.agent = fields.agent;
+            target.default_dock = fields.default_dock;
+            target.harness = fields.harness;
             target.task_type = fields.task_type;
             target.trigger = TriggerConfig {
                 model: fields.model,
@@ -542,7 +519,7 @@ impl Tasks {
         }))
     }
 
-    /// 删除一个 Task；不改变任何已经创建的 Chat。
+    /// 删除一个 Task；不改变任何已经创建的 Agent。
     pub async fn delete(&self, id: &str) -> Result<TaskList, TaskError> {
         self.change(|_, tasks| tasks.delete(id))
     }
@@ -571,14 +548,6 @@ fn parse_tasks(raw: &[u8]) -> Result<TasksDocument, TaskError> {
         if task.name.trim().is_empty() {
             return Err(TaskError::Corrupt(format!(
                 "Task {} 缺少显示名",
-                task.id
-            )));
-        }
-        if task.chat_name.trim().is_empty()
-            || task.chat_name.contains(|c| c == '\n' || c == '\r')
-        {
-            return Err(TaskError::Corrupt(format!(
-                "Task {} 的 chat-name 不是合法单行规则",
                 task.id
             )));
         }

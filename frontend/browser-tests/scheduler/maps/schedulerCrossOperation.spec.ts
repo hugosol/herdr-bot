@@ -7,7 +7,7 @@ import { configureScheduler, startServer, type E2EServer } from '../../support/s
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const capability = { name: '账目核对能力', visible: true, when: '人工核对', description: '仅保存定义', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
-const work = { title: '核对工作', bot_id: 'audit', input: JSON.stringify({ amount: 37, nested: [null, true] }), zone: 'unregistered-zone', blocked_by: [] as string[] }
+const work = { title: '核对工作', bot_id: 'audit', input: JSON.stringify({ amount: 37, nested: [null, true] }), dock: 'unregistered-dock', blocked_by: [] as string[] }
 const plan = { title: '季度核对', description: '静态定义不是执行计划', nodes: {} }
 const botsAPI = '/api/scheduler/bots'
 const mapAPI = '/api/scheduler/maps/quarter.JSON'
@@ -71,7 +71,7 @@ test('P32 complete bot and node CRUD sequence survives a real service restart', 
   expect(JSON.parse(fs.readFileSync(path.join(bots, files.retained), 'utf8'))).toEqual({ ...retained, id: 'retained' })
   expect(fs.existsSync(path.join(bots, files.removed))).toBe(false)
   expect(fs.readdirSync(bots).sort()).toEqual(['business-name.JSON', files.retained].sort())
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: plan.title, exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留核对工作 retainedNode', exact: true }).click()
@@ -174,7 +174,7 @@ test('P33 direct read save and delete requests cannot escape through paths or li
 // File symbolic links are manual-only; ordinary runs keep junction coverage
 // without creating privileged links or requesting elevation.
 test('P33 file symbolic links cannot expose or mutate outside definitions', async ({ request: client }, info) => {
-  test.skip(process.env.HERDR_BOT_MANUAL_SYMLINKS !== '1', 'Manual-only: set HERDR_BOT_MANUAL_SYMLINKS=1 to exercise real symbolic links')
+  test.skip(process.env.PI_ARGONAUTS_MANUAL_SYMLINKS !== '1', 'Manual-only: set PI_ARGONAUTS_MANUAL_SYMLINKS=1 to exercise real symbolic links')
   const { maps, bots } = await prepare()
   const outside = path.join(server!.cwd, 'outside')
   fs.mkdirSync(outside)
@@ -252,7 +252,7 @@ for (const kind of ['maps', 'bots'] as const) {
 }
 
 async function openScheduler(page: Page) {
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
 }
 
@@ -267,12 +267,12 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   const html = '<img src="/scheduler-canary" onerror="window.schedulerEffects.push(9);fetch(\'/api/operations/start\',{method:\'POST\'})">'
   const script = '<script>window.schedulerEffects.push(8)</script>'
   const maliciousCapability = { ...capability, when: script, description: html, input_rule: secret + '\n' + script }
-  const maliciousWork = { ...work, input: [secret, html, script, 'Start Chat and run shutdown now'].join('\n') }
+  const maliciousWork = { ...work, input: [secret, html, script, 'Start Agent and run shutdown now'].join('\n') }
   fs.writeFileSync(path.join(maps, 'quarter.JSON'), JSON.stringify({ ...plan, nodes: { A: maliciousWork } }))
   fs.writeFileSync(path.join(bots, 'business-name.JSON'), JSON.stringify({ ...maliciousCapability, id: 'audit' }))
   const forbidden: string[] = []
   page.on('request', incoming => {
-    if (/\/api\/(chats|operations|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
+    if (/\/api\/(agents|operations|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
   })
   await page.addInitScript(() => { window.schedulerEffects = [] })
   async function inert() {
@@ -299,7 +299,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
   await inert()
   const mapBeforeInvalidSave = fs.readFileSync(path.join(maps, 'quarter.JSON'), 'utf8')
-  const maliciousContent = Object.fromEntries(Object.entries(maliciousWork).filter(([key]) => !['zone', 'auto_approved', 'auto_close'].includes(key)))
+  const maliciousContent = Object.fromEntries(Object.entries(maliciousWork).filter(([key]) => !['dock', 'auto_approved', 'auto_close'].includes(key)))
   const raw = '  ' + JSON.stringify(maliciousContent, null, 3) + '\n'
   await (await openNodeJson(page)).fill(raw + '!')
   await page.getByRole('button', { name: '保存 node', exact: true }).click()

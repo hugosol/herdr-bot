@@ -1,5 +1,5 @@
 //! Trusted local code, not a sandbox. The private Job owns the Worker, never
-//! a durable Chat. Only protocol frames cross into the backend's diagnostics.
+//! a durable Agent. Only protocol frames cross into the backend's diagnostics.
 use std::{
     collections::HashMap, ffi::OsStr, io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
     sync::{Arc, mpsc, atomic::{AtomicBool, Ordering}}, thread, time::Duration,
@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::Mutex;
 use crate::{Config, config::{AgentHostConfig, NodeStartupError}, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
 use super::{
-    HerdrError, NativeSession, herdr_host::{AgentHost, AgentLaunchEffect, AgentTarget, LaunchProof,
+    HerdrError, NativeSession, herdr_host::{AgentHost, HarnessStartOutcome, AgentTarget, LaunchProof,
         LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError},
     launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
@@ -205,7 +205,7 @@ impl Settings {
                 if let Ok(actual) = serde_json::from_str::<semver::Version>(&line)
                     && actual.cmp_precedence(minimum).is_lt()
                 {
-                    eprintln!("[herdr-bot] 警告：core.node 的 Node.js 版本 {actual} 低于 {minimum}，仍将尝试加载 AgentHost。");
+                    eprintln!("[pi-argonauts] 警告：core.node 的 Node.js 版本 {actual} 低于 {minimum}，仍将尝试加载 AgentHost。");
                 }
                 input.write_all(&settings.init)?;
                 input.write_all(b"\n")?;
@@ -332,11 +332,11 @@ impl AgentHost for Worker {
     fn launch<'a>(self: Arc<Self>, request: LaunchRequest<'a>) -> BoxFuture<'a, LaunchResult> {
         Box::pin(async move {
             if let Some(message) = &self.settings.host_entry_error {
-                return Err((StartError::Agent(HerdrError::NotStarted(message.clone())), AgentLaunchEffect::NotStarted));
+                return Err((StartError::Harness(HerdrError::NotStarted(message.clone())), HarnessStartOutcome::NotStarted));
             }
             let bootstrap = request.bootstrap;
             let mut payload = serde_json::json!({
-                "agent":request.kind, "args":request.args, "cwd":request.cwd, "title":request.title,
+                "harness":request.kind, "args":request.args, "cwd":request.cwd, "title":request.title,
                 "env":{
                     (LAUNCH_ID_ENV):bootstrap.launch_id,
                     (CONNECT_BOT_ENTRYPOINT_ENV):bootstrap.connect_bot_entrypoint,
@@ -344,10 +344,10 @@ impl AgentHost for Worker {
             });
             let entry = |key| self.settings.roots.environment_entry(key)
                 .map(|path| path.filter(|p| p.is_absolute()))
-                .map_err(|error| (StartError::Agent(HerdrError::NotStarted(error.to_string())), AgentLaunchEffect::NotStarted));
+                .map_err(|error| (StartError::Harness(HerdrError::NotStarted(error.to_string())), HarnessStartOutcome::NotStarted));
             let omp = request.kind == "omp";
             if let Some(path) = entry(if omp { "core.omp" } else { "core.pi" })? {
-                payload["agentPath"] = serde_json::json!(path);
+                payload["harnessPath"] = serde_json::json!(path);
             }
             if let Some(path) = entry(if omp { "core.bun" } else { "core.node" })? {
                 payload[if omp { "bunPath" } else { "nodePath" }] = serde_json::json!(path);
@@ -381,7 +381,7 @@ impl AgentHost for Worker {
                 }
             });
             if let Ok(Err(error @ HerdrError::NotStarted(_))) = reply {
-                return Err((StartError::Agent(error), AgentLaunchEffect::NotStarted));
+                return Err((StartError::Harness(error), HarnessStartOutcome::NotStarted));
             }
             let line = reply.as_ref().ok().and_then(|line| line.as_deref().ok());
             if let Some(publish) = publish {
@@ -389,8 +389,8 @@ impl AgentHost for Worker {
                 struct Plan { terminal: process::Terminal }
                 let process = if let Some(plan) = line.and_then(|text| serde_json::from_str::<Plan>(text).ok()) {
                     Some(plan.terminal.start(request.args, request.cwd, request.title, request.bootstrap).map_err(|error| (
-                        StartError::Agent(HerdrError::NotStarted(format!("无法启动独立终端：{error}"))),
-                        AgentLaunchEffect::NotStarted,
+                        StartError::Harness(HerdrError::NotStarted(format!("无法启动独立终端：{error}"))),
+                        HarnessStartOutcome::NotStarted,
                     ))?)
                 } else { None };
                 let started = process.is_some();
@@ -398,30 +398,30 @@ impl AgentHost for Worker {
                     publish(Arc::new(Target::new(Proof { worker: self.clone(), process, issued, data,
                         allow_descendants: false, descendant: Default::default(), missing_controls: None }))).await;
                 }
-                if started { return Ok(AgentLaunchEffect::Started); }
+                if started { return Ok(HarnessStartOutcome::Started); }
             } else if !pinned && line == Some("started") {
-                return Err((StartError::Agent(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
-                    AgentLaunchEffect::Started));
+                return Err((StartError::Harness(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
+                    HarnessStartOutcome::Started));
             }
             if let Some(payload) = line.and_then(|reply| reply.strip_prefix("workspace:"))
                 && let Ok(failure) = serde_json::from_str(payload)
             {
-                return Err((StartError::Workspace(HerdrError::Workspace(failure)), AgentLaunchEffect::NotStarted));
+                return Err((StartError::Workspace(HerdrError::Workspace(failure)), HarnessStartOutcome::NotStarted));
             }
             match line {
-                Some("started") => Ok(AgentLaunchEffect::Started),
+                Some("started") => Ok(HarnessStartOutcome::Started),
                 Some(reason @ ("placement" | "ambiguous" | "unavailable")) => {
                     let message = match reason {
                         "ambiguous" => "AgentHost 展示位置重名，无法唯一选择",
                         "unavailable" => "AgentHost 展示位置不可用",
                         _ => "AgentHost 无法确认本机展示位置",
                     };
-                    Err((StartError::Tab(HerdrError::NotStarted(message.into())), AgentLaunchEffect::NotStarted))
+                    Err((StartError::Tab(HerdrError::NotStarted(message.into())), HarnessStartOutcome::NotStarted))
                 }
-                Some("not_started") => Err((StartError::Agent(HerdrError::AgentStartRejected {
+                Some("not_started") => Err((StartError::Harness(HerdrError::HarnessStartRejected {
                     message: "AgentHost 拒绝启动".into(),
-                }), AgentLaunchEffect::NotStarted)),
-                _ => Err((StartError::Agent(HerdrError::Unavailable("AgentHost 启动回执不确定".into())), AgentLaunchEffect::Unknown)),
+                }), HarnessStartOutcome::NotStarted)),
+                _ => Err((StartError::Harness(HerdrError::Unavailable("AgentHost 启动回执不确定".into())), HarnessStartOutcome::Unknown)),
             }
         })
     }

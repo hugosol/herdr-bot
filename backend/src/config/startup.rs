@@ -81,24 +81,6 @@ pub(super) fn locations(path: &Path, raw: &str) -> Result<(PathBuf, Table, Optio
     Ok((source, main, local_file))
 }
 
-fn core(key: &str) -> bool {
-    key == "core" || key.starts_with("core.") || key.starts_with("core[")
-}
-
-fn declared_value_present(table: &Table, key: &str) -> bool {
-    fn contains(table: &Table, parent: &str, key: &str) -> bool {
-        table.iter().any(|(name, value)| {
-            let path = super::view::field_key(parent, name);
-            if let Some(nested) = value.as_table() {
-                key.starts_with(&path) && contains(nested, &path, key)
-            } else {
-                path == key && value.as_str() != Some(keys::UNSET)
-            }
-        })
-    }
-    contains(table, "", key)
-}
-
 fn extend_report(report: &mut Vec<Diagnostic>, mut runtime: Vec<Diagnostic>) {
     if runtime.iter().any(|item| item.kind == "unset") {
         let suppressed: BTreeSet<_> = report
@@ -180,7 +162,7 @@ impl Deployment<'_> {
         }
         super::view::mark_problems(&mut diagnostics);
         for problem in &mut diagnostics {
-            if (core(&problem.key) || problem.key == "local_file")
+            if keys::service_input(&problem.key)
                 && matches!(problem.kind, "error" | "unset" | "dependency")
             {
                 problem.kind = "required";
@@ -216,6 +198,7 @@ impl Config {
         let mut listen_addr: SocketAddr = self.listen_addr.parse()?;
         listen_addr.set_ip(if listen_addr.is_ipv6() { IpAddr::V6(Ipv6Addr::LOCALHOST) } else { IpAddr::V4(Ipv4Addr::LOCALHOST) });
         let mut diagnostics = self.source.diagnostics.clone();
+        super::view::mark_problems(&mut diagnostics);
         diagnostics.push(node_problem(&error));
         Ok(ConfigOnly {
             listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
@@ -237,11 +220,10 @@ impl Config {
                 Ok(raw) => Some(raw),
                 Err(error) if error.kind() == ErrorKind::NotFound => None,
                 Err(_) => {
-                    return deployment.restricted(
-                        None,
-                        vec![Diagnostic::problem("local_file", "本机配置不可读，未写入。请检查文件权限。", local)],
-                        &setup::read(source.parent().unwrap(), deployment.suites(None).ok().as_deref(), &mut report),
-                    );
+                    report.push(Diagnostic::problem("local_file", "本机配置不可读，未写入。请检查文件权限。", local));
+                    manifests = setup::read(source.parent().unwrap(), deployment.suites(None).ok().as_deref(), &mut report);
+                    setup::describe(&manifests, local, &mut report);
+                    return deployment.restricted(None, report, &manifests);
                 }
             };
             let suites = match deployment.suites(original.as_deref()) {
@@ -277,13 +259,8 @@ impl Config {
                     let Ok(current) = FileStore.read_to_string(local) else {
                         return deployment.restricted(None, report, &manifests);
                     };
-                    let Ok(actual) = keys::parse(&current) else {
+                    if keys::parse(&current).is_err() {
                         return deployment.restricted(None, report, &manifests);
-                    };
-                    if report.iter().any(|item| {
-                        item.kind == "source" && core(&item.key) && !declared_value_present(&actual, &item.key)
-                    }) {
-                        return deployment.restricted(Some(&actual), report, &manifests);
                     }
                     Some(current)
                 }
@@ -315,7 +292,7 @@ impl Config {
                     merge_local(&mut merged, table.clone(), "", &mut BTreeSet::new());
                 }
                 let issues = keys::diagnostics(&merged);
-                if !issues.iter().any(|item| core(&item.key)) {
+                if !issues.iter().any(|item| keys::service_input(&item.key) || item.kind == "required") {
                     return Err(error).with_context(|| format!("解析配置文件失败：{}", path.display()));
                 }
                 extend_report(&mut report, issues);

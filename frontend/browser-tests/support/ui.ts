@@ -36,22 +36,22 @@ export async function openNodeJson(scope: Page | Locator): Promise<Locator> {
   return json
 }
 
-/** 从变量编辑器 DOM 读取保存格式；变量块按占位符计算，不把删除按钮的 × 计入。 */
-export async function serializedChatRule(locator: Locator): Promise<string> {
-  return locator.evaluate((element) =>
-    Array.from(element.childNodes)
-      .map((node) =>
-        node instanceof HTMLElement && node.dataset.chatNameToken !== undefined
-          ? node.dataset.chatNameToken
-          : (node.textContent ?? ''),
-      )
-      .join(''),
-  )
+/** 最近使用和原分组可同时包含同一 ID。 */
+export async function selectAgentOption(field: Locator, value: string, touch = false) {
+  await activate(field, touch)
+  const list = field.page().getByRole('listbox')
+  await activate(list.locator(`[role="option"][data-value=${JSON.stringify(value)}]`).first(), touch)
+  await expect(field).toHaveJSProperty('value', value)
 }
 
-/** 按稳定 ID 定位 zone 行，目录路径可重绑。 */
-export function zoneRowFor(page: Page, zoneId: string): Locator {
-  return page.locator(`[data-testid="zone-item"][data-zone-id=${JSON.stringify(zoneId)}]`)
+export async function openAgentOptions(dialog: Locator) {
+  const summary = dialog.locator('summary[aria-label="发起选项"]')
+  if (!(await summary.evaluate(node => node.parentElement!.hasAttribute('open')))) await summary.click()
+}
+
+/** 按稳定 ID 定位 Dock 行，目录路径可重绑。 */
+export function dockRowFor(page: Page, dockId: string): Locator {
+  return page.locator(`[data-testid="dock-item"][data-dock-id=${JSON.stringify(dockId)}]`)
 }
 
 /** 触摸档用 tap，桌面档用 click；两种尺寸的操作路径保持一致。 */
@@ -60,6 +60,22 @@ export async function activate(locator: Locator, touch: boolean) {
     await locator.tap()
   } else {
     await locator.click()
+  }
+}
+
+export async function swipe(handle: Locator, { x: dx = 0, y: dy = 0 }: { x?: number; y?: number }) {
+  await expect(handle).toBeInViewport({ ratio: 1 })
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  const page = handle.page()
+  const session = await page.context().newCDPSession(page)
+  try {
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] })
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } finally {
+    await session.detach()
   }
 }
 

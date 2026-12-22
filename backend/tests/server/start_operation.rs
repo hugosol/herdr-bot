@@ -52,7 +52,7 @@ async fn start_operation_runs_configured_batch_with_configured_working_directory
         ],
     );
 
-    let app = herdr_bot::app(&config(&script, &working_directory));
+    let app = pi_argonauts::app(&config(&script, &working_directory));
     let (status, body) = post_start(app).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
@@ -85,7 +85,7 @@ async fn start_response_arrives_only_after_script_process_ends() {
         ],
     );
 
-    let app = herdr_bot::app(&config(&script, dir.path()));
+    let app = pi_argonauts::app(&config(&script, dir.path()));
     let (status, body) = post_start(app).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
@@ -122,7 +122,7 @@ async fn start_operation_target_comes_from_server_config() {
         ],
     );
 
-    let (status, _) = post_start(herdr_bot::app(&config(&first_script, first.path()))).await;
+    let (status, _) = post_start(pi_argonauts::app(&config(&first_script, first.path()))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(first_marker.is_file(), "配置的第一个脚本必须被执行");
     assert!(
@@ -130,7 +130,7 @@ async fn start_operation_target_comes_from_server_config() {
         "未被配置的脚本不得被执行（目标来自服务端配置）"
     );
 
-    let (status, _) = post_start(herdr_bot::app(&config(&second_script, second.path()))).await;
+    let (status, _) = post_start(pi_argonauts::app(&config(&second_script, second.path()))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(second_marker.is_file(), "配置的第二个脚本必须被执行");
 }
@@ -143,7 +143,7 @@ async fn start_call_invalid_working_directory_reports_finished_call_without_star
     let mut configuration = config(&script, dir.path());
     configuration.operations.start.working_directory = dir.path().join("no such directory");
 
-    let app = herdr_bot::app(&configuration);
+    let app = pi_argonauts::app(&configuration);
     let (status, body) = post_start(app).await;
 
     assert_eq!(status, StatusCode::OK, "body: {body}");

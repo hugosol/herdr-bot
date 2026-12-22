@@ -15,13 +15,13 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Value> {
     serde_json::from_value(value).map_err(|error| failure("invalid-format", error))
 }
 
-pub(crate) async fn call(state: &crate::AppState, zone: &str, directory: &Path, operation: &str, args: Value) -> Result<Value, Value> {
+pub(crate) async fn call(state: &crate::AppState, dock: &str, directory: &Path, operation: &str, args: Value) -> Result<Value, Value> {
     let state = state.clone();
-    let zone = zone.to_owned();
+    let dock = dock.to_owned();
     let directory = directory.to_owned();
     let operation = operation.to_owned();
     let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || runtime.block_on(invoke(&state, &zone, &directory, &operation, args)))
+    tokio::task::spawn_blocking(move || runtime.block_on(invoke(&state, &dock, &directory, &operation, args)))
         .await.map_err(|error| failure("execution-failed", error))?
 }
 
@@ -48,7 +48,7 @@ struct Save {
 #[serde(deny_unknown_fields)]
 struct Material { id: String, document: Value }
 
-async fn invoke(state: &crate::AppState, zone: &str, directory: &Path, operation: &str, args: Value) -> Result<Value, Value> {
+async fn invoke(state: &crate::AppState, dock: &str, directory: &Path, operation: &str, args: Value) -> Result<Value, Value> {
     match operation {
         "read_json" | "read_text" => {
             let request: FileRequest = decode(args)?;
@@ -108,19 +108,19 @@ async fn invoke(state: &crate::AppState, zone: &str, directory: &Path, operation
                 return Err(failure("material-write-failed", "材料 ID 必须是单个文件名。"));
             }
             let bytes = serde_json::to_vec_pretty(&request.document).map_err(|error| failure("material-write-failed", error))?;
-            let path = publish_material(zone, directory, &format!("{}.json", request.id), &bytes)?;
+            let path = publish_material(dock, directory, &format!("{}.json", request.id), &bytes)?;
             Ok(json!({"id":request.id,"path":path}))
         }
         _ => Err(failure("unknown-operation", format!("未知宿主操作：{operation}"))),
     }
 }
 
-pub(crate) fn publish_material(zone: &str, directory: &Path, name: &str, bytes: &[u8]) -> Result<String, Value> {
+pub(crate) fn publish_material(dock: &str, directory: &Path, name: &str, bytes: &[u8]) -> Result<String, Value> {
     let path = directory.join(name);
-    let display = crate::zones::display_path(&path);
+    let display = crate::docks::display_path(&path);
     let result = (|| {
-        with_definitions(&[PathBuf::from(zone)], "material-write-failed", |access| {
-            crate::zones::browse::checked_root(zone).map_err(|error| edit_error("material-write-failed", error.message()))?;
+        with_definitions(&[PathBuf::from(dock)], "material-write-failed", |access| {
+            crate::docks::browse::checked_root(dock).map_err(|error| edit_error("material-write-failed", error.message()))?;
             prepare_directory(access, directory)?;
             access.publish_checked(&path, bytes, PublishMode::Create,
                 |access| prepare_directory(access, directory).map(|_| ()),

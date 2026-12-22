@@ -11,11 +11,11 @@ export interface AgentHostSeams<Config = Record<string, unknown>, Target = never
 }
 
 export interface Launch<C, T, P> {
-    /** Variables the terminal must supply to the bootstrap before it starts the agent. */
+    /** Variables the terminal must supply to the bootstrap before it starts the harness. */
     captureEnv?: readonly string[];
     prepare?(input: CommandRequest<C> & { bind?: (binding: Binding<T>) => void }): MaybePromise<{ prepared: P } | Rejected<T>>;
     command(input: Operation<C, T, P>): MaybePromise<Command | TerminalCommand>;
-    /** Runs while the CLI is in flight. A rejected receipt does not imply the agent failed to start. */
+    /** Runs while the CLI is in flight. A rejected receipt does not imply the harness failed to start. */
     observe?(input: Operation<C, T, P> & {
         receipt: Promise<Exclude<LaunchResult<T>, TerminalLaunch>>;
         binding?: () => Promise<ProcessBinding | undefined>;
@@ -35,7 +35,7 @@ type MaybePromise<T> = T | Promise<T>;
 type Argv = readonly (string | readonly string[])[];
 /** An array runs in the requested cwd. Use the object form for an independent control CLI. */
 type Command = Argv | { argv: Argv; options?: CommandOptions & { terminal?: false } };
-/** 程序绝对路径和前置参数。后端在独立控制台启动，沿用请求的目录、环境和 agent 参数。 */
+/** 程序绝对路径和前置参数。后端在独立控制台启动，沿用请求的目录、环境和 harness 参数。 */
 type TerminalCommand = {
     argv: readonly string[];
     options: { terminal: true; cwd?: never; env?: never; timeout?: never };

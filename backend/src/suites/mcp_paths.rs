@@ -2,7 +2,7 @@
 use std::{borrow::Cow, path::{Path, PathBuf}};
 use anyhow::{Context, Result};
 use serde_json::Value;
-use crate::{paths::Roots, tasks::Agent};
+use crate::{paths::Roots, tasks::Harness};
 use super::Suite;
 
 pub(super) const MCP: &str = "mcp/.mcp.json";
@@ -32,7 +32,7 @@ impl Suite {
             ("lsp.json", "servers", &self.native.lsp),
             ("dap.json", "adapters", &self.native.dap),
         ].into_iter().filter_map(|(file, group, value)| Some(Document {
-            suite_id: self.id(), file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Agent::Omp,
+            suite_id: self.id(), file, group, value: value.as_ref()?, plugin: file == MCP && self.harness() == Harness::Omp,
         }))
     }
 }

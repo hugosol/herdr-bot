@@ -12,16 +12,16 @@ const name = basename(import.meta.filename);
 let calls: number = 0;
 appendFileSync('loads', `${name} ${process.pid}\n`);
 export default {
-    launch({agent, cwd}, config) {
+    launch({harness, cwd}, config) {
         execFileSync(process.execPath, ['-e', `require('node:fs').appendFileSync('effects', process.argv[1] + '\\n')`,
-            `${name} ${process.pid} ${++calls} ${config.mode} ${agent}`], {cwd});
+            `${name} ${process.pid} ${++calls} ${config.mode} ${harness}`], {cwd});
         return {effect: 'started'};
     }
 };
 "#;
 
 fn configure_host(root: &Path, selection: &str) {
-    fs::write(root.join("herdr-bot.toml"), format!(r#"
+    fs::write(root.join("pi-argonauts.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
         mdns.enabled = false
         operations.start = {{script='unused.bat', working_directory='.'}}
@@ -48,21 +48,21 @@ fn stop(panel: Panel, worker: OwnedHandle) -> String {
 }
 
 async fn prepare(panel: &Panel, root: &Path) -> Value {
-    let zone = root.join("zone");
-    fs::create_dir(&zone).unwrap();
-    body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id":"owned", "path":zone}).to_string()).await);
+    let dock = root.join("dock");
+    fs::create_dir(&dock).unwrap();
+    body(post_json_over_tcp(panel.addr, "/api/docks", &json!({"id":"owned", "path":dock}).to_string()).await);
     save(panel).await
 }
 
-async fn start_chat(panel: &Panel, task: &Value) -> String {
-    let preview = body(post_json_over_tcp(panel.addr, "/api/chats/preview",
-        &json!({"zone":"owned", "taskId":task["id"]}).to_string()).await);
-    let response = post_json_over_tcp(panel.addr, "/api/chats", &json!({
-        "zone":"owned", "taskId":task["id"], "chatNo":preview["chatNo"], "sendInitialMessage":false
+async fn start_agent(panel: &Panel, task: &Value) -> String {
+    let preview = body(post_json_over_tcp(panel.addr, "/api/agents/preview",
+        &json!({"dock":"owned", "taskId":task["id"]}).to_string()).await);
+    let response = post_json_over_tcp(panel.addr, "/api/agents", &json!({
+        "dock":"owned", "taskId":task["id"], "agentNo":preview["agentNo"], "sendInitialMessage":false
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
-    format!("/api/chats/{}", accepted["id"].as_str().unwrap())
+    format!("/api/agents/{}", accepted["launchId"].as_str().unwrap())
 }
 
 // S2/S5/S6: P56 permits three replacements, never a retry of a launch.
@@ -84,7 +84,7 @@ async fn p56_interrupted_launch_is_not_replayed_and_rebuilds_are_bounded() {
     let panel = Panel::start_backend(root);
     let task = prepare(&panel, root).await;
     for attempt in 1..=6 {
-        let path = start_chat(&panel, &task).await;
+        let path = start_agent(&panel, &task).await;
         if attempt <= 4 {
             assert!(common::wait_until(Duration::from_secs(4), || {
                 fs::read_to_string(root.join("effects")).is_ok_and(|s| s.lines().count() == attempt)
@@ -95,9 +95,9 @@ async fn p56_interrupted_launch_is_not_replayed_and_rebuilds_are_bounded() {
         }
         let view = stage(&panel, &path, "failed").await;
         if attempt <= 4 {
-            assert_eq!(view["agentStartOutcome"], "unknown", "{view}");
+            assert_eq!(view["harnessStartOutcome"], "unknown", "{view}");
         } else {
-            assert_eq!(view["agentStartOutcome"], "not_started", "{view}");
+            assert_eq!(view["harnessStartOutcome"], "not_started", "{view}");
             assert!(view["failure"].to_string().contains("重建预算已耗尽"), "{view}");
         }
     }
@@ -119,9 +119,9 @@ fn terminate(pid: u32) {
 }
 
 async fn launch(panel: &Panel, task: &Value) {
-    let path = start_chat(panel, task).await;
+    let path = start_agent(panel, task).await;
     let view = stage(panel, &path, "initializing").await;
-    assert_eq!(view["agentStartOutcome"], "started");
+    assert_eq!(view["harnessStartOutcome"], "started");
 }
 
 async fn stage(panel: &Panel, path: &str, expected: &str) -> Value {
@@ -147,7 +147,7 @@ export default {
         const target = {id, private: [config.marker, {owner:process.pid}]};
         writeFileSync('slot-' + id, JSON.stringify(target));
         if (id === 'staged') {
-            writeFileSync('start', request.env.HERDR_BOT_LAUNCH_ID);
+            writeFileSync('start', request.env.PI_ARGONAUTS_LAUNCH_ID);
             await bind({target});
             while (!existsSync('foreground')) await new Promise(r => setTimeout(r, 10));
             await bind({pid:Number(readFileSync('foreground')), allowDescendants:true});
@@ -175,8 +175,8 @@ fn targets_with(root: &Path, source: &str) -> Panel {
     fs::write(root.join("observer.mjs"), r#"
         import { writeFileSync, renameSync } from 'node:fs';
         const path = 'owned-' + process.argv[2];
-        writeFileSync(path + '.tmp', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
-            cwd:process.cwd(), agentType:'omp'}));
+        writeFileSync(path + '.tmp', JSON.stringify({pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
+            cwd:process.cwd(), harness:'omp'}));
         renameSync(path + '.tmp', path);
         setTimeout(() => process.exit(1), 30000);
     "#).unwrap();
@@ -198,7 +198,7 @@ impl Native {
         Self { handle: unsafe { OwnedHandle::from_raw_handle(raw) }, report }
     }
 
-    async fn admit(&self, addr: SocketAddr, id: &str) -> common::ChatCredentials {
+    async fn admit(&self, addr: SocketAddr, id: &str) -> common::AgentCredentials {
         let response = post_json_over_tcp(addr, "/api/sessions/events", &json!({
             "kind":"launch_identity","sessionId":id,"data":self.report,
         }).to_string()).await;
@@ -220,10 +220,10 @@ impl Drop for Native {
 
 async fn resume(panel: &Panel, root: &Path, id: &str) -> tokio::task::JoinHandle<HttpResponse> {
     let addr = panel.addr;
-    let chat = common::ChatCredentials::register(addr, id, json!({"agentType":"omp", "cwd":root})).await;
-    assert_eq!(chat.event(addr, "unregister", None).await.status, 200);
-    let selection = chat.selection(id, "omp").to_string();
-    tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await })
+    let agent = common::AgentCredentials::register(addr, id, json!({"harness":"omp", "cwd":root})).await;
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    let selection = agent.selection(id, "omp").to_string();
+    tokio::spawn(async move { post_json_over_tcp(addr, "/api/agents/resume", &selection).await })
 }
 
 // P56: if a host binds only at return, its lost launch reply prevents
@@ -239,7 +239,7 @@ async fn p56_staged_launch_and_interrupted_focus_keep_the_admitted_descendant() 
     let result = resume(&panel, root, "staged").await;
     assert!(common::wait_until(Duration::from_secs(5), || root.join("start").exists()).await);
     let mut foreground = Command::new("node").current_dir(root)
-        .env("HERDR_BOT_LAUNCH_ID", fs::read_to_string(root.join("start")).unwrap())
+        .env("PI_ARGONAUTS_LAUNCH_ID", fs::read_to_string(root.join("start")).unwrap())
         .args(["-e", "require('child_process').spawn(process.execPath, ['observer.mjs', 'staged'])"]).spawn().unwrap();
     let native = Native::observe(root, "staged").await;
     fs::write(root.join("fg.tmp"), foreground.id().to_string()).unwrap();
@@ -253,7 +253,7 @@ async fn p56_staged_launch_and_interrupted_focus_keep_the_admitted_descendant() 
     terminate(pid);
     let view: Value = serde_json::from_str(&result.await.unwrap().body).unwrap();
     assert_eq!(view["stage"], "focus", "{view}");
-    assert_eq!(view["agentStartOutcome"], "started");
+    assert_eq!(view["harnessStartOutcome"], "started");
     assert_eq!(admission.event(panel.addr, "heartbeat", None).await.status, 200);
     let other = resume(&panel, root, "other").await;
     let next = Native::observe(root, "other").await;
@@ -302,13 +302,13 @@ async fn p58_restart_requires_fresh_admission_and_a_new_resume_target() {
     let identity = json!({"sessionId":"saved", "kind":"launch_identity", "data":native.report});
     let event = "/api/sessions/events";
     assert_eq!(post_json_over_tcp(panel.addr, event, &identity.to_string()).await.status, 200);
-    let old = common::ChatCredentials::register(panel.addr, "saved", json!({"agentType":"omp", "cwd":root,
+    let old = common::AgentCredentials::register(panel.addr, "saved", json!({"harness":"omp", "cwd":root,
         "pid":native.report["pid"], "inputPort":port.local_addr().unwrap().port(), "launch":{"launchId":native.report["launchId"]}})).await;
     terminate(pid);
     assert_eq!(old.event(panel.addr, "heartbeat", None).await.status, 200);
     assert_eq!(body(result.await.unwrap())["stage"], "focused");
     assert_eq!(snapshot(&panel).await["sessions"][0]["deliverable"], true);
-    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
     let (_, worker) = loaded(root, "own.mts");
     stop(panel, worker);
     let panel = Panel::start_backend(root);
@@ -316,21 +316,21 @@ async fn p58_restart_requires_fresh_admission_and_a_new_resume_target() {
     assert_eq!(snapshot(&panel).await["sessions"], json!([]));
     assert_eq!(old.event(panel.addr, "heartbeat", None).await.status, 401);
     assert_eq!(post_json_over_tcp(panel.addr, event, &identity.to_string()).await.status, 409);
-    assert_eq!(body(get_over_tcp(panel.addr, "/api/chats/history").await), history);
-    let fresh = common::ChatCredentials::register(panel.addr, "saved", json!({
-        "agentType":"omp", "cwd":root, "pid":native.report["pid"], "business":true
+    assert_eq!(body(get_over_tcp(panel.addr, "/api/agents/history").await), history);
+    let fresh = common::AgentCredentials::register(panel.addr, "saved", json!({
+        "harness":"omp", "cwd":root, "pid":native.report["pid"], "business":true
     })).await;
     assert!(fresh.token != old.token);
-    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(fresh.agent_id, old.agent_id);
     assert_eq!(snapshot(&panel).await["sessions"][0]["deliverable"], false);
     assert_eq!(body(get_over_tcp(panel.addr, "/api/chief").await)["current"], Value::Null);
-    let qualify = json!({"chatId":fresh.chat_id}).to_string();
+    let qualify = json!({"agentId":fresh.agent_id}).to_string();
     assert_ne!(fresh.request(panel.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 200);
     assert_eq!(fresh.event(panel.addr, "unregister", None).await.status, 200);
     fs::remove_file(root.join("owned-saved")).unwrap();
     let addr = panel.addr;
     let selection = old.selection("saved", "omp").to_string();
-    let result = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await });
+    let result = tokio::spawn(async move { post_json_over_tcp(addr, "/api/agents/resume", &selection).await });
     let next = Native::observe(root, "saved").await;
     let (pid, _) = loaded(root, "own.mts");
     terminate(pid);
@@ -365,7 +365,7 @@ async fn p57_rebuilt_host_focuses_each_live_resume_without_exposing_targets() {
     let (_, worker) = loaded(root, "own.mts");
     assert_eq!(fs::read_to_string(root.join("focus")).unwrap(),
         format!("right {}\nleft {}\n", b.report["pid"], a.report["pid"]));
-    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
     assert!(!history.to_string().contains("PRIVATE-SLOT"));
     assert!(!snapshot(&panel).await.to_string().contains("PRIVATE-SLOT"));
     stop(panel, worker);
@@ -385,7 +385,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
         export default defineAgentHost({
             launch(request) {
                 const keys: string[] = Object.keys(request).sort();
-                if (keys.join() !== 'agent,args,cwd,env,title' || request.agent !== 'omp' || !request.title)
+                if (keys.join() !== 'args,cwd,env,harness,title' || request.harness !== 'omp' || !request.title)
                     throw Error('unexpected launch');
                 return launchInTerminal(request, process.execPath, ['../observe.mjs', '目录 "quoted" & %PATH%']);
             }
@@ -396,13 +396,13 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
         const report = pid => fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
             method: 'POST', headers: {'content-type':'application/json'},
             body: JSON.stringify({sessionId:'local-session',kind:'launch_identity',data:{
-                agentType:'omp', cwd:process.cwd(), pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             }}),
         }).then(response => response.status);
         const other = await report(process.ppid);
         const owner = await report(process.pid);
         writeFileSync('observed.tmp', JSON.stringify({pid:process.pid, other, owner, arg:process.argv[2],
-            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.HERDR_BOT_CONNECT_BOT_ENTRYPOINT)}));
+            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.PI_ARGONAUTS_CONNECT_BOT_ENTRYPOINT)}));
         renameSync('observed.tmp', 'observed');
         setTimeout(() => process.exit(1), 10000);
         process.stdin.resume();
@@ -413,7 +413,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
-    let observed = root.join("zone/observed");
+    let observed = root.join("dock/observed");
     let deadline = Instant::now() + Duration::from_secs(8);
     while !observed.exists() {
         assert!(Instant::now() < deadline, "terminal did not report its process");
@@ -444,7 +444,7 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
         const report = () => fetch(`http://${readFileSync('../endpoint','utf8')}/api/sessions/events`, {
             method:'POST', headers:{'content-type':'application/json'},
             body: JSON.stringify({sessionId:'owned-omp',kind:'launch_identity',data:{
-                agentType:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             }}),
         }).then(r => r.status);
         const run = mode => Bun.spawn([process.execPath, import.meta.filename, mode], {
@@ -461,7 +461,7 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
         }
     "#).unwrap();
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    fs::write(root.join("herdr-bot.toml"), format!(r#"
+    fs::write(root.join("pi-argonauts.toml"), format!(r#"
         core.server.listen_addr = '127.0.0.1:0'
         core.roots.project = '{}'
         mdns.enabled = false
@@ -474,10 +474,10 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
-    let done = root.join("zone/done");
+    let done = root.join("dock/done");
     assert!(common::wait_until(Duration::from_secs(8), || done.exists()).await, "Direct did not launch the owned OMP CLI");
     panel.finish();
-    assert_eq!(fs::read_to_string(root.join("zone/tool")).unwrap(), "409");
+    assert_eq!(fs::read_to_string(root.join("dock/tool")).unwrap(), "409");
     assert_eq!(fs::read_to_string(done).unwrap(), "200");
 }
 
@@ -508,7 +508,7 @@ async fn p50_built_js_client_can_bind_a_new_agent_process() {
         const response = await fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
             method: 'POST', headers: {'content-type':'application/json'},
             body: JSON.stringify({sessionId:'from-client',kind:'launch_identity',data:{
-                agentType:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.PI_ARGONAUTS_LAUNCH_ID,
             }}),
         });
         writeFileSync('response.tmp', String(response.status));
@@ -520,7 +520,7 @@ async fn p50_built_js_client_can_bind_a_new_agent_process() {
     fs::write(root.join("endpoint"), panel.addr.to_string()).unwrap();
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
-    let response = root.join("zone/response");
+    let response = root.join("dock/response");
     let deadline = Instant::now() + Duration::from_secs(8);
     while !response.exists() {
         assert!(Instant::now() < deadline, "custom launch never acquired process proof");
@@ -559,7 +559,7 @@ async fn p48_only_selected_host_and_private_settings_change_on_restart() {
     launch(&panel, &task).await;
     stop(panel, worker);
     assert_eq!(fs::read_to_string(root.join("loads")).unwrap(), format!("one.mts {first}\ntwo.mts {second}\n"));
-    assert_eq!(fs::read_to_string(root.join("zone/effects")).unwrap(),
+    assert_eq!(fs::read_to_string(root.join("dock/effects")).unwrap(),
         format!("one.mts {first} 1 old omp\none.mts {first} 2 old omp\ntwo.mts {second} 1 new omp\n"));
 }
 
@@ -567,16 +567,16 @@ async fn p48_only_selected_host_and_private_settings_change_on_restart() {
 fn portable_config_defaults_to_executable_directory_but_respects_relative_override() {
     let dir = TempDir::new("portable startup");
     let root = dir.path();
-    let executable = root.join("herdr-bot.exe");
-    fs::copy(env!("CARGO_BIN_EXE_herdr-bot"), &executable).unwrap();
+    let executable = root.join("pi-argonauts.exe");
+    fs::copy(env!("CARGO_BIN_EXE_pi-argonauts"), &executable).unwrap();
     for name in ["other", "default"] {
         fs::write(root.join(format!("{name}.mts")), HOST).unwrap();
         configure_host(root, &format!("active='{name}'\nimplementations.{name}.entry='{name}.mts'"));
-        if name == "other" { fs::rename(root.join("herdr-bot.toml"), root.join("other.toml")).unwrap(); }
+        if name == "other" { fs::rename(root.join("pi-argonauts.toml"), root.join("other.toml")).unwrap(); }
     }
     let mut command = backend_command(root, &executable);
     let cwd = command.get_current_dir().unwrap().to_owned();
-    let local = cwd.join("herdr-bot.toml");
+    let local = cwd.join("pi-argonauts.toml");
     fs::write(&local, "invalid TOML").unwrap();
     let panel = Panel::spawn(&mut command);
     stop(panel, loaded(root, "default.mts").1);
@@ -584,12 +584,12 @@ fn portable_config_defaults_to_executable_directory_but_respects_relative_overri
     stop(panel, loaded(root, "other.mts").1);
 
     fs::remove_file(&local).unwrap();
-    fs::remove_file(root.join("herdr-bot.toml")).unwrap();
+    fs::remove_file(root.join("pi-argonauts.toml")).unwrap();
     let missing = command.output().unwrap();
     assert!(!missing.status.success());
     let error = String::from_utf8(missing.stderr).unwrap();
     assert!(error.contains(&local.display().to_string()), "{error}");
-    assert!(error.contains(&root.join("herdr-bot.toml").display().to_string()), "{error}");
+    assert!(error.contains(&root.join("pi-argonauts.toml").display().to_string()), "{error}");
 
     fs::rename(root.join("meta-data"), cwd.join("meta-data")).unwrap();
     fs::write(cwd.join("local.mts"), HOST).unwrap();
@@ -603,10 +603,10 @@ fn node_startup_log(version: &str, overrides: Option<(&str, &str)>) -> String {
     let root = dir.path();
     fs::write(root.join("one.mts"), HOST).unwrap();
     configure_host(root, "active='one'\nimplementations.one.entry='one.mts'\n\
-        [core.chat.pi-durable]\nauth_file='owned.json'");
+        [core.agent.pi-durable]\nauth_file='owned.json'");
     if let Some((settings, local)) = overrides {
         fs::write(root.join("local.toml"), local).unwrap();
-        let path = root.join("herdr-bot.toml");
+        let path = root.join("pi-argonauts.toml");
         let base = fs::read_to_string(&path).unwrap();
         fs::write(path, format!("local_file='local.toml'\n{settings}\n{base}")).unwrap();
     }
@@ -632,7 +632,7 @@ fn p54_shared_node_only_warns_below_recommended_version() {
 
 #[test]
 fn p54_minimal_config_uses_the_shipped_node_minimum() {
-    let product: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
+    let product: toml::Value = toml::from_str(include_str!("../../../pi-argonauts.toml")).unwrap();
     let minimum = product["toolchain"]["node"]["minimum_version"].as_str().unwrap();
     let log = node_startup_log("1.0.0", None);
     assert!(log.contains(&format!("1.0.0 低于 {minimum}")), "{log}");
@@ -646,13 +646,13 @@ async fn p54_public_node_allows_durable_and_worker_together() {
     let root = dir.path();
     fs::write(root.join("one.mts"), HOST).unwrap();
     configure_host(root, "active = 'one'\nimplementations.one = {entry='one.mts', config={mode='shared'}}\n\
-        [core.chat.pi-durable]\nauth_file = 'owned.json'");
+        [core.agent.pi-durable]\nauth_file = 'owned.json'");
     let panel = Panel::start_backend(root);
     let (pid, worker) = loaded(root, "one.mts");
     let task = prepare(&panel, root).await;
     launch(&panel, &task).await;
     stop(panel, worker);
-    assert_eq!(fs::read_to_string(root.join("zone/effects")).unwrap(), format!("one.mts {pid} 1 shared omp\n"));
+    assert_eq!(fs::read_to_string(root.join("dock/effects")).unwrap(), format!("one.mts {pid} 1 shared omp\n"));
 }
 
 #[tokio::test]
@@ -672,6 +672,6 @@ async fn p54_public_node_loads_once_and_reuses_worker_without_durable() {
     launch(&panel, &task).await;
     stop(panel, worker);
     assert_eq!(fs::read_to_string(root.join("loads")).unwrap(), format!("one.mts {pid}\n"));
-    assert_eq!(fs::read_to_string(root.join("zone/effects")).unwrap(),
+    assert_eq!(fs::read_to_string(root.join("dock/effects")).unwrap(),
         format!("one.mts {pid} 1 first omp\none.mts {pid} 2 first omp\n"));
 }

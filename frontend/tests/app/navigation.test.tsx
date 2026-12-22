@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
 
@@ -8,44 +8,54 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
+afterEach(() => { vi.unstubAllGlobals() })
+
+function mobileViewport() {
+  const media = Object.assign(new EventTarget(), { matches: true })
+  vi.stubGlobal('matchMedia', (query: string) => query.includes('max-width') ? media : { matches: false })
+  return media
+}
+
 describe('App navigation', () => {
-  it('opens Orchestrate conversations first and returns there after reloading from Chat', async () => {
+  it('opens Console conversations first and returns there after reloading from Agent', async () => {
     const user = userEvent.setup()
     const page = render(<App />)
     const nav = within(screen.getByRole('navigation', { name: '主导航' }))
-    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['Orchestrate', 'chat', 'zone', 'trigger'])
-    expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('Orchestrate')
+    expect(nav.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['console', 'agent', 'dock', 'trigger', 'task', 'suite', 'bot', 'scheduler', 'config'])
+    expect(nav.getByRole('tab', { selected: true })).toHaveAccessibleName('console')
     expect(screen.getByRole('tabpanel', { name: '对话' })).toBeVisible()
-    await user.click(nav.getByRole('tab', { name: 'chat' }))
-    expect(screen.getByTestId('panel-sessions')).toBeVisible()
+    await user.click(nav.getByRole('tab', { name: 'agent' }))
+    expect(screen.getByTestId('panel-agent')).toBeVisible()
     page.unmount()
     render(<App />)
-    expect(screen.getByRole('tabpanel', { name: 'Orchestrate' })).toBeVisible()
-    expect(screen.getByTestId('panel-sessions')).not.toBeVisible()
+    expect(screen.getByRole('tabpanel', { name: 'console' })).toBeVisible()
+    expect(screen.getByTestId('panel-agent')).not.toBeVisible()
   })
 
-  it('retains native keyboard activation and wraps through visible entries', async () => {
+  it('retains native keyboard activation and wraps through visible mobile entries', async () => {
+    mobileViewport()
     const user = userEvent.setup()
     render(<App />)
-    screen.getByRole('tab', { name: 'chat' }).focus()
+    screen.getByRole('tab', { name: 'agent' }).focus()
     await user.tab()
-    expect(screen.getByRole('tab', { name: 'zone' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'dock' })).toHaveFocus()
     await user.keyboard(' ')
     expect(screen.getByTestId('panel-files')).toBeVisible()
     await user.keyboard('{ArrowRight}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'trigger' })).toBeVisible()
     await user.keyboard('{ArrowRight}')
-    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'console' })).toHaveFocus()
     await user.keyboard('{ArrowLeft}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveFocus()
     await user.keyboard('{Home}')
-    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'console' })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'trigger' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('switches groups only from a deliberate navigation-strip swipe and remembers each group selection', async () => {
+    mobileViewport()
     const user = userEvent.setup()
     render(<App />)
     const nav = screen.getByRole('navigation', { name: '主导航' })
@@ -55,12 +65,12 @@ describe('App navigation', () => {
       fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: to, clientY: 20 }] })
       fireEvent.touchEnd(target, { touches: [], changedTouches: [{ identifier: 1, clientX: to, clientY: 20 }] })
     }
-    await user.click(screen.getByRole('tab', { name: 'zone' }))
+    await user.click(screen.getByRole('tab', { name: 'dock' }))
     swipe(screen.getByTestId('panel-files'), 20, 200)
     swipe(nav, 280, 181)
-    expect(screen.getByRole('tab', { name: 'zone' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'dock' })).toHaveAttribute('aria-selected', 'true')
     swipe(nav, 280, 190)
-    expect(screen.getByRole('tab', { name: 'zone' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'dock' })).toHaveAttribute('aria-selected', 'true')
     fireEvent.touchStart(nav, { touches: [{ identifier: 1, clientX: 20, clientY: 20 }] })
     fireEvent.touchCancel(nav)
     fireEvent.touchEnd(nav, { touches: [], changedTouches: [{ identifier: 1, clientX: 200, clientY: 20 }] })
@@ -76,31 +86,38 @@ describe('App navigation', () => {
     await user.keyboard('{End}')
     expect(screen.getByRole('tab', { name: 'config' })).toHaveFocus()
     swipe(nav, 20, 120)
-    expect(screen.getByRole('tab', { name: 'zone' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'dock' })).toHaveAttribute('aria-selected', 'true')
     swipe(nav, 280, 180)
     expect(screen.getByRole('tab', { name: 'config' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('persists only layout in the URL without replacing mounted page instances or query/hash data', async () => {
+  it('closes the mobile drawer at desktop width without replacing the current page or changing the URL', async () => {
     window.history.replaceState(null, '', '/?other=keep#anchor')
+    const media = mobileViewport()
+    const resize = (mobile: boolean) => act(() => {
+      media.matches = mobile
+      media.dispatchEvent(new Event('change'))
+    })
     const user = userEvent.setup()
-    const first = render(<App />)
-    const chat = screen.getByTestId('panel-sessions')
-    await user.click(screen.getByRole('button', { name: '展开导航' }))
-    expect(screen.getByRole('tab', { name: 'bot' })).toBeVisible()
-    expect(screen.getByTestId('panel-sessions')).toBe(chat)
-    expect(window.location.search).toContain('other=keep')
-    expect(window.location.search).toContain('layout=expanded')
-    expect(window.location.hash).toBe('#anchor')
-    await user.click(screen.getByRole('tab', { name: 'scheduler' }))
-    first.unmount()
     render(<App />)
-    expect(screen.getByRole('tab', { name: 'Orchestrate' })).toHaveAttribute('aria-selected', 'true')
+    await user.click(screen.getByRole('tab', { name: 'agent' }))
+    const agent = screen.getByTestId('panel-agent')
+    await user.click(screen.getByRole('button', { name: '展开导航' }))
     expect(screen.getByRole('button', { name: '收起导航' })).toBeVisible()
+    resize(false)
+    expect(screen.queryByRole('button', { name: /导航$/ })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'bot' })).toBeVisible()
+    expect(screen.getByRole('main')).not.toHaveAttribute('inert')
+    resize(true)
+    expect(screen.getByRole('button', { name: '展开导航' })).toBeVisible()
+    expect(screen.queryByRole('tab', { name: 'bot' })).toBeNull()
+    expect(screen.getByTestId('panel-agent')).toBe(agent)
+    expect(agent).toBeVisible()
+    expect(window.location.search).toBe('?other=keep')
+    expect(window.location.hash).toBe('#anchor')
   })
 
   it('returns from Server to the selected scheduler subview and restores focus', async () => {
-    window.history.replaceState(null, '', '/?layout=expanded')
     const user = userEvent.setup()
     render(<App />)
     await user.click(screen.getByRole('tab', { name: 'bot' }))
@@ -120,7 +137,7 @@ describe('App navigation', () => {
 
   it('keeps the application brand and the active page heading', () => {
     render(<App />)
-    expect(screen.getByText('herdr-bot', { exact: true })).toBeVisible()
-    expect(screen.getByRole('heading', { level: 1, name: 'Orchestrate' })).toBeVisible()
+    expect(screen.getByText('Pi-Argonauts', { exact: true })).toBeVisible()
+    expect(screen.getByRole('heading', { level: 1, name: 'Console' })).toBeVisible()
   })
 })

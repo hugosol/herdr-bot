@@ -6,7 +6,7 @@ import { activate, expectNoHorizontalOverflow, saveTask, switchToTaskList } from
 test('卡面预览与保存结果一致，滚出视口停止播放，两种视图的分组悬停色相同', async ({ page }, info) => {
   const server = await startServer()
   try {
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByTestId('tab-tasks').click()
     await page.getByTestId('task-create-open').click()
     const editor = page.getByTestId('task-dialog')
@@ -73,14 +73,14 @@ for (const touch of [false, true]) {
   test.describe(touch ? '触屏' : '鼠标', () => {
     test.use({ hasTouch: touch, viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 800 } })
 
-    test('Task 卡片正反面都能发起 Chat，管理按钮独立操作', async ({ page }, info) => {
+    test('Task 卡片正反面都能发起 Agent，管理按钮独立操作', async ({ page }, info) => {
       const server = await startServer()
       try {
         const preset = {
-          agent: 'omp', taskType: 'normal', model: 'gpt-6.1-sol', thinking: 'high', group: '开发',
-          chatName: '{task.name}', skill: null, prompt: '',
+          harness: 'omp', taskType: 'normal', model: 'gpt-6.1-sol', thinking: 'high', group: '开发',
+          skill: null, prompt: '',
         }
-        const manager = { ...preset, id: 'manager', name: '流程管理', taskType: 'manager', agent: 'pi-durable', model: 'default', thinking: 'default' }
+        const manager = { ...preset, id: 'manager', name: '流程管理', taskType: 'manager', harness: 'pi-durable', model: 'default', thinking: 'default' }
         fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [
           { ...preset, id: 'review', name: '代码审查', cardStyle: { front: 'starfield', back: 'starfield' } },
           { ...preset, id: 'release', name: '发布巡检', cardStyle: { front: 'unknown' } },
@@ -89,7 +89,7 @@ for (const touch of [false, true]) {
           { ...manager, cardStyle: { front: 'starfield', back: 'starfield' } },
         ] }))
         async function openTasks() {
-          await page.goto(`${server.baseURL}?layout=expanded`)
+          await page.goto(server.baseURL)
           if (touch) await page.getByRole('button', { name: '展开导航' }).tap()
           await activate(page.getByTestId('tab-tasks'), touch)
         }
@@ -97,9 +97,9 @@ for (const touch of [false, true]) {
         const list = page.getByTestId('task-list')
         const review = list.locator('[data-task-id="review"]')
         const disabled = list.locator('[data-task-id="manager"]')
-        const chat = page.getByTestId('chat-creation-dialog')
+        const agent = page.getByTestId('agent-launch-dialog')
         const flip = review.getByRole('button', { name: '翻转卡片：代码审查' })
-        await expect(review.getByTestId('task-create-chat')).toBeVisible()
+        await expect(review.getByTestId('task-launch-agent')).toBeVisible()
         await expectNoHorizontalOverflow(page)
         const front = review.locator('.task-card__front')
         const back = review.locator('.task-card__back')
@@ -127,7 +127,7 @@ for (const touch of [false, true]) {
         await swapped.getByTestId('task-edit').click({ trial: true })
         await list.screenshot({ path: info.outputPath('light-back.png') })
         await activate(disabled, touch)
-        await expect(chat).toHaveCount(0)
+        await expect(agent).toHaveCount(0)
         if (touch) await disabled.getByRole('button', { name: '翻转卡片：流程管理' }).tap()
         await activate(disabled.getByTestId('task-edit'), touch)
         await expect(page.getByTestId('task-name')).toHaveValue(manager.name)
@@ -135,9 +135,9 @@ for (const touch of [false, true]) {
         await expect(page.getByText('背面预览')).toBeVisible()
         await page.locator('.task-card-styles').screenshot({ path: info.outputPath('back-preview.png') })
         await activate(page.getByTestId('task-cancel'), touch)
-        await activate(review.getByTestId('task-create-chat'), touch)
-        await expect(chat.getByTestId('task')).toHaveValue('review')
-        await activate(chat.getByTestId('chat-create-close'), touch)
+        await activate(review.getByTestId('task-launch-agent'), touch)
+        await expect(agent.getByTestId('task')).toHaveJSProperty('value', 'review')
+        await activate(agent.getByTestId('agent-launch-close'), touch)
         if (touch) await flip.tap()
         else await review.hover()
         const remove = review.getByTestId('task-delete')
@@ -147,17 +147,17 @@ for (const touch of [false, true]) {
         await list.screenshot({ path: info.outputPath('flipped.png') })
         await activate(review.getByTestId('task-delete'), touch)
         await expect(page.getByTestId('task-delete-dialog')).toBeVisible()
-        await expect(chat).toHaveCount(0)
+        await expect(agent).toHaveCount(0)
         await activate(page.getByTestId('task-delete-cancel'), touch)
         if (!touch) await review.hover()
         await activate(review.getByRole('button', { name: /group：代码审查/ }), touch)
         await expect(page.getByRole('dialog', { name: '代码审查 · group' })).toBeVisible()
-        await expect(chat).toHaveCount(0)
+        await expect(agent).toHaveCount(0)
         await activate(page.getByRole('button', { name: '取消', exact: true }), touch)
         if (!touch) await review.hover()
-        await activate(review.getByTestId('task-create-chat'), touch)
-        await expect(chat.getByTestId('task')).toHaveValue('review')
-        await activate(chat.getByTestId('chat-create-close'), touch)
+        await activate(review.getByTestId('task-launch-agent'), touch)
+        await expect(agent.getByTestId('task')).toHaveJSProperty('value', 'review')
+        await activate(agent.getByTestId('agent-launch-close'), touch)
         await switchToTaskList(page, touch)
         await expect(review.getByText('查看配置与提示词')).toBeVisible()
         await openTasks()

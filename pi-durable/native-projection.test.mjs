@@ -148,7 +148,7 @@ test('same-named invocations display their own frozen nodes and approval output 
   first.definition.nodes.original.target = { title: 'Original review' };
   second.definition.nodes.replacement.target = { title: 'Updated review' };
   first.nodes.original = {
-    attemptId: 'dispatch-first', execution: { kind: 'external', chatId: 'pi-leaf' },
+    attemptId: 'dispatch-first', execution: { kind: 'external', agentId: 'pi-leaf' },
     approved: null, decision: 'pending', collected: false, outputs: [{ id: 'before', path: '/work/before.txt' }],
   };
   const approval = {
@@ -183,18 +183,18 @@ test('projects each dispatched node execution as a fact, including launches with
   };
   const frame = await project({ calls: { root: call }, roles: {}, approvals: {} });
   // Launch receipts are absent here: the projection must keep the execution
-  // kind without inventing chatId or pid, and must not leak the internal child call id.
+  // kind without inventing agentId or pid, and must not leak the internal child call id.
   assert.deepEqual(frame.calls[0].nodes.slice(0, 4).map(node => node.execution), [
     { kind: 'external' }, { kind: 'script' }, { kind: 'end' }, { kind: 'native', conversationId: 7 },
   ]);
   assert.equal(Object.hasOwn(frame.calls[0].nodes[0], 'title'), false);
   assert.deepEqual(frame.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
-  call.nodes.review.execution = { kind: 'external', chatId: 'external-chat' };
+  call.nodes.review.execution = { kind: 'external', agentId: 'external-agent' };
   call.nodes.script.execution = { kind: 'script', pid: 4242 };
-  call.nodes.end.execution = { kind: 'end', chatId: 'end-chat' };
+  call.nodes.end.execution = { kind: 'end', agentId: 'end-agent' };
   const received = await project({ calls: { root: call }, roles: {}, approvals: {} });
   assert.deepEqual(received.calls[0].nodes.slice(0, 4).map(node => node.execution), [
-    { kind: 'external', chatId: 'external-chat' }, { kind: 'script', pid: 4242 }, { kind: 'end', chatId: 'end-chat' },
+    { kind: 'external', agentId: 'external-agent' }, { kind: 'script', pid: 4242 }, { kind: 'end', agentId: 'end-agent' },
     { kind: 'native', conversationId: 7 },
   ]);
   assert.deepEqual(received.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });

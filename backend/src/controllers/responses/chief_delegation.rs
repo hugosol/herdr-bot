@@ -10,7 +10,7 @@ pub(crate) async fn error_response(error: Error) -> Response {
         Error::Conflict(code, message) => rejected_owned(StatusCode::CONFLICT, code, message),
         Error::Storage(error) => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR,"delegation-storage-failed",format!("委派记录无法可靠保存或读取：{error}")),
         Error::Chief(error) => HttpError(error).into_response(),
-        Error::Chat(error) => HttpError(error).into_response(),
+        Error::Agent(error) => HttpError(error).into_response(),
         Error::Task(error) => HttpError(error).into_response(),
         Error::Directory(error) => HttpError(error).into_response(),
         Error::Preflight(error) => HttpError(error).into_response(),
@@ -22,7 +22,7 @@ pub(crate) async fn error_response(error: Error) -> Response {
                 Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                 Err(error) => format!("无法读取原始拒绝原因：{error}"),
             };
-            rejected_owned(StatusCode::CONFLICT,"delegation-preview-stale",format!("已确认的 Bot、Map、manager、zone 或材料已失效；本次未发起，请重新预览并确认。原始错误 {status}：{cause}"))
+            rejected_owned(StatusCode::CONFLICT,"delegation-preview-stale",format!("已确认的 Bot、Map、manager、dock 或材料已失效；本次未发起，请重新预览并确认。原始错误 {status}：{cause}"))
         }
     }
 }

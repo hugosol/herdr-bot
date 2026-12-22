@@ -10,9 +10,9 @@
 .scheduler-bot-visibility[aria-pressed="true"] .scheduler-bot-visibility-square { background: var(--nier-info); }
 .scheduler-map-delete-dialog { width: min(calc(100% - 2.5rem), 36rem); color: var(--nier-ink); }
 .scheduler-map-delete-dialog::backdrop { background: color-mix(in srgb, var(--nier-ink) 72%, transparent); }
-.scheduler-map-delete-dialog .zone-dialog__title { overflow-wrap: anywhere; }
-.scheduler-map-delete-dialog .zone-dialog__actions { display: flex; flex-wrap: wrap; }
-.scheduler-map-delete-dialog .zone-dialog__actions > button { flex: 1 1 6rem; min-width: 0; }
+.scheduler-map-delete-dialog .dock-dialog__title { overflow-wrap: anywhere; }
+.scheduler-map-delete-dialog .dock-dialog__actions { display: flex; flex-wrap: wrap; }
+.scheduler-map-delete-dialog .dock-dialog__actions > button { flex: 1 1 6rem; min-width: 0; }
 .scheduler-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 .scheduler-actions > button:where(:not(.nier-button)) { background: var(--nier-surface); }
 .scheduler-layout { display: grid; }

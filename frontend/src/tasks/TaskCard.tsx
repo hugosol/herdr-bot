@@ -87,8 +87,8 @@ export function TaskCard({ task, model, thinking, onLaunch, children }: TaskCard
   const [flipped, setFlipped] = useState(false)
 
   return <li ref={observeCard} className="task-card" data-testid="task-item" data-task-id={task.id} title={task.name}>
-    {onLaunch && <button type="button" className="task-card__launch" data-testid="task-create-chat"
-      aria-label={`发起 Chat：${task.name}`} aria-haspopup="dialog" onClick={onLaunch} />}
+    {onLaunch && <button type="button" className="task-card__launch" data-testid="task-launch-agent"
+      aria-label={`发起 Agent：${task.name}`} aria-haspopup="dialog" onClick={onLaunch} />}
     <button type="button" className="task-card__flip" aria-label={`翻转卡片：${task.name}`}
       aria-pressed={flipped} onClick={() => setFlipped(!flipped)}>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">

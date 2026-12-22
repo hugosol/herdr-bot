@@ -11,7 +11,7 @@ import tui from './herdr-tui/index.mts';
 // external effects happened and whether binding had finished before start.
 const config = { executable: process.execPath, workspace_name: 'default' };
 const request = {
-    agent: 'pi', cwd: 'C:\\work\\项目 one\\', title: 'Chat 01',
+    harness: 'pi', cwd: 'C:\\work\\项目 one\\', title: 'Agent 01',
     env: { LAUNCH: 'with spaces & = 中文' }, args: ['-e', 'a "quote"', '-e', '二'],
 };
 const location = { workspace_id: 'w2', tab_id: 'w2:t2', pane_id: 'w2:p2', terminal_id: 'term_2233' };
@@ -113,10 +113,10 @@ test('TUI selects the configured OMP and Bun for one Tab and refuses a missing p
     const bunDir = join(process.cwd(), 'custom Bun');
     mkdirSync(agentDir);
     mkdirSync(bunDir);
-    const agentPath = join(agentDir, 'omp.cmd');
+    const harnessPath = join(agentDir, 'omp.cmd');
     const bunPath = join(bunDir, 'bun.exe');
-    const launch = () => tui.launch({ ...request, agent: 'omp', args: [], agentPath, bunPath }, config);
-    writeFileSync(agentPath, '');
+    const launch = () => tui.launch({ ...request, harness: 'omp', args: [], harnessPath, bunPath }, config);
+    writeFileSync(harnessPath, '');
     assert.deepEqual(await launch(), { effect: 'not_started', reason: 'unavailable' });
     assert.deepEqual(calls(), []);
     writeFileSync(bunPath, '');
@@ -186,7 +186,7 @@ for (const cwd of ['C:\\', 'C:\\work\\missing']) test(`P4: OMP Resume from ${cwd
         workspace_id: 'w1', tab_id: 'w1:t2', pane_id: 'w1:p2', terminal_id: 'term_12',
     } });
     const args = ['--session', 'C:\\saved histories\\selected.jsonl'];
-    const result = await tui.launch({ ...request, agent: 'omp', args, cwd }, config);
+    const result = await tui.launch({ ...request, harness: 'omp', args, cwd }, config);
     const create = calls().find(([cmd]) => cmd === 'tab');
     assert.equal(create[create.indexOf('--workspace') + 1], 'w1');
     assert.equal(create[create.indexOf('--cwd') + 1], cwd);
@@ -251,7 +251,7 @@ test('P53: a rejected launch can focus its surviving terminal but never a replac
 test('P53: foreground proof can admit OMP while its start command is waiting for readiness', async t => {
     cli(t, { agent: 'omp', pid: 456 });
     writeFileSync('wait-for-proof', '');
-    const result = await tui.launch({ ...request, agent: 'omp', args: [] }, config, binding => {
+    const result = await tui.launch({ ...request, harness: 'omp', args: [] }, config, binding => {
         if (binding.pid === 456 && binding.allowDescendants && existsSync('waiting')) writeFileSync('admitted', '');
     });
     assert.equal(result.effect, 'started');

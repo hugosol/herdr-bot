@@ -1,6 +1,6 @@
 import { defineAgentHost, startedProcess } from '../sdk.mjs';
 
-// The local launcher owns the console and returns the newly created agent's
+// The local launcher owns the console and returns the newly created harness's
 // PID. No redirects or automatic retries: a lost response is not a rejection.
 export default defineAgentHost({
     validateConfig({ port }) {

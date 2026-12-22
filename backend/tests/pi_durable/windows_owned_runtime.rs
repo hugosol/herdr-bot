@@ -1,4 +1,4 @@
-use herdr_bot::windows_owned_runtime::WindowsOwnedRuntime;
+use pi_argonauts::windows_owned_runtime::WindowsOwnedRuntime;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
@@ -24,9 +24,9 @@ use windows_sys::Win32::System::Threading::{
 const WAIT: Duration = Duration::from_secs(4);
 
 // S2: real Node and a detached tool, with independently observed file effects
-// and process handles. Sharing one Job across Chats would also stop the sibling.
+// and process handles. Sharing one Job across Agents would also stop the sibling.
 #[test]
-fn releasing_one_chat_stops_only_its_tree() {
+fn releasing_one_agent_stops_only_its_tree() {
     let first = Fixture::new();
     let second = Fixture::new();
     let a = first.start_tree();
@@ -78,8 +78,8 @@ fn owner_exit(test: &str, forced: bool) {
 // `detached: true` alone does not ask Windows to break away from a Job.
 // This tool, invoked by real Node, actually requests the native flag.
 #[test]
-fn tool_cannot_break_away_from_its_chat() {
-    const TEST: &str = "tool_cannot_break_away_from_its_chat";
+fn tool_cannot_break_away_from_its_agent() {
+    const TEST: &str = "tool_cannot_break_away_from_its_agent";
     if env::var_os(ROLE).as_deref() == Some(OsStr::new("breakaway")) {
         let result = Command::new(node())
             .args(["-e", "require('node:fs').writeFileSync('probe-ready', String(process.pid)); setTimeout(() => {}, 12000)"])
@@ -222,7 +222,7 @@ fn passes_literal_arguments_and_uses_the_configured_directory() {
     fs::create_dir(&cwd).unwrap();
     let args = [
         "-e",
-        "require('node:fs').writeFileSync('cwd-effect', 'exact zone'); process.stdout.write(JSON.stringify(process.argv.slice(1))); process.stderr.write('diagnostic');",
+        "require('node:fs').writeFileSync('cwd-effect', 'exact dock'); process.stdout.write(JSON.stringify(process.argv.slice(1))); process.stderr.write('diagnostic');",
         "",
         r#"with spaces\"#,
         r#"embedded\"quote"#,
@@ -235,7 +235,7 @@ fn passes_literal_arguments_and_uses_the_configured_directory() {
     runtime.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
     assert_eq!(stdout, r#"["","with spaces\\","embedded\\\"quote"]"#);
     assert_eq!(stderr, "diagnostic");
-    assert_eq!(fs::read(cwd.join("cwd-effect")).unwrap(), b"exact zone");
+    assert_eq!(fs::read(cwd.join("cwd-effect")).unwrap(), b"exact dock");
 }
 
 const ROLE: &str = "HERDR_OWNED_RUNTIME_TEST_ROLE";

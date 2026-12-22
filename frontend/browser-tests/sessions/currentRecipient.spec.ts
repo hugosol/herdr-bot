@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { postChatAgent, registerChat, startLoopbackHttpServer, startServer } from '../support/support'
+import { postAsAgent, registerAgent, startLoopbackHttpServer, startServer } from '../support/support'
 
 // AH06: the packaged page must consume both the initial snapshot and live
 // increments. A short round can change the sequence without changing state.
@@ -12,20 +12,20 @@ test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，�
   })
   try {
     const cwd = server.cwd
-    const online = await registerChat(server, 'observed', { agentType: 'pi', cwd, sessionName: '仅上报' })
-    const connected = await registerChat(server, 'receiver', {
-      agentType: 'pi', cwd, sessionName: '接收方', inputPort: Number(new URL(receiver.baseURL).port),
+    const online = await registerAgent(server, 'observed', { harness: 'pi', cwd, sessionName: '仅上报' })
+    const connected = await registerAgent(server, 'receiver', {
+      harness: 'pi', cwd, sessionName: '接收方', inputPort: Number(new URL(receiver.baseURL).port),
       forkSources: [{ kind: 'fork', sessionId: 'receiver', parentSessionId: 'observed' }],
     })
-    expect(connected.chatId).toBe(online.chatId)
+    expect(connected.agentId).toBe(online.agentId)
     const report = async (kind: string, value: string, roundSequence: number) => {
-      const response = await postChatAgent(server, '/api/sessions/events', connected, { kind, data: { value, roundSequence } })
+      const response = await postAsAgent(server, '/api/sessions/events', connected, { kind, data: { value, roundSequence } })
       expect(response.status).toBe(200)
     }
     await report('state', 'idle', 0)
     const stream = page.waitForResponse(response => response.url() === `${server.baseURL}/api/sessions/events`)
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'chat', exact: true }).click()
+    await page.getByRole('tab', { name: 'agent', exact: true }).click()
     expect((await stream).headers()['content-type']).toContain('text/event-stream')
     const observer = page.getByTestId('session-card').filter({ hasText: '仅上报' })
     const card = page.getByTestId('session-card').filter({ hasText: '接收方' })
@@ -43,7 +43,7 @@ test('AH06 AH11 AH12 接入可投递性与轮次来自公开快照和增量，�
     await report('heartbeat', 'awaiting-input', 2)
     await expect(observer.getByText('0', { exact: true })).toBeVisible()
     // Observe a later SSE event before judging the duplicate heartbeat.
-    const update = await postChatAgent(server, '/api/sessions/events', online, {
+    const update = await postAsAgent(server, '/api/sessions/events', online, {
       kind: 'state', data: { value: 'working', roundSequence: 1 },
     })
     expect(update.status).toBe(200)

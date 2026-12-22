@@ -20,8 +20,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       if (viewport.width <= 1100 && await back.isVisible()) await back.click()
     }
     server = await startServer({ separateCwd: true, herdr: {} })
-    await page.goto(`${server.baseURL}?layout=expanded`)
-    if (viewport.width <= 700) await page.getByRole('button', { name: '展开导航' }).click()
+    await page.goto(server.baseURL)
+    if (viewport.width === 390) await page.getByRole('button', { name: '展开导航' }).click()
     await page.getByTestId('tab-scheduler').click()
     await expect(page.getByTestId('scheduler-empty')).toBeVisible()
     await expect(page.getByTestId('scheduler-bot-empty')).toBeVisible()
@@ -40,8 +40,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     }
     for (const name of ['weather-capability.json', 'quota-capability.json', 'summary-capability.json']) fs.copyFileSync(path.join(examples, 'bots', name), path.join(root, 'capabilities', name))
     await server.restart()
-    await page.goto(`${server.baseURL}?layout=expanded`)
-    if (viewport.width <= 700) await page.getByRole('button', { name: '展开导航' }).click()
+    await page.goto(server.baseURL)
+    if (viewport.width === 390) await page.getByRole('button', { name: '展开导航' }).click()
     await page.getByTestId('tab-scheduler').click()
     await expect(page.getByTestId('scheduler-map-list').locator('[data-map-file]')).toHaveText(['另一张出行计划（人工示例）', '出行准备核对（人工示例）'])
     await page.getByRole('button', { name: '出行准备核对（人工示例）', exact: true }).click()

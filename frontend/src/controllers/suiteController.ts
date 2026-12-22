@@ -16,7 +16,7 @@ export function suiteOption(suite: Suite) {
 export type SuiteFixedExtension = {
   id: string
   label: string
-  agent: 'omp' | 'pi'
+  harness: 'omp' | 'pi'
   kind: 'fixed'
   entrypoint: string
   roles: ('standalone' | 'manager' | 'node' | 'chief' | 'chief-delegated')[]
@@ -61,7 +61,7 @@ export function parseDefinition(text: string): SuiteDefinition | null {
 
 function isFixedExtension(value: unknown): value is SuiteFixedExtension {
   return isObject(value) && typeof value.id === 'string' && typeof value.label === 'string'
-    && (value.agent === 'omp' || value.agent === 'pi')
+    && (value.harness === 'omp' || value.harness === 'pi')
     && value.kind === 'fixed' && typeof value.entrypoint === 'string'
     && Array.isArray(value.roles) && value.roles.every(role => role === 'standalone' || role === 'manager' || role === 'node' || role === 'chief' || role === 'chief-delegated')
 }

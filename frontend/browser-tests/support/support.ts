@@ -1,8 +1,8 @@
 /**
- * 真实浏览器验收的支撑设施：启动隔离的真实 herdr-bot 进程。
+ * 真实浏览器验收的支撑设施：启动隔离的真实 pi-argonauts 进程。
  *
  * 每个测试使用独立临时目录与 Task 存储文件；页面、公开 HTTP 接口与进程重启都来自交付二进制，
- * 不经过任何前端 mock。Herdr / agent 控制不在本票范围，固定操作指向安全夹具即可。
+ * 不经过任何前端 mock。Herdr / harness 控制不在本票范围，固定操作指向安全夹具即可。
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -22,7 +22,7 @@ const repoRoot = path.resolve(here, '../../..')
 const targetDirectory = process.env.CARGO_TARGET_DIR
   ? path.resolve(process.env.CARGO_TARGET_DIR)
   : path.join(repoRoot, 'backend', 'target')
-const binary = path.join(targetDirectory, 'debug', 'herdr-bot.exe')
+const binary = path.join(targetDirectory, 'debug', 'pi-argonauts.exe')
 const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
 const localConfigName = 'config.toml'
@@ -30,8 +30,7 @@ const localConfigName = 'config.toml'
 export type TaskView = {
   id: string
   name: string
-  chatName: string
-  agent: string
+  harness: string
   taskType: string
   model: string
   thinking: string
@@ -54,6 +53,7 @@ export type StartServerOptions = {
   separateCwd?: boolean
   /** Start without a local file. Append these declarations to the isolated fixture roots. */
   firstRunSetup?: string
+  nodePath?: string
   herdr?: HerdrFixtureSetup
   history?: HistoryFixture[]
   /** Axum 数值监听地址；普通入口只允许 127/8 或 [::1]，非回环仅供 startManualServer。 */
@@ -95,50 +95,50 @@ export function writeSuite(server: E2EServer, suite: {
   return directory
 }
 
-export type ChatConnection = { chatId: string; token: string }
+export type AgentConnection = { agentId: string; token: string }
 
-export function fixtureChatConnection(server: E2EServer, select: { sessionId: string } | { chatId: string }): ChatConnection {
-  const receipts = readHerdrRecords(path.join(path.dirname(server.configPath), 'herdr', 'chat-registrations.jsonl'))
-  const match = receipts.findLast(row => 'chatId' in select ? row.chatId === select.chatId : row.sessionId === select.sessionId)
-  if (typeof match?.chatId !== 'string' || typeof match.token !== 'string') {
+export function fixtureAgentConnection(server: E2EServer, select: { sessionId: string } | { agentId: string }): AgentConnection {
+  const receipts = readHerdrRecords(path.join(path.dirname(server.configPath), 'herdr', 'agent-registrations.jsonl'))
+  const match = receipts.findLast(row => 'agentId' in select ? row.agentId === select.agentId : row.sessionId === select.sessionId)
+  if (typeof match?.agentId !== 'string' || typeof match.token !== 'string') {
     throw new Error(`No trusted registration for ${JSON.stringify(select)}`)
   }
-  return { chatId: match.chatId, token: match.token }
+  return { agentId: match.agentId, token: match.token }
 }
 
-export function fixtureChatId(server: E2EServer, sessionId: string): string {
-  return fixtureChatConnection(server, { sessionId }).chatId
+export function fixtureAgentId(server: E2EServer, sessionId: string): string {
+  return fixtureAgentConnection(server, { sessionId }).agentId
 }
 
 export function postWorkflowFixture(server: E2EServer, route: string, data: object): Promise<Response> {
   if (route.startsWith('/api/workflow/node/')) {
-    if (!('chatId' in data) || typeof data.chatId !== 'string') throw new Error(`Missing Chat actor for ${route}`)
-    return postChatAgent(server, route, fixtureChatConnection(server, { chatId: data.chatId }), data)
+    if (!('agentId' in data) || typeof data.agentId !== 'string') throw new Error(`Missing Agent actor for ${route}`)
+    return postAsAgent(server, route, fixtureAgentConnection(server, { agentId: data.agentId }), data)
   }
   return fetch(`${server.baseURL}${route}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
   })
 }
 
-export function postChatAgent(server: E2EServer, route: string, { chatId, token }: ChatConnection, data: object): Promise<Response> {
+export function postAsAgent(server: E2EServer, route: string, { agentId, token }: AgentConnection, data: object): Promise<Response> {
   return fetch(`${server.baseURL}${route}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-herdr-chat-id': chatId, authorization: `Bearer ${token}` },
-    body: JSON.stringify({ ...data, chatId }),
+    headers: { 'content-type': 'application/json', 'x-argo-agent-id': agentId, authorization: `Bearer ${token}` },
+    body: JSON.stringify({ ...data, agentId }),
   })
 }
 
-export async function confirmChatAdmission(server: E2EServer, connection: ChatConnection): Promise<void> {
-  const response = await postChatAgent(server, '/api/sessions/events', connection, { kind: 'heartbeat' })
-  if (!response.ok) throw new Error(`Chat admission heartbeat rejected: ${response.status} ${await response.text()}`)
+export async function confirmAgentAdmission(server: E2EServer, connection: AgentConnection): Promise<void> {
+  const response = await postAsAgent(server, '/api/sessions/events', connection, { kind: 'heartbeat' })
+  if (!response.ok) throw new Error(`Agent admission heartbeat rejected: ${response.status} ${await response.text()}`)
 }
 
-export async function retireChat(server: E2EServer, connection: ChatConnection): Promise<void> {
-  const response = await postChatAgent(server, '/api/sessions/events', connection, { kind: 'unregister' })
-  if (!response.ok) throw new Error(`Chat unregister rejected: ${response.status} ${await response.text()}`)
+export async function retireAgent(server: E2EServer, connection: AgentConnection): Promise<void> {
+  const response = await postAsAgent(server, '/api/sessions/events', connection, { kind: 'unregister' })
+  if (!response.ok) throw new Error(`Agent unregister rejected: ${response.status} ${await response.text()}`)
 }
 
-export async function registerChat(server: E2EServer, sessionId: string, data: object): Promise<ChatConnection> {
+export async function registerAgent(server: E2EServer, sessionId: string, data: object): Promise<AgentConnection> {
   const directory = path.join(path.dirname(server.configPath), 'herdr')
   const controlled = 'launch' in data && !('inputPort' in data) && fs.existsSync(path.join(directory, 'input_port.txt'))
   if (controlled) data = { ...data, inputPort: Number(fs.readFileSync(path.join(directory, 'input_port.txt'), 'utf8')) }
@@ -146,11 +146,11 @@ export async function registerChat(server: E2EServer, sessionId: string, data: o
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ kind: 'register', sessionId, data: { forkSources: [{ kind: 'root', sessionId }], ...data } }),
   })
-  if (!response.ok) throw new Error(`Chat registration rejected: ${response.status} ${await response.text()}`)
-  const { chatId, token } = await response.json()
-  if (typeof chatId !== 'string' || typeof token !== 'string') throw new Error('Missing registration credentials')
-  if (controlled) fs.appendFileSync(path.join(directory, 'chat-registrations.jsonl'), JSON.stringify({ sessionId, chatId, token }) + '\n', { mode: 0o600 })
-  return { chatId, token }
+  if (!response.ok) throw new Error(`Agent registration rejected: ${response.status} ${await response.text()}`)
+  const { agentId, token } = await response.json()
+  if (typeof agentId !== 'string' || typeof token !== 'string') throw new Error('Missing registration credentials')
+  if (controlled) fs.appendFileSync(path.join(directory, 'agent-registrations.jsonl'), JSON.stringify({ sessionId, agentId, token }) + '\n', { mode: 0o600 })
+  return { agentId, token }
 }
 
 /** Update scheduler fixture settings without introducing a second TOML table. */
@@ -237,7 +237,7 @@ function writeConfig(
   listenAddr: string,
   cwd: string,
 ): string {
-  const configPath = path.join(directory, 'herdr-bot.toml')
+  const configPath = path.join(directory, 'pi-argonauts.toml')
   const command = herdr.executable ?? 'unused-herdr.exe'
   const herdrLines = [
     '[core.agent_host]',
@@ -303,7 +303,7 @@ async function waitForEndpoint(url: string): Promise<void> {
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  throw new Error(`herdr-bot 没有在 20 秒内开始提供接口：${url}`)
+  throw new Error(`pi-argonauts 没有在 20 秒内开始提供接口：${url}`)
 }
 
 type ServerProcess = {
@@ -321,7 +321,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
       ...process.env,
       ...Object.fromEntries(['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'OMP_CODING_AGENT_DIR', 'PI_CODING_AGENT_DIR'].map(key => [key, path.join(path.dirname(configPath), 'environment', key)])),
       HERDR_FIXTURE_DIR: path.join(path.dirname(configPath), 'herdr'),
-      HERDR_BOT_FIXTURE_RECORD_DIR: path.join(path.dirname(configPath), 'operations'),
+      PI_ARGONAUTS_FIXTURE_RECORD_DIR: path.join(path.dirname(configPath), 'operations'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -333,7 +333,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
   const timer = setTimeout(() => {
     if (settled) return
     settled = true
-    listening.reject(new Error(`herdr-bot 没有在 30 秒内打印监听端口：\n${log.join('')}`))
+    listening.reject(new Error(`pi-argonauts 没有在 30 秒内打印监听端口：\n${log.join('')}`))
   }, 30_000)
 
   const reader = readline.createInterface({ input: child.stdout })
@@ -359,7 +359,7 @@ function startProcess(configPath: string, executable: string, cwd: string): Serv
     if (settled) return
     settled = true
     clearTimeout(timer)
-    listening.reject(new Error(`herdr-bot 提前退出（code ${code}）：\n${log.join('')}`))
+    listening.reject(new Error(`pi-argonauts 提前退出（code ${code}）：\n${log.join('')}`))
   })
   return { child, get port() { return port }, diagnostics: () => log.join(''), listening: listening.promise }
 }
@@ -381,8 +381,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<E2E
 
 /** 仅显式手动验收入口授权真实网卡监听；普通 helper 永不接受此授权。 */
 export async function startManualServer(options: StartServerOptions = {}): Promise<E2EServer> {
-  if (process.env.HERDR_BOT_MANUAL_NETWORK !== '1') {
-    throw new Error('真实网卡验收需要 HERDR_BOT_MANUAL_NETWORK=1；请运行 npm run test:browser:manual。')
+  if (process.env.PI_ARGONAUTS_MANUAL_NETWORK !== '1') {
+    throw new Error('真实网卡验收需要 PI_ARGONAUTS_MANUAL_NETWORK=1；请运行 npm run test:browser:manual。')
   }
   return startServerImpl(options, options.listenAddr ?? '127.0.0.1:0')
 }
@@ -402,7 +402,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     throw new Error('缺少打包页面；请先在 frontend 目录执行 npm run build。')
   }
 
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot browser '))
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts browser '))
   const storageFile = path.join(directory, 'tasks.json')
   const metadataFile = path.join(directory, 'task-options.toml')
   const herdrDirectory = path.join(directory, 'herdr')
@@ -420,15 +420,21 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
     const localConfigPath = path.join(directory, localConfigName)
     const dataDirectory = path.join(cwd, '.data')
     const roots = `data = '${dataDirectory}'\nbrowser_extensions = '${extensionDirectory}'\n`
-    const environment = `[environment.core.node]\npath = '${process.execPath}'\n`
-    const setup = options.firstRunSetup === undefined ? '' : `[config.core.roots]\n${roots}${options.firstRunSetup}`
-    fs.writeFileSync(path.join(directory, 'setup.toml'), environment + setup)
+    const node = `[core.node]
+required = true
+[core.node.executable]
+type = 'file'
+entry = '${options.nodePath ?? process.execPath}'
+check_params = ["--version"]
+`
+    const setup = options.firstRunSetup === undefined ? '' : `[core.browser.config.core.roots]\n${roots}${options.firstRunSetup}`
+    fs.writeFileSync(path.join(directory, 'setup.toml'), node + setup)
     if (options.firstRunSetup === undefined) fs.writeFileSync(localConfigPath, `[core.roots]\n${roots}`)
     else {
       const suite = path.join(directory, 'meta-data', 'suites', 'translate')
       fs.mkdirSync(suite, { recursive: true })
       fs.writeFileSync(path.join(suite, 'suite.json'), JSON.stringify({ name: 'Translate', harness: 'omp' }))
-      fs.writeFileSync(path.join(suite, 'setup.toml'), '[config.features.translate]\nroot = "/*unset*/"\n')
+      fs.writeFileSync(path.join(suite, 'setup.toml'), '[features.translate.config]\nfeatures.translate.root = "/*unset*/"\n')
     }
     if (options.history) {
       const { createHistory } = await import('./history')
@@ -509,11 +515,11 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
 
     const server: E2EServer = {
       get baseURL() {
-        if (running === null) throw new Error('herdr-bot 进程未运行')
+        if (running === null) throw new Error('pi-argonauts 进程未运行')
         return `http://${localHost}:${running.port}`
       },
       urlForHost(host: string) {
-        if (running === null) throw new Error('herdr-bot 进程未运行')
+        if (running === null) throw new Error('pi-argonauts 进程未运行')
         return `http://${host}:${running.port}`
       },
       storageFile,
@@ -603,7 +609,7 @@ async function startServerImpl(options: StartServerOptions, listenAddr: string):
       }
       await exited.promise
       if (child.exitCode === null && child.signalCode === null) {
-        throw new Error('herdr-bot 测试进程没有在 5 秒内退出')
+        throw new Error('pi-argonauts 测试进程没有在 5 秒内退出')
       }
       running = null
     } finally {

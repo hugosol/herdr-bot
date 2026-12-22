@@ -5,7 +5,7 @@
 //! 的接受与拒绝类别、启动期配置决定的实际到期输出、后端对「取消 vs 到期」的唯一裁定、最近结果的可读性，
 //! 以及共享观察流（`GET /api/sessions/events`）的首帧与关机完整状态事件。
 //!
-//! **绝不真的关机**：全部用例都经 `herdr_bot::app_with_power_off` 注入记录型关机动作（既有接缝的替身），
+//! **绝不真的关机**：全部用例都经 `pi_argonauts::app_with_power_off` 注入记录型关机动作（既有接缝的替身），
 //! 它只记录调用次数并按用例指定返回成功、失败或停在「执行已开始」；不接触任何系统调用。真实 Win32 动作
 //! 只在 `src/shutdown/power_off.rs` 的非关单元测试与一次性人工验收里出现。
 //!
@@ -24,7 +24,7 @@ use axum::body::Body;
 use axum::http::StatusCode;
 use common::sse::{SseConnection, SseFrame};
 use common::{FixtureTree, HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
-use herdr_bot::{PowerOff, PowerOffFailure};
+use pi_argonauts::{PowerOff, PowerOffFailure};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
@@ -155,12 +155,12 @@ impl ShutdownServer {
 
     /// 用**给定配置**装配应用：缺段旧配置的用例从这里进来。
     async fn start_with_config(
-        config: herdr_bot::Config,
+        config: pi_argonauts::Config,
         double: Arc<RecordingPowerOff>,
         storage: common::TempDir,
     ) -> Self {
         let power_off: Arc<dyn PowerOff> = double.clone();
-        let app = herdr_bot::app_with_power_off(&config, power_off);
+        let app = pi_argonauts::app_with_power_off(&config, power_off);
         Self {
             server: TestServer::start_app(app).await,
             double,
@@ -282,7 +282,7 @@ fn assert_shutdown_shape(view: &Value) {
     for key in object.keys() {
         assert!(
             [
-                "monitoredChatIds",
+                "monitoredAgentIds",
                 "arrangementId",
                 "phase",
                 "deadline",
@@ -293,7 +293,7 @@ fn assert_shutdown_shape(view: &Value) {
         );
     }
     assert!(
-        object["monitoredChatIds"].is_array(),
+        object["monitoredAgentIds"].is_array(),
         "监听集合必须可读（没有监听时就是空集合）：{view}"
     );
     assert!(
@@ -420,7 +420,7 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     let first = observer.first_shutdown();
     assert_eq!(first["phase"], json!("none"), "启动时没有安排：{first}");
     assert_eq!(
-        first["monitoredChatIds"],
+        first["monitoredAgentIds"],
         json!([]),
         "没有监听时提供权威空集合：{first}"
     );
@@ -431,7 +431,7 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     assert_wire_order(
         &observer.first.raw,
         &[
-            "monitoredChatIds",
+            "monitoredAgentIds",
             "arrangementId",
             "phase",
             "deadline",
@@ -440,12 +440,12 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     );
 
     // 会话增量仍是原来的语义：注册、状态变化、注销各自产生自己那一种帧。
-    let chat = common::ChatCredentials::register(server.addr(), "s-manual", json!({
-        "cwd": "/work/manual", "agentType": "pi", "sessionName": "手动关机用例"
+    let agent = common::AgentCredentials::register(server.addr(), "s-manual", json!({
+        "cwd": "/work/manual", "harness": "pi", "sessionName": "手动关机用例"
     })).await;
     let upsert = observer.next_named().await;
     upsert.named("upsert");
-    assert_eq!(upsert.json()["session"]["chatId"], chat.chat_id);
+    assert_eq!(upsert.json()["session"]["agentId"], agent.agent_id);
     assert_eq!(upsert.json()["session"]["sessionId"], json!("s-manual"));
     assert!(
         upsert.json().get("shutdown").is_none(),
@@ -458,11 +458,11 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
         "首帧已经取过，不会因为后来的增量而改变"
     );
 
-    let response = chat.event(server.addr(), "unregister", None).await;
+    let response = agent.event(server.addr(), "unregister", None).await;
     assert_eq!(response.status, 200, "注销应被接受：{}", response.body);
     let remove = observer.next_named().await;
     remove.named("remove");
-    assert_eq!(remove.json(), json!({"chatId":chat.chat_id,"agentType":"pi","sessionId":"s-manual"}));
+    assert_eq!(remove.json(), json!({"agentId":agent.agent_id,"harness":"pi","sessionId":"s-manual"}));
 }
 
 /// 验收 P37、P46、P31：一次手动开始意图建立唯一安排，整个生命周期以完整关机状态事件下发，
@@ -496,7 +496,7 @@ async fn a_manual_start_forms_one_arrangement_and_its_lifecycle_arrives_as_compl
         "终局不再有截止时间：{issued}"
     );
     assert_eq!(
-        issued["monitoredChatIds"],
+        issued["monitoredAgentIds"],
         json!([]),
         "监听集合仍然可读：{issued}"
     );
@@ -590,7 +590,7 @@ working_directory = '.'
 project = '{}'
 "#, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let storage = common::TempDir::new("legacy shutdown defaults");
-    let config = herdr_bot::Config::from_toml_at(&legacy, &storage.path().join("shutdown-defaults.toml"))
+    let config = pi_argonauts::Config::from_toml_at(&legacy, &storage.path().join("shutdown-defaults.toml"))
         .expect("缺 [shutdown] 段的旧配置必须仍可加载");
     let server = ShutdownServer::start_with_config(config, RecordingPowerOff::succeeding(), storage).await;
     let response = server.start_shutdown().await;
@@ -861,10 +861,10 @@ async fn the_shutdown_commands_close_their_request_face_and_keep_no_immediate_al
 
 /// 验收 P37：交付装配（真实的 Win32 动作）同样注册这两条命令；探测只用 GET，不产生任何副作用。
 #[tokio::test]
-async fn the_production_assembly_registers_chath_shutdown_commands() {
+async fn the_production_assembly_registers_both_shutdown_commands() {
     let storage = common::TempDir::new("shutdown routes");
     let config = common::config(Path::new("unused.bat"), storage.path());
-    let app = herdr_bot::app(&config);
+    let app = pi_argonauts::app(&config);
 
     for path in [START, CANCEL] {
         let request = axum::http::Request::builder()
@@ -905,7 +905,7 @@ async fn an_arrangement_forms_while_a_fixed_operation_holds_the_execution_permit
 
     let double = RecordingPowerOff::succeeding();
     let power_off: Arc<dyn PowerOff> = double.clone();
-    let app = herdr_bot::app_with_power_off(&config, power_off);
+    let app = pi_argonauts::app_with_power_off(&config, power_off);
     let server = TestServer::start_app(app).await;
 
     // 长跑夹具占住执行资格（正对照：单次“启动”确实产生一次调用记录）。
@@ -995,11 +995,11 @@ fn diagnostics_of_the_exercised_expiry_path_are_machine_assertable() {
     );
 
     assert!(
-        log.contains("[herdr-bot] 关机状态：invoked"),
+        log.contains("[pi-argonauts] 关机状态：invoked"),
         "到期成功必须留下 invoked 类别：\n{log}"
     );
     assert!(
-        log.contains("[herdr-bot] 关机状态：failed step=privilege error=")
+        log.contains("[pi-argonauts] 关机状态：failed step=privilege error=")
             && log.contains(FAILURE_DETAIL),
         "到期失败必须留下 failed 类别与系统原始错误（详情只出现在这里）：\n{log}"
     );

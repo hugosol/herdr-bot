@@ -2,8 +2,8 @@
 //!
 //! 它模仿 herdr CLI 的命令行形状与新行分隔 JSON 响应，并按自己的可执行文件所在目录读取
 //! `workspaces.json` / `behavior.json`、写下 `calls.jsonl` 与 `tabs.jsonl`。测试把本二进制复制
-//! 到独立临时目录后，把 `[core.herdr] executable` 指向副本：于是 herdr-bot 走的是**同一套生产调用
-//! 包装层**（逐参数启动、无 Shell），而外部记录来自这个独立进程，不由 herdr-bot 的计算路径生成。
+//! 到独立临时目录后，把 `[core.herdr] executable` 指向副本：于是 pi-argonauts 走的是**同一套生产调用
+//! 包装层**（逐参数启动、无 Shell），而外部记录来自这个独立进程，不由 pi-argonauts 的计算路径生成。
 //!
 //! 支持的命令与行为：
 //! - `workspace list`
@@ -26,7 +26,7 @@
 //!
 //! 自动启动报告使用 `launch_endpoint.txt` 中的实际回环后端。`manual_launch_events` 保留测试对
 //! 报告的控制；否则 TUI 依次发送 identity、register、带凭据的 idle state 和 ready。成功登记的
-//! `{sessionId,chatId,token}` 追加到私有 `chat-registrations.jsonl`，不会进入调用记录或 CLI
+//! `{sessionId,agentId,token}` 追加到私有 `agent-registrations.jsonl`，不会进入调用记录或 CLI
 //! 响应。关闭已登记的 Tab 时，以该次启动的凭据注销，而不是按原生会话 ID 查找当前登记。
 //!
 //! `behavior.json` 可延迟或拒绝启动阶段：`workspace_list_delay_ms`、`tab_create_delay_ms`、
@@ -52,8 +52,8 @@ mod app_transport;
 
 use serde_json::{Value, json};
 
-#[path = "herdr-fixture/chat_app.rs"]
-mod chat_app;
+#[path = "herdr-fixture/agent_app.rs"]
+mod agent_app;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -89,8 +89,8 @@ fn main() {
     // Include unsupported commands: a test must see attempted confirmation or
     // other bypasses even when this controlled host does not implement them.
     record("invocations.jsonl", json!({"argv":args}));
-    if chat_app::selected() {
-        chat_app::dispatch(&args);
+    if agent_app::selected() {
+        agent_app::dispatch(&args);
         return;
     }
     match args.first().map(String::as_str) {
@@ -172,7 +172,7 @@ fn wait_for_gate(gate: &Value, subject: &str) {
     }
 }
 
-/// 追加一条外部调用记录；测试只读这个文件，不读 herdr-bot 的进程内状态。
+/// 追加一条外部调用记录；测试只读这个文件，不读 pi-argonauts 的进程内状态。
 fn record(file: &str, entry: Value) {
     let path = data_dir().join(file);
     let mut file = OpenOptions::new()
@@ -308,7 +308,7 @@ fn tab_create(args: &[String]) {
     let suffix = unique_suffix();
     let tab_id = format!("{workspace}:t{suffix}");
     let pane_id = format!("{workspace}:p{suffix}");
-    if let Some(launch) = args.iter().find_map(|arg| arg.strip_prefix("HERDR_BOT_LAUNCH_ID=")) {
+    if let Some(launch) = args.iter().find_map(|arg| arg.strip_prefix("PI_ARGONAUTS_LAUNCH_ID=")) {
         record("tab-launches.jsonl", json!({"pane":pane_id,"launch":launch}));
     }
     record(
@@ -412,7 +412,7 @@ fn agent_start(args: &[String]) {
             return;
         }
         Some("refusal-text") => {
-            eprintln!("agent_pane_busy: AgentStartRejected");
+            eprintln!("agent_pane_busy: HarnessStartRejected");
             process::exit(1);
         }
         Some("lost-reply") => {
@@ -425,7 +425,7 @@ fn agent_start(args: &[String]) {
         std::path::Path::new(&pair[1]).components().any(|component| {
             let name = component.as_os_str().to_string_lossy();
             let id = name.trim_end_matches(".ts");
-            ["chief-chat", "chief-report", "manager-chat", "node-chat"].iter()
+            ["chief-agent", "chief-report", "manager-agent", "node-agent"].iter()
                 .any(|role| id == *role || id.strip_prefix(kind.as_str()).and_then(|id| id.strip_prefix('-')) == Some(*role))
         }));
     report_launch(&behavior, &started, business);
@@ -536,9 +536,9 @@ fn agent_get(args: &[String]) {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatRegistration<S = String> {
+struct AgentRegistration<S = String> {
     session_id: S,
-    chat_id: String,
+    agent_id: String,
     token: String,
 }
 
@@ -546,7 +546,7 @@ struct ChatRegistration<S = String> {
 #[serde(tag = "outcome", rename_all = "lowercase", rename_all_fields = "camelCase")]
 enum SessionEventResponse {
     Accepted,
-    Registered { chat_id: String, token: String },
+    Registered { agent_id: String, token: String },
 }
 
 #[derive(serde::Serialize)]
@@ -580,8 +580,8 @@ fn post_session_event(
     stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
     // HTTP/1.0 with a closed connection keeps the response body unchunked.
     write!(stream, "POST /api/sessions/events HTTP/1.0\r\nHost: {peer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len()).ok()?;
-    if let Some((chat_id, token)) = credentials {
-        write!(stream, "x-herdr-chat-id: {chat_id}\r\nauthorization: Bearer {token}\r\n").ok()?;
+    if let Some((agent_id, token)) = credentials {
+        write!(stream, "x-argo-agent-id: {agent_id}\r\nauthorization: Bearer {token}\r\n").ok()?;
     }
     stream.write_all(b"\r\n").ok()?;
     stream.write_all(&body).ok()?;
@@ -596,7 +596,7 @@ fn post_session_event(
 
 fn owner_path(launch_id: &str) -> Option<PathBuf> {
     (!launch_id.is_empty() && launch_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
-        .then(|| data_dir().join(format!("chat-owner-{launch_id}.json")))
+        .then(|| data_dir().join(format!("agent-owner-{launch_id}.json")))
 }
 
 fn write_private_record(path: PathBuf, value: &impl serde::Serialize, append: bool) {
@@ -636,7 +636,7 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
     let pid = &agent["pid"];
     let kind = reference.get("agent").unwrap_or(&agent["agent"]);
     let cwd = setting("foreground_cwd").unwrap_or(&agent["cwd"]);
-    let report = json!({"launchId":launch,"agentType":kind,"cwd":cwd,
+    let report = json!({"launchId":launch,"harness":kind,"cwd":cwd,
         "pid":pid,"sessionFile":file});
     let identity = NativeEvent { kind: "launch_identity", session_id: &id, data: &report };
     if matches!(post_session_event(peer, &identity, None), Some(SessionEventResponse::Accepted)) {
@@ -645,7 +645,7 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
             process::exit(1);
         }
         let fork_sources = setting("fork_sources").cloned().unwrap_or_else(|| json!([{"kind":"root","sessionId":id}]));
-        let mut register = json!({"cwd":cwd,"agentType":kind,"sessionFile":file,"pid":pid,"business":business,
+        let mut register = json!({"cwd":cwd,"harness":kind,"sessionFile":file,"pid":pid,"business":business,
             "forkSources":fork_sources,"launch":{"launchId":launch}});
         if let Some(name) = setting("session_name") { register["sessionName"] = name.clone(); }
         if let Some(port) = settings.get("input_port") {
@@ -654,15 +654,15 @@ fn report_launch(settings: &Value, agent: &Value, business: bool) {
             register["inputPort"] = json!(port.trim().parse::<u16>().unwrap());
         }
         let request = NativeEvent { kind: "register", session_id: &id, data: &register };
-        if let Some(SessionEventResponse::Registered { chat_id, token }) = post_session_event(peer, &request, None) {
-            let registration = ChatRegistration { session_id: &id, chat_id, token };
+        if let Some(SessionEventResponse::Registered { agent_id, token }) = post_session_event(peer, &request, None) {
+            let registration = AgentRegistration { session_id: &id, agent_id, token };
             let path = owner_path(launch).expect("valid trusted fixture launch ID");
             write_private_record(path, &(&registration, &report), false);
             let mut record = serde_json::to_value(&registration).unwrap();
             record["target"] = agent["name"].clone();
-            write_private_record(data_dir().join("chat-registrations.jsonl"), &record, true);
-            let idle = json!({"kind":"state","chatId":registration.chat_id,"data":{"value":"idle"}});
-            let _ = post_session_event(peer, &idle, Some((&registration.chat_id, &registration.token)));
+            write_private_record(data_dir().join("agent-registrations.jsonl"), &record, true);
+            let idle = json!({"kind":"state","agentId":registration.agent_id,"data":{"value":"idle"}});
+            let _ = post_session_event(peer, &idle, Some((&registration.agent_id, &registration.token)));
         }
     }
     // A rejected admission must not hide native readiness diagnostics.
@@ -675,11 +675,11 @@ fn end_launch(tab: &str) {
     let Some(launch) = launch_correlation(agent["pane_id"].as_str().unwrap()) else { return; };
     let Some(path) = launch["launch"].as_str().and_then(owner_path) else { return; };
     let Ok(contents) = fs::read(path) else { return; };
-    let (registration, report): (ChatRegistration, Value) = serde_json::from_slice(&contents)
+    let (registration, report): (AgentRegistration, Value) = serde_json::from_slice(&contents)
         .expect("read private fixture launch owner");
     let _ = post_session_event(peer, &NativeEvent { kind: "launch_ended", session_id: &registration.session_id, data: &report }, None);
-    let unregister = json!({"kind":"unregister","chatId":registration.chat_id});
-    let _ = post_session_event(peer, &unregister, Some((&registration.chat_id, &registration.token)));
+    let unregister = json!({"kind":"unregister","agentId":registration.agent_id});
+    let _ = post_session_event(peer, &unregister, Some((&registration.agent_id, &registration.token)));
 }
 
 fn pane_process_info(args: &[String]) {
@@ -726,7 +726,7 @@ fn fail(code: &str, message: &str) -> ! {
 
 fn usage(args: &[String]) -> ! {
     // 未预期的命令也记入外部调用记录：测试据此证明失败或超时之后没有额外的
-    // 删除、关闭、重建或重发动作，而不是只相信 herdr-bot 自己返回的结果。
+    // 删除、关闭、重建或重发动作，而不是只相信 pi-argonauts 自己返回的结果。
     record(
         "calls.jsonl",
         json!({

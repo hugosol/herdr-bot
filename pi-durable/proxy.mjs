@@ -1,7 +1,7 @@
 import * as http from 'node:http';
 
 // Call before loading providers or credential adapters. This process belongs to
-// one durable Chat; never change the backend's global networking policy.
+// one durable Agent; never change the backend's global networking policy.
 export function configureProxy(proxy) {
   if (proxy == null) return;
   const url = new URL(proxy);

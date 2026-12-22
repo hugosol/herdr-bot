@@ -51,16 +51,16 @@ impl<S: Send + Sync> FromRequestParts<S> for LocalSessionSource {
 }
 
 pub(crate) fn credentials(headers: &HeaderMap) -> Result<Option<sessions::Credentials<'_>>, sessions::SessionEventError> {
-    let mut ids = headers.get_all("x-herdr-chat-id").iter();
+    let mut ids = headers.get_all("x-argo-agent-id").iter();
     let mut tokens = headers.get_all(AUTHORIZATION).iter();
     let (id, token) = (ids.next(), tokens.next());
     if id.is_none() && token.is_none() { return Ok(None); }
-    let chat_id = id.and_then(|value| value.to_str().ok()).filter(|id| !id.is_empty());
+    let agent_id = id.and_then(|value| value.to_str().ok()).filter(|id| !id.is_empty());
     let token = token.and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer "))
         .filter(|token| !token.is_empty());
-    match (chat_id, token) {
-        (Some(chat_id), Some(token)) if ids.next().is_none() && tokens.next().is_none() => {
-            Ok(Some(sessions::Credentials { chat_id, token }))
+    match (agent_id, token) {
+        (Some(agent_id), Some(token)) if ids.next().is_none() && tokens.next().is_none() => {
+            Ok(Some(sessions::Credentials { agent_id, token }))
         }
         _ => Err(sessions::SessionEventError::InvalidCredentials),
     }
@@ -89,7 +89,7 @@ impl<S: Send + Sync> FromRequest<S> for SessionEventBody {
         let bytes = to_bytes(request.into_body(), MAX_REQUEST_BODY_BYTES).await
             .map_err(|_| rejected(StatusCode::PAYLOAD_TOO_LARGE, "payload-too-large", "会话事件请求体超过 8KB 上限。"))?;
         serde_json::from_slice(&bytes).map(Self)
-            .map_err(|_| rejected(StatusCode::BAD_REQUEST, "invalid-event", "会话事件无法解析：请发送与事件种类匹配的 sessionId 或 chatId。"))
+            .map_err(|_| rejected(StatusCode::BAD_REQUEST, "invalid-event", "会话事件无法解析：请发送与事件种类匹配的 sessionId 或 agentId。"))
     }
 }
 
@@ -97,7 +97,7 @@ impl<S: Send + Sync> FromRequest<S> for SessionEventBody {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MonitoringCommand {
-    pub chat_id: String,
+    pub agent_id: String,
     pub selected: bool,
 }
 
@@ -115,6 +115,6 @@ impl<S: Send + Sync> FromRequest<S> for MonitoringCommand {
         let bytes = to_bytes(request.into_body(), MAX_REQUEST_BODY_BYTES).await
             .map_err(|_| rejected(StatusCode::PAYLOAD_TOO_LARGE, "payload-too-large", "监听命令请求体超过 8KB 上限。"))?;
         serde_json::from_slice(&bytes)
-            .map_err(|_| rejected(StatusCode::BAD_REQUEST, "invalid-monitoring", "监听命令无法解析：请发送 {chatId, selected} 形式的合法命令。"))
+            .map_err(|_| rejected(StatusCode::BAD_REQUEST, "invalid-monitoring", "监听命令无法解析：请发送 {agentId, selected} 形式的合法命令。"))
     }
 }

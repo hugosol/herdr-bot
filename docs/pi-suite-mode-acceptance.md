@@ -2,8 +2,8 @@
 
 按[测试指引](agents/testing.md)设置 `$TESTER`、`$BOT`，并遵守通用隔离和取证规则。
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-mode` 负责 P14、P16、P23、P24、P26、P27。
-入口经公开 Task／Chat HTTP 发起真实 Herdr pane，由 PATH 上已安装的 Pi 正常启动；
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-pi-mode` 负责 P14、P16、P23、P24、P26、P27。
+入口经公开 Task／Agent HTTP 发起真实 Herdr pane，由 PATH 上已安装的 Pi 正常启动；
 它不直接用 SDK 发起 agent，不替换 MCP manager，也不修改 Pi／Herdr 源码。
 SessionManager SDK 仅用于事后读取原生历史。外部模型和 MCP endpoint 是数值回环受控服务，
 因此结果证明工具／资源消费机制，不证明真实模型自主决策质量。
@@ -14,7 +14,7 @@ SessionManager SDK 仅用于事后读取原生历史。外部模型和 MCP endpo
 以及两个已准备依赖的参与 worktree。Pi 必须公开提供 codemode、原生 MCP 和模板接口；
 toolkit 必须包含工厂期 `--pi-suite-config` 通道。runner 不安装宿主、不提权、不改 PATH。
 
-从 **herdr-bot worktree 根**执行，变量均为显式绝对路径：
+从 **Pi-Argonauts worktree 根**执行，变量均为显式绝对路径：
 
 ```powershell
 Set-Location $BOT
@@ -24,9 +24,9 @@ $EVIDENCE_DIR = 'D:/acceptance/pi-mode-run-unique'
 $env:CARGO_TARGET_DIR = Join-Path $BOT 'backend/target'
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix frontend run build
-cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-paths
-$BACKEND_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-mode `
+cargo build --manifest-path backend/Cargo.toml --bin pi-argonauts --bin pi-argonauts-paths
+$BACKEND_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe'
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-pi-mode `
   --toolkit-worktree "$TOOLKIT_WT" `
   --backend "$BACKEND_BINARY" --paths-file "$ISOLATED_PATHS" `
   --evidence-dir "$EVIDENCE_DIR"
@@ -40,7 +40,7 @@ herdr = 'C:/installed/herdr'
 pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 ```
 
-路径根由当前 worktree 的 `herdr-paths` 解析，不读取 `config.toml`，不需要用户业务根、
+路径根由当前 worktree 的 `pi-argonauts-paths` 解析，不读取 `config.toml`，不需要用户业务根、
 用户 Pi 配置或 auth store。声明的 Pi CLI 必须与 PATH launcher 旁实际包的字节身份一致，
 不会静默切换安装副本。backend 必须在该 worktree 的独立 `CARGO_TARGET_DIR` 内；入口用
 当前源码执行一次离线 Cargo build，并比对公开构建产物与传入二进制的 SHA-256。Cargo
@@ -69,7 +69,7 @@ MCP 的 `tools/call` 还须在真实 endpoint wire 中恰出现一次，并返�
 不 skip，不自动重试业务提交。CLI 缺当前二进制的 fail-closed 回归为：
 
 ```powershell
-$env:HERDR_BOT_WORKTREE = $BOT
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 $env:PI_MODE_TOOLKIT_WORKTREE = $TOOLKIT_WT
 python "$TESTER/scripts/accept-suite-pi-mode.test.py"
 ```
@@ -83,12 +83,12 @@ python "$TESTER/scripts/accept-suite-pi-mode.test.py"
 settings 前后值、原生历史、terminal 和所属进程退出事实。stdout／stderr 持续消费到退出。
 进程命令行证据只输出本次命名 Herdr server 的后代；不会导出用户其他进程的命令行。
 正常及失败均关闭所属 pane/server，持有真实 Windows 进程句柄确认退出；原始失败与
-`cleanupErrors` 分别保留。不会连接、关闭或登记用户现有 Chat／daemon，也不真实关机。
+`cleanupErrors` 分别保留。不会连接、关闭或登记用户现有 Agent／daemon，也不真实关机。
 
 交付检查须另外从两个参与根分别执行，不能用专项矩阵或另一仓结果替代：
 
 ```powershell
-# herdr-bot 根；源码变更后的页面由最后一条命令重新构建。
+# pi-argonauts 根；源码变更后的页面由最后一条命令重新构建。
 Set-Location $BOT
 node scripts/test-backend.mjs
 npm --prefix frontend test
@@ -97,9 +97,9 @@ cargo build --manifest-path backend/Cargo.toml --bin herdr-fixture --example saf
 
 # toolkit 根；冻结依赖预先准备，临时 worktree 可按其规范设置 baseline 根。
 Set-Location $TOOLKIT_WT
-$env:HERDR_BOT_REPO = $BOT
-$env:HERDR_BOT_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
-$env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
+$env:PI_ARGONAUTS_REPO = $BOT
+$env:PI_ARGONAUTS_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
+$env:PI_ARGONAUTS_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
 bun run typecheck
 bun run check:integrations
 bun run test

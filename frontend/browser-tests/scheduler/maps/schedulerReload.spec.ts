@@ -9,13 +9,13 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 const originalBot = { id: 'shared', name: '原能力标题', when: '原适用说明', description: '原能力说明', input_rule: JSON.stringify({ inputs: { target: '原输入说明' }, outputs: { report: '原输出说明' } }), output_rule: '' }
 const updatedBot = { id: 'shared', name: '新能力标题', when: '新适用说明', description: '新能力说明', input_rule: JSON.stringify({ inputs: { target: '新输入说明' }, outputs: { report: '新输出说明' } }), output_rule: '' }
 const originalMap = { title: '原计划', description: '原计划说明', nodes: {
-  A: { title: '原准备', bot_id: 'shared', input: JSON.stringify({ target: 'old-alpha' }), zone: 'unregistered-zone', blocked_by: [] },
-  B: { title: '原核对', bot_id: 'shared', input: JSON.stringify({ target: 'old-beta' }), zone: 'unregistered-zone', blocked_by: ['A'] },
+  A: { title: '原准备', bot_id: 'shared', input: JSON.stringify({ target: 'old-alpha' }), dock: 'unregistered-dock', blocked_by: [] },
+  B: { title: '原核对', bot_id: 'shared', input: JSON.stringify({ target: 'old-beta' }), dock: 'unregistered-dock', blocked_by: ['A'] },
 } }
 const updatedMap = { title: '新计划', description: '新计划说明', nodes: {
-  A: { title: '新准备', bot_id: 'shared', input: JSON.stringify({ target: 'new-alpha' }), zone: 'unregistered-zone', blocked_by: ['B'] },
-  B: { title: '新核对', bot_id: 'shared', input: JSON.stringify({ target: 'new-beta', count: 17 }), zone: 'unregistered-zone', blocked_by: [] },
-  C: { title: '新独立项', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
+  A: { title: '新准备', bot_id: 'shared', input: JSON.stringify({ target: 'new-alpha' }), dock: 'unregistered-dock', blocked_by: ['B'] },
+  B: { title: '新核对', bot_id: 'shared', input: JSON.stringify({ target: 'new-beta', count: 17 }), dock: 'unregistered-dock', blocked_by: [] },
+  C: { title: '新独立项', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
 } }
 
 // S1 P25: fixed before/after filenames distinguish a fresh directory read
@@ -25,7 +25,7 @@ test('P25 refreshing the list sees added and removed Map files in the running se
   const fixture = files()
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   const list = page.getByTestId('scheduler-map-list')
   await expect(list.getByRole('listitem')).toHaveText(['原计划'])
@@ -80,7 +80,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
   fs.writeFileSync(path.join(fixture.maps, 'next.json'), JSON.stringify(updatedMap))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
@@ -162,7 +162,7 @@ test('Scheduler tab refresh @time-contract cannot replace a subsequently selecte
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
   fs.writeFileSync(path.join(fixture.maps, 'next.json'), JSON.stringify(updatedMap))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
@@ -214,7 +214,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   const fixture = files()
   fs.writeFileSync(fixture.map, JSON.stringify(originalMap))
   fs.writeFileSync(fixture.bot, JSON.stringify(originalBot))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()

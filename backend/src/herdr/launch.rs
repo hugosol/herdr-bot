@@ -3,14 +3,14 @@
 
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
-use crate::chats::history::{Entry, ForkSource, History, RecordedGroup, RecordSelector, Registration, TaskLaunch};
+use crate::agents::history::{Entry, ForkSource, History, RecordedGroup, RecordSelector, Registration, TaskLaunch};
 use serde::Deserialize;
 use tokio::sync::watch;
 
 use super::{AgentTarget, HerdrError, LaunchVerificationError, NativeSession, OwnerEvidence, herdr_host::LaunchProof, identity::native_error};
 
-pub(crate) const LAUNCH_ID_ENV: &str = "HERDR_BOT_LAUNCH_ID";
-pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "HERDR_BOT_CONNECT_BOT_ENTRYPOINT";
+pub(crate) const LAUNCH_ID_ENV: &str = "PI_ARGONAUTS_LAUNCH_ID";
+pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "PI_ARGONAUTS_CONNECT_BOT_ENTRYPOINT";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Bootstrap<'a> {
@@ -20,9 +20,9 @@ pub(crate) struct Bootstrap<'a> {
 
 pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
     fn normal(path: &str) -> std::borrow::Cow<'_, str> {
-        if path.starts_with(r"\\?\") { crate::zones::display_path(Path::new(path)).into() } else { path.into() }
+        if path.starts_with(r"\\?\") { crate::docks::display_path(Path::new(path)).into() } else { path.into() }
     }
-    crate::zones::same_path(&normal(left), &normal(right))
+    crate::docks::same_path(&normal(left), &normal(right))
 }
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -30,7 +30,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Report {
     launch_id: String,
-    agent_type: String,
+    harness: String,
     cwd: String,
     pid: u32,
     session_file: Option<String>,
@@ -53,7 +53,7 @@ struct Owner {
     session_file: Option<String>,
 }
 
-pub(crate) const ADMISSION_WAIT: &str = "native launch and Chat registration";
+pub(crate) const ADMISSION_WAIT: &str = "native launch and Agent registration";
 
 #[derive(Default)]
 struct State {
@@ -75,7 +75,7 @@ struct Pending {
     state: watch::Sender<State>,
 }
 
-struct Registered { owner: Owner, chat_id: String, stamp: crate::sessions::AgentStamp, token_seen: bool }
+struct Registered { owner: Owner, agent_id: String, stamp: crate::sessions::AgentStamp, token_seen: bool }
 
 #[derive(Clone, Copy)]
 pub(crate) enum LaunchRole { Standalone, Chief, Business }
@@ -91,7 +91,7 @@ impl Pending {
     }
 }
 
-struct ExpectedSession { chat_id: String, id: String, file: Option<String>, chief: bool }
+struct ExpectedSession { agent_id: String, id: String, file: Option<String>, chief: bool }
 
 impl ExpectedSession {
     async fn matches(&self, native: &NativeSession, kind: &str) -> bool {
@@ -176,8 +176,8 @@ impl Launches {
         self.track(kind, cwd, Origin::Task { facts: Arc::new(facts), role }, business)
     }
 
-    pub(crate) fn begin_restore(self: &Arc<Self>, chat_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>, business: bool, chief: bool) -> Result<Launch, HerdrError> {
-        self.track(kind, cwd, Origin::Restore(ExpectedSession { chat_id: chat_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned), chief }), business)
+    pub(crate) fn begin_restore(self: &Arc<Self>, agent_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>, business: bool, chief: bool) -> Result<Launch, HerdrError> {
+        self.track(kind, cwd, Origin::Restore(ExpectedSession { agent_id: agent_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned), chief }), business)
     }
 
     fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin, business: bool) -> Result<Launch, HerdrError> {
@@ -221,7 +221,7 @@ impl Launches {
             None if matches!(phase, Phase::Ended) => return Ok(()),
             None => return Err(()),
         };
-        let wrong_kind = report.agent_type != pending.kind;
+        let wrong_kind = report.harness != pending.kind;
         let restore_identity = pending.restore().is_some() && matches!(phase, Phase::Identity);
         if (wrong_kind && !restore_identity) || report.pid == 0
             || session_id.trim().is_empty() || !Path::new(&report.cwd).is_absolute()
@@ -253,7 +253,7 @@ impl Launches {
             kind: pending.kind, cwd: &owner.cwd, pid: owner.pid, id: &owner.session_id, file: owner.session_file.as_deref(),
         }).await;
         let (error, terminal) = match verified {
-            Ok(_) if wrong_kind => (Some(native_error("reported recovery agent type conflicts with the selected Chat")), true),
+            Ok(_) if wrong_kind => (Some(native_error("reported recovery harness conflicts with the selected Agent")), true),
             Ok(native) if {
                 if let Some(selected) = pending.restore() { !selected.matches(&native, pending.kind).await } else { false }
             } => (Some(HerdrError::NativeSessionMismatch), true),
@@ -326,8 +326,8 @@ impl Admission {
                 }).await
             }
             Origin::Restore(expected) => {
-                let selected = RecordSelector { chat_id: expected.chat_id.clone(),
-                    agent_type: self.pending.kind.into(), session_id: expected.id.clone() };
+                let selected = RecordSelector { agent_id: expected.agent_id.clone(),
+                    harness: self.pending.kind.into(), session_id: expected.id.clone() };
                 if self.native.session_id == expected.id {
                     history.refresh_name(selected, registration.session_name).await
                 } else {
@@ -352,12 +352,12 @@ impl Admission {
         });
     }
 
-    pub(crate) fn confirm(self, chat_id: &str, stamp: crate::sessions::AgentStamp) -> Option<ManagedRegistration> {
+    pub(crate) fn confirm(self, agent_id: &str, stamp: crate::sessions::AgentStamp) -> Option<ManagedRegistration> {
         // Qualification can await role checks. An end or timeout during that
         // interval wins over the in-flight registration.
         self.pending.state.send_if_modified(|state| {
             if state.rejects(&self.owner) || state.registered.is_some() { return false; }
-            state.registered = Some(Registered { owner: self.owner, chat_id: chat_id.into(), stamp, token_seen: false });
+            state.registered = Some(Registered { owner: self.owner, agent_id: agent_id.into(), stamp, token_seen: false });
             true
         }).then(|| ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false })
     }
@@ -378,10 +378,10 @@ impl Launch {
     }
 
     /// A verified native owner proves startup independently of the host receipt.
-    pub(crate) fn start_effect(&self, receipt: super::AgentLaunchEffect) -> super::AgentLaunchEffect {
+    pub(crate) fn start_effect(&self, receipt: super::HarnessStartOutcome) -> super::HarnessStartOutcome {
         let state = self.pending.state.borrow();
         if state.owner.is_some() || state.early_ready.is_some() || state.registered.is_some() {
-            super::AgentLaunchEffect::Started
+            super::HarnessStartOutcome::Started
         } else {
             receipt
         }
@@ -389,7 +389,7 @@ impl Launch {
 
     pub(crate) fn admitted_session(&self) -> Option<(String, String)> {
         self.pending.state.borrow().registered.as_ref().filter(|registered| registered.token_seen)
-            .map(|registered| (registered.chat_id.clone(), registered.owner.session_id.clone()))
+            .map(|registered| (registered.agent_id.clone(), registered.owner.session_id.clone()))
     }
 
     pub(crate) async fn recover_lost_receipt(&self) -> bool {
@@ -404,7 +404,7 @@ impl Launch {
         true
     }
 
-    pub(crate) fn options(&self) -> &crate::chats::history::LaunchOptions {
+    pub(crate) fn options(&self) -> &crate::agents::history::LaunchOptions {
         match &self.pending.origin {
             Origin::Task { facts, .. } => &facts.options,
             Origin::Restore(_) => unreachable!("only a started Task has initial actions"),
@@ -421,32 +421,32 @@ impl Launch {
 
     pub(crate) fn readiness_deadline(&self) -> Instant { self.launches.clock.now() + READY_TIMEOUT }
 
-    pub(crate) async fn ready(&self, chat_id: &str, deadline: Instant) -> Result<(), HerdrError> {
+    pub(crate) async fn ready(&self, agent_id: &str, deadline: Instant) -> Result<(), HerdrError> {
         let mut receiver = self.pending.state.subscribe();
         drop(self.wait_for(&mut receiver, deadline, true).await?);
-        self.require_admission(chat_id).await
+        self.require_admission(agent_id).await
     }
 
     pub(crate) async fn restored(&self) -> Result<NativeSession, HerdrError> {
         let mut receiver = self.pending.state.subscribe();
-        let (owner, proof, chat_id) = {
+        let (owner, proof, agent_id) = {
             let state = self.wait_for(&mut receiver, self.readiness_deadline(), false).await?;
             let registration = state.registered.as_ref().expect("verified launch registration");
-            (registration.owner.clone(), state.proof.clone().expect("verified launch owner"), registration.chat_id.clone())
+            (registration.owner.clone(), state.proof.clone().expect("verified launch owner"), registration.agent_id.clone())
         };
         // Resume is about to operate a terminal; recheck its current owner first.
-        self.verify(proof.as_ref(), &owner, &chat_id).await
+        self.verify(proof.as_ref(), &owner, &agent_id).await
     }
 
     pub(crate) async fn admitted(&self, deadline: Instant) -> Result<(String, String), HerdrError> {
         let mut receiver = self.pending.state.subscribe();
-        let (cwd, chat_id) = {
+        let (cwd, agent_id) = {
             let state = self.wait_for(&mut receiver, deadline, false).await?;
             let registration = state.registered.as_ref().expect("verified launch registration");
-            (registration.owner.cwd.clone(), registration.chat_id.clone())
+            (registration.owner.cwd.clone(), registration.agent_id.clone())
         };
-        self.require_admission(&chat_id).await?;
-        Ok((cwd, chat_id))
+        self.require_admission(&agent_id).await?;
+        Ok((cwd, agent_id))
     }
 
     async fn wait_for<'a>(&self, receiver: &'a mut watch::Receiver<State>, deadline: Instant, require_ready: bool) -> Result<watch::Ref<'a, State>, HerdrError> {
@@ -459,7 +459,7 @@ impl Launch {
             () = crate::clock::sleep_until(self.launches.clock.as_ref(), deadline) => {
                 let description = if require_ready { "native input readiness" }
                     else if self.pending.restore().is_none() && self.pending.state.borrow().registered.as_ref().is_some_and(|row| !row.token_seen) {
-                        return Err(HerdrError::ChatAdmission { code: "registration-unconfirmed",
+                        return Err(HerdrError::AgentAdmission { code: "registration-unconfirmed",
                             message: "登记已保存，但未收到本次接入凭据的确认；未放行初始输入，不会自动重试登记。" });
                     } else { ADMISSION_WAIT };
                 return Err(HerdrError::Timeout(description));
@@ -474,7 +474,7 @@ impl Launch {
 
     pub(crate) fn sessions(&self) -> &crate::sessions::SessionsState { &self.launches.sessions }
 
-    async fn verify(&self, proof: &dyn LaunchProof, owner: &Owner, chat_id: &str) -> Result<NativeSession, HerdrError> {
+    async fn verify(&self, proof: &dyn LaunchProof, owner: &Owner, agent_id: &str) -> Result<NativeSession, HerdrError> {
         let identity = proof.verify(OwnerEvidence {
             kind: self.pending.kind, cwd: &owner.cwd, pid: owner.pid, id: &owner.session_id, file: owner.session_file.as_deref(),
         }).await?;
@@ -483,24 +483,24 @@ impl Launch {
                 return Err(HerdrError::NativeSessionMismatch);
             }
         }
-        self.require_admission(chat_id).await?;
+        self.require_admission(agent_id).await?;
         Ok(identity)
     }
 
-    pub(crate) fn admission_stamp(&self, chat_id: &str) -> Result<crate::sessions::AgentStamp, HerdrError> {
+    pub(crate) fn admission_stamp(&self, agent_id: &str) -> Result<crate::sessions::AgentStamp, HerdrError> {
         let state = self.pending.state.borrow();
         if let Some(error) = &state.failure { return Err(error.clone()); }
-        let registration = state.registered.as_ref().filter(|row| row.chat_id == chat_id && row.token_seen)
-            .ok_or_else(|| native_error("Chat registration is no longer valid for the launch owner"))?;
+        let registration = state.registered.as_ref().filter(|row| row.agent_id == agent_id && row.token_seen)
+            .ok_or_else(|| native_error("Agent registration is no longer valid for the launch owner"))?;
         if state.closed || !state.identity {
             return Err(native_error("launch owner ended before input"));
         }
         Ok(registration.stamp)
     }
 
-    pub(crate) async fn require_admission(&self, chat_id: &str) -> Result<(), HerdrError> {
-        self.launches.sessions.recheck(chat_id, self.admission_stamp(chat_id)?).await
-            .map_err(|_| native_error("Chat registration is not online for the launch owner"))
+    pub(crate) async fn require_admission(&self, agent_id: &str) -> Result<(), HerdrError> {
+        self.launches.sessions.recheck(agent_id, self.admission_stamp(agent_id)?).await
+            .map_err(|_| native_error("Agent registration is not online for the launch owner"))
     }
 }
 

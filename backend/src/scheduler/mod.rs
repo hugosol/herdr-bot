@@ -37,25 +37,25 @@ pub(crate) fn optional_object_array<'de, D: serde::Deserializer<'de>, T: Deseria
     Option::<Vec<JsonObject<T>>>::deserialize(deserializer).map(|values| values.map(|values| values.into_iter().map(|value| value.0).collect()))
 }
 pub(crate) async fn registered_dispatch_root(state: &crate::AppState, id: &str) -> Result<String, String> {
-    let zones = state.zones.list().await.map_err(|error| error.message())?;
-    let zone = zones.into_iter().find(|zone| zone.id == id).ok_or_else(|| format!("zone {id} 未登记"))?;
-    crate::zones::browse::checked_root(&zone.path).map_err(|error| error.message())?;
-    Ok(zone.path)
+    let docks = state.docks.list().await.map_err(|error| error.message())?;
+    let dock = docks.into_iter().find(|dock| dock.id == id).ok_or_else(|| format!("dock {id} 未登记"))?;
+    crate::docks::browse::checked_root(&dock.path).map_err(|error| error.message())?;
+    Ok(dock.path)
 }
 
-pub(crate) async fn input_dispatch_zone(state: &crate::AppState, file: &maps::ResolvedFile) -> Result<(String, String), String> {
+pub(crate) async fn input_dispatch_dock(state: &crate::AppState, file: &maps::ResolvedFile) -> Result<(String, String), String> {
     #[derive(Deserialize)]
-    struct ZoneMaterial { zone_id: String }
+    struct DockMaterial { dock_id: String }
 
-    let failed = |message| format!("zone 输入 {}：{message}", file.id);
+    let failed = |message| format!("Dock 输入 {}：{message}", file.id);
     let source = std::fs::File::open(&file.path).map_err(|error| failed(error.to_string()))?;
-    let JsonObject(ZoneMaterial { zone_id }) = serde_json::from_reader(std::io::BufReader::new(source))
-        .map_err(|error| failed(format!("必须是含非空字符串 zone_id 的 JSON 对象：{error}")))?;
-    if zone_id.trim().is_empty() {
-        return Err(failed("zone_id 不能为空".into()));
+    let JsonObject(DockMaterial { dock_id }) = serde_json::from_reader(std::io::BufReader::new(source))
+        .map_err(|error| failed(format!("必须是含非空字符串 dock_id 的 JSON 对象：{error}")))?;
+    if dock_id.trim().is_empty() {
+        return Err(failed("dock_id 不能为空".into()));
     }
-    let root = registered_dispatch_root(state, &zone_id).await.map_err(failed)?;
-    Ok((zone_id, root))
+    let root = registered_dispatch_root(state, &dock_id).await.map_err(failed)?;
+    Ok((dock_id, root))
 }
 
 
@@ -141,7 +141,7 @@ fn prepare_directory(access: &FileAccess, directory: &Path) -> Result<PathBuf, D
             }
             Err(error) => return Err(DirectoryError::io("map-directory-create-failed", "检查", error)),
         };
-        if crate::zones::browse::is_link_like(&metadata) {
+        if crate::docks::browse::is_link_like(&metadata) {
             return Err(DirectoryError { code: "map-directory-link-rejected", message: "Map 目录不能经过符号链接、目录联接或重解析点。".into() });
         }
         if !metadata.is_dir() {
@@ -158,7 +158,7 @@ fn read_files(access: &FileAccess, directory: &Path) -> Result<DefinitionFiles, 
     for entry in entries {
         let path = entry.path();
         let metadata = access.symlink_metadata(&path).map_err(|e| DirectoryError::io("map-directory-read-failed", "读取", e))?;
-        if !metadata.is_file() || crate::zones::browse::is_link_like(&metadata) { continue; }
+        if !metadata.is_file() || crate::docks::browse::is_link_like(&metadata) { continue; }
         if path.extension().is_some_and(|value| value.eq_ignore_ascii_case("json")) {
             if let Some(name) = entry.file_name().to_str() {
                 let modified = metadata.modified().map_err(|e| DirectoryError::io("map-directory-read-failed", "读取", e))?;
@@ -181,7 +181,7 @@ fn check_map_references(access: &FileAccess, directory: &Path, target: &str) -> 
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) { continue; }
         let check = || -> Result<Bot, String> {
             let metadata = access.symlink_metadata(&path).map_err(|error| error.to_string())?;
-            if !metadata.is_file() || crate::zones::browse::is_link_like(&metadata) {
+            if !metadata.is_file() || crate::docks::browse::is_link_like(&metadata) {
                 return Err("定义不能是链接、重解析点或目录".into());
             }
             let bytes = access.read(&path).map_err(|error| error.to_string())?;

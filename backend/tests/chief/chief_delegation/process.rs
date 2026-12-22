@@ -6,7 +6,7 @@ pub(super) struct TestServer {
     reader: Option<std::thread::JoinHandle<()>>,
 }
 impl TestServer {
-    pub(super) async fn start(config: &herdr_bot::Config) -> Self {
+    pub(super) async fn start(config: &pi_argonauts::Config) -> Self {
         use std::{
             io::{BufRead, BufReader, Write},
             process::{Command, Stdio},
@@ -39,7 +39,7 @@ impl TestServer {
             input["local_file"] = json!(local);
         }
         fs::write(&config_file, toml::to_string(&input).unwrap()).unwrap();
-        let child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .args(["--config"])
             .arg(config_file)
             .current_dir(root)
@@ -52,7 +52,7 @@ impl TestServer {
             .env("XDG_STATE_HOME", root.join("xdg-state"))
             .env("XDG_CACHE_HOME", root.join("xdg-cache"))
             .env_remove("HERDR_FIXTURE_DIR")
-            .env_remove("HERDR_BOT_FIXTURE_RECORD_DIR")
+            .env_remove("PI_ARGONAUTS_FIXTURE_RECORD_DIR")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(fs::File::create(&stderr).unwrap()))
@@ -69,7 +69,7 @@ impl TestServer {
             let mut log = fs::File::create(stdout).unwrap();
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                 writeln!(log, "{line}").unwrap();
-                if let Some(addr) = line.strip_prefix("[herdr-bot] 监听：http://") {
+                if let Some(addr) = line.strip_prefix("[pi-argonauts] 监听：http://") {
                     let _ = tx.send(addr.trim_end_matches('/').parse().unwrap());
                 }
             }

@@ -35,24 +35,24 @@ async function dispatchLaunch(spec, input, command, binding) {
     const result = await receipt.catch(() => undefined);
     const spawn = await binding();
     if (!spawn) return { effect: 'unknown', target: result?.target };
-    return { effect: 'started', pid: spawn.pid, allowDescendants: input.agent.kind === 'omp', target: result?.target };
+    return { effect: 'started', pid: spawn.pid, allowDescendants: input.harness.kind === 'omp', target: result?.target };
 }
 
 async function launchCommand(spec, request, config, bind) {
-    const { agentCommand, terminalPlan } = await import('./agent-command.mts');
+    const { harnessCommand, terminalPlan } = await import('./harness-command.mts');
     let plan, program, executableRequested = false;
-    const agent = {
-        kind: request.agent,
+    const harness = {
+        kind: request.harness,
         args: request.args,
         get command() { return (plan ??= terminalPlan()).command; },
         get executable() {
             executableRequested = true;
-            program ??= agentCommand(request.agent, request);
+            program ??= harnessCommand(request.harness, request);
             return program ? [program.executable, ...program.prefixArgs] : [];
         },
     };
-    const { cwd, title, env, agentPath, bunPath, nodePath } = request;
-    const input = { cwd, title, env, agentPath, bunPath, nodePath, config, agent, bind };
+    const { cwd, title, env, harnessPath, bunPath, nodePath } = request;
+    const input = { cwd, title, env, harnessPath, bunPath, nodePath, config, harness, bind };
     const preparation = await spec.prepare?.(input);
     if (preparation?.effect === 'not_started') return preparation;
     input.prepared = preparation?.prepared;
@@ -63,7 +63,7 @@ async function launchCommand(spec, request, config, bind) {
         return launchInTerminal(request, executable, prefixArgs);
     }
     if (!plan) return dispatchLaunch(spec, input, command);
-    program ??= agentCommand(request.agent, request);
+    program ??= harnessCommand(request.harness, request);
     if (!program) return { effect: 'not_started', reason: 'unavailable' };
     return plan.run(request, program, spec.captureEnv ?? [], binding => dispatchLaunch(spec, input, command, binding));
 }
@@ -100,13 +100,13 @@ export function defineAgentHost(host) {
 }
 
 // Return the intent to Rust, which owns process creation and proof. Never
-// spawn the interactive agent inside the Worker's kill-on-close Job.
+// spawn the interactive harness inside the Worker's kill-on-close Job.
 export function launchInTerminal(request, executable, prefixArgs = []) {
     return { request, terminal: { executable, prefixArgs } };
 }
 
 // Use only the PID returned by a trusted, local launch operation, never an
-// agent self-report. The backend pins its own handle before admission.
+// harness self-report. The backend pins its own handle before admission.
 export function startedProcess(pid) {
     if (!Number.isInteger(pid) || pid <= 0 || pid > 0xffffffff) throw new TypeError('Invalid process ID');
     return { effect: 'started', pid };

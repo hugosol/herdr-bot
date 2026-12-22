@@ -227,7 +227,7 @@ fn operation_response(
     match invocation {
         // 脚本进程已创建并结束：只有成功退出码算“执行完成”，其余都是“执行失败”。
         Invocation::Ended(status) => {
-            eprintln!("[herdr-bot] {name} 调用已结束：{status}");
+            eprintln!("[pi-argonauts] {name} 调用已结束：{status}");
             let exit_code = status.code();
             let succeeded = exit_code == Some(0);
             OperationResponse {
@@ -245,7 +245,7 @@ fn operation_response(
         }
         // 进程已创建，但结束结果无法观测：不能当作成功退出。
         Invocation::EndUnobserved(error) => {
-            eprintln!("[herdr-bot] {name} 调用已结束：无法观测脚本进程的结束结果：{error}");
+            eprintln!("[pi-argonauts] {name} 调用已结束：无法观测脚本进程的结束结果：{error}");
             OperationResponse {
                 operation: name,
                 ended: true,
@@ -257,7 +257,7 @@ fn operation_response(
         }
         // 目标没能启动：没有脚本进程，属于“执行失败”里的“无法启动”。
         Invocation::NotStarted(reason) => {
-            eprintln!("[herdr-bot] {name} 调用已结束：脚本无法启动：{reason}");
+            eprintln!("[pi-argonauts] {name} 调用已结束：脚本无法启动：{reason}");
             OperationResponse {
                 operation: name,
                 ended: true,

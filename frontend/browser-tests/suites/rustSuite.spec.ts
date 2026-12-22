@@ -1,12 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { fixtureChatId, startServer } from '../support/support'
+import { fixtureAgentId, startServer } from '../support/support'
 import { jsonPost, switchToTaskList } from '../support/ui'
 
 // Exercise the shipped package through the editors, public HTTP and the Herdr CLI.
 // The controlled host records delivery, not OMP's execution of the resources.
-test('Rust Suite is OMP-only and rebinds project skills on Chat launch and resume without implicit input', async ({ page }) => {
+test('Rust Suite is OMP-only and rebinds project skills on Agent launch and resume without implicit input', async ({ page }) => {
   const server = await startServer({ herdr: {} })
   try {
     const root = path.dirname(server.configPath)
@@ -29,7 +29,7 @@ test('Rust Suite is OMP-only and rebinds project skills on Chat launch and resum
     const memory = path.join(root, 'codebase-memory')
     const codelldb = path.join(root, 'codelldb')
     fs.appendFileSync(server.localConfigPath, `
-[core.chat]
+[core.agent]
 toolkit = '${toolkit}'
 [features.suite.skills]
 matt_pocock_skills = '${mattPocock}'
@@ -42,13 +42,13 @@ codelldb = '${codelldb}'
     fs.writeFileSync(path.join(workspace, 'Cargo.toml'), '[workspace]\nmembers = ["member"]\n')
     fs.writeFileSync(path.join(member, 'Cargo.toml'), '[package]\nname = "member"\nversion = "0.1.0"\n[dependencies]\nserde = "1"\n')
     await server.restart()
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByTestId('tab-suite').click()
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'skill 路径', exact: true }))
       .toHaveValue([
-        '${core.chat.toolkit}/rust-suite/generated/skills',
+        '${core.agent.toolkit}/rust-suite/generated/skills',
         '${cwd}/.omp/rust-skills',
         ...extraSkills.map(skill => '${features.suite.skills.matt_pocock_skills}/' + skill),
       ].join('\n'))
@@ -64,27 +64,27 @@ codelldb = '${codelldb}'
     await page.getByTestId('save-task').click()
     await expect(page.getByTestId('task-dialog')).toBeHidden()
     const { tasks: [task] } = await server.getTasks()
-    expect(task).toMatchObject({ agent: 'omp', suite: 'rust-omp', skill: 'code-review' })
+    expect(task).toMatchObject({ harness: 'omp', suite: 'rust-omp', skill: 'code-review' })
     await switchToTaskList(page)
     await page.getByTestId('task-edit').click()
-    await page.getByTestId('task-agent').selectOption('pi')
+    await page.getByTestId('task-harness').selectOption('pi')
     await page.getByTestId('task-next').click()
     await expect(choice.locator('option[value="rust-omp"]')).toBeDisabled()
     await expect(page.getByTestId('task-suite-issue')).toContainText('不适用于 pi')
     await page.getByTestId('task-cancel').click()
 
     const post = (endpoint: string, body: unknown) => jsonPost(server.baseURL, endpoint, body)
-    await post('/api/zones', { id: 'workspace', path: workspace })
-    await post('/api/zones', { id: 'member', path: member })
-    async function launch(zone: string, id: string, sendInitialMessage: boolean) {
-      const cwd = zone === 'workspace' ? workspace : member
+    await post('/api/docks', { id: 'workspace', path: workspace })
+    await post('/api/docks', { id: 'member', path: member })
+    async function launch(dock: string, id: string, sendInitialMessage: boolean) {
+      const cwd = dock === 'workspace' ? workspace : member
       const native = path.join(root, `${id}.jsonl`)
       fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
       server.setHerdrBehavior({ native_session: { source: 'herdr:omp', agent: 'omp', kind: 'path', value: native }, native_cwd: cwd })
-      const selection = { zone, taskId: task.id }
-      const { chatNo } = await post('/api/chats/preview', selection)
-      const job = await post('/api/chats', { ...selection, chatNo, sendInitialMessage, input: 'Check ownership' })
-      await expect.poll(async () => (await (await page.request.get(`${server.baseURL}/api/chats/${job.id}`)).json()).stage).toBe('succeeded')
+      const selection = { dock, taskId: task.id }
+      const { agentNo } = await post('/api/agents/preview', selection)
+      const job = await post('/api/agents', { ...selection, agentNo, sendInitialMessage, input: 'Check ownership' })
+      await expect.poll(async () => (await (await page.request.get(`${server.baseURL}/api/agents/${job.launchId}`)).json()).stage).toBe('succeeded')
       return native
     }
 
@@ -125,10 +125,10 @@ codelldb = '${codelldb}'
     const initial = [{ name: 'code-review', args: '', instructions: 'Check ownership' }]
     expect(inputs()).toEqual(initial)
     expect(fs.existsSync(project)).toBe(false)
-    const chatId = fixtureChatId(server, 'rust-original')
+    const agentId = fixtureAgentId(server, 'rust-original')
     fs.mkdirSync(project, { recursive: true })
     await server.restart()
-    const restored = await post('/api/chats/resume', { chatId, sessionId: 'rust-original', agentType: 'omp' })
+    const restored = await post('/api/agents/resume', { agentId, sessionId: 'rust-original', harness: 'omp' })
     expect(restored).toMatchObject({ outcome: 'restored', actualCwd: workspace, degradations: [] })
     expect(delivered([fixed, project]).slice(-2)).toEqual(['--resume', native])
     await launch('workspace', 'rust-new', false)

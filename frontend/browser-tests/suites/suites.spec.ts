@@ -12,7 +12,7 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   const directory = path.join(path.dirname(server.configPath), 'meta-data', 'suites', 'review-tools')
   const manifest = path.join(directory, 'suite.json')
   const endpoint = `${server.baseURL}/api/suites`
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   await expect(list).toContainText('尚未定义 Suite')
@@ -26,9 +26,9 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
     expect.objectContaining({ id: 'omp-connect-bot', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
     expect.objectContaining({ id: 'pi-connect-bot', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
   ]) })
-  const roles = { standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Chat' }
-  for (const extension of catalog.fixedExtensions as { id: string; label: string; agent: string; entrypoint: string; roles: (keyof typeof roles)[] }[]) {
-    const group = fixed.getByRole('region', { name: `${extension.agent.toUpperCase()} 固定 extension`, exact: true })
+  const roles = { standalone: '普通独立Agent', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Agent' }
+  for (const extension of catalog.fixedExtensions as { id: string; label: string; harness: string; entrypoint: string; roles: (keyof typeof roles)[] }[]) {
+    const group = fixed.getByRole('region', { name: `${extension.harness.toUpperCase()} 固定 extension`, exact: true })
     const row = group.getByRole('listitem').filter({ hasText: extension.id })
     await expect(row).toContainText(extension.label)
     await expect(row).toContainText(extension.entrypoint)
@@ -165,7 +165,7 @@ for (const harness of ['pi', 'omp']) {
       return result.json()
     }
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByTestId('tab-suite').click()
     await page.getByRole('button', { name: '创建 Suite', exact: true }).click()
     await page.getByLabel('适用宿主', { exact: true }).selectOption(harness)
@@ -208,7 +208,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   fs.appendFileSync(server.localConfigPath, `authority = '${root}'\n`)
   fs.appendFileSync(server.configPath, "\n[suites]\ndirectory = '${core.roots.authority}/shared definitions with spaces'\n")
   await server.restart()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   await page.getByRole('button', { name: '外部定义 · external', exact: true }).click()
   const edit = page.getByRole('button', { name: '编辑 Suite', exact: true })
@@ -226,7 +226,7 @@ test('P4 reload and restart both use the configured package directory rather tha
   await edit.click()
   await expect(skills).toHaveValue('./collections\n./individual')
   await server.restart()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   await revised.click()
   await edit.click()
@@ -246,7 +246,7 @@ test('P25 Pi paths, prompts and explicit codemode round-trip independently of a 
   const sibling = fs.readFileSync(path.join(omp, 'suite.json'))
   const directory = path.join(path.dirname(omp), 'first-pi')
   const manifest = path.join(directory, 'suite.json')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
   const create = page.getByRole('button', { name: '创建 Suite', exact: true })

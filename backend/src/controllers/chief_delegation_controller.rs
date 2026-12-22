@@ -13,7 +13,7 @@ pub(crate) async fn preview(State(state): State<AppState>, auth: crate::sessions
 pub(crate) async fn commit(State(state): State<AppState>, auth: crate::sessions::AgentAuth, input: CommandJson<chief_delegation::CommitRequest, CommitDelegation>) -> Response {
     let input = input.value;
     match chief_delegation::commit(state.for_agent(auth), input).await {
-        Ok(Outcome::Created(view)) => (StatusCode::ACCEPTED, Json(view)).into_response(),
+        Ok(Outcome::Launched(view)) => (StatusCode::ACCEPTED, Json(view)).into_response(),
         Err(error) => error_response(error).await,
     }
 }

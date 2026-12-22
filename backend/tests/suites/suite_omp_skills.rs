@@ -14,7 +14,7 @@ async fn omp_passes_exact_skill_sources_after_preview_and_empty_selection_disabl
     let mut config = config(&root, &herdr);
     let roots_file = root.path().join("paths.toml");
     fs::write(&roots_file, "[core.roots]\nskills = 'other packages'\n").unwrap();
-    config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
+    config.roots = pi_argonauts::paths::Roots::load(&roots_file).unwrap();
     let initial = json!({"name":"Selected", "harness":"omp", "skills":["before"]});
     let package = write_suite(&config.suites.directory, "selected", initial);
     let collection = package.join("selected parents");

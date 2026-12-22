@@ -1,4 +1,4 @@
-//! Windows process ownership for one Chat runtime. No HTTP or CLI entry point.
+//! Windows process ownership for one Agent runtime. No HTTP or CLI entry point.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -33,7 +33,7 @@ use windows_sys::Win32::System::Threading::{
 
 /// Owns the only handle to the private Job, and the backend ends of the CLI pipes.
 /// Dropping this value or exiting its owner kills the whole tree. Use `release`
-/// when the caller must confirm termination before giving up the Chat's ownership.
+/// when the caller must confirm termination before giving up the Agent's ownership.
 pub struct WindowsOwnedRuntime {
     job: OwnedHandle,
     process: OwnedHandle,
@@ -137,7 +137,7 @@ impl WindowsOwnedRuntime {
         if let Some(lease) = runtime._lease.as_ref() {
             // The writer must keep the share denial after backend death. Do
             // not mark the file inheritable, even briefly: another simultaneous
-            // spawn could inherit it and prevent cleanup of an unrelated Chat.
+            // spawn could inherit it and prevent cleanup of an unrelated Agent.
             let mut remote_handle = null_mut();
             // SAFETY: The suspended process and source file are owned by runtime.
             // The returned handle belongs solely to the suspended child.
@@ -165,13 +165,13 @@ impl WindowsOwnedRuntime {
         Ok(runtime)
     }
 
-    /// End this Chat's tree and confirm it is empty within `timeout`.
+    /// End this Agent's tree and confirm it is empty within `timeout`.
     /// An error does not confirm release; the caller can retain ownership.
     pub fn release(&self, timeout: Duration) -> io::Result<()> {
         let started = Instant::now();
         // Windows can remove terminating processes from Job accounting before
         // their handles signal. Pin descendants before termination, including
-        // across a timeout and a subsequent explicit release of this same Chat.
+        // across a timeout and a subsequent explicit release of this same Agent.
         let mut releasing = self.releasing.lock().unwrap();
         if releasing.is_none() {
             set_job_limits(&self.job, true)?;
@@ -198,7 +198,7 @@ impl WindowsOwnedRuntime {
                 return Ok(());
             }
             if remaining.is_zero() {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Chat 进程树退出"));
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Agent 进程树退出"));
             }
             thread::sleep(remaining.min(Duration::from_millis(10)));
         }
@@ -328,7 +328,7 @@ fn wait_for_exit(process: &OwnedHandle, timeout: Duration) -> io::Result<()> {
     // SAFETY: `process` remains live and non-pseudo throughout the wait.
     match unsafe { WaitForSingleObject(process.as_raw_handle(), timeout.as_millis().min(u32::MAX as u128 - 1) as u32) } {
         WAIT_OBJECT_0 => Ok(()),
-        WAIT_TIMEOUT => Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Chat 进程退出")),
+        WAIT_TIMEOUT => Err(io::Error::new(io::ErrorKind::TimedOut, "未确认 Agent 进程退出")),
         _ => Err(io::Error::last_os_error()),
     }
 }

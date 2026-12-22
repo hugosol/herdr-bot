@@ -1,27 +1,27 @@
 //! Map startup errors, independent of the HTTP readback and Trigger.
 
-use crate::herdr::AgentLaunchEffect;
+use crate::herdr::HarnessStartOutcome;
 
 pub(crate) enum Error {
-    Unknown { effect: AgentLaunchEffect },
+    Unknown { effect: HarnessStartOutcome },
 }
 
-/// Retained trigger-facing vocabulary; native Map launches no longer start an agent here.
+/// Retained trigger-facing vocabulary; native Map launches no longer start an harness here.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Fallback { AgentStartRejected }
+pub(crate) enum Fallback { HarnessStartRejected }
 
 impl Fallback {
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        (name == Self::AgentStartRejected.name()).then_some(Self::AgentStartRejected)
+        (name == Self::HarnessStartRejected.name()).then_some(Self::HarnessStartRejected)
     }
 
     pub(crate) fn name(self) -> &'static str {
-        match self { Self::AgentStartRejected => "AgentStartRejected" }
+        match self { Self::HarnessStartRejected => "HarnessStartRejected" }
     }
 }
 
 impl Error {
-    pub(crate) fn effect(&self) -> AgentLaunchEffect {
+    pub(crate) fn effect(&self) -> HarnessStartOutcome {
         match self {
             Self::Unknown { effect, .. } => *effect,
         }

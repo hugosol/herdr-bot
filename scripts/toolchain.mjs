@@ -1,11 +1,11 @@
-import config from '../herdr-bot.toml'
+import config from '../pi-argonauts.toml'
 
 export function checkToolchain(actual, toolchain = config.toolchain) {
   const warnings = []
   for (const name of ['node', 'bun']) {
     const baseline = toolchain[name].version
     if (typeof baseline !== 'string' || !/^\d+\.\d+\.\d+$/.test(baseline)) {
-      throw new Error(`herdr-bot.toml: toolchain.${name}.version 必须为 x.y.z`)
+      throw new Error(`pi-argonauts.toml: toolchain.${name}.version 必须为 x.y.z`)
     }
     const version = actual[name]
     if (Bun.semver.order(version, baseline) < 0) {

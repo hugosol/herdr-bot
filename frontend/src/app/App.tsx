@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type TouchEvent as ReactTouchEvent } from 'react'
 import './navigation.css'
+import { useIsMobile } from './viewport'
 import { ENTITY_ICON_PATHS } from './EntityLinkLabel'
 import { NierButton } from './NierButton'
 import { NierTitleText } from './NierTitleText'
@@ -7,21 +8,21 @@ import { NierTitleText } from './NierTitleText'
 import { runOperation, type FailureKind, type OperationCall, type OperationName, type OperationResult } from '../controllers/serverController'
 import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
-import { ZonesPanel } from '../zones/ZonesPanel'
-import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
-import { ChiefEntry } from '../chats/ChiefEntry'
-import { ChatCreationDialog } from '../chats/ChatCreationDialog'
-import { OrchestrateChatWorkspace } from '../chats/OrchestrateChatWorkspace'
-import { OrchestrateChatHistory } from '../chats/OrchestrateChatHistory'
-import { fetchActiveOrchestrateChats, type OrchestrateChat } from '../controllers/chatController'
+import { DocksPanel } from '../docks/DocksPanel'
+import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
+import { ChiefEntry } from '../agents/ChiefEntry'
+import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
+import { ConsoleAgentWorkspace } from '../agents/ConsoleAgentWorkspace'
+import { ConsoleAgentHistory } from '../agents/ConsoleAgentHistory'
+import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
-import type { ZoneWatchFeed } from '../zones/zoneWatch'
-import { selectedReaderLocation } from '../zones/reader/readerLocation'
+import type { DockWatchFeed } from '../docks/dockWatch'
+import { selectedReaderLocation } from '../docks/reader/readerLocation'
 
 type PanelState =
   | { kind: 'idle' }
@@ -42,19 +43,19 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['orchestrate', 'sessions', 'files', 'trigger'],
+  work: ['console', 'agent', 'files', 'trigger'],
   config: ['tasks', 'suite', 'bot', 'scheduler', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  orchestrate: 'Orchestrate', sessions: 'chat', files: 'zone',
+  console: 'console', agent: 'agent', files: 'dock',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
-  orchestrate: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
-  sessions: 'M4 4h16v12H9l-5 4V4Z',
+  console: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
+  agent: 'M4 4h16v12H9l-5 4V4Z',
   files: 'M3 6h7l2 2h9v12H3V6Z',
   tasks: ENTITY_ICON_PATHS.task,
   suite: 'M3 5h7l2 2h9v14H3V5ZM7 11h10M7 15h10',
@@ -72,39 +73,37 @@ type Feedback = {
 }
 
 /**
- * herdr-bot 主界面。
+ * Pi-Argonauts 主界面。
  *
- * `sessionFeed` 是注入给 `chat` 入口的数据源；不传时用空数据源（页面显示引导空态）。
+ * `sessionFeed` 是注入给 `agent` 入口的数据源；不传时用空数据源（页面显示引导空态）。
  * 运行时由 `main.tsx` 注入真实 SSE 数据源；组件本身不依赖全局 `EventSource`，因此组件测试
  * 可以用假数据源直接驱动。
  */
 export default function App({
   sessionFeed = EMPTY_SESSION_FEED,
-  zoneWatchFeed,
+  dockWatchFeed,
 }: {
   sessionFeed?: SessionFeed
-  zoneWatchFeed?: ZoneWatchFeed
+  dockWatchFeed?: DockWatchFeed
 } = {}) {
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
-  const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
+  const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyChatId !== null ? 'sessions' : 'orchestrate'
+  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : 'console'
   const [tab, setTab] = useState<TabKey>(initialTab)
-  const [orchestrateLaunchOpen, setOrchestrateLaunchOpen] = useState(false)
-  const [orchestrateView, setOrchestrateView] = useState<'conversation' | 'history'>('conversation')
-  const retiredOrchestrateRuns = useRef(new Set<string>())
-  const [orchestrate, setOrchestrate] = useState<{ chats: OrchestrateChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
-  const [orchestrateDiscoveryError, setOrchestrateDiscoveryError] = useState<string>()
-  const orchestrateActive = tab === 'orchestrate'
-  const [desktopLayout, setDesktopLayout] = useState(() => new URL(window.location.href).searchParams.get('layout') === 'expanded' ? 'expanded' : 'compact')
-  const [mobileQuery] = useState(() => window.matchMedia?.('(max-width: 700px)'))
-  const [mobile, setMobile] = useState(() => mobileQuery?.matches ?? false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const layout = mobile ? (drawerOpen ? 'drawer' : 'compact') : desktopLayout
+  const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
+  const [consoleView, setConsoleView] = useState<'conversation' | 'history'>('conversation')
+  const retiredConsoleRuns = useRef(new Set<string>())
+  const [consoleState, setConsoleState] = useState<{ agents: ConsoleAgent[]; selectedId: string | null }>({ agents: [], selectedId: null })
+  const [consoleDiscoveryError, setConsoleDiscoveryError] = useState<string>()
+  const consoleActive = tab === 'console'
+  const mobile = useIsMobile()
+  const [drawer, setDrawer] = useState<'closed' | 'open' | 'closing'>('closed')
+  const drawerOpen = mobile && drawer === 'open'
+  const layout = mobile ? (drawer === 'closed' ? 'compact' : 'drawer') : 'expanded'
   const layoutToggle = useRef<HTMLButtonElement>(null)
   const [group, setGroup] = useState<NavigationGroup>('work')
   const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
-  const [navigationFade, setNavigationFade] = useState(false)
   const [serverOpen, setServerOpen] = useState(false)
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
   const [taskDetailRequest, setTaskDetailRequest] = useState<{ id: string }>()
@@ -112,12 +111,13 @@ export default function App({
   const schedulerNavigationGuard = useRef<(() => boolean) | null>(null)
   const acceptedHash = useRef(window.location.hash)
   const touchStart = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null)
+  const navigation = useRef<HTMLElement>(null)
   const navTrack = useRef<HTMLDivElement>(null)
   const navViewport = useRef<HTMLDivElement>(null)
   const schedulerTab = tab === 'scheduler' || tab === 'bot'
   const visibleTabs: readonly TabKey[] = layout === 'compact' ? TAB_GROUPS[group] : TAB_ORDER
   const appLayout = useRef<HTMLDivElement>(null)
-  const conversationVisible = orchestrateActive && orchestrateView === 'conversation' && !serverOpen
+  const conversationVisible = consoleActive && consoleView === 'conversation' && !serverOpen
 
   useEffect(() => {
     const viewport = window.visualViewport
@@ -140,7 +140,7 @@ export default function App({
         top = viewport.offsetTop
         element.style.setProperty('--conversation-top', top + 'px')
       }
-      if (resized && document.activeElement?.matches('.orchestrate-composer textarea')) {
+      if (resized && document.activeElement?.matches('.console-composer textarea')) {
         document.activeElement.scrollIntoView?.({ block: 'nearest' })
       }
     }
@@ -173,28 +173,10 @@ export default function App({
     }
   }, [conversationVisible])
 
-  useEffect(() => {
-    const url = new URL(window.location.href)
-    // The mobile drawer is transient; only the persistent layout belongs in shared URLs.
-    url.searchParams.set('layout', desktopLayout)
-    window.history.replaceState(window.history.state, '', url)
-  }, [desktopLayout])
-
-  useEffect(() => {
-    if (!mobileQuery) return
-    const sync = () => {
-      setMobile(mobileQuery.matches)
-      setDrawerOpen(false)
-    }
-    mobileQuery.addEventListener('change', sync)
-    return () => mobileQuery.removeEventListener('change', sync)
-  }, [mobileQuery])
-
-  useEffect(() => {
-    if (!navigationFade) return
-    const timer = window.setTimeout(() => setNavigationFade(false), 200)
-    return () => window.clearTimeout(timer)
-  }, [navigationFade, layout, group])
+  useLayoutEffect(() => {
+    if (!mobile || serverOpen) setDrawer('closed')
+    cancelSwipe()
+  }, [mobile, serverOpen])
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -202,17 +184,8 @@ export default function App({
   }, [drawerOpen, tab])
 
   function dismissDrawer() {
-    setDrawerOpen(false)
+    setDrawer(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'closed' : 'closing')
     layoutToggle.current?.focus({ preventScroll: true })
-  }
-
-  function toggleNavigation() {
-    if (mobile) {
-      setDrawerOpen(!drawerOpen)
-      return
-    }
-    setNavigationFade(true)
-    setDesktopLayout(desktopLayout === 'expanded' ? 'compact' : 'expanded')
   }
 
   function selectTab(next: TabKey, guarded = true) {
@@ -225,48 +198,48 @@ export default function App({
   }
 
   useEffect(() => {
-    if (!orchestrateActive) return
+    if (!consoleActive) return
     let current = true
-    void fetchActiveOrchestrateChats().then(result => {
+    void fetchActiveConsoleAgents().then(result => {
       if (!current) return
-      setOrchestrateDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Orchestrate Chat。' : undefined)
+      setConsoleDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Console Agent。' : undefined)
       if (result.kind !== 'ok') return
-      setOrchestrate(state => {
-        const existing = new Set(state.chats.map(chat => chat.chatId))
-        const additions = result.value.chats.filter(chat => !existing.has(chat.chatId) && !retiredOrchestrateRuns.current.has(chat.runId))
+      setConsoleState(state => {
+        const existing = new Set(state.agents.map(agent => agent.agentId))
+        const additions = result.value.agents.filter(agent => !existing.has(agent.agentId) && !retiredConsoleRuns.current.has(agent.runId))
         if (additions.length === 0) return state
-        return { chats: [...state.chats, ...additions], selectedId: state.selectedId ?? additions[0].chatId }
+        return { agents: [...state.agents, ...additions], selectedId: state.selectedId ?? additions[0].agentId }
       })
     })
     return () => { current = false }
-  }, [orchestrateActive])
+  }, [consoleActive])
 
-  function openOrchestrateChat(chat: OrchestrateChat) {
-    if (retiredOrchestrateRuns.current.has(chat.runId)) return
-    setOrchestrate(current => {
-      if (retiredOrchestrateRuns.current.has(chat.runId)) return current
-      const existing = current.chats.find(item => item.chatId === chat.chatId)
-      if (existing?.runId === chat.runId) {
-        return current.selectedId === chat.chatId ? current : { ...current, selectedId: chat.chatId }
+  function openConsoleAgent(agent: ConsoleAgent) {
+    if (retiredConsoleRuns.current.has(agent.runId)) return
+    setConsoleState(current => {
+      if (retiredConsoleRuns.current.has(agent.runId)) return current
+      const existing = current.agents.find(item => item.agentId === agent.agentId)
+      if (existing?.runId === agent.runId) {
+        return current.selectedId === agent.agentId ? current : { ...current, selectedId: agent.agentId }
       }
       return {
-        chats: existing ? current.chats.map(item => item === existing ? chat : item) : [...current.chats, chat],
-        selectedId: chat.chatId,
+        agents: existing ? current.agents.map(item => item === existing ? agent : item) : [...current.agents, agent],
+        selectedId: agent.agentId,
       }
     })
-    setOrchestrateView('conversation')
-    selectTab('orchestrate', false)
+    setConsoleView('conversation')
+    selectTab('console', false)
   }
 
-  const removeOrchestrateRun = useCallback((chatId: string, runId: string) => {
-    retiredOrchestrateRuns.current.add(runId)
-    setOrchestrate(current => {
-      const index = current.chats.findIndex(chat => chat.chatId === chatId && chat.runId === runId)
+  const removeConsoleRun = useCallback((agentId: string, runId: string) => {
+    retiredConsoleRuns.current.add(runId)
+    setConsoleState(current => {
+      const index = current.agents.findIndex(agent => agent.agentId === agentId && agent.runId === runId)
       if (index === -1) return current
-      const adjacent = current.chats[index + 1] ?? current.chats[index - 1]
+      const adjacent = current.agents[index + 1] ?? current.agents[index - 1]
       return {
-        chats: current.chats.filter(chat => chat.runId !== runId),
-        selectedId: current.selectedId === chatId ? adjacent?.chatId ?? null : current.selectedId,
+        agents: current.agents.filter(agent => agent.runId !== runId),
+        selectedId: current.selectedId === agentId ? adjacent?.agentId ?? null : current.selectedId,
       }
     })
   }, [])
@@ -274,8 +247,8 @@ export default function App({
   useEffect(() => {
     const navigate = () => {
       if (window.location.hash === acceptedHash.current) return
-      const chatId = selectedHistoryChatId()
-      const routeTab = chatId !== null ? 'sessions' : null
+      const agentId = selectedHistoryAgentId()
+      const routeTab = agentId !== null ? 'agent' : null
       if (routeTab !== null && !selectTab(routeTab)) {
         const url = new URL(window.location.href)
         url.hash = acceptedHash.current
@@ -283,7 +256,7 @@ export default function App({
         return
       }
       acceptedHash.current = window.location.hash
-      setHistoryChatId(chatId)
+      setHistoryAgentId(agentId)
       if (routeTab !== null) setServerOpen(false)
     }
     window.addEventListener('hashchange', navigate)
@@ -299,29 +272,37 @@ export default function App({
     touchStart.current = null
   }
 
-  function moveSwipe(event: TouchEvent<HTMLElement>) {
-    const start = touchStart.current
-    const track = navTrack.current
-    if (!start || !track || layout !== 'compact') return
-    if (event.touches.length !== 1 || event.touches[0].identifier !== start.id) { cancelSwipe(); return }
-    const dx = event.touches[0].clientX - start.x
-    const dy = event.touches[0].clientY - start.y
-    if (!start.horizontal) {
-      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
-      if (Math.abs(dx) <= Math.abs(dy) * 1.5) { cancelSwipe(); return }
-      start.horizontal = true
-      track.dataset.dragging = 'true'
+  useEffect(() => {
+    const nav = navigation.current
+    if (!nav || layout !== 'compact') return
+    function moveSwipe(event: TouchEvent) {
+      const start = touchStart.current
+      const track = navTrack.current
+      if (!start || !track) return
+      if (event.touches.length !== 1 || event.touches[0].identifier !== start.id) { cancelSwipe(); return }
+      const dx = event.touches[0].clientX - start.x
+      const dy = event.touches[0].clientY - start.y
+      if (!start.horizontal) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return
+        if (Math.abs(dx) <= Math.abs(dy) * 1.5) { cancelSwipe(); return }
+        start.horizontal = true
+        track.dataset.dragging = 'true'
+      }
+      // Claim only horizontal drags before Chrome starts a fling and consumes the next tap.
+      if (event.cancelable) event.preventDefault()
+      const width = navViewport.current?.clientWidth ?? 0
+      const offset = group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx))
+      track.style.setProperty('--drag-offset', `${offset}px`)
     }
-    const width = navViewport.current?.clientWidth ?? 0
-    const offset = group === 'work' ? Math.max(-width, Math.min(0, dx)) : Math.min(width, Math.max(0, dx))
-    track.style.setProperty('--drag-offset', `${offset}px`)
-  }
+    nav.addEventListener('touchmove', moveSwipe, { passive: false })
+    return () => nav.removeEventListener('touchmove', moveSwipe)
+  }, [layout, group])
 
-  function finishSwipe(event: TouchEvent<HTMLElement>) {
+  function finishSwipe(event: ReactTouchEvent<HTMLElement>) {
     const start = touchStart.current
     cancelSwipe()
     if (!start?.horizontal || layout !== 'compact' || event.touches.length !== 0 || event.changedTouches.length !== 1) return
-    event.preventDefault()
+    if (event.cancelable) event.preventDefault()
     const end = event.changedTouches[0]
     const width = navViewport.current?.clientWidth ?? 0
     if (end.identifier !== start.id || width === 0) return
@@ -344,13 +325,13 @@ export default function App({
   useLayoutEffect(() => {
     if (shutdownTakeover && drawerOpen) {
       interruptedDrawer.current = true
-      setDrawerOpen(false)
+      setDrawer('closed')
     } else if (!shutdownTakeover && interruptedDrawer.current) {
       interruptedDrawer.current = false
       layoutToggle.current?.focus({ preventScroll: true })
     }
   }, [shutdownTakeover, drawerOpen])
-  // 后端权威的关机状态与观察流健康度：与 chat 入口同一条观察流，因此同一次订阅就够。
+  // 后端权威的关机状态与观察流健康度：与 agent 入口同一条观察流，因此同一次订阅就够。
   const { shutdown, connection } = useSessionFeedSnapshot(sessionFeed)
 
   function selectAdjacentTab(event: KeyboardEvent<HTMLDivElement>) {
@@ -397,86 +378,96 @@ export default function App({
   const feedback = feedbackFor(state)
 
   return (
-    <div ref={appLayout} className={navigationFade ? 'app-layout navigation-fade' : 'app-layout'} data-layout={layout} data-group={group} data-drawer={drawerOpen || undefined}
+    <div ref={appLayout} className="app-layout" data-layout={layout} data-group={group} data-drawer={layout === 'drawer' ? drawer : undefined}
       onKeyDown={event => { if (drawerOpen && event.key === 'Escape') dismissDrawer() }}>
       <header className="layout-header">
         <div className="layout-header-start">
-          <button type="button" ref={layoutToggle} hidden={mobile && serverOpen} data-action="layout" aria-label={layout === 'compact' ? '展开导航' : '收起导航'} aria-expanded={layout !== 'compact'} aria-controls="main-navigation" onClick={toggleNavigation}>
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M4 6h16M4 12h16M4 18h16" /></svg><span className="layout-toggle-label">{layout === 'compact' ? '展开' : '收起'}</span>
-          </button>
-          <p className="layout-brand">herdr-bot</p>
+          {mobile && !serverOpen && <button type="button" ref={layoutToggle} data-action="layout" aria-label={drawerOpen ? '收起导航' : '展开导航'} aria-expanded={drawerOpen} aria-controls="main-navigation" onClick={() => drawerOpen ? dismissDrawer() : setDrawer('open')}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16" /><path d="M4 12h16" /><path d="M4 19h16" /></svg>
+          </button>}
+          <p className="layout-brand">
+            <svg aria-hidden="true" viewBox="0 0 18 24"><path d="M0 0h5v24H0z" /><path d="M7 4h5v20H7z" /><path d="M14 0h4v12h-4z" /></svg>
+            <NierTitleText>Pi-Argonauts</NierTitleText>
+          </p>
         </div>
         <div className="layout-header-actions" inert={drawerOpen}>
-        <ChiefEntry onOrchestrateLaunched={openOrchestrateChat} />
-        <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>{serverOpen ? '返回' : 'server'}</button>
+          <ChiefEntry onConsoleLaunched={openConsoleAgent} />
+          <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24">{serverOpen
+              ? <path d="M20 12H4m7-7-7 7 7 7" />
+              : <><rect x="2" y="3" width="20" height="7" rx="2" /><rect x="2" y="14" width="20" height="7" rx="2" /><circle cx="6" cy="6.5" r="1" /><circle cx="6" cy="17.5" r="1" /></>}
+            </svg>
+            {serverOpen ? '返回' : 'server'}
+          </button>
         </div>
+        <div className="layout-light" aria-hidden="true" />
       </header>
       <div className="layout-shell">
-        {drawerOpen && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
-        <nav id="main-navigation" className="layout-nav" hidden={serverOpen} aria-label="主导航"
+        {layout === 'drawer' && <div className="layout-nav-backdrop" aria-hidden="true" onClick={dismissDrawer} />}
+        <nav ref={navigation} id="main-navigation" className="layout-nav" hidden={serverOpen} aria-label="主导航" inert={drawer === 'closing'}
+          onAnimationEnd={event => { if (drawer === 'closing' && event.target === event.currentTarget) setDrawer('closed') }}
           onTouchStart={(event) => { cancelSwipe(); const touch = event.touches[0]; touchStart.current = layout === 'compact' && event.touches.length === 1 ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, horizontal: false } : null }}
-          onTouchMove={moveSwipe}
           onTouchCancel={cancelSwipe} onTouchEnd={finishSwipe}>
           <div className="layout-nav-viewport" ref={navViewport}>
-          <div role="tablist" aria-label="herdr-bot 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + var(--drag-offset, 0px)))` } : undefined}>
+          <div role="tablist" aria-label="Pi-Argonauts 主界面分区" onKeyDown={selectAdjacentTab} className="layout-nav-track" ref={navTrack} style={layout === 'compact' ? { transform: `translateX(calc(${group === 'work' ? '0%' : '-100%'} + var(--drag-offset, 0px)))` } : undefined}>
             {(['work', 'config'] as const).map((navGroup) => <div key={navGroup} className="layout-nav-group" inert={layout === 'compact' && group !== navGroup} aria-hidden={layout === 'compact' && group !== navGroup ? true : undefined}>
-              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) setDrawerOpen(false) }}>
+              {TAB_GROUPS[navGroup].map((key) => <button key={key} type="button" role="tab" id={`tab-${key}`} className={tab === key ? 'layout-nav-item is-active' : 'layout-nav-item'} data-testid={`tab-${key}`} aria-selected={tab === key} aria-controls={key === 'bot' ? 'panel-scheduler' : `panel-${key}`} ref={(node) => { tabRefs.current[key] = node }} onClick={() => { if (selectTab(key) && drawerOpen) dismissDrawer() }}>
                 <svg className="layout-nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={TAB_ICONS[key]} /></svg><span>{TAB_LABELS[key]}</span>
               </button>)}
             </div>)}
           </div>
           </div>
         </nav>
-        <main inert={drawerOpen} className={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation' ? 'panel panel--orchestrate layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'orchestrate' && orchestrateView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
+        <main inert={drawerOpen} className={!serverOpen && tab === 'console' && consoleView === 'conversation' ? 'panel panel--console layout-content' : !serverOpen && (tab === 'files' || tab === 'tasks' || tab === 'config' || (tab === 'console' && consoleView === 'history')) ? 'panel panel--wide layout-content' : 'panel layout-content'}>
 
       {/* 分区内容常驻、只切换可见性：切走再切回不会丢掉已提交操作的结果反馈，
           关机的整屏接管也不会被切 tab 打断。 */}
-      <div id="panel-orchestrate" role="tabpanel" aria-labelledby="tab-orchestrate" className="tabpanel" hidden={serverOpen || tab !== 'orchestrate'}>
-        <div className="orchestrate-page-heading">
-        <button type="button" className="orchestrate-nav-return" aria-label="返回主导航" onClick={() => {
+      <div id="panel-console" role="tabpanel" aria-labelledby="tab-console" className="tabpanel" hidden={serverOpen || tab !== 'console'}>
+        <div className="console-page-heading">
+        <button type="button" className="console-nav-return" aria-label="返回主导航" onClick={() => {
           appLayout.current?.scrollTo({ top: 0 })
-          tabRefs.current.orchestrate?.focus({ preventScroll: true })
+          tabRefs.current.console?.focus({ preventScroll: true })
         }}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v12" /></svg>
         </button>
-        {orchestrateActive && !serverOpen && <h1><NierTitleText>{TAB_LABELS.orchestrate}</NierTitleText></h1>}
-        <div className="orchestrate-chat-tabs orchestrate-view-tabs" role="tablist" aria-label="Orchestrate 视图" onKeyDown={event => {
+        {consoleActive && !serverOpen && <h1><NierTitleText>Console</NierTitleText></h1>}
+        <div className="console-agent-tabs console-view-tabs" role="tablist" aria-label="Console 视图" onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
-            : orchestrateView === 'conversation' ? 'history' : 'conversation'
-          setOrchestrateView(next)
-          document.getElementById('orchestrate-view-' + next)?.focus()
+            : consoleView === 'conversation' ? 'history' : 'conversation'
+          setConsoleView(next)
+          document.getElementById('console-view-' + next)?.focus()
         }}>
-          {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="zone-dialog__cancel"
-            id={'orchestrate-view-' + view} aria-selected={orchestrateView === view} aria-controls={'orchestrate-panel-' + view}
-            tabIndex={orchestrateView === view ? 0 : -1} onClick={() => setOrchestrateView(view)}>
+          {(['conversation', 'history'] as const).map(view => <button key={view} type="button" role="tab" className="dock-dialog__cancel"
+            id={'console-view-' + view} aria-selected={consoleView === view} aria-controls={'console-panel-' + view}
+            tabIndex={consoleView === view ? 0 : -1} onClick={() => setConsoleView(view)}>
             {view === 'conversation' ? '对话' : '历史'}
           </button>)}
         </div>
-        {orchestrateView === 'conversation' && <NierButton variant="primary" className="orchestrate-launch" onClick={() => setOrchestrateLaunchOpen(true)}>发起 Chat</NierButton>}
+        {consoleView === 'conversation' && <NierButton variant="primary" className="console-launch" onClick={() => setConsoleLaunchOpen(true)}>发起 Agent</NierButton>}
         </div>
-        <div id="orchestrate-panel-conversation" role="tabpanel" aria-labelledby="orchestrate-view-conversation" hidden={orchestrateView !== 'conversation'}>
-          {orchestrateDiscoveryError && <p role="alert">{orchestrateDiscoveryError}</p>}
-          <OrchestrateChatWorkspace active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation'} chats={orchestrate.chats} selectedId={orchestrate.selectedId} onReleased={removeOrchestrateRun}
-            onSelect={selectedId => setOrchestrate(current => ({ ...current, selectedId }))} />
+        <div id="console-panel-conversation" role="tabpanel" aria-labelledby="console-view-conversation" hidden={consoleView !== 'conversation'}>
+          {consoleDiscoveryError && <p role="alert">{consoleDiscoveryError}</p>}
+          <ConsoleAgentWorkspace active={!serverOpen && tab === 'console' && consoleView === 'conversation'} agents={consoleState.agents} selectedId={consoleState.selectedId} onReleased={removeConsoleRun}
+            onSelect={selectedId => setConsoleState(current => ({ ...current, selectedId }))} />
         </div>
-        <div id="orchestrate-panel-history" role="tabpanel" aria-labelledby="orchestrate-view-history" hidden={orchestrateView !== 'history'}>
-          <OrchestrateChatHistory active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'history'} onResume={openOrchestrateChat} />
+        <div id="console-panel-history" role="tabpanel" aria-labelledby="console-view-history" hidden={consoleView !== 'history'}>
+          <ConsoleAgentHistory active={!serverOpen && tab === 'console' && consoleView === 'history'} onResume={openConsoleAgent} />
         </div>
-        {orchestrateLaunchOpen && <ChatCreationDialog orchestrateOnly useTaskDefaultZone
-          onOrchestrateLaunched={openOrchestrateChat} onClose={() => setOrchestrateLaunchOpen(false)} />}
+        {consoleLaunchOpen && <AgentLaunchDialog consoleOnly useTaskDefaultDock
+          onConsoleLaunched={openConsoleAgent} onClose={() => setConsoleLaunchOpen(false)} />}
       </div>
 
       <div
-        id="panel-sessions"
+        id="panel-agent"
         role="tabpanel"
-        aria-labelledby="tab-sessions"
+        aria-labelledby="tab-agent"
         className="tabpanel"
-        data-testid="panel-sessions"
-        hidden={serverOpen || tab !== 'sessions'}
+        data-testid="panel-agent"
+        hidden={serverOpen || tab !== 'agent'}
       >
-        <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+        <AgentPanel feed={sessionFeed} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 
       <div
@@ -487,7 +478,7 @@ export default function App({
         data-testid="panel-tasks"
         hidden={serverOpen || tab !== 'tasks'}
       >
-        <TasksPanel onOrchestrateLaunched={openOrchestrateChat} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
+        <TasksPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
           onBot={(id) => { setTaskEditRequest(null); setSchedulerNavigationRequest({ kind: 'bot', id }); selectTab('bot', false) }} />
       </div>
@@ -504,7 +495,7 @@ export default function App({
         data-testid="panel-files"
         hidden={serverOpen || tab !== 'files'}
       >
-        <ZonesPanel onOrchestrateLaunched={openOrchestrateChat} active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
+        <DocksPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && tab === 'files'} watchFeed={dockWatchFeed} />
       </div>
 
       <div
@@ -515,12 +506,12 @@ export default function App({
         data-testid="panel-scheduler"
         hidden={serverOpen || !schedulerTab}
       >
-        <SchedulerPanel onOrchestrateLaunched={openOrchestrateChat} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
+        <SchedulerPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}
           onTask={(id) => { if (selectTab('tasks')) setTaskEditRequest(id ? { id } : null) }}
-          onZones={() => { selectTab('files') }} />
+          onDocks={() => { selectTab('files') }} />
       </div>
 
       <div id="panel-trigger" role="tabpanel" aria-labelledby="tab-trigger" className="tabpanel" hidden={serverOpen || tab !== 'trigger'}>

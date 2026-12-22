@@ -48,7 +48,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       output_rule: [{ id: 'created_bot' }],
     })
 
-    await page.goto(`${server.baseURL}?layout=expanded`)
+    await page.goto(server.baseURL)
     await page.getByTestId('tab-scheduler').click()
     await page.getByRole('button', { name: map.title, exact: true }).click()
     const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
@@ -89,7 +89,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       const { id, ...content } = shipped
       expect(actual.content).toEqual(content)
 
-      await page.goto(`${server.baseURL}?layout=expanded`)
+      await page.goto(server.baseURL)
       await page.getByTestId('tab-bot').click()
       await page.getByRole('button', { name: `${shipped.name} · ${id}`, exact: true }).click()
       const botPreview = page.getByRole('region', { name: 'Bot 预览', exact: true })

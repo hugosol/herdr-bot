@@ -1,6 +1,6 @@
 //! Controlled connect-bot peer. Capture *all* requests, including probes or
 //! redirects, and authenticate independently of the production sender.
-use crate::common::{ChatCredentials, TestServer};
+use crate::common::{AgentCredentials, TestServer};
 use aes_gcm::{Aes256Gcm, KeyInit, aead::{Aead, AeadCore, OsRng, Payload}};
 use axum::{Router, body::Bytes, http::{HeaderMap, Method, Uri}};
 use serde_json::Value;
@@ -45,14 +45,14 @@ impl Receiver {
 }
 
 impl Request {
-    pub fn accept(self, chat: &ChatCredentials) -> Value {
-        self.respond(chat, br#"{"status":"submitted"}"#)
+    pub fn accept(self, agent: &AgentCredentials) -> Value {
+        self.respond(agent, br#"{"status":"submitted"}"#)
     }
 
-    pub fn respond(self, chat: &ChatCredentials, result: &[u8]) -> Value {
+    pub fn respond(self, agent: &AgentCredentials, result: &[u8]) -> Value {
         assert_eq!(self.headers["content-type"], "application/octet-stream");
         assert!(!self.headers.contains_key("authorization"));
-        let cipher = Aes256Gcm::new(&Sha256::digest(chat.token.as_bytes()));
+        let cipher = Aes256Gcm::new(&Sha256::digest(agent.token.as_bytes()));
         let (nonce, ciphertext) = self.body.split_at(12);
         let plain = cipher.decrypt(nonce.into(), Payload { msg: ciphertext, aad: b"connect-bot/input/v1" })
             .expect("wrong registration or authentication");

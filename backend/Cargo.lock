@@ -411,39 +411,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "herdr-bot"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "axum",
- "chrono",
- "chrono-tz",
- "croner",
- "futures-util",
- "hyper",
- "hyper-util",
- "if-addrs",
- "libc",
- "mdns-sd",
- "notify",
- "regex",
- "rusqlite",
- "semver",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha2",
- "tokio",
- "tokio-rusqlite",
- "toml",
- "toml_edit",
- "tower",
- "tower-http",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -797,6 +764,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "pi-argonauts"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "axum",
+ "chrono",
+ "chrono-tz",
+ "croner",
+ "futures-util",
+ "hyper",
+ "hyper-util",
+ "if-addrs",
+ "libc",
+ "mdns-sd",
+ "notify",
+ "regex",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sha2",
+ "tokio",
+ "tokio-rusqlite",
+ "toml",
+ "toml_edit",
+ "tower",
+ "tower-http",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

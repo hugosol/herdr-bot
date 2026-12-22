@@ -16,7 +16,7 @@ test('检查配置 reports missing declared paths without changing the package',
   fs.writeFileSync(path.join(directory, 'lsp.json'), lsp)
   const endpoint = `${server.baseURL}/api/suites/check-paths`
   const before = await (await page.request.get(endpoint)).json()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   await page.getByRole('button', { name: '检查本地路径 · check-paths', exact: true }).click()
   const overview = page.getByRole('region', { name: 'Suite 概览', exact: true })
@@ -59,7 +59,7 @@ test('malformed LSP stays editable, failed saves retain the draft, and repair re
   const repaired = '{\n  "servers": {"rust":{"command":"rust-analyzer","args":[]}},\n  "custom":42\n}\n'
   fs.writeFileSync(target, malformed)
   const suite = fs.readFileSync(path.join(directory, 'suite.json'))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-suite').click()
   await page.getByRole('button', { name: '修复 broken-lsp', exact: true }).click()
   const editor = page.getByLabel('lsp.json', { exact: true })

@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NodeSettingsValue } from './maps/NodeSettings'
 import { listBots, loadBotDraft, saveBot, checkBotDelete, deleteBot, updateBotGroup, type BotRevision, type BotCatalog } from '../controllers/botController'
-import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeZoneProblem, type WorkflowMap, type MapCatalog, type NodeZone } from '../controllers/schedulerController'
+import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeDockProblem, type WorkflowMap, type MapCatalog, type NodeDock } from '../controllers/schedulerController'
 
 type Listing = { kind: 'loading' } | ({ kind: 'ready' } & MapCatalog) | { kind: 'error'; message: string }
 type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap } | { kind: 'error'; message: string }
 type Bots = { kind: 'loading' } | ({ kind: 'ready' } & BotCatalog) | { kind: 'error'; message: string }
 type Draft = { kind: 'Bot' | 'node'; create: boolean; id: string; content: string; revision: BotRevision | null; initialId: string; initialContent: string; file: string | null; settings: NodeSettingsValue | null; initialSettings: NodeSettingsValue | null }
-function zoneChanged(zone: NodeZone | undefined, initial: NodeZone | undefined) {
-  if (typeof zone === 'string' || typeof initial === 'string') return zone !== initial
-  return zone?.type !== initial?.type || zone?.input_id !== initial?.input_id
+function dockChanged(dock: NodeDock | undefined, initial: NodeDock | undefined) {
+  if (typeof dock === 'string' || typeof initial === 'string') return dock !== initial
+  return dock?.type !== initial?.type || dock?.input_id !== initial?.input_id
 }
-const draftChanged = (draft: Draft) => draft.id !== draft.initialId || draft.content !== draft.initialContent || zoneChanged(draft.settings?.zone, draft.initialSettings?.zone) || draft.settings?.auto_approved !== draft.initialSettings?.auto_approved || draft.settings?.auto_close !== draft.initialSettings?.auto_close
+const draftChanged = (draft: Draft) => draft.id !== draft.initialId || draft.content !== draft.initialContent || dockChanged(draft.settings?.dock, draft.initialSettings?.dock) || draft.settings?.auto_approved !== draft.initialSettings?.auto_approved || draft.settings?.auto_close !== draft.initialSettings?.auto_close
 type State = { listing: Listing; bots: Bots; file: string | null; preview: Preview | null; selectedId: string | null; botId: string | null; draft: Draft | null; editingBusy: boolean; editError: string | null; returnProblem: string | null; deleteMapTarget: string | null; deletingMap: boolean; deleteMapError: string | null }
 const message = (error: unknown) => error instanceof Error ? error.message : '读取或修改失败。'
 
@@ -135,8 +135,8 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       let content = loaded.content
       let settings: NodeSettingsValue | null = null
       if (kind === 'node') {
-        const { zone, auto_approved = true, auto_close = false, end_node, node_id: _nodeId, ...definition } = JSON.parse(content)
-        settings = { zone, auto_approved, auto_close, ...(end_node === undefined ? {} : { end_node }) }
+        const { dock, auto_approved = true, auto_close = false, end_node, node_id: _nodeId, ...definition } = JSON.parse(content)
+        settings = { dock, auto_approved, auto_close, ...(end_node === undefined ? {} : { end_node }) }
         content = JSON.stringify(definition, null, 2)
       }
       update({ draft: { ...loaded, content, kind, create: id === null, initialId: loaded.id, initialContent: content, file, settings, initialSettings: settings } })
@@ -156,11 +156,11 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       let content = draft.content
       if (draft.kind === 'node') {
         if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('node 内容 JSON 必须是对象。')
-        for (const field of ['node_id', 'zone', 'auto_approved', 'auto_close', 'end_node']) {
+        for (const field of ['node_id', 'dock', 'auto_approved', 'auto_close', 'end_node']) {
           if (Object.hasOwn(value, field)) throw new Error(`请移除 node 内容 JSON 中的顶层 ${field}；使用独立控件。`)
         }
-        const zoneProblem = nodeZoneProblem(draft.settings?.zone, 'input_rule' in value ? value.input_rule : undefined)
-        if (zoneProblem) throw new Error(zoneProblem)
+        const dockProblem = nodeDockProblem(draft.settings?.dock, 'input_rule' in value ? value.input_rule : undefined)
+        if (dockProblem) throw new Error(dockProblem)
         content = JSON.stringify({ ...value, ...draft.settings })
       }
       const payload = { id: draft.id, content, revision: draft.revision }

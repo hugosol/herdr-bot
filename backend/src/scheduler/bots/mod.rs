@@ -166,7 +166,7 @@ fn bot_target(access: &FileAccess, directory: &Path, id: &str) -> Result<Option<
     for file in read_files(access, directory).map_err(bot_directory_error)?.files {
         let path = directory.join(&file);
         let metadata = access.symlink_metadata(&path).map_err(|e| edit_error("bot-conflict", format!("Bot 已变化：{e}；请重新加载。")))?;
-        if !metadata.is_file() || crate::zones::browse::is_link_like(&metadata) {
+        if !metadata.is_file() || crate::docks::browse::is_link_like(&metadata) {
             return Err(edit_error("bot-conflict", "Bot 文件已变化；请重新加载。"));
         }
         let original = access.read_to_string(path).map_err(|e| edit_error("bot-read-failed", format!("Bot 读取失败：{e}")))?;

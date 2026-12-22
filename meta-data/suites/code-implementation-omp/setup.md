@@ -1,6 +1,6 @@
 # 配置 代码实现（OMP）
 
-启动 herdr-bot 后，在本机配置文件中替换下列键的 `/*unset*/`，然后重启服务。其他 Suite 已填的共享键无需再填。
+启动 Pi-Argonauts 后，在本机配置文件中替换下列键的 `/*unset*/`，然后重启服务。其他 Suite 已填的共享键无需再填。
 
 | 配置键 | 填写目标 | 示例 |
 | --- | --- | --- |
@@ -53,4 +53,4 @@ with TemporaryDirectory(prefix='jdtls-') as root:
 
 确认后，环境检测执行 `rust-analyzer --version` 和 `typescript-language-server --version`。其余工具只检查入口，不启动服务。
 
-如需覆盖 Pyright 入口，在 `config.toml` 的 `[environment.features.pyright-langserver]` 下将 `path` 设为 `pyright-langserver.cmd` 的绝对路径。
+如需覆盖 Pyright 入口，在 `config.toml` 的 `[environment.features.pyright-langserver.executable]` 下分两行填写 `type = "file"` 和 `entry = "D:/tools/lsp/node_modules/.bin/pyright-langserver.cmd"`。换成本机实际路径，保存后重启。

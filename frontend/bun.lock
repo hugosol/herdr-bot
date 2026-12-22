@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "herdr-bot-frontend",
+      "name": "pi-argonauts-frontend",
       "dependencies": {
         "react": "^19.3.0",
         "react-dom": "^19.3.0",

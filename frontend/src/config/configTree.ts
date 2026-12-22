@@ -5,7 +5,7 @@ export type ConfigNode =
   | { kind: 'value'; value: unknown }
   | { kind: 'group'; children: ConfigNodes }
 
-function pathSegments(path: string): ConfigKey[] {
+export function pathSegments(path: string): ConfigKey[] {
   const tokens = /(?:^|\.)([A-Za-z0-9_-]+)|\[(\d+|"(?:[^"\\]|\\.)*")\]/g
   const segments: ConfigKey[] = []
   let end = 0

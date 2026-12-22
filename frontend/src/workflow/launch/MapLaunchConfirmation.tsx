@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { OperationConfirmation } from '../../chats/OperationConfirmation'
+import { OperationConfirmation } from '../../agents/OperationConfirmation'
 import { commitMapLaunch, queryMapLaunch, type MapLaunchPreview, type MapLaunchResult } from '../../controllers/workflowController'
 
 type State = { kind: 'review' | 'submitting' | 'querying' | 'uncertain' | 'rejected'; message: string | null }

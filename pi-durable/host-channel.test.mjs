@@ -51,7 +51,7 @@ test('a native chief report acknowledges only after the report transaction retur
   const f = fixture();
   const entered = Promise.withResolvers();
   const durable = Promise.withResolvers();
-  const report = { id: 'report-1', from: 'worker-chat', delegationId: 'worker-start', at: 1,
+  const report = { id: 'report-1', from: 'worker-agent', delegationId: 'worker-start', at: 1,
     body: { summary: 'Stored summary', outputs: [{ id: 'proof', path: '/work/proof.txt' }] } };
   f.frame({ type: 'nativeChiefReport', commandId: 21, reportId: report.id, report });
   const { value: command } = await f.channel.commands().next();

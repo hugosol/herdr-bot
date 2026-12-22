@@ -24,7 +24,7 @@
     "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration/retro"
   ],
   "extensions": [
-    "${core.chat.toolkit}/entrypoints/pi-auto/codebase-tools.ts",
+    "${core.agent.toolkit}/entrypoints/pi-auto/codebase-tools.ts",
     "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts"
   ],
   "prompts": [],

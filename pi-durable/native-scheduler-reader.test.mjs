@@ -16,7 +16,7 @@ const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';
 
-async function fixture(t, version = 3) {
+async function fixture(t, version = 4) {
   const directory = await mkdtemp(join(tmpdir(), 'native-scheduler-reader-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'data.sqlite');
@@ -47,9 +47,9 @@ async function fixture(t, version = 3) {
   }
 }
 
-function read(mode, database, fields = {}, { status = 0, chatId = launchId } = {}) {
+function read(mode, database, fields = {}, { status = 0, agentId = launchId } = {}) {
   const child = spawnSync(process.execPath, [cli, mode], {
-    input: JSON.stringify({ chatId, runId: 'reader-run', database, runtimeKind: 'native', ...fields }) + '\n',
+    input: JSON.stringify({ agentId, runId: 'reader-run', database, runtimeKind: 'native', ...fields }) + '\n',
     encoding: 'utf8', timeout: 3000, windowsHide: true,
   });
   assert.ifError(child.error);
@@ -61,8 +61,8 @@ test('native map receipt can be read after close without a provider or workflow 
   const { database, receipt } = await fixture(t);
   const before = await readFile(database);
   const lookup = id => read('--map-launch', database, { launchId: id, commandId: 2 });
-  assert.deepEqual(lookup(launchId), [{ chatId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);
-  assert.deepEqual(lookup('constructor'), [{ chatId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2,
+  assert.deepEqual(lookup(launchId), [{ agentId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);
+  assert.deepEqual(lookup('constructor'), [{ agentId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2,
     launchId: 'constructor', receipt: null }]);
   assert.deepEqual(await readFile(database), before);
 });
@@ -78,16 +78,25 @@ test('old storage schema is rejected without rewriting the database', async t =>
     ['--map-launch', { launchId, commandId: 2 }],
   ]) {
     assert.deepEqual(read(mode, database, fields, { status: 1 }),
-      [{ chatId: launchId, runId: 'reader-run', type: 'error', code: 'storage-incomplete' }]);
+      [{ agentId: launchId, runId: 'reader-run', type: 'error', code: 'storage-incomplete' }]);
   }
   assert.deepEqual(await readFile(database), before);
 });
 
-test('previous native workflow storage cannot provide a launch receipt', async t => {
-  const { database } = await fixture(t, 2);
-  assert.deepEqual(read('--map-launch', database, { launchId, commandId: 2 }, { status: 1 }),
-    [{ chatId: launchId, runId: 'reader-run', type: 'error', code: 'storage-incompatible' }]);
-});
+for (const version of [2, 3]) {
+  test(`workflow v${version} rejects history and launch lookup without rewriting storage`, async t => {
+    const { database, receipt } = await fixture(t, version);
+    const before = await readFile(database);
+    for (const [mode, fields] of [
+      ['--history', { conversationId: receipt.anchorConversationId, managerConversationId: receipt.conversationId }],
+      ['--map-launch', { launchId, commandId: 2 }],
+    ]) {
+      assert.deepEqual(read(mode, database, fields, { status: 1 }),
+        [{ agentId: launchId, runId: 'reader-run', type: 'error', code: 'workflow-incompatible' }]);
+    }
+    assert.deepEqual(await readFile(database), before);
+  });
+}
 
 test('native manager history reads the visible conversation and rejects mismatched launch identity', async t => {
   const { database, receipt } = await fixture(t);
@@ -97,9 +106,9 @@ test('native manager history reads the visible conversation and rejects mismatch
     [{ role: 'user', text: requestText, timestamp: 1 }]);
   assert.equal(frames.at(-1).type, 'historyEnd');
   assert.equal(frames.at(-1).conversationId, ids.managerConversationId);
-  for (const [fields, chatId] of [[ids, 'wrong-launch'], [{ conversationId: ids.conversationId }, launchId],
+  for (const [fields, agentId] of [[ids, 'wrong-launch'], [{ conversationId: ids.conversationId }, launchId],
     [{ ...ids, managerConversationId: ids.conversationId }, launchId]]) {
-    assert.deepEqual(read('--history', database, fields, { status: 1, chatId }),
-      [{ chatId, runId: 'reader-run', type: 'error', code: 'storage-incomplete' }]);
+    assert.deepEqual(read('--history', database, fields, { status: 1, agentId }),
+      [{ agentId, runId: 'reader-run', type: 'error', code: 'storage-incomplete' }]);
   }
 });

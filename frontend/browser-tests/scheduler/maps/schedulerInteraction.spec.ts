@@ -13,10 +13,10 @@ async function prepare() {
   fs.mkdirSync(maps, { recursive: true })
   fs.mkdirSync(bots, { recursive: true })
   fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行、汇合与独立工作', description: 'A、B 汇合到 C；D 独立。', nodes: {
-    A: { title: '准备甲', bot_id: 'shared', input: JSON.stringify({ city: '上海' }), zone: 'unregistered-zone', blocked_by: [] },
-    B: { title: '准备乙', bot_id: 'shared', input: JSON.stringify({ city: '北京' }), zone: 'unregistered-zone', blocked_by: [] },
-    C: { title: '汇合', bot_id: 'shared', input: JSON.stringify({ result: '核对两项准备' }), zone: 'unregistered-zone', blocked_by: ['A', 'B'] },
-    D: { title: '独立工作', bot_id: 'shared', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] },
+    A: { title: '准备甲', bot_id: 'shared', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '准备乙', bot_id: 'shared', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
+    C: { title: '汇合', bot_id: 'shared', input: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
+    D: { title: '独立工作', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   fs.writeFileSync(path.join(bots, 'shared.json'), JSON.stringify({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。', description: '只读能力说明。', input_rule: JSON.stringify({ inputs: { city: '目标城市。' }, outputs: { summary: '核对摘要。' } }), output_rule: '' }))
   return server
@@ -57,7 +57,7 @@ async function expectFitted(graph: Locator) {
 // nodes must remain visible and non-overlapping after automatic layout.
 test('automatic graph displays parallel joined and independent nodes on desktop', async ({ page }, testInfo) => {
   const running = await prepare()
-  await page.goto(`${running.baseURL}?layout=expanded`)
+  await page.goto(running.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
@@ -72,7 +72,7 @@ test('automatic graph displays parallel joined and independent nodes on desktop'
 test('P4 P30 narrow screen keyboard reaches node list and bot details and returns', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const running = await prepare()
-  await page.goto(`${running.baseURL}?layout=expanded`)
+  await page.goto(running.baseURL)
   await page.getByRole('button', { name: '展开导航' }).press('Enter')
   await page.getByTestId('tab-scheduler').click()
   // Bound traversal by the actual controls, not an incidental fixed Tab count.
@@ -136,7 +136,7 @@ test('filtering to no matches preserves the current Map and selected node withou
   const running = await prepare()
   let reads = 0
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/scheduler/')) reads++ })
-  await page.goto(`${running.baseURL}?layout=expanded`)
+  await page.goto(running.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).click()
   const nodes = page.getByRole('region', { name: '节点列表', exact: true })
@@ -163,9 +163,9 @@ test('filtering to no matches preserves the current Map and selected node withou
 test('list graph and prerequisite navigation share selection and Map changes reset reading state', async ({ page }) => {
   const running = await prepare()
   fs.writeFileSync(path.join(running.cwd, 'meta-data', 'workflow-maps', 'other.json'), JSON.stringify({ title: '另一计划', description: '', nodes: {
-    X: { title: '其他工作', bot_id: 'shared', input: JSON.stringify({ city: '广州' }), zone: 'unregistered-zone', blocked_by: [] },
+    X: { title: '其他工作', bot_id: 'shared', input: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
-  await page.goto(`${running.baseURL}?layout=expanded`)
+  await page.goto(running.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).click()
   const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
@@ -216,7 +216,7 @@ test.describe('touch node access', () => {
 
   test('narrow screen touch opens node and bot details', async ({ page }, testInfo) => {
     const running = await prepare()
-    await page.goto(`${running.baseURL}?layout=expanded`)
+    await page.goto(running.baseURL)
     await page.getByRole('button', { name: '展开导航' }).tap()
     await page.getByTestId('tab-scheduler').tap()
     await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).tap()

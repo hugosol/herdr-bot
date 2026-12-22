@@ -46,7 +46,7 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl TempDir {
     pub fn new(label: &str) -> Self {
-        let root = std::env::temp_dir().join("herdr-bot fixture checks");
+        let root = std::env::temp_dir().join("pi-argonauts fixture checks");
         fs::create_dir_all(&root).expect("创建临时目录根");
         loop {
             let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -90,7 +90,7 @@ impl FileWriteBlock {
 
 fn history_connection(dir: &Path) -> rusqlite::Connection {
     fs::create_dir_all(dir).unwrap();
-    let path = dir.join("herdr-bot.db");
+    let path = dir.join("pi-argonauts.db");
     let new = !path.try_exists().unwrap();
     let db = rusqlite::Connection::open(path).unwrap();
     db.pragma_update(None, "foreign_keys", true).unwrap();
@@ -104,20 +104,20 @@ fn history_connection(dir: &Path) -> rusqlite::Connection {
 pub fn seed_history(dir: &Path, catalog: serde_json::Value) {
     let mut db = history_connection(dir);
     let tx = db.transaction().unwrap();
-    tx.execute_batch("DELETE FROM sessions; DELETE FROM chats;").unwrap();
+    tx.execute_batch("DELETE FROM sessions; DELETE FROM agents;").unwrap();
     let data = catalog.to_string();
     tx.execute(
-        "INSERT INTO chats (chat_id, title, memo, root_agent_type, root_session_id, first_recorded_at)
-         SELECT value ->> 'chatId', value ->> 'title', value ->> 'memo',
-                value ->> '$.root.agentType', value ->> '$.root.sessionId', value ->> 'firstRecordedAt'
-         FROM json_each(?1, '$.chats') ORDER BY key",
+        "INSERT INTO agents (agent_id, title, memo, root_harness, root_session_id, first_recorded_at)
+         SELECT value ->> 'agentId', value ->> 'title', value ->> 'memo',
+                value ->> '$.root.harness', value ->> '$.root.sessionId', value ->> 'firstRecordedAt'
+         FROM json_each(?1, '$.agents') ORDER BY key",
         [&data],
     )
     .unwrap();
     tx.execute(
-        "INSERT INTO sessions (agent_type, session_id, chat_id, cwd, session_name, launch_title,
+        "INSERT INTO sessions (harness, session_id, agent_id, cwd, session_name, launch_title,
                                session_file, startup_identity_path, source_task_id, launch_options, first_recorded_at)
-         SELECT value ->> 'agentType', value ->> 'sessionId', value ->> 'chatId', value ->> 'cwd',
+         SELECT value ->> 'harness', value ->> 'sessionId', value ->> 'agentId', value ->> 'cwd',
                 value ->> 'sessionName', value ->> 'launchTitle', value ->> 'sessionFile',
                 value ->> 'startupIdentityPath', value ->> 'sourceTaskId', value ->> 'launchOptions',
                 value ->> 'firstRecordedAt'
@@ -133,7 +133,7 @@ pub fn history_snapshot(dir: &Path) -> serde_json::Value {
     use serde_json::{Value, json};
 
     let mut db =
-        rusqlite::Connection::open_with_flags(dir.join("herdr-bot.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        rusqlite::Connection::open_with_flags(dir.join("pi-argonauts.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .unwrap();
     let tx = db.transaction().unwrap();
     let rows = |sql: &str| {
@@ -148,14 +148,14 @@ pub fn history_snapshot(dir: &Path) -> serde_json::Value {
         Value::Array(entries)
     };
     let mut snapshot = json!({"version":1});
-    snapshot["chats"] = rows(
-        "SELECT json_object('chatId', chat_id, 'title', title, 'memo', memo,
-             'root', CASE WHEN root_agent_type IS NOT NULL THEN
-                 json_object('agentType', root_agent_type, 'sessionId', root_session_id) END,
-             'firstRecordedAt', first_recorded_at) FROM chats ORDER BY rowid",
+    snapshot["agents"] = rows(
+        "SELECT json_object('agentId', agent_id, 'title', title, 'memo', memo,
+             'root', CASE WHEN root_harness IS NOT NULL THEN
+                 json_object('harness', root_harness, 'sessionId', root_session_id) END,
+             'firstRecordedAt', first_recorded_at) FROM agents ORDER BY rowid",
     );
     snapshot["sessions"] = rows(
-        "SELECT json_object('agentType', agent_type, 'sessionId', session_id, 'chatId', chat_id,
+        "SELECT json_object('harness', harness, 'sessionId', session_id, 'agentId', agent_id,
              'cwd', cwd, 'sessionName', session_name, 'launchTitle', launch_title,
              'sessionFile', session_file, 'startupIdentityPath', startup_identity_path,
              'sourceTaskId', source_task_id, 'launchOptions', json(launch_options),
@@ -176,7 +176,7 @@ impl HistoryWriteBlock {
 
     fn set_blocked(db: &mut rusqlite::Connection, blocked: bool) {
         let tx = db.transaction().unwrap();
-        for table in ["chats", "sessions"] {
+        for table in ["agents", "sessions"] {
             for operation in ["INSERT", "UPDATE", "DELETE"] {
                 let sql = if blocked {
                     format!(
@@ -345,8 +345,8 @@ fn copy_dir(from: &Path, to: &Path) {
 /// 一个受控 Herdr CLI 副本：独立临时目录里的真实进程，记录外部调用。
 ///
 /// 副本的目录就是它的数据目录：`workspaces.json` / `behavior.json` 由用例预写，
-/// `calls.jsonl` / `tabs.jsonl` 由夹具进程自己追加。herdr-bot 经生产调用包装层（逐参数、
-/// 无 Shell）启动它；记录不经过 herdr-bot 的进程内状态。
+/// `calls.jsonl` / `tabs.jsonl` 由夹具进程自己追加。pi-argonauts 经生产调用包装层（逐参数、
+/// 无 Shell）启动它；记录不经过 pi-argonauts 的进程内状态。
 pub struct HerdrFixture {
     receiver: Option<TestServer>,
     root: TempDir,
@@ -447,17 +447,17 @@ pub fn prompt_body(prompt: &serde_json::Value) -> &str {
 /// 只驱动“启动”的测试不需要区分两个操作，因此“停止”先绑定同一个目标；
 /// 需要两个不同目标的测试自己改写 `operations.stop`。关机倒计时取配置缺省的 10 秒；
 /// 需要驱动实际到期的用例用 [`config_with_countdown`]。
-pub fn config(script: &Path, working_directory: &Path) -> herdr_bot::Config {
+pub fn config(script: &Path, working_directory: &Path) -> pi_argonauts::Config {
     config_with_countdown(script, working_directory, 10)
 }
 
-pub fn load_local_config(mut config: herdr_bot::Config, directory: &Path, local: &str) -> herdr_bot::Config {
+pub fn load_local_config(mut config: pi_argonauts::Config, directory: &Path, local: &str) -> pi_argonauts::Config {
     let local_file = Path::new("config.toml");
     std::fs::write(directory.join(local_file), local).unwrap();
     config.local_file = Some(local_file.into());
-    let main = directory.join("herdr-bot.toml");
+    let main = directory.join("pi-argonauts.toml");
     std::fs::write(&main, toml::to_string(&config.to_document().unwrap()).unwrap()).unwrap();
-    herdr_bot::Config::load(&main).unwrap()
+    pi_argonauts::Config::load(&main).unwrap()
 }
 
 /// Isolated extension files retain the delivered catalog IDs without machine paths.
@@ -481,7 +481,7 @@ pub fn official_host(
     workspace: &str,
     executable: &Path,
     core: &Path,
-) -> herdr_bot::config::AgentHostConfig {
+) -> pi_argonauts::config::AgentHostConfig {
     let config = if active == "app" {
         serde_json::json!({"workspace_name":workspace,"app_executable":executable,"core_executable":core})
     } else {
@@ -494,11 +494,11 @@ pub fn official_host(
     .unwrap()
 }
 
-pub fn tui(executable: &Path) -> herdr_bot::config::AgentHostConfig {
+pub fn tui(executable: &Path) -> pi_argonauts::config::AgentHostConfig {
     official_host("tui", "bot-playground", executable, executable)
 }
 
-pub fn host_executable(config: &herdr_bot::Config) -> &Path {
+pub fn host_executable(config: &pi_argonauts::Config) -> &Path {
     let host = &config.agent_host;
     let settings = &host.implementations[&host.active].config;
     Path::new(
@@ -511,50 +511,50 @@ pub fn host_executable(config: &herdr_bot::Config) -> &Path {
 }
 
 /// 与 [`config`] 同形，但显式指定关机倒计时秒数。
-pub fn config_with_countdown(script: &Path, working_directory: &Path, countdown_seconds: u32) -> herdr_bot::Config {
+pub fn config_with_countdown(script: &Path, working_directory: &Path, countdown_seconds: u32) -> pi_argonauts::Config {
     assert!(
         working_directory.starts_with(std::env::temp_dir()),
         "test runtime data requires a temporary working directory: {}",
         working_directory.display()
     );
     let data_directory = working_directory.join(".data");
-    let binding = || herdr_bot::OperationBinding {
+    let binding = || pi_argonauts::OperationBinding {
         script: script.to_path_buf(),
         working_directory: working_directory.to_path_buf(),
     };
-    herdr_bot::Config {
+    pi_argonauts::Config {
         local_file: None,
-        roots: herdr_bot::paths::Roots::default(),
+        roots: pi_argonauts::paths::Roots::default(),
         values: Default::default(),
         source: Default::default(),
         base_directory: repo_fixtures_dir().parent().unwrap().to_path_buf(),
         static_directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
         listen_addr: "0.0.0.0:0".to_string(),
         proxy: None,
-        operations: herdr_bot::Operations { start: binding(), stop: binding(), app: None },
-        mdns: herdr_bot::MdnsConfig::default(),
-        shutdown: herdr_bot::ShutdownConfig {
-            countdown_seconds: herdr_bot::CountdownSeconds::new(countdown_seconds).expect("测试用的倒计时秒数必须合法"),
+        operations: pi_argonauts::Operations { start: binding(), stop: binding(), app: None },
+        mdns: pi_argonauts::MdnsConfig::default(),
+        shutdown: pi_argonauts::ShutdownConfig {
+            countdown_seconds: pi_argonauts::CountdownSeconds::new(countdown_seconds).expect("测试用的倒计时秒数必须合法"),
         },
         // 会话窗口在这些用例里不是受测对象：取缺省（在线 10 秒、离线保留 30 秒）。
         // 需要驱动配置窗口的用例自己解析 TOML 并注入策略（见 `session_window_config.rs`）。
-        sessions: herdr_bot::SessionsConfig::default(),
-        zones: herdr_bot::ZonesConfig {
-            registry_file: data_directory.join("zones.json"),
-            ..herdr_bot::ZonesConfig::default()
+        sessions: pi_argonauts::SessionsConfig::default(),
+        docks: pi_argonauts::DocksConfig {
+            registry_file: data_directory.join("docks.json"),
+            ..pi_argonauts::DocksConfig::default()
         },
         // Task 定义与运行数据分开，需要写入的用例自行指定位置。
-        tasks: herdr_bot::TasksConfig { metadata_file: test_metadata_file(), ..herdr_bot::TasksConfig::default() },
+        tasks: pi_argonauts::TasksConfig { metadata_file: test_metadata_file(), ..pi_argonauts::TasksConfig::default() },
         node: Some("node".into()),
         agent_host: tui(Path::new("herdr")),
         pi_durable: None,
         // Git 命令时限在这些用例里取缺省 300 秒；需要更短时限的用例自己改写。
-        git: herdr_bot::GitConfig::default(),
-        scheduler: herdr_bot::SchedulerConfig {
+        git: pi_argonauts::GitConfig::default(),
+        scheduler: pi_argonauts::SchedulerConfig {
             run_directory: data_directory.join("workflow-runs"),
-            ..herdr_bot::SchedulerConfig::default()
+            ..pi_argonauts::SchedulerConfig::default()
         },
-        suites: herdr_bot::config::SuitesConfig {
+        suites: pi_argonauts::config::SuitesConfig {
             directory: working_directory.join("suites"),
             generated_directory: data_directory.join("suites"),
         },
@@ -585,45 +585,45 @@ pub async fn post_operation(app: axum::Router, name: &str) -> (axum::http::Statu
 pub async fn report_ready(
     server: &TestServer,
     herdr: &HerdrFixture,
-    agent: &str,
+    harness: &str,
     cwd: &str,
     id: &str,
     file: Option<&Path>,
-) -> ChatCredentials {
-    let data = launch_report_data(herdr, agent, cwd, file);
-    let identity = report_launch(server, herdr, agent, cwd, id, file, "launch_identity").await;
+) -> AgentCredentials {
+    let data = launch_report_data(herdr, harness, cwd, file);
+    let identity = report_launch(server, herdr, harness, cwd, id, file, "launch_identity").await;
     assert_eq!(identity.status, 200, "launch_identity: {}", identity.body);
-    let chat = herdr.register_input(server.addr(), id, &data).await;
-    let ready = report_launch(server, herdr, agent, cwd, id, file, "launch_ready").await;
+    let agent = herdr.register_input(server.addr(), id, &data).await;
+    let ready = report_launch(server, herdr, harness, cwd, id, file, "launch_ready").await;
     assert_eq!(ready.status, 200, "launch_ready: {}", ready.body);
-    chat
+    agent
 }
 
-pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> ChatCredentials {
-    let chat = ChatCredentials::register(
+pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> AgentCredentials {
+    let agent = AgentCredentials::register(
         addr,
         id,
         serde_json::json!({
-            "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
+            "cwd":report["cwd"],"harness":report["harness"],"pid":report["pid"],"sessionFile":report["sessionFile"],
             "launch":{"launchId":report["launchId"]},
         }),
     )
     .await;
-    let confirmation = chat.event(addr, "heartbeat", None).await;
+    let confirmation = agent.event(addr, "heartbeat", None).await;
     assert_eq!(confirmation.status, 200, "{}", confirmation.body);
-    chat
+    agent
 }
 
-pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str) {
+pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture, harness: &str, cwd: &str, id: &str) {
     assert!(wait_until(Duration::from_secs(5), || herdr.path().join("started.jsonl").is_file()).await);
-    let report = launch_report_data(herdr, agent, cwd, None);
+    let report = launch_report_data(herdr, harness, cwd, None);
     for kind in ["launch_identity", "launch_ready"] {
         let body = serde_json::json!({"kind":kind,"sessionId":id,"data":report});
         let response = post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
     let register = serde_json::json!({"kind":"register", "sessionId":id, "data":{
-        "cwd":cwd, "agentType":agent, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
+        "cwd":cwd, "harness":harness, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
         "launch":{"launchId":report["launchId"]},
     }});
     let response = post_json_over_tcp(addr, "/api/sessions/events", &register.to_string()).await;
@@ -636,23 +636,23 @@ pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture
 pub async fn report_launch(
     server: &TestServer,
     herdr: &HerdrFixture,
-    agent: &str,
+    harness: &str,
     cwd: &str,
     id: &str,
     file: Option<&Path>,
     kind: &str,
 ) -> HttpResponse {
-    let data = launch_report_data(herdr, agent, cwd, file);
+    let data = launch_report_data(herdr, harness, cwd, file);
     let body = serde_json::json!({"kind":kind,"sessionId":id,"data":data});
     post_json_over_tcp(server.addr(), "/api/sessions/events", &body.to_string()).await
 }
 
-fn launch_report_data(herdr: &HerdrFixture, agent: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
+fn launch_report_data(herdr: &HerdrFixture, harness: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
     let records = read_json_lines(&herdr.path().join("tab-launches.jsonl"));
     let launch = records.last().expect("fixture launch correlation");
     let started = read_json_lines(&herdr.path().join("started.jsonl"));
-    let process = started.iter().find(|entry| entry["pane_id"] == launch["pane"]).expect("fixture agent process");
-    serde_json::json!({"launchId":launch["launch"],"agentType":agent,
+    let process = started.iter().find(|entry| entry["pane_id"] == launch["pane"]).expect("fixture harness process");
+    serde_json::json!({"launchId":launch["launch"],"harness":harness,
         "cwd":cwd,"pid":process["pid"],"sessionFile":file})
 }
 
@@ -661,7 +661,7 @@ pub async fn post_start(app: axum::Router) -> (axum::http::StatusCode, serde_jso
     post_operation(app, "start").await
 }
 
-/// 在临时端口上真实监听 HTTP 的测试服务器，提供与交付运行时同一份 `herdr_bot::app`。
+/// 在临时端口上真实监听 HTTP 的测试服务器，提供与交付运行时同一份 `pi_argonauts::app`。
 ///
 /// 与 `post_operation`（在进程内直接把请求交给 Router）不同，这里的每个请求都经独立 TCP 连接发出，
 /// 因此“多个客户端同时提交”来自真正独立的 HTTP 客户端：既覆盖多页面/多设备同时提交的实际情况，
@@ -673,11 +673,11 @@ pub struct TestServer {
 
 impl TestServer {
     /// 在 `127.0.0.1` 的临时端口上启动应用。
-    pub async fn start(config: &herdr_bot::Config) -> Self {
-        let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
-        let (app, state) = herdr_bot::app_with_state(
+    pub async fn start(config: &pi_argonauts::Config) -> Self {
+        let sessions = pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy());
+        let (app, state) = pi_argonauts::app_with_state(
             config,
-            std::sync::Arc::new(herdr_bot::SystemPowerOff),
+            std::sync::Arc::new(pi_argonauts::SystemPowerOff),
             std::sync::Arc::new(sessions),
         );
         let server = Self::start_with_state(app, &state).await;
@@ -689,7 +689,7 @@ impl TestServer {
     }
 
     /// Start a configured router and attach its listener so it can execute workflow scripts.
-    pub async fn start_with_state(app: axum::Router, state: &herdr_bot::AppState) -> Self {
+    pub async fn start_with_state(app: axum::Router, state: &pi_argonauts::AppState) -> Self {
         Self::bind_app_on(SocketAddr::from(([127, 0, 0, 1], 0)), app, Some(state))
     }
 
@@ -710,14 +710,14 @@ impl TestServer {
     /// 通过 scripts/run-mdns-tests.ps1 运行；绑定本机网卡后，同机连接的 TCP 来源也是该网卡地址。
     pub async fn start_manual_app_on(bind: SocketAddr, app: axum::Router) -> Self {
         assert_eq!(
-            std::env::var("HERDR_BOT_MANUAL_NETWORK").as_deref(),
+            std::env::var("PI_ARGONAUTS_MANUAL_NETWORK").as_deref(),
             Ok("1"),
-            "真实网卡验收必须经手动入口授权：HERDR_BOT_MANUAL_NETWORK=1"
+            "真实网卡验收必须经手动入口授权：PI_ARGONAUTS_MANUAL_NETWORK=1"
         );
         Self::bind_app_on(bind, app, None)
     }
 
-    fn bind_app_on(bind: SocketAddr, app: axum::Router, state: Option<&herdr_bot::AppState>) -> Self {
+    fn bind_app_on(bind: SocketAddr, app: axum::Router, state: Option<&pi_argonauts::AppState>) -> Self {
         let listener = std::net::TcpListener::bind(bind).expect("绑定测试监听端口");
         listener.set_nonblocking(true).unwrap();
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
@@ -823,12 +823,12 @@ pub fn launch_commit_path(preview: &HttpResponse) -> String {
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatCredentials {
-    pub chat_id: String,
+pub struct AgentCredentials {
+    pub agent_id: String,
     pub token: String,
 }
 
-impl ChatCredentials {
+impl AgentCredentials {
     pub fn from_registration(response: &HttpResponse) -> Self {
         if response.status != 200 {
             let error: serde_json::Value = serde_json::from_str(&response.body).unwrap_or_default();
@@ -852,65 +852,65 @@ impl ChatCredentials {
     }
 
     fn headers(&self) -> String {
-        format!("x-herdr-chat-id: {}\r\nAuthorization: Bearer {}\r\n", self.chat_id, self.token)
+        format!("x-argo-agent-id: {}\r\nAuthorization: Bearer {}\r\n", self.agent_id, self.token)
     }
 
     pub async fn event(&self, addr: SocketAddr, kind: &str, data: Option<serde_json::Value>) -> HttpResponse {
-        let mut body = serde_json::json!({"kind":kind, "chatId":self.chat_id});
+        let mut body = serde_json::json!({"kind":kind, "agentId":self.agent_id});
         if let Some(data) = data {
             body["data"] = data;
         }
         self.request(addr, "POST", "/api/sessions/events", Some(&body.to_string())).await
     }
 
-    pub fn selection(&self, session_id: &str, agent_type: &str) -> serde_json::Value {
-        chat_selection(&self.chat_id, session_id, agent_type)
+    pub fn selection(&self, session_id: &str, harness: &str) -> serde_json::Value {
+        agent_selection(&self.agent_id, session_id, harness)
     }
 }
 
-pub async fn register_working_monitor(addr: SocketAddr, native_id: &str, agent_type: &str) -> ChatCredentials {
+pub async fn register_working_monitor(addr: SocketAddr, native_id: &str, harness: &str) -> AgentCredentials {
     use serde_json::json;
-    let chat = ChatCredentials::register(addr, native_id, json!({"cwd":"C:/current","agentType":agent_type})).await;
-    let state = chat.event(addr, "state", Some(json!({"value":"working"}))).await;
+    let agent = AgentCredentials::register(addr, native_id, json!({"cwd":"C:/current","harness":harness})).await;
+    let state = agent.event(addr, "state", Some(json!({"value":"working"}))).await;
     assert_eq!(state.status, 200, "{}", state.body);
     let monitor =
-        post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"chatId":chat.chat_id,"selected":true}).to_string())
+        post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"agentId":agent.agent_id,"selected":true}).to_string())
             .await;
     assert_eq!(monitor.status, 200, "{}", monitor.body);
-    chat
+    agent
 }
 
-pub fn chat_selection(chat_id: &str, session_id: &str, agent_type: &str) -> serde_json::Value {
-    serde_json::json!({"chatId":chat_id, "sessionId":session_id, "agentType":agent_type})
+pub fn agent_selection(agent_id: &str, session_id: &str, harness: &str) -> serde_json::Value {
+    serde_json::json!({"agentId":agent_id, "sessionId":session_id, "harness":harness})
 }
 
 impl HerdrFixture {
-    pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> ChatCredentials {
-        let chat = ChatCredentials::register(
+    pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> AgentCredentials {
+        let agent = AgentCredentials::register(
             addr,
             id,
             serde_json::json!({
-                "cwd":data["cwd"], "agentType":data["agentType"], "pid":data["pid"], "sessionFile":data["sessionFile"],
+                "cwd":data["cwd"], "harness":data["harness"], "pid":data["pid"], "sessionFile":data["sessionFile"],
                 "launch":{"launchId":data["launchId"]},
                 "inputPort": self.receiver.as_ref().unwrap().addr().port(),
             }),
         )
         .await;
-        let receipt = serde_json::json!({"sessionId":id,"chatId":chat.chat_id,"token":chat.token});
+        let receipt = serde_json::json!({"sessionId":id,"agentId":agent.agent_id,"token":agent.token});
         use std::io::Write;
         fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.path().join("chat-registrations.jsonl"))
+            .open(self.path().join("agent-registrations.jsonl"))
             .unwrap()
             .write_all(format!("{receipt}\n").as_bytes())
             .unwrap();
-        assert_eq!(chat.event(addr, "heartbeat", None).await.status, 200);
-        chat
+        assert_eq!(agent.event(addr, "heartbeat", None).await.status, 200);
+        agent
     }
 
-    pub fn chat_registration(&self, session_id: &str) -> ChatCredentials {
-        read_json_lines(&self.path().join("chat-registrations.jsonl"))
+    pub fn agent_registration(&self, session_id: &str) -> AgentCredentials {
+        read_json_lines(&self.path().join("agent-registrations.jsonl"))
             .into_iter()
             .rev()
             .find(|row| row["sessionId"] == session_id)
@@ -1008,8 +1008,8 @@ impl OpenJsonRequest {
         Self::submit_with_headers(addr, path, body, "").await
     }
 
-    pub async fn submit_authenticated(addr: SocketAddr, path: &str, body: &str, chat: &ChatCredentials) -> Self {
-        Self::submit_with_headers(addr, path, body, &chat.headers()).await
+    pub async fn submit_authenticated(addr: SocketAddr, path: &str, body: &str, agent: &AgentCredentials) -> Self {
+        Self::submit_with_headers(addr, path, body, &agent.headers()).await
     }
 
     async fn submit_with_headers(addr: SocketAddr, path: &str, body: &str, headers: &str) -> Self {

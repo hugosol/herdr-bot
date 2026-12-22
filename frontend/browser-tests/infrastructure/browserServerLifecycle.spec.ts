@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { startServer, type E2EServer } from '../support/support'
-import { zoneRowFor } from '../support/ui'
+import { dockRowFor } from '../support/ui'
 
 // Parallel cases run in separate worker processes; each keeps its own server and cleanup hooks.
 test.describe.configure({ mode: 'parallel' })
@@ -24,20 +24,20 @@ async function post(endpoint: string, body: unknown) {
   return response.json()
 }
 async function preparePendingQuery() {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-zone-history-'))
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-dock-history-'))
   const gate = path.join(root, 'never-release')
   server = await startServer({ herdr: { behavior: { native_session_gate: { wait_for_file: gate, timeout_ms: 60_000 } } } })
-  const zones = await post('/api/zones', { id: 'test/zone', path: root })
-  await post('/api/tasks', { name: 'Pi history browser', chatName: 'Pi Browser Chat', agent: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
-  return zones.zones[0].id as string
+  const docks = await post('/api/docks', { id: 'test/dock', path: root })
+  await post('/api/tasks', { name: 'Pi history browser', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  return docks.docks[0].id as string
 }
-async function createInPage(page: Page, zone: string) {
+async function createInPage(page: Page, dock: string) {
   await page.goto(server!.baseURL)
   await page.getByTestId('tab-files').click()
-  await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
-  const dialog = page.getByTestId('chat-creation-dialog')
-  await dialog.getByTestId('chat-input').fill('/settings')
-  await dialog.getByTestId('chat-create-submit').click()
+  await dockRowFor(page, dock).getByTestId('dock-launch-agent').click()
+  const dialog = page.getByTestId('agent-launch-dialog')
+  await dialog.getByTestId('agent-input').fill('/settings')
+  await dialog.getByTestId('agent-launch-submit').click()
   return dialog
 }
 
@@ -46,10 +46,10 @@ async function createInPage(page: Page, zone: string) {
 test('isolated browser server removes its temporary data when initialization rejects', async () => {
   const marker = `startup-cleanup-${process.pid}-${Date.now()}`
   const ownedDirectories = () => fs.readdirSync(os.tmpdir(), { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && entry.name.startsWith('herdr-bot browser '))
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('pi-argonauts browser '))
     .map(entry => path.join(os.tmpdir(), entry.name))
     .filter(directory => {
-      try { return fs.readFileSync(path.join(directory, 'herdr-bot.toml'), 'utf8').includes(marker) }
+      try { return fs.readFileSync(path.join(directory, 'pi-argonauts.toml'), 'utf8').includes(marker) }
       catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
         throw error
@@ -68,14 +68,14 @@ test('isolated browser server removes its temporary data when initialization rej
 // A pending external query owns a Windows executable handle. Stopping only
 // the backend parent leaves that child alive and makes cleanup fail with EPERM.
 test('isolated browser server cleanup also stops its pending Herdr query child', async ({ page }) => {
-  const zone = await preparePendingQuery()
-  const dialog = await createInPage(page, zone)
+  const dock = await preparePendingQuery()
+  const dialog = await createInPage(page, dock)
   const owned = server!
-  // The native report makes the backend verify the launch with agent get.
+  // The native report makes the backend verify the launch with harness get.
   // Leave that child blocked: creation cannot succeed until verification.
   await expect.poll(() => owned.herdrCalls().some(c => c.kind === 'agent_get' && typeof c.pid === 'number')).toBe(true)
   expect(owned.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
-  await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
   // Keep afterEach ownership if cleanup fails; never kill a recycled record PID.
   await owned.cleanup()
   server = null

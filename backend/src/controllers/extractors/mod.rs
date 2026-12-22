@@ -1,9 +1,9 @@
 //! HTTP request contracts. Domain validation remains in the domain modules.
 pub(crate) mod catalog;
-pub(crate) mod chats;
+pub(crate) mod agents;
 pub(crate) mod chief;
 pub(crate) mod system;
-pub(crate) mod zones;
+pub(crate) mod docks;
 
 use std::marker::PhantomData;
 use axum::{body::to_bytes, extract::{FromRequest, Request}, http::StatusCode, response::Response};

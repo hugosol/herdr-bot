@@ -1,11 +1,11 @@
-//! herdr-bot 主界面后端。
+//! pi-argonauts 主界面后端。
 //!
 //! 同一个 Axum 服务提供三件东西：打包后的 React 页面（静态资源）、固定操作 HTTP interface，
 //! 以及会话事件 HTTP interface。页面与接口同源同端口，本机与局域网设备访问同一服务。
 //!
 //! 会话事件接口（见 [`sessions`]）的写入侧是 `POST /api/sessions/events`：扩展上报会话的
 //! register / heartbeat / state / session / unregister。登记和 token 只存在进程内；后续 agent 请求必须
-//! 来自本机并携带有效 Chat 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
+//! 来自本机并携带有效 Agent 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
 //! 在线与否只由服务端按**两个窗口**判定
 //! （缺省在线有效期 10 秒、离线保留期 30 秒，见 [`sessions::SessionPolicy`]）：后台维护把超过在线
 //! 有效期的会话翻为离线、把超过两个窗口之和的登记清除，两者都作为可见变化推给浏览器；离线登记在
@@ -37,9 +37,9 @@
 //! 也不提前释放资格，脚本继续执行到它自己的结束；断线只意味着这一次的结果没有接收者（不恢复、不重放、不留操作历史）。
 
 #[cfg(test)]
-extern crate self as herdr_bot;
+extern crate self as pi_argonauts;
 
-pub mod chats;
+pub mod agents;
 pub(crate) mod controllers;
 pub mod herdr;
 mod chief;
@@ -70,7 +70,7 @@ pub mod windows_owned_runtime;
 mod node;
 #[cfg(windows)]
 mod pi_durable;
-pub mod zones;
+pub mod docks;
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -85,11 +85,11 @@ use tower_http::services::ServeDir;
 pub use config::{
     TasksConfig, CommandTimeoutSeconds, Config, CountdownSeconds, GitConfig,
     MdnsConfig, OperationBinding, Operations, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
-    StatusCacheTtlSeconds, ZonesConfig, SchedulerConfig, CollectWaitSeconds,
+    StatusCacheTtlSeconds, DocksConfig, SchedulerConfig, CollectWaitSeconds,
 };
-use chats::{history, resume};
-use zones::watch;
-use zones::git::{scheduler::GitScheduler, sync};
+use agents::{history, resume};
+use docks::watch;
+use docks::git::{scheduler::GitScheduler, sync};
 
 pub use shutdown::{CancelOutcome, MonitorRefusal, ShutdownPhase, ShutdownState, ShutdownView};
 pub use operations::{ScriptOperation, console_available};
@@ -119,7 +119,7 @@ pub struct AppState {
     /// Default native history roots for Retro reference text (Pi, OMP).
     pub(crate) chief: Arc<chief::Authority>,
     pub(crate) delegations: Arc<chief_delegation::Delegations>,
-    /// Chief-rooted Chat topology projection; independent of resume records.
+    /// Chief-rooted Agent topology projection; independent of resume records.
     pub(crate) topology: Arc<chief_topology::Topology>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
     /// 后端权威的关机倒计时：手动开始意图建立安排，到期由后端自己调用 [`PowerOff`]。
@@ -127,17 +127,17 @@ pub struct AppState {
     /// 与执行资格完全解耦：既有脚本操作在执行，关机安排照样能被建立，也不执行“停止”脚本。
     /// 实际关机动作接缝由它持有（注入的记录型实现只用于自动化与人工验收的安全外壳）。
     pub shutdown: Arc<shutdown::ShutdownState>,
-    /// zone 登记列表：由后端以文件持久保存，电脑与手机共享同一份。
+    /// Dock 登记列表：由后端以文件持久保存，电脑与手机共享同一份。
     ///
     /// 与固定操作、关机路径完全解耦：登记只读取与写入登记文件，不执行任何脚本。
-    pub zones: Arc<zones::Zones>,
+    pub docks: Arc<docks::Docks>,
     /// Task：由后端以文件持久保存，电脑与手机共享同一份。
     ///
     /// 与固定操作、关机路径完全解耦：Task 管理只读取与写入 Task 存储文件，不执行任何脚本、
-    /// 不创建也不关闭 Chat。
+    /// 不创建也不关闭 Agent。
     pub tasks: Arc<tasks::Tasks>,
     pub suites: Arc<suites::Suites>,
-    /// Service-owned Map root, never derived from zone or request data.
+    /// Service-owned Map root, never derived from dock or request data.
     pub map_directory: PathBuf,
     /// Service-owned shared capability definitions, independent of Map storage.
     pub bot_directory: PathBuf,
@@ -150,14 +150,14 @@ pub struct AppState {
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
     pub(crate) herdr: Arc<herdr::HerdrClient>,
-    /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次创建，不是 Chat 列表。
-    pub chat_creations: Arc<chats::ChatCreations>,
+    /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次发起，不是 Agent 列表。
+    pub agent_launches: Arc<agents::AgentLaunches>,
     #[cfg(windows)]
     pi_durable: Arc<pi_durable::Runtime>,
     pub(crate) launches: Arc<herdr::launch::Launches>,
-    /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
+    /// 同一历史 Agent 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
-    pub(crate) default_resume_directory: Option<Arc<std::path::Path>>,
+    pub(crate) resume_default: Option<config::ResumeDefault>,
     /// 父目录未配置或引用无效时只禁用新建，不影响登记与浏览。
     pub create_parent_directory: Result<Arc<std::path::Path>, Arc<str>>,
     /// 单个文件文本预览的大小上限（启动期配置，缺省 1 MiB）。
@@ -170,10 +170,10 @@ pub struct AppState {
     pub git_scheduler: Arc<GitScheduler>,
     /// 本地状态缓存与远端检查事实；只有显式检查、Sync 与应用成功提交后的后台检查访问远端。
     pub sync_state: Arc<sync::SyncState>,
-    /// zone 文件事件监听与按 zone 合并的自动刷新通知。
+    /// Dock 文件事件监听与按 Dock 合并的自动刷新通知。
     ///
-    /// 每个已登记 zone 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
-    pub zone_watch: Arc<watch::ZoneWatchManager>,
+    /// 每个已登记 Dock 只有一条真实监听和一份节流状态；它只观察本地状态，不触发远端 fetch。
+    pub dock_watch: Arc<watch::DockWatchManager>,
     bound_service: Arc<ServiceListener>,
     proxy: Result<Option<Arc<str>>, Arc<str>>,
     agent: Option<Arc<sessions::AgentAuth>>,
@@ -185,11 +185,11 @@ impl AppState {
         self
     }
 
-    async fn authorize_agent(&self, chat_id: &str) -> Result<tokio::sync::MutexGuard<'_, ()>, sessions::SessionEventError> {
-        let auth = self.agent.as_ref().filter(|auth| auth.chat_id == chat_id)
+    async fn authorize_agent(&self, agent_id: &str) -> Result<tokio::sync::MutexGuard<'_, ()>, sessions::SessionEventError> {
+        let auth = self.agent.as_ref().filter(|auth| auth.agent_id == agent_id)
             .ok_or(sessions::SessionEventError::InvalidCredentials)?;
         let membership = self.chief.membership.lock().await;
-        self.sessions.recheck(chat_id, auth.stamp).await?;
+        self.sessions.recheck(agent_id, auth.stamp).await?;
         Ok(membership)
     }
 
@@ -197,7 +197,7 @@ impl AppState {
         self.agent.as_deref().expect("agent-only caller")
     }
 
-    fn caller_chat(&self) -> &str { &self.caller().chat_id }
+    fn caller_agent(&self) -> &str { &self.caller().agent_id }
     /// Attach the bound HTTP listener before launching workflow scripts or templated prompts.
     /// All router/state clones share one origin; a second attachment is rejected.
     pub fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
@@ -287,7 +287,7 @@ pub fn app_with_sessions(
 /// 与 [`app_with_sessions`] 完全同一份装配，但把运行状态（[`AppState`]）一并交回调用者。
 ///
 /// 交付运行时（`main.rs`）与安全外壳用它拿到关机倒计时的句柄，再交给时钟驱动的维护循环
-/// （`herdr_bot::sessions::spawn_expiry_scan`）；于是「过期扫描 + 监听重判」的接线与用例看到的
+/// （`pi_argonauts::sessions::spawn_expiry_scan`）；于是「过期扫描 + 监听重判」的接线与用例看到的
 /// 是同一份，不需要为测试另造一条装配。
 pub fn app_with_state(
     config: &Config,
@@ -332,9 +332,10 @@ pub fn try_prepared_app(
     let bound_service = Arc::new(ServiceListener::default());
     let prompts = prompts::PromptDictionary::new(prompt_values, Arc::clone(&bound_service));
     let topology = Arc::new(chief_topology::Topology::new(config, sessions.clock()));
+    let database: tokio_rusqlite::Connection = database::open(&config.data_directory)?.into();
     let state = AppState {
         bound_service,
-        proxy: match config.feature_error("features.server.proxy") {
+        proxy: match config.feature_error("core.server.proxy") {
             Some(reason) => Err(Arc::from(reason)),
             None => Ok(config.proxy.as_deref().map(Arc::from)),
         },
@@ -342,7 +343,7 @@ pub fn try_prepared_app(
         start_operation,
         stop_operation,
         execution: Arc::new(Mutex::new(())),
-        history: Arc::new(history::History::new(database::open(&config.data_directory)?.into(), sessions.clock())),
+        history: Arc::new(history::History::new(database.clone(), sessions.clock())),
         chief,
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
         topology,
@@ -350,7 +351,7 @@ pub fn try_prepared_app(
         launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
-        zones: Arc::new(zones::Zones::new(config.zones.registry_file.clone())),
+        docks: Arc::new(docks::Docks::new(config.docks.registry_file.clone())),
         tasks: Arc::new(tasks::Tasks::new(
             config.tasks.storage_file.clone(),
             config.tasks.metadata_file.clone(),
@@ -369,21 +370,21 @@ pub fn try_prepared_app(
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
         herdr,
-        chat_creations: Arc::new(chats::ChatCreations::new()),
+        agent_launches: Arc::new(agents::AgentLaunches::new()),
         #[cfg(windows)]
-        pi_durable: Arc::new(pi_durable::Runtime::new(config)),
+        pi_durable: Arc::new(pi_durable::Runtime::new(config, database)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
-        default_resume_directory: config.sessions.default_resume_directory.as_deref().map(Arc::from),
-        create_parent_directory: config.zones.create_parent_directory.as_deref().map(Arc::from).ok_or_else(|| {
-            Arc::from(config.feature_error("zones.create_parent_directory")
-                .unwrap_or("未配置 zones.create_parent_directory；本次没有创建任何目录。"))
+        resume_default: config.resume_default(),
+        create_parent_directory: config.docks.create_parent_directory.as_deref().map(Arc::from).ok_or_else(|| {
+            Arc::from(config.feature_error("docks.create_parent_directory")
+                .unwrap_or("未配置 docks.create_parent_directory；本次没有创建任何目录。"))
         }),
-        preview_limit_bytes: config.zones.preview_limit_bytes.get(),
+        preview_limit_bytes: config.docks.preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
         git_scheduler: Arc::new(GitScheduler::default()),
         sync_state: Arc::clone(&sync_state),
-        zone_watch: Arc::new(watch::ZoneWatchManager::with_sync_state(
-            config.zones.refresh_interval_seconds.duration(),
+        dock_watch: Arc::new(watch::DockWatchManager::with_sync_state(
+            config.docks.refresh_interval_seconds.duration(),
             sync_state,
         )),
     };
@@ -415,11 +416,11 @@ pub fn try_prepared_app(
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
         // 历史与备忘沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
-        .route("/api/chats/history", get(controllers::chats_controller::get_history))
-        .route("/api/chats/history/memo", axum::routing::put(controllers::chats_controller::put_memo))
-        // zone 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
+        .route("/api/agents/history", get(controllers::agents_controller::get_history))
+        .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
+        // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
-        .route("/api/zones", get(controllers::zones_controller::list_zones).post(controllers::zones_controller::register_zone).put(controllers::zones_controller::rebind_zone).delete(controllers::zones_controller::unregister_zone))
+        .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
         .route("/api/suites/{id}/check", axum::routing::post(controllers::suites_controller::check))
@@ -457,10 +458,10 @@ pub fn try_prepared_app(
         .route("/api/scheduler/bots/save", post(controllers::bots_controller::save_bot))
         .route("/api/scheduler/bots/check-delete", post(controllers::bots_controller::check_bot_delete))
         .route("/api/scheduler/bots/delete", post(controllers::bots_controller::delete_bot))
-        // 新 zone 只使用配置的父目录与一个直接子目录名，客户端不能提交路径。
-        .route("/api/zones/create", post(controllers::zones_controller::create_zone))
+        // 新 Dock 只使用配置的父目录与一个直接子目录名，客户端不能提交路径。
+        .route("/api/docks/create", post(controllers::docks_controller::create_dock))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。
-        // Task 只写入后端存储文件，不执行脚本、不创建 Chat。
+        // Task 只写入后端存储文件，不执行脚本、不发起 Agent。
         .route(
             "/api/tasks",
             get(controllers::tasks_controller::list_tasks).post(controllers::tasks_controller::create_task),
@@ -471,12 +472,12 @@ pub fn try_prepared_app(
                 .put(controllers::tasks_controller::update_task)
                 .delete(controllers::tasks_controller::delete_task),
         )
-        // 从已登记 zone 创建 Chat：预览只生成名称与实例标识；创建请求返回后端拥有的生命周期，
-        // 之后由页面轮询同一次创建。请求只选择默认目标或按 zone 目录名匹配，不能指定任意名称。
+        // 从已登记 Dock 发起 Agent：预览只生成名称与实例标识；创建请求返回后端拥有的生命周期，
+        // 之后由页面轮询同一次发起。请求只选择默认目标或按 Dock 目录名匹配，不能指定任意名称。
         .route("/api/chief", get(controllers::chief_controller::get_current))
         .route("/api/chief/qualify", post(controllers::chief_controller::qualify))
         .route("/api/chief/locate", post(controllers::chief_controller::locate))
-        .route("/api/agent/chief/reports/{id}", get(controllers::chief_reports_controller::agent_get))
+        .route("/api/tools/chief/reports/{id}", get(controllers::chief_reports_controller::agent_get))
         .merge(controllers::chief_controller::definition_routes(state.clone()))
         .route("/api/chief/release", post(controllers::chief_controller::release))
         .route("/api/chief/delegations/preview", post(controllers::chief_delegation_controller::preview))
@@ -489,39 +490,39 @@ pub fn try_prepared_app(
         .route("/api/chief/reports/{id}/receive", post(controllers::chief_reports_controller::receive))
         .route("/api/chief/reports/{id}/resend", post(controllers::chief_reports_controller::resend))
         .route("/api/chief/reports/{id}/view", post(controllers::chief_reports_controller::view))
-        .route("/api/chats/resume", post(controllers::chats_controller::post_resume))
-        .route("/api/chats/preview", post(controllers::chats_controller::preview_chat))
-        .route("/api/chats", post(controllers::chats_controller::create_chat))
-        .route("/api/chats/{id}", get(controllers::chats_controller::get_chat_creation))
+        .route("/api/agents/resume", post(controllers::agents_controller::post_resume))
+        .route("/api/agents/preview", post(controllers::agents_controller::preview_agent))
+        .route("/api/agents", post(controllers::agents_controller::launch_agent))
+        .route("/api/agents/{launchId}", get(controllers::agents_controller::get_agent_launch))
         // 只读浏览：整树一次读取、单目录读取、单文件读取。三者都从登记根重新核对边界。
-        // 整树读取对 Git zone 应用 Git 原生忽略规则；单目录入口保留给直接调用者。
-        .route("/api/zones/tree", get(controllers::zone_browser_controller::read_zone_tree))
-        .route("/api/zones/entries", get(controllers::zone_browser_controller::list_zone_entries))
-        .route("/api/zones/file", get(controllers::zone_browser_controller::read_zone_file))
-        // HTML 阅读模式的原始资源入口：zone 身份编码在路径段中，HTML 的相对 URL 因此
-        // 能自然解析到同一 zone 内的 CSS、图片等资源；每次读取仍重新核对登记根与链接边界。
+        // 整树读取对 Git Dock 应用 Git 原生忽略规则；单目录入口保留给直接调用者。
+        .route("/api/docks/tree", get(controllers::dock_browser_controller::read_dock_tree))
+        .route("/api/docks/entries", get(controllers::dock_browser_controller::list_dock_entries))
+        .route("/api/docks/file", get(controllers::dock_browser_controller::read_dock_file))
+        // HTML 阅读模式的原始资源入口：Dock 身份编码在路径段中，HTML 的相对 URL 因此
+        // 能自然解析到同一 Dock 内的 CSS、图片等资源；每次读取仍重新核对登记根与链接边界。
         .route(
-            "/api/zones/reader/{zone}/{*path}",
-            get(controllers::zone_reader_controller::read_zone_reader_resource),
+            "/api/docks/reader/{dock}/{*path}",
+            get(controllers::dock_reader_controller::read_dock_reader_resource),
         )
         // Git 状态只读查询：当前分支与待提交变更；普通目录明确返回 repository=false。
-        .route("/api/zones/git-status", get(controllers::zone_git_controller::zone_git_status))
-        .route("/api/zones/git-history", get(controllers::zone_git_controller::zone_git_history))
-        .route("/api/zones/git-revision", get(controllers::zone_git_controller::zone_git_revision))
-        .route("/api/zones/git-records", get(controllers::zone_git_controller::zone_git_records))
-        .route("/api/zones/git-compare", get(controllers::zone_git_controller::zone_git_compare))
-        .route("/api/zones/diff", get(controllers::zone_git_controller::zone_change_diff))
+        .route("/api/docks/git-status", get(controllers::dock_git_controller::dock_git_status))
+        .route("/api/docks/git-history", get(controllers::dock_git_controller::dock_git_history))
+        .route("/api/docks/git-revision", get(controllers::dock_git_controller::dock_git_revision))
+        .route("/api/docks/git-records", get(controllers::dock_git_controller::dock_git_records))
+        .route("/api/docks/git-compare", get(controllers::dock_git_controller::dock_git_compare))
+        .route("/api/docks/diff", get(controllers::dock_git_controller::dock_change_diff))
         // 经审查复核的整仓提交：确认后重查审查版本，再暂存全部符合 Git 规则的最终变更并提交。
-        .route("/api/zones/commit", post(controllers::zone_git_controller::commit_zone))
+        .route("/api/docks/commit", post(controllers::dock_git_controller::commit_dock))
         // 按需检查远端：真实 fetch 当前分支的既有 upstream，并记录最近检查时间。
-        .route("/api/zones/check-remote", post(controllers::zone_git_controller::check_zone_remote))
+        .route("/api/docks/check-remote", post(controllers::dock_git_controller::check_dock_remote))
         // 按既有 upstream 与 Git 配置同步：检查远端 → pull → 按需 push。
-        .route("/api/zones/sync", post(controllers::zone_git_controller::sync_zone))
-        // 登记列表的角标概览：每个 zone 的待提交项数或明确错误。
-        .route("/api/zones/overview", get(controllers::zone_git_controller::zones_overview))
-        // 自动更新的只读长连接：真实文件系统事件按 zone 合并后通知页面重新读取；
-        // 同一 zone 的所有观察者共享一条监听，监听失效会明确下发错误而不是保持静默。
-        .route("/api/zones/watch", get(controllers::zone_watch_controller::watch_zones))
+        .route("/api/docks/sync", post(controllers::dock_git_controller::sync_dock))
+        // 登记列表的角标概览：每个 Dock 的待提交项数或明确错误。
+        .route("/api/docks/overview", get(controllers::dock_git_controller::docks_overview))
+        // 自动更新的只读长连接：真实文件系统事件按 Dock 合并后通知页面重新读取；
+        // 同一 Dock 的所有观察者共享一条监听，监听失效会明确下发错误而不是保持静默。
+        .route("/api/docks/watch", get(controllers::dock_watch_controller::watch_docks))
         // 其余 /api/ 请求（其他操作名、怪路径）一律以可理解的 JSON 类别拒绝，
         // 既不交给静态页面，也不执行任何脚本。
         .route("/api/{*path}", any(controllers::server_controller::unknown_api_request))

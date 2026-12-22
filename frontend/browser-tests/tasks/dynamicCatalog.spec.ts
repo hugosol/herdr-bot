@@ -9,18 +9,18 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 // S1/S2/S3, P25/P26/P40. Independent labels and mappings are prewritten below.
 // Violation: editor only refreshes on tab activation, or launch still uses compiled mappings.
-test('同一真实进程重新打开编辑、保存和创建各自读取当前独立元数据', async ({ page }) => {
+test('同一真实进程重新打开编辑、保存和发起各自读取当前独立元数据', async ({ page }) => {
   server = await startServer({ herdr: {} })
   const current = server
   const original = fs.readFileSync(current.metadataFile, 'utf8')
-  const literal = { name: '动态模型 Bot', chatName: '{zone.name}-{chat.no}', agent: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
+  const literal = { name: '动态模型 Bot', harness: 'omp', model: 'gpt-6.1-sol', thinking: 'high', skill: 'teach', prompt: '固定第一行\n固定第二行' }
   async function post(endpoint: string, body: unknown) {
     return fetch(`${current.baseURL}${endpoint}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   }
   const savedResponse = await post('/api/tasks', literal)
   expect(savedResponse.ok).toBe(true)
   const saved = (await savedResponse.json()).tasks[0]
-  await page.goto(`${current.baseURL}?layout=expanded`)
+  await page.goto(current.baseURL)
   await page.getByTestId('tab-tasks').click()
   await switchToTaskList(page)
   await page.getByTestId('task-edit').click()
@@ -49,16 +49,16 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
 
   // Same saved identifiers, new native mappings: must not require re-saving the task.
   fs.writeFileSync(current.metadataFile, original.replace('openai-codex/gpt-6.1-sol', 'catalog-provider/updated-gpt').replace("native_name = 'teach'", "native_name = 'updated-teach'"))
-  const zonePath = path.join(path.dirname(current.metadataFile), 'catalog-zone')
-  fs.mkdirSync(zonePath)
-  const zonesResponse = await post('/api/zones', { id: 'test/zone', path: zonePath })
-  const zone = (await zonesResponse.json()).zones[0].id
-  const previewResponse = await post('/api/chats/preview', { zone, taskId: saved.id })
+  const dockPath = path.join(path.dirname(current.metadataFile), 'catalog-dock')
+  fs.mkdirSync(dockPath)
+  const docksResponse = await post('/api/docks', { id: 'test/dock', path: dockPath })
+  const dock = (await docksResponse.json()).docks[0].id
+  const previewResponse = await post('/api/agents/preview', { dock, taskId: saved.id })
   const preview = await previewResponse.json()
-  const createdResponse = await post('/api/chats', { zone, taskId: saved.id, chatNo: preview.chatNo, input: '本次第一行\n本次第二行' })
+  const createdResponse = await post('/api/agents', { dock, taskId: saved.id, agentNo: preview.agentNo, input: '本次第一行\n本次第二行' })
   expect(createdResponse.status).toBe(202)
   const created = await createdResponse.json()
-  await expect.poll(async () => (await (await fetch(`${current.baseURL}/api/chats/${created.id}`)).json()).stage).toBe('succeeded')
+  await expect.poll(async () => (await (await fetch(`${current.baseURL}/api/agents/${created.launchId}`)).json()).stage).toBe('succeeded')
   const start = current.herdrCalls().find((call) => call.kind === 'agent_start')
   expect((start?.args as string[]).slice(0, 4)).toEqual(['--model', 'catalog-provider/updated-gpt', '--thinking', 'high'])
   const prompts = current.herdrCalls().filter((call) => call.kind === 'connect_input')
@@ -67,7 +67,7 @@ thinking = { omp = ['low', 'high'], pi = ['off'] }
   expect(prompts[0].input).toEqual({ name: 'updated-teach', args: '', instructions: '固定第一行\n固定第二行\n\n本次第一行\n本次第二行' })
   expect((await current.getTasks()).tasks[0]).toEqual(saved)
   const persisted = JSON.parse(fs.readFileSync(current.storageFile, 'utf8')).tasks[0]
-  expect(Object.keys(persisted).sort()).toEqual(['agent', 'chatName', 'id', 'model', 'name', 'prompt', 'skill', 'taskType', 'thinking'])
+  expect(Object.keys(persisted).sort()).toEqual(['harness', 'id', 'model', 'name', 'prompt', 'skill', 'taskType', 'thinking'])
 
   // Saving rechecks current capabilities independently from the options previously displayed.
   const restricted = original.replace(

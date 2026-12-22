@@ -1,0 +1,42 @@
+.console-map-details { min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.map-overview { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.console-map-details h3 { flex: 1 1 120px; display: flex; gap: 4px; white-space: nowrap; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; }
+.console-map-details h3 span, .console-map-details .map-node > summary strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.console-map-details .map-counts { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--nier-muted); }
+.console-map-details .map-counts span { white-space: nowrap; }
+.console-map-details .map-distribution { display: flex; flex-basis: 100%; gap: 1px; border-radius: 3px; overflow: hidden; }
+.console-map-details .map-distribution span { height: 5px; min-width: 0; overflow: hidden; background: currentColor; }
+.console-map-details .map-distribution [data-status="pending"] { color: var(--nier-line); }
+.console-map-details :is(.map-distribution, .map-notice, dt) { color: var(--nier-muted); font-size: 12px; }
+.console-map-details [data-status="failed"] { color: var(--nier-negative); font-weight: 600; }
+.console-map-details :is([data-status="completed"], [data-status="succeeded"]) { color: var(--nier-positive); }
+.console-map-details :is([data-status="planning"], [data-status="accepted"], [data-status="launched"], [data-status="waiting-child"]) { color: var(--nier-info); }
+.console-map-details .map-notice { margin: 6px 0 0; }
+.console-map-details summary { cursor: pointer; padding-block: 4px; color: var(--nier-info); }
+.console-map-details summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.console-map-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 2px 0 6px; }
+.console-map-details dd { margin: 0; font-family: var(--nier-code-font); }
+.console-map-details .map-node-row { position: relative; border-top: 1px solid var(--nier-surface); }
+#panel-console .map-navigation { margin: 0 8px 0 0; border: 0; padding: 4px; min-height: 30px; width: auto; color: var(--nier-info); background: transparent; font-size: 13px; }
+#panel-console .map-navigation:disabled { color: var(--nier-muted); }
+#panel-console .map-node-row .map-navigation { position: absolute; top: 1px; right: 0; margin: 0; }
+.console-map-details .map-node-row:has(.map-navigation) .map-node > summary { padding-right: 76px; }
+.console-map-details .map-node > summary { display: flex; align-items: center; gap: 8px; padding: 6px 4px; color: inherit; }
+.console-map-details .map-node > summary::before { content: '›'; color: var(--nier-muted); }
+.console-map-details .map-node[open] > summary::before { content: '⌄'; }
+.console-map-details .map-node > summary strong { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; }
+.console-map-details .map-node > summary span { flex: none; }
+.console-map-details .map-node > summary .console-node-id { flex: 0 1 auto; }
+.console-map-details .map-node[open] > summary { background: var(--nier-surface); }
+.console-map-details .map-node-body dl:empty { display: none; }
+.console-map-details .map-node-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 2px 4px 8px 18px; }
+.console-map-details .map-node-facts { display: flex; flex-wrap: wrap; padding-top: 6px; gap: 4px 12px; color: var(--nier-detail-label); }
+.console-map-details .console-script-preview { padding: 0; }
+.console-map-details .console-script-preview pre { background: var(--nier-surface); }
+.console-map-details .map-report p { margin: 4px 0 0; white-space: pre-wrap; }
+.console-map-details .map-node-facts strong { color: var(--nier-ink); }
+:where([data-viewport="mobile"]) {
+  .console-map-details .map-call-info > summary { box-sizing: border-box; min-height: 44px; padding-block: 12px; }
+}
+.console-map-details .map-outputs ul { margin: 2px 0 0; padding-inline-start: 18px; }
+.console-map-details > .map-outputs { border-top: 1px solid var(--nier-line); padding: 8px 4px; }

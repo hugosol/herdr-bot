@@ -4,7 +4,7 @@
 //! 时刻来自受控时钟（[`ManualClock`]）。因此窗口边界是精确的 t=10 / t=11 / t=40 / t=41，
 //! 期望值全部是独立字面值（默认策略：在线 10 秒、离线保留 30 秒），不由实现推算。
 //!
-//! 覆盖：边界内含在在线一侧、超过在线有效期但仍在保留期内离线且保留最后上报的 agent 状态、
+//! 覆盖：边界内含在在线一侧、超过在线有效期但仍在保留期内离线且保留最后上报的 Session 状态、
 //! 恰好等于两个窗口之和仍保留、超过两者之和由维护清除并发布移除、重复维护不复活、
 //! 有效心跳恢复离线登记、`unregister` 立即删除且重启即清空、清除不碰隔离的对话文件、
 //! 以及交付运行时那份真实每 5 秒维护循环在默认策略下的离线与清除发布上界。
@@ -14,8 +14,8 @@ mod common;
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
 
-use common::ChatCredentials;
-use herdr_bot::sessions::input::{InputError, Recipient};
+use common::AgentCredentials;
+use pi_argonauts::sessions::input::{InputError, Recipient};
 use input_receiver::Receiver;
 
 // AH06: even an authenticated success beyond the response budget is not
@@ -24,8 +24,8 @@ use input_receiver::Receiver;
 async fn ah06_only_bounded_authenticated_receipts_decide_the_outcome() {
     let server = LifecycleServer::start().await;
     let mut receiver = Receiver::start().await;
-    let chat = ChatCredentials::register(server.server.addr(), "receipt", json!({
-        "cwd":"C:/work", "agentType":"pi", "inputPort":receiver.port()
+    let agent = AgentCredentials::register(server.server.addr(), "receipt", json!({
+        "cwd":"C:/work", "harness":"pi", "inputPort":receiver.port()
     })).await;
     for (result, expected) in [
         (json!({"status":"rejected","reason":"not ready"}), InputError::Rejected),
@@ -33,8 +33,8 @@ async fn ah06_only_bounded_authenticated_receipts_decide_the_outcome() {
         (json!({"status":"submitted","reason":"x".repeat(65536)}), InputError::Unknown),
     ] {
         let (outcome, received) = tokio::join!(
-            server.sessions.send_input(Recipient::Chat(&chat.chat_id), "bounded"),
-            async { receiver.next().await.respond(&chat, result.to_string().as_bytes()) }
+            server.sessions.send_input(Recipient::Agent(&agent.agent_id), "bounded"),
+            async { receiver.next().await.respond(&agent, result.to_string().as_bytes()) }
         );
         assert_eq!(received["input"], "bounded");
         assert_eq!(outcome, Err(expected));
@@ -50,8 +50,8 @@ async fn ah06_reused_port_gets_no_plaintext_or_credentials_and_cannot_acknowledg
     let server = LifecycleServer::start().await;
     let reserved = common::reserve_high_loopback();
     let address = reserved.local_addr().unwrap();
-    let chat = ChatCredentials::register(server.server.addr(), "retired", json!({
-        "cwd":"C:/work", "agentType":"omp", "inputPort":address.port()
+    let agent = AgentCredentials::register(server.server.addr(), "retired", json!({
+        "cwd":"C:/work", "harness":"omp", "inputPort":address.port()
     })).await;
     let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
     drop(reserved);
@@ -61,24 +61,24 @@ async fn ah06_reused_port_gets_no_plaintext_or_credentials_and_cannot_acknowledg
             r#"{"status":"submitted"}"#
         }
     )).await;
-    let target = Recipient::Chat(&chat.chat_id);
+    let target = Recipient::Agent(&agent.agent_id);
     let secret = "sensitive input for the intended receiver only";
     assert_eq!(server.sessions.send_input(target, secret).await, Err(InputError::Unknown));
     let (uri, headers, body) = calls.try_recv().unwrap();
     assert_eq!(uri, "/input");
-    for forbidden in [secret, &chat.token] {
+    for forbidden in [secret, &agent.token] {
         let contains = |bytes: &[u8]| bytes.windows(forbidden.len()).any(|part| part == forbidden.as_bytes());
         assert!(!headers.values().any(|value| contains(value.as_bytes())));
         assert!(!contains(&body));
     }
     // JSON escaping pushes the complete encrypted request past 8 MiB.
     assert_eq!(server.sessions.send_input(target, &"\0".repeat(1_400_000)).await, Err(InputError::Rejected));
-    assert_accepted(&server.event(&chat, "unregister", None).await);
+    assert_accepted(&server.event(&agent, "unregister", None).await);
     assert_eq!(server.sessions.send_input(target, secret).await, Err(InputError::Unavailable));
     assert!(calls.is_empty(), "no retry, probe, oversized request or send after unregister");
 }
 
-// AH06 / P25: availability never changes the identity selected for a Chat.
+// AH06 / P25: availability never changes the identity selected for a Agent.
 // The healthy ordinary peer is a positive control before and after business occupancy.
 #[tokio::test]
 async fn ah06_business_input_is_exclusive_even_while_offline_or_unavailable() {
@@ -86,25 +86,25 @@ async fn ah06_business_input_is_exclusive_even_while_offline_or_unavailable() {
     let addr = server.server.addr();
     let mut ordinary = Receiver::start().await;
     let mut business = Receiver::start().await;
-    let root = ChatCredentials::register(addr, "root", json!({
-        "cwd":"C:/work", "agentType":"pi", "inputPort":ordinary.port()
+    let root = AgentCredentials::register(addr, "root", json!({
+        "cwd":"C:/work", "harness":"pi", "inputPort":ordinary.port()
     })).await;
     let sessions = &server.sessions;
-    let chat = Recipient::Chat(&root.chat_id);
-    let role = Recipient::Business(&root.chat_id);
+    let agent = Recipient::Agent(&root.agent_id);
+    let role = Recipient::Business(&root.agent_id);
     assert_eq!(sessions.send_input(role, "role only").await, Err(InputError::Unavailable));
-    let (sent, received) = tokio::join!(sessions.send_input(chat, "first"), async { ordinary.next().await.accept(&root) });
+    let (sent, received) = tokio::join!(sessions.send_input(agent, "first"), async { ordinary.next().await.accept(&root) });
     assert_eq!(sent, Ok(()));
     assert_eq!(received["input"], "first");
-    let mut data = json!({"agentType":"pi", "cwd":"C:/work", "business":true,
+    let mut data = json!({"harness":"pi", "cwd":"C:/work", "business":true,
         "forkSources":[{"kind":"fork", "sessionId":"role", "parentSessionId":"root"}]});
-    let missing = ChatCredentials::register(addr, "role", data.clone()).await;
-    assert_eq!(missing.chat_id, root.chat_id);
-    assert_eq!(sessions.send_input(chat, "missing port").await, Err(InputError::Unavailable));
+    let missing = AgentCredentials::register(addr, "role", data.clone()).await;
+    assert_eq!(missing.agent_id, root.agent_id);
+    assert_eq!(sessions.send_input(agent, "missing port").await, Err(InputError::Unavailable));
     assert_accepted(&server.event(&missing, "unregister", None).await);
     data["inputPort"] = json!(business.port());
-    let owner = ChatCredentials::register(addr, "role", data).await;
-    for target in [chat, role] {
+    let owner = AgentCredentials::register(addr, "role", data).await;
+    for target in [agent, role] {
         let (sent, received) = tokio::join!(sessions.send_input(target, "business"), async { business.next().await.accept(&owner) });
         assert_eq!(sent, Ok(()));
         assert_eq!(received["sessionId"], "role");
@@ -112,12 +112,12 @@ async fn ah06_business_input_is_exclusive_even_while_offline_or_unavailable() {
     server.advance(Duration::from_secs(11));
     assert_accepted(&server.event(&root, "heartbeat", None).await);
     assert_eq!(session_of(&server.read_sessions().await, "role")["deliverable"], false);
-    assert_eq!(sessions.send_input(chat, "offline").await, Err(InputError::Unavailable));
+    assert_eq!(sessions.send_input(agent, "offline").await, Err(InputError::Unavailable));
     assert_accepted(&server.event(&owner, "heartbeat", None).await);
-    let (lost, ()) = tokio::join!(sessions.send_input(chat, "lost"), async { drop(business.next().await) });
+    let (lost, ()) = tokio::join!(sessions.send_input(agent, "lost"), async { drop(business.next().await) });
     assert_eq!(lost, Err(InputError::Unknown));
     assert_accepted(&server.event(&owner, "unregister", None).await);
-    let (sent, received) = tokio::join!(sessions.send_input(chat, "last"), async { ordinary.next().await.accept(&root) });
+    let (sent, received) = tokio::join!(sessions.send_input(agent, "last"), async { ordinary.next().await.accept(&root) });
     assert_eq!(sent, Ok(()));
     assert_eq!(received["input"], "last");
     ordinary.assert_empty();
@@ -125,33 +125,33 @@ async fn ah06_business_input_is_exclusive_even_while_offline_or_unavailable() {
 }
 
 // AH06 / S2 + S3: two manual siblings are ambiguous, but the exact
-// (agent, session) must still work even when another agent shares the ID.
+// (harness, session) must still work even when another harness shares the ID.
 #[tokio::test]
-async fn ah06_exact_native_input_never_uses_a_sibling_or_another_agent() {
+async fn ah06_exact_native_input_never_uses_a_sibling_or_another_harness() {
     let server = LifecycleServer::start().await;
     let addr = server.server.addr();
     let mut selected = Receiver::start().await;
     let other = Receiver::start().await;
-    let root = ChatCredentials::register(addr, "root", json!({
-        "cwd":"C:/work", "agentType":"omp", "inputPort":other.port()
+    let root = AgentCredentials::register(addr, "root", json!({
+        "cwd":"C:/work", "harness":"omp", "inputPort":other.port()
     })).await;
-    ChatCredentials::register(addr, "same", json!({
-        "cwd":"C:/work", "agentType":"pi", "inputPort":other.port()
+    AgentCredentials::register(addr, "same", json!({
+        "cwd":"C:/work", "harness":"pi", "inputPort":other.port()
     })).await;
-    let fork = ChatCredentials::register(addr, "same", json!({
-        "cwd":"C:/work", "agentType":"omp", "inputPort":selected.port(),
+    let fork = AgentCredentials::register(addr, "same", json!({
+        "cwd":"C:/work", "harness":"omp", "inputPort":selected.port(),
         "forkSources":[{"kind":"fork","sessionId":"same","parentSessionId":"root"}]
     })).await;
-    assert_eq!(root.chat_id, fork.chat_id);
+    assert_eq!(root.agent_id, fork.agent_id);
     let sessions = &server.sessions;
-    let chat = Recipient::Chat(&root.chat_id);
-    assert_eq!(sessions.send_input(chat, "ambiguous").await, Err(InputError::Unavailable));
-    let exact = Recipient::Session { agent_type: "omp", session_id: "same" };
+    let agent = Recipient::Agent(&root.agent_id);
+    assert_eq!(sessions.send_input(agent, "ambiguous").await, Err(InputError::Unavailable));
+    let exact = Recipient::Session { harness: "omp", session_id: "same" };
     let (sent, received) = tokio::join!(sessions.send_input(exact, "only this fork"), async {
         selected.next().await.accept(&fork)
     });
     assert_eq!(sent, Ok(()));
-    assert_eq!(received, json!({"agentType":"omp","sessionId":"same","chatId":root.chat_id,"input":"only this fork"}));
+    assert_eq!(received, json!({"harness":"omp","sessionId":"same","agentId":root.agent_id,"input":"only this fork"}));
     assert_accepted(&server.event(&fork, "unregister", None).await);
     assert_eq!(sessions.send_input(exact, "retired").await, Err(InputError::Unavailable));
     selected.assert_empty();
@@ -165,11 +165,11 @@ use std::time::{Duration, Instant};
 
 use common::sse::SseConnection;
 use common::{HttpResponse, TempDir, TestServer, post_json_over_tcp};
-use herdr_bot::PowerOff;
-use herdr_bot::PowerOffFailure;
-use herdr_bot::clock::ManualClock;
-use herdr_bot::shutdown::ShutdownState;
-use herdr_bot::sessions::{EXPIRY_SCAN_INTERVAL, SessionPolicy, SessionsState, spawn_expiry_scan};
+use pi_argonauts::PowerOff;
+use pi_argonauts::PowerOffFailure;
+use pi_argonauts::clock::ManualClock;
+use pi_argonauts::shutdown::ShutdownState;
+use pi_argonauts::sessions::{EXPIRY_SCAN_INTERVAL, SessionPolicy, SessionsState, spawn_expiry_scan};
 use serde_json::{Value, json};
 
 /// 会话维护用例绝不接触关机路径；这个动作只会在路由接错时立刻把用例打失败。
@@ -201,7 +201,7 @@ impl LifecycleServer {
             clock.clone(),
         ));
         let (app, state) =
-            herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
+            pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
         Self {
             server: TestServer::start_app(app).await,
             sessions,
@@ -216,13 +216,13 @@ impl LifecycleServer {
         self.clock.advance(by);
     }
 
-    async fn register(&self, native_id: &str, file: Option<&str>) -> common::ChatCredentials {
+    async fn register(&self, native_id: &str, file: Option<&str>) -> common::AgentCredentials {
         let response = post_json_over_tcp(self.server.addr(), "/api/sessions/events", &register(native_id, file)).await;
-        common::ChatCredentials::from_registration(&response)
+        common::AgentCredentials::from_registration(&response)
     }
 
-    async fn event(&self, chat: &common::ChatCredentials, kind: &str, data: Option<Value>) -> HttpResponse {
-        chat.event(self.server.addr(), kind, data).await
+    async fn event(&self, agent: &common::AgentCredentials, kind: &str, data: Option<Value>) -> HttpResponse {
+        agent.event(self.server.addr(), kind, data).await
     }
 
     /// 跑一遍维护：过期行翻为离线、超过两个窗口的行清除，随后重判监听集合。
@@ -272,7 +272,7 @@ fn session_of(sessions: &[Value], session_id: &str) -> Value {
 fn register(session_id: &str, session_file: Option<&str>) -> String {
     let mut data = serde_json::Map::new();
     data.insert("cwd".to_string(), json!("C:/work/agent"));
-    data.insert("agentType".to_string(), json!("omp"));
+    data.insert("harness".to_string(), json!("omp"));
     data.insert("forkSources".to_string(), json!([{"kind":"root","sessionId":session_id}]));
     if let Some(session_file) = session_file {
         data.insert("sessionFile".to_string(), json!(session_file));
@@ -281,27 +281,27 @@ fn register(session_id: &str, session_file: Option<&str>) -> String {
 }
 
 #[tokio::test]
-async fn same_chat_siblings_keep_independent_heartbeats_expiry_and_monitoring() {
+async fn same_agent_siblings_keep_independent_heartbeats_expiry_and_monitoring() {
     let server = LifecycleServer::start().await;
     let addr = server.server.addr();
     let old = server.register("older", None).await;
     let working = Some(json!({"value":"working"}));
     assert_accepted(&old.event(addr, "state", working.clone()).await);
     server.advance(Duration::from_secs(5));
-    let new = common::ChatCredentials::register(addr, "newer", json!({
-        "cwd":"C:/work/agent","agentType":"omp",
+    let new = common::AgentCredentials::register(addr, "newer", json!({
+        "cwd":"C:/work/agent","harness":"omp",
         "forkSources":[{"kind":"fork","sessionId":"newer","parentSessionId":"older"}]
     })).await;
-    assert_eq!(new.chat_id, old.chat_id);
+    assert_eq!(new.agent_id, old.agent_id);
     assert_accepted(&new.event(addr, "state", working.clone()).await);
     let mut observer = server.observe().await;
-    let monitor = json!({"chatId":old.chat_id,"selected":true}).to_string();
+    let monitor = json!({"agentId":old.agent_id,"selected":true}).to_string();
     assert_accepted(&post_json_over_tcp(addr, "/api/shutdown/monitor", &monitor).await);
     observer.next_event("shutdown").await;
     assert_accepted(&new.event(addr, "heartbeat", Some(json!({"value":"awaiting-input"}))).await);
     assert_eq!(observer.next_event("upsert").await.json()["session"]["sessionId"], "newer");
     let view = server.shutdown.snapshot().await;
-    assert_eq!(view.monitored_chat_ids, [old.chat_id.clone()]);
+    assert_eq!(view.monitored_agent_ids, [old.agent_id.clone()]);
     assert!(view.arrangement_id.is_none(), "an awaiting sibling cannot schedule shutdown while another is working");
     server.advance(Duration::from_secs(6));
     server.maintain().await;
@@ -319,16 +319,16 @@ async fn same_chat_siblings_keep_independent_heartbeats_expiry_and_monitoring() 
         }
     }
     server.maintain().await;
-    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":old.chat_id,"agentType":"omp","sessionId":"older"}));
+    assert_eq!(observer.next_event("remove").await.json(), json!({"agentId":old.agent_id,"harness":"omp","sessionId":"older"}));
     assert_eq!(old.event(addr, "unregister", None).await.status, 401);
-    assert_eq!(server.shutdown.snapshot().await.monitored_chat_ids, [new.chat_id.clone()]);
+    assert_eq!(server.shutdown.snapshot().await.monitored_agent_ids, [new.agent_id.clone()]);
     let active = server.read_sessions().await;
     assert_eq!(active.len(), 1);
     assert_eq!(active[0]["sessionId"], "newer");
     assert_eq!(active[0]["online"], true);
     assert_accepted(&new.event(addr, "unregister", None).await);
-    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":new.chat_id,"agentType":"omp","sessionId":"newer"}));
-    assert!(server.shutdown.snapshot().await.monitored_chat_ids.is_empty());
+    assert_eq!(observer.next_event("remove").await.json(), json!({"agentId":new.agent_id,"harness":"omp","sessionId":"newer"}));
+    assert!(server.shutdown.snapshot().await.monitored_agent_ids.is_empty());
 }
 
 // S1 / P22-P23: elapsed online time denies business, not occupancy; only a
@@ -338,37 +338,37 @@ async fn session_identity_fork_groups_offline_retention_then_releases_both_ident
     let server = LifecycleServer::start().await;
     let addr = server.server.addr();
     let register = |session: &str, fork_sources: Value| json!({"kind":"register","sessionId":session,"data":{
-        "agentType":"omp","cwd":"C:/work/agent","forkSources":fork_sources,"business":true
+        "harness":"omp","cwd":"C:/work/agent","forkSources":fork_sources,"business":true
     }}).to_string();
     let root = register("retained", json!([{"kind":"root","sessionId":"retained"}]));
     let sibling = register("sibling", json!([{"kind":"fork","sessionId":"sibling","parentSessionId":"retained"}]));
     let event = "/api/sessions/events";
-    let first = common::ChatCredentials::from_registration(&post_json_over_tcp(addr, event, &root).await);
+    let first = common::AgentCredentials::from_registration(&post_json_over_tcp(addr, event, &root).await);
     let mut observer = server.observe().await;
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], false);
-    for (request, code) in [(&root, "session-occupied"), (&sibling, "chat-occupied")] {
+    for (request, code) in [(&root, "session-occupied"), (&sibling, "agent-occupied")] {
         let response = post_json_over_tcp(addr, event, request).await;
         assert_eq!(response.status, 409, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
     }
-    let claim = json!({"chatId":first.chat_id}).to_string();
+    let claim = json!({"agentId":first.agent_id}).to_string();
     let qualify = || first.request(addr, "POST", "/api/chief/qualify", Some(&claim));
     let response = qualify().await;
     assert_eq!(response.status, 409);
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "chat-offline");
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "agent-offline");
     assert_accepted(&first.event(addr, "heartbeat", None).await);
     assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], true);
     assert_eq!(serde_json::from_str::<Value>(&qualify().await.body).unwrap()["code"], "chief-not-current");
 
     server.advance(Duration::from_secs(41));
     server.maintain().await;
-    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":first.chat_id,"agentType":"omp","sessionId":"retained"}));
+    assert_eq!(observer.next_event("remove").await.json(), json!({"agentId":first.agent_id,"harness":"omp","sessionId":"retained"}));
     assert!(server.read_sessions().await.is_empty());
     assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
-    let next = common::ChatCredentials::from_registration(&post_json_over_tcp(addr, event, &sibling).await);
-    assert_eq!(next.chat_id, first.chat_id);
+    let next = common::AgentCredentials::from_registration(&post_json_over_tcp(addr, event, &sibling).await);
+    assert_eq!(next.agent_id, first.agent_id);
     assert!(next.token != first.token, "new admission must issue a new token");
     assert_eq!(first.event(addr, "heartbeat", None).await.status, 401);
     assert_accepted(&next.event(addr, "state", Some(json!({"value":"awaiting-input"}))).await);
@@ -413,10 +413,10 @@ async fn next_named_event_within(
 #[tokio::test]
 async fn a_registration_stays_online_through_the_online_window_and_then_keeps_its_last_state() {
     let server = LifecycleServer::start().await;
-    let working_chat = server.register("sess-working", None).await;
-    let awaiting_chat = server.register("sess-awaiting", None).await;
-    assert_accepted(&server.event(&working_chat, "state", Some(json!({"value":"working"}))).await);
-    assert_accepted(&server.event(&awaiting_chat, "state", Some(json!({"value":"awaiting-input"}))).await);
+    let working_agent = server.register("sess-working", None).await;
+    let awaiting_agent = server.register("sess-awaiting", None).await;
+    assert_accepted(&server.event(&working_agent, "state", Some(json!({"value":"working"}))).await);
+    assert_accepted(&server.event(&awaiting_agent, "state", Some(json!({"value":"awaiting-input"}))).await);
 
     // t=10：年龄恰好等于在线有效期，仍在在线一侧。
     server.advance(Duration::from_secs(10));
@@ -432,7 +432,7 @@ async fn a_registration_stays_online_through_the_online_window_and_then_keeps_it
         "边界对所有会话同样成立：{sessions:?}"
     );
 
-    // t=11：超过在线有效期一秒，读取为离线；登记仍在，最后上报的 agent 状态原样保留。
+    // t=11：超过在线有效期一秒，读取为离线；登记仍在，最后上报的 Session 状态原样保留。
     server.advance(Duration::from_secs(1));
     let sessions = server.read_sessions().await;
     assert_eq!(
@@ -449,7 +449,7 @@ async fn a_registration_stays_online_through_the_online_window_and_then_keeps_it
     assert_eq!(
         working["state"],
         json!("working"),
-        "过期不得改写最后上报的 agent 状态：{working}"
+        "过期不得改写最后上报的 Session 状态：{working}"
     );
     let awaiting = session_of(&sessions, "sess-awaiting");
     assert_eq!(awaiting["online"], json!(false));
@@ -460,16 +460,16 @@ async fn a_registration_stays_online_through_the_online_window_and_then_keeps_it
     );
 }
 
-/// 验收 P20：新 register 还没有 agent 状态时，外部读取为在线、agent 状态缺省——
+/// 验收 P20：新 register 还没有 Session 状态时，外部读取为在线、Session 状态缺省——
 /// 既不填 `awaiting-input`，也不冒充离线。
 #[tokio::test]
 async fn a_new_registration_without_a_state_reads_online_with_no_agent_state() {
     let server = LifecycleServer::start().await;
-    let chat = server.register("sess-fresh", None).await;
+    let agent = server.register("sess-fresh", None).await;
 
     let sessions = server.read_sessions().await;
     let fresh = session_of(&sessions, "sess-fresh");
-    assert_eq!(fresh["chatId"], chat.chat_id);
+    assert_eq!(fresh["agentId"], agent.agent_id);
     assert_eq!(fresh["online"], json!(true), "刚注册的登记在线：{fresh}");
     assert!(
         fresh.get("state").is_none(),
@@ -487,9 +487,9 @@ async fn a_new_registration_without_a_state_reads_online_with_no_agent_state() {
 ///
 /// 计时只取最后有效上报：离线是在 t=40 观察到的，但清除仍在 t=41 发生（而不是从「首次发现离线」再等一个窗口）。
 #[tokio::test]
-async fn maintenance_retains_through_chath_windows_and_clears_one_second_later() {
+async fn maintenance_retains_through_both_windows_and_clears_one_second_later() {
     let server = LifecycleServer::start().await;
-    let chat = server.register("sess-bounded", None).await;
+    let agent = server.register("sess-bounded", None).await;
     // 刚写入：维护无话可说（窗口内不发布任何可见变化）。
     server.maintain().await;
     assert_eq!(server.read_sessions().await.len(), 1);
@@ -521,8 +521,8 @@ async fn maintenance_retains_through_chath_windows_and_clears_one_second_later()
     server.maintain().await;
     let removed = observer.next_event("remove").await;
     assert_eq!(
-        removed.json()["chatId"],
-        json!(chat.chat_id),
+        removed.json()["agentId"],
+        json!(agent.agent_id),
         "清除必须向观察者发布移除：{removed:?}"
     );
     assert!(
@@ -543,46 +543,46 @@ async fn maintenance_retains_through_chath_windows_and_clears_one_second_later()
 #[tokio::test]
 async fn only_a_valid_heartbeat_restores_an_offline_registration() {
     let server = LifecycleServer::start().await;
-    let chat = common::ChatCredentials::register(server.server.addr(), "sess-write", json!({
-        "agentType":"omp","cwd":"C:/work/agent","business":true,
+    let agent = common::AgentCredentials::register(server.server.addr(), "sess-write", json!({
+        "harness":"omp","cwd":"C:/work/agent","business":true,
     })).await;
     let qualify = || async {
-        let body = json!({"chatId":chat.chat_id}).to_string();
-        let response = chat.request(server.server.addr(), "POST", "/api/chief/qualify", Some(&body)).await;
+        let body = json!({"agentId":agent.agent_id}).to_string();
+        let response = agent.request(server.server.addr(), "POST", "/api/chief/qualify", Some(&body)).await;
         assert_eq!(response.status, 409, "{}", response.body);
         serde_json::from_str::<Value>(&response.body).unwrap()["code"].clone()
     };
     assert_eq!(qualify().await, "chief-not-current");
-    assert_accepted(&server.event(&chat, "state", Some(json!({"value":"working"}))).await);
+    assert_accepted(&server.event(&agent, "state", Some(json!({"value":"working"}))).await);
     let mut observer = server.observe().await;
     server.advance(Duration::from_secs(11));
     server.maintain().await;
     assert_eq!(observer.next_event("upsert").await.json()["session"]["online"], false);
-    assert_eq!(qualify().await, "chat-offline");
+    assert_eq!(qualify().await, "agent-offline");
 
-    let state = server.event(&chat, "state", Some(json!({"value":"awaiting-input"}))).await;
+    let state = server.event(&agent, "state", Some(json!({"value":"awaiting-input"}))).await;
     assert_eq!(state.status, 409);
-    assert_eq!(serde_json::from_str::<Value>(&state.body).unwrap()["code"], "chat-offline");
-    let mut invalid = chat.clone();
+    assert_eq!(serde_json::from_str::<Value>(&state.body).unwrap()["code"], "agent-offline");
+    let mut invalid = agent.clone();
     invalid.token.push('x');
     let heartbeat = server.event(&invalid, "heartbeat", None).await;
     assert_eq!(heartbeat.status, 401);
-    assert_eq!(serde_json::from_str::<Value>(&heartbeat.body).unwrap()["code"], "invalid-chat-credentials");
+    assert_eq!(serde_json::from_str::<Value>(&heartbeat.body).unwrap()["code"], "invalid-agent-credentials");
     observer.assert_no_named_frame_within(Duration::from_millis(200)).await;
     assert_eq!(session_of(&server.read_sessions().await, "sess-write")["state"], "working");
 
-    assert_accepted(&server.event(&chat, "heartbeat", None).await);
+    assert_accepted(&server.event(&agent, "heartbeat", None).await);
     let recovered = observer.next_event("upsert").await.json();
-    assert_eq!(recovered["session"]["chatId"], chat.chat_id);
+    assert_eq!(recovered["session"]["agentId"], agent.agent_id);
     assert_eq!(recovered["session"]["online"], true);
     assert_eq!(qualify().await, "chief-not-current");
     server.maintain().await;
     observer.assert_no_named_frame_within(Duration::from_millis(200)).await;
-    assert_accepted(&server.event(&chat, "state", Some(json!({"value":"awaiting-input"}))).await);
+    assert_accepted(&server.event(&agent, "state", Some(json!({"value":"awaiting-input"}))).await);
     assert_eq!(observer.next_event("upsert").await.json()["session"]["state"], "awaiting-input");
 }
 
-/// 验收 P18：清除登记不删除、也不改写所关联的 agent 对话文件。
+/// 验收 P18：清除登记不删除、也不改写所关联的 harness 对话文件。
 ///
 /// 隔离目录里的文件由用例自己写，随后经 register 的 `sessionFile` 关联；清除之后逐字节比对。
 #[tokio::test]
@@ -593,25 +593,25 @@ async fn clearing_a_registration_leaves_the_isolated_conversation_file_untouched
     fs::write(&conversation, original).expect("写隔离对话文件");
 
     let server = LifecycleServer::start().await;
-    let chat = server.register("sess-file", Some(&conversation.to_string_lossy())).await;
+    let agent = server.register("sess-file", Some(&conversation.to_string_lossy())).await;
     server.advance(Duration::from_secs(41));
     server.maintain().await;
     assert!(server.read_sessions().await.is_empty(), "登记已被清除");
-    assert_eq!(server.event(&chat, "heartbeat", None).await.status, 401);
-    assert_eq!(server.event(&chat, "unregister", None).await.status, 401);
+    assert_eq!(server.event(&agent, "heartbeat", None).await.status, 401);
+    assert_eq!(server.event(&agent, "unregister", None).await.status, 401);
 
     let after = fs::read_to_string(&conversation).expect("清除之后对话文件仍必须存在");
     assert_eq!(after, original, "清除登记不得改写对话文件内容");
 }
 
-/// `unregister` 立即删除登记（不等窗口），herdr-bot 重启（另一份全新的会话表）即清空。
+/// `unregister` 立即删除登记（不等窗口），pi-argonauts 重启（另一份全新的会话表）即清空。
 #[tokio::test]
 async fn unregister_removes_immediately_and_a_restart_starts_empty() {
     let server = LifecycleServer::start().await;
     let retired = server.register("sess-gone", None).await;
     let mut observer = server.observe().await;
     assert_accepted(&server.event(&retired, "unregister", None).await);
-    assert_eq!(observer.next_event("remove").await.json(), json!({"chatId":retired.chat_id,"agentType":"omp","sessionId":"sess-gone"}));
+    assert_eq!(observer.next_event("remove").await.json(), json!({"agentId":retired.agent_id,"harness":"omp","sessionId":"sess-gone"}));
     assert!(server.read_sessions().await.is_empty(), "注销立即删除登记");
     assert_eq!(server.event(&retired, "heartbeat", None).await.status, 401);
 
@@ -632,7 +632,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
     let config = common::config(Path::new("unused.bat"), storage.path());
     let sessions = Arc::new(SessionsState::new());
     let (app, state) =
-        herdr_bot::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
+        pi_argonauts::app_with_state(&config, Arc::new(NeverPowerOff), Arc::clone(&sessions));
     let server = TestServer::start_app(app).await;
 
     let registered_at = Instant::now();
@@ -642,7 +642,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
         &register("sess-loop", None),
     )
     .await;
-    let chat = common::ChatCredentials::from_registration(&response);
+    let agent = common::AgentCredentials::from_registration(&response);
 
     spawn_expiry_scan(Arc::clone(&sessions), Arc::clone(&state.shutdown));
 
@@ -672,7 +672,7 @@ async fn the_real_maintenance_loop_publishes_offline_then_removal_after_the_defa
     // 清除上界 = 两个窗口之和 40s + 扫描节奏 5s；观察流给出移除帧，读取随之为空。
     let removed =
         next_named_event_within(&mut observer, "remove", Duration::from_secs(30 + 5 + 5)).await;
-    assert_eq!(removed, json!({"chatId":chat.chat_id,"agentType":"omp","sessionId":"sess-loop"}));
+    assert_eq!(removed, json!({"agentId":agent.agent_id,"harness":"omp","sessionId":"sess-loop"}));
     let lifetime = registered_at.elapsed();
     assert!(
         lifetime > Duration::from_secs(40),

@@ -43,16 +43,16 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
         }
     });
     fixture.configure_model("http://owned-model.invalid/v1");
-    fixture.append_local(&format!("features.server.proxy = 'http://{addr}'"));
+    fixture.append_local(&format!("core.server.proxy = 'http://{addr}'"));
     let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let response = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId": chat["runId"], "requestId":"proxy-input", "text":"proxy input"
+        "runId": agent["runId"], "requestId":"proxy-input", "text":"proxy input"
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     timeout(WAIT, tunnels.recv()).await.unwrap().expect("proxy received model tunnel");
@@ -87,13 +87,13 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(chat["status"], "ready");
-    let process = OwnedNode::open(&chat);
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(agent["status"], "ready");
+    let process = OwnedNode::open(&agent);
     drop(server);
     process.assert_exited().await;
 
-    config.zones.registry_file = fixture.path("proxy-zones.json");
+    config.docks.registry_file = fixture.path("proxy-docks.json");
     config.proxy = Some(format!("http://{}", provider.addr()));
     let server = TestServer::start(&config).await;
     expect_launch_failure(&fixture, &server, "proxy-configuration").await;
@@ -105,12 +105,12 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
 async fn malformed_proxy_is_not_treated_as_disabled() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    fixture.append_local("features.server.proxy = 'http://private-value@127.0.0.1:10808'");
+    fixture.append_local("core.server.proxy = 'http://private-value@127.0.0.1:10808'");
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let failed = expect_launch_failure(&fixture, &server, "proxy-configuration").await;
-    assert!(failed["failure"]["message"].as_str().unwrap().contains("features.server.proxy"));
+    assert!(failed["failure"]["message"].as_str().unwrap().contains("core.server.proxy"));
     assert!(!failed.to_string().contains("private-value"));
-    assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).exists());
+    assert!(!fixture.durable_root().join(failed["agentId"].as_str().unwrap()).exists());
     drop(server);
     fixture.close().await;
 }

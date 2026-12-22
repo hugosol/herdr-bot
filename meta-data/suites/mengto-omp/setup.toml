@@ -1,0 +1,25 @@
+[features.suite.repositories.mengto.config]
+features.suite.repositories.mengto = "/*unset*/"
+
+[features.suite.skills.wayfinder.config]
+features.suite.skills.wayfinder = "/*unset*/"
+
+[features.codebase-memory-mcp.executable]
+type = "file"
+entry = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+
+[features.codebase-memory-mcp.config]
+features.suite.mcp.codebase_memory_mcp = "/*unset*/"
+
+[features.rust-analyzer.executable]
+type = "command"
+command = "rust-analyzer"
+check_params = ["--version"]
+
+[features.typescript-language-server.executable]
+type = "file"
+entry = "${features.suite.lsp.typescript_language_server}"
+check_params = ["--version"]
+
+[features.typescript-language-server.config]
+features.suite.lsp.typescript_language_server = "/*unset*/"

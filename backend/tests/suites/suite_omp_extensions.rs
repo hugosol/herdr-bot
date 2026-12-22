@@ -49,7 +49,7 @@ async fn blocked_native_mcp_publication_rejects_launch_without_touching_the_obst
     let blocked = config.suites.generated_directory.join("tools");
     fs::create_dir_all(blocked.parent().unwrap()).unwrap();
     fs::write(&blocked, "OWNED-OUTPUT-BLOCKER-492").unwrap();
-    let rejected = post(&server, "/api/chats", body).await;
+    let rejected = post(&server, "/api/agents", body).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     let error: Value = serde_json::from_str(&rejected.body).unwrap();
     assert_eq!(error["code"], "task-suite-invalid");

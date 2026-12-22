@@ -1,48 +1,77 @@
-[config.core.chat]
-toolkit = "/*unset*/"
+[core.node]
+required = true
 
-[config.core.chat.agents]
-omp = "/*unset*/"
-pi = "/*unset*/"
-
-[config.core.chat.pi-durable]
-auth_file = "${core.chat.agents.pi}/auth.json"
-
-[config.features.chat.pi-durable.native_workflow]
-module = "/*unset*/"
-
-[config.features.operations]
-streaming = "/*unset*/"
-
-[config.features.roots]
-zone_parent = "/*unset*/"
-
-[config.features.server]
-proxy = "/*unset*/"
-
-[environment.core.node]
-probe = ["--version"]
+[core.node.executable]
+type = "command"
+command = "node"
+check_params = ["--version"]
 expect_pattern = '^v\d+\.\d+\.\d+'
 
-[environment.core.npm]
-probe = ["--version"]
+[core.npm.executable]
+type = "command"
+command = "npm"
+check_params = ["--version"]
 
-[environment.core.bun]
-probe = ["--version"]
+[core.bun.executable]
+type = "command"
+command = "bun"
+check_params = ["--version"]
 
-[environment.core.git]
-probe = ["--version"]
+[core.git.executable]
+type = "command"
+command = "git"
+check_params = ["--version"]
 
-[environment.core.pi]
-probe = ["--version"]
-requires = ["core.node"]
+[core.pi]
+required = true
+dependencies = ["core.node"]
 
-[environment.core.omp]
-probe = ["--version"]
-requires = ["core.bun"]
+[core.pi.executable]
+type = "command"
+command = "pi"
+check_params = ["--version"]
 
-[environment.core.herdr]
+[core.pi.config]
+core.agent.harnesses.pi = "/*unset*/"
 
-[environment.core.herdr-app]
+[core.omp]
+dependencies = ["core.bun"]
 
-[environment.core.hc]
+[core.omp.executable]
+type = "command"
+command = "omp"
+check_params = ["--version"]
+
+[core.omp.config]
+core.agent.harnesses.omp = "/*unset*/"
+
+[core.toolkit]
+required = true
+
+[core.toolkit.config]
+core.agent.toolkit = "/*unset*/"
+
+[core.pi-durable.config]
+core.agent.pi-durable.auth_file = "${core.agent.harnesses.pi}/auth.json"
+core.agent.pi-durable.native_workflow.module = "/*unset*/"
+
+[core.streaming.config]
+core.operations.streaming = "/*unset*/"
+
+[core.dock_parent.config]
+core.roots.dock_parent = "/*unset*/"
+
+[core.proxy.config]
+core.server.proxy = "/*unset*/"
+
+[core.herdr.executable]
+type = "command"
+command = "herdr"
+
+[core.herdr-app.executable]
+type = "command"
+command = "herdr-app"
+
+[core.hc.executable]
+type = "command"
+command = "hc"

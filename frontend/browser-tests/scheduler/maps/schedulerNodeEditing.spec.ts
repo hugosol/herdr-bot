@@ -7,13 +7,13 @@ import { startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const audit = { title: '独立审计', bot_id: 'missing-audit-template', input: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] }, zone: 'unregistered-zone', bot: 'unregistered-bot' }), zone: 'unregistered-zone', blocked_by: [] as string[] }
+const audit = { title: '独立审计', bot_id: 'missing-audit-template', input: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] }, dock: 'unregistered-dock', bot: 'unregistered-bot' }), dock: 'unregistered-dock', blocked_by: [] as string[] }
 const original = { title: '保留 Map 标题', description: '保留 Map 说明', nodes: {
-  B: { title: '保留的工作', bot_id: 'other', input: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), zone: 'unregistered-zone', blocked_by: [] as string[] },
-  C: { title: '保留的后继', bot_id: 'summary', input: JSON.stringify({ untouched: [{ count: 9 }, null] }), zone: 'unregistered-zone', blocked_by: ['B'] },
-  D: { title: '保留的独立工作', bot_id: 'independent', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] as string[] },
+  B: { title: '保留的工作', bot_id: 'other', input: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  C: { title: '保留的后继', bot_id: 'summary', input: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: ['B'] },
+  D: { title: '保留的独立工作', bot_id: 'independent', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] as string[] },
 } }
-const nodeContent = (node: Record<string, unknown>) => Object.fromEntries(Object.entries({ input_rule: [], output_rule: [], ...node }).filter(([key]) => !['zone', 'auto_approved', 'auto_close', 'end_node'].includes(key)))
+const nodeContent = (node: Record<string, unknown>) => Object.fromEntries(Object.entries({ input_rule: [], output_rule: [], ...node }).filter(([key]) => !['dock', 'auto_approved', 'auto_close', 'end_node'].includes(key)))
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
 async function setup(page: Page, source: unknown = original) {
   server = await startServer({ herdr: {}, separateCwd: true })
@@ -21,7 +21,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.mkdirSync(root, { recursive: true })
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
@@ -112,44 +112,44 @@ test('public Map rules save and reload independently without inventing files', a
   expect(server!.herdrCalls()).toEqual([])
 })
 
-test('dynamic zone editor saves no preset and reloads all unrelated node fields', async ({ page }) => {
-  const configured = { ...audit, end_node: false, auto_approved: false, auto_close: true, input_rule: [{ id: 'source', type: 'file', path: 'input.txt', zone_id: 'materials-zone' }], output_rule: [{ id: 'result' }] }
+test('dynamic dock editor saves no preset and reloads all unrelated node fields', async ({ page }) => {
+  const configured = { ...audit, end_node: false, auto_approved: false, auto_close: true, input_rule: [{ id: 'source', type: 'file', path: 'input.txt', dock_id: 'materials-dock' }], output_rule: [{ id: 'result' }] }
   const root = await setup(page, { ...original, nodes: { ...original.nodes, A: configured } })
   const before = inventory(root)
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
-  await expect(page.getByRole('radio', { name: '固定 zone', exact: true })).toBeChecked()
-  await expect(page.getByRole('textbox', { name: 'zone', exact: true })).toHaveValue(configured.zone)
-  await page.getByRole('radio', { name: '手动动态 zone', exact: true }).check()
-  await expect(page.getByRole('textbox', { name: 'zone', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('radio', { name: '固定 Dock', exact: true })).toBeChecked()
+  await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveValue(configured.dock)
+  await page.getByRole('radio', { name: '手动动态 Dock', exact: true }).check()
+  await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveCount(0)
   const savedRequest = page.waitForRequest(request => request.url().endsWith('/nodes/save') && request.method() === 'POST')
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
-  expect(JSON.parse((await savedRequest).postDataJSON().content)).toEqual({ ...configured, zone: { type: 'dynamic' } })
+  expect(JSON.parse((await savedRequest).postDataJSON().content)).toEqual({ ...configured, dock: { type: 'dynamic' } })
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
   const saved = await readMap(page)
-  expect(saved.nodes.A).toEqual({ ...configured, zone: { type: 'dynamic' } })
+  expect(saved.nodes.A).toEqual({ ...configured, dock: { type: 'dynamic' } })
   expect(saved.nodes.B).toMatchObject(original.nodes.B)
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
-  expect(JSON.parse(fs.readFileSync(path.join(root, 'work.JSON'), 'utf8')).nodes.A.zone).toEqual({ type: 'dynamic' })
+  expect(JSON.parse(fs.readFileSync(path.join(root, 'work.JSON'), 'utf8')).nodes.A.dock).toEqual({ type: 'dynamic' })
   await page.reload()
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="work.JSON"]').click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('dynamic · 每次执行时指定，尚未指定 zone')
+  await expect(page.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('dynamic · 每次执行时指定，尚未指定 Dock')
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
-  await expect(page.getByRole('radio', { name: '手动动态 zone', exact: true })).toBeChecked()
-  await expect(page.getByRole('textbox', { name: 'zone', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('radio', { name: '手动动态 Dock', exact: true })).toBeChecked()
+  await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveCount(0)
   expect(JSON.parse(await (await openNodeJson(page)).inputValue())).toEqual(nodeContent(configured))
-  await page.getByRole('radio', { name: '固定 zone', exact: true }).check()
-  await expect(page.getByRole('textbox', { name: 'zone', exact: true })).toHaveValue('')
+  await page.getByRole('radio', { name: '固定 Dock', exact: true }).check()
+  await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveValue('')
   expect(server!.herdrCalls()).toEqual([])
 })
 
-test('input-driven dynamic zone editor validates the local input and persists the declaration', async ({ page }, info) => {
+test('input-driven dynamic dock editor validates the local input and persists the declaration', async ({ page }, info) => {
   const configured = { ...audit, end_node: false, auto_approved: false, auto_close: true,
     input_rule: [
-      { id: 'registered-repo', type: 'file', path: 'registered-zone.json', zone_id: 'materials-zone' },
-      { id: 'second-registration', type: 'file', path: 'second-zone.json', zone_id: 'materials-zone' },
+      { id: 'registered-repo', type: 'file', path: 'registered-dock.json', dock_id: 'materials-dock' },
+      { id: 'second-registration', type: 'file', path: 'second-dock.json', dock_id: 'materials-dock' },
     ], output_rule: [{ id: 'result' }],
   }
   const root = await setup(page, { ...original, nodes: { ...original.nodes, A: configured } })
@@ -158,7 +158,7 @@ test('input-driven dynamic zone editor validates the local input and persists th
   const edit = page.getByRole('button', { name: '修改 node', exact: true })
   const form = page.getByRole('form', { name: 'node 编辑', exact: true })
   const saveButton = form.getByRole('button', { name: '保存 node', exact: true })
-  const mode = form.getByRole('radio', { name: '输入驱动的动态 zone', exact: true })
+  const mode = form.getByRole('radio', { name: '输入驱动的动态 Dock', exact: true })
   const source = form.getByRole('textbox', { name: '节点输入 ID', exact: true })
   const requests: { content: string }[] = []
   page.on('request', request => {
@@ -169,16 +169,16 @@ test('input-driven dynamic zone editor validates the local input and persists th
   await edit.click()
   await mode.check()
   await saveButton.click()
-  await expect(page.getByRole('alert').filter({ hasText: '请填写动态 zone 的节点输入 ID' })).toBeVisible()
-  await source.fill('registered-zone.json')
+  await expect(page.getByRole('alert').filter({ hasText: '请填写动态 Dock 的节点输入 ID' })).toBeVisible()
+  await source.fill('registered-dock.json')
   await saveButton.click()
   await expect(page.getByRole('alert').filter({ hasText: '必须存在于本节点的 input_rule' })).toBeVisible()
   expect(requests).toEqual([])
   expect(inventory(root)).toEqual(before)
   await source.fill('registered-repo')
-  const zone = { type: 'dynamic', input_id: 'registered-repo' }
-  const zoneEditor = form.locator('.scheduler-zone-setting')
-  await zoneEditor.screenshot({ path: info.outputPath('input-driven-zone-editor.png') })
+  const dock = { type: 'dynamic', input_id: 'registered-repo' }
+  const dockEditor = form.locator('.scheduler-dock-setting')
+  await dockEditor.screenshot({ path: info.outputPath('input-driven-dock-editor.png') })
   const desktop = page.viewportSize()!
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(source).toHaveValue('registered-repo')
@@ -186,14 +186,14 @@ test('input-driven dynamic zone editor validates the local input and persists th
   await source.fill('registered-repo')
   await source.click()
   await expectNoHorizontalOverflow(page)
-  await page.screenshot({ path: info.outputPath('input-driven-zone-editor-phone.png') })
+  await page.screenshot({ path: info.outputPath('input-driven-dock-editor-phone.png') })
   await page.setViewportSize(desktop)
   await saveButton.click()
   await expect(form).toHaveCount(0)
   expect(requests).toHaveLength(1)
-  expect(JSON.parse(requests[0].content)).toEqual({ ...configured, zone })
-  expect((await readMap(page)).nodes.A).toEqual({ ...configured, zone })
-  expect(JSON.parse(inventory(root)['work.JSON']).nodes.A).toEqual({ ...configured, zone })
+  expect(JSON.parse(requests[0].content)).toEqual({ ...configured, dock })
+  expect((await readMap(page)).nodes.A).toEqual({ ...configured, dock })
+  expect(JSON.parse(inventory(root)['work.JSON']).nodes.A).toEqual({ ...configured, dock })
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
 
   await page.reload()
@@ -203,7 +203,7 @@ test('input-driven dynamic zone editor validates the local input and persists th
   const declaration = page.getByRole('region', { name: 'node 配置概览', exact: true })
   await expect(declaration).toContainText('dynamic · 来自节点输入 registered-repo')
   await expect(declaration).not.toContainText('每次执行时指定')
-  await declaration.locator('.scheduler-zone-setting').screenshot({ path: info.outputPath('input-driven-zone-declaration.png') })
+  await declaration.locator('.scheduler-dock-setting').screenshot({ path: info.outputPath('input-driven-dock-declaration.png') })
   await edit.click()
   await expect(mode).toBeChecked()
   await expect(source).toHaveValue('registered-repo')
@@ -231,7 +231,7 @@ test('node creation starts with a disposable draft and saves changed content int
   expect(inventory(bots)).toEqual(botsBefore)
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
   await id.fill('A/independent:id')
-  await page.getByRole('textbox', { name: 'zone', exact: true }).fill(audit.zone)
+  await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(audit.dock)
   await (await openNodeJson(page)).fill(JSON.stringify({ ...nodeContent(audit), blocked_by: ['B'] }))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -260,8 +260,8 @@ test('editing a real node keeps identity, open parameters and all non-target def
   await expect(id).toHaveValue('A')
   await expect(id).toHaveAttribute('readonly', '')
   expect(JSON.parse(await (await openNodeJson(page)).inputValue())).toEqual(nodeContent(audit))
-  await expect(page.getByRole('textbox', { name: 'zone', exact: true })).toHaveValue(audit.zone)
-  const changed = { title: '审计新版本', bot_id: '', input: JSON.stringify({ id: 'edited-business-id', undeclared: { children: [null, true, { amount: 13 }] }, zone: 'unknown', bot: 'absent' }), zone: 'unregistered-zone', blocked_by: ['C'] }
+  await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveValue(audit.dock)
+  const changed = { title: '审计新版本', bot_id: '', input: JSON.stringify({ id: 'edited-business-id', undeclared: { children: [null, true, { amount: 13 }] }, dock: 'unknown', bot: 'absent' }), dock: 'unregistered-dock', blocked_by: ['C'] }
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(changed), null, 3))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -291,7 +291,7 @@ test('registered Bot Markdown guidance does not constrain, complete or validate 
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
   const content = { ...audit, bot_id: 'declared-inputs', input: '' }
   await page.getByLabel('node_id', { exact: true }).fill('open-parameters')
-  await page.getByRole('textbox', { name: 'zone', exact: true }).fill(content.zone)
+  await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(content.dock)
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(content)))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -321,7 +321,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
     { raw: '  { "title": ', diagnostic: 'JSON' },
     { raw: JSON.stringify({ ...audit, id: 'do-not-override' }), diagnostic: '移除' },
     { raw: JSON.stringify({ ...audit, typo: true }), diagnostic: 'typo' },
-    { raw: JSON.stringify({ ...audit, implementation: { type: 'chat' } }), diagnostic: 'implementation' },
+    { raw: JSON.stringify({ ...audit, implementation: { type: 'agent' } }), diagnostic: 'implementation' },
     { raw: '[]', diagnostic: '对象' },
     { raw: 'null', diagnostic: '对象' },
   ]
@@ -329,13 +329,13 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
     const missing: Record<string, unknown> = { ...audit }; delete missing[key]
     cases.push({ raw: JSON.stringify(missing), diagnostic: key })
   }
-  for (const [key, value] of [['title', null], ['title', 5], ['bot_id', []], ['input', []], ['input', null], ['zone', 7], ['zone', null], ['blocked_by', null], ['blocked_by', {}], ['blocked_by', [7]]] as const) {
+  for (const [key, value] of [['title', null], ['title', 5], ['bot_id', []], ['input', []], ['input', null], ['dock', 7], ['dock', null], ['blocked_by', null], ['blocked_by', {}], ['blocked_by', [7]]] as const) {
     cases.push({ raw: JSON.stringify({ ...audit, [key]: value }), diagnostic: key })
   }
   for (const item of cases) {
-    // Zone validation belongs to its dedicated control; the HTTP contract still
-    // rejects malformed full-node zone fields below.
-    if (item.diagnostic !== 'zone') {
+    // Dock validation belongs to its dedicated control; the HTTP contract still
+    // rejects malformed full-node dock fields below.
+    if (item.diagnostic !== 'dock') {
       let raw = item.raw
       try {
         const value: unknown = JSON.parse(raw)
@@ -355,7 +355,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
       expect(inventory(root)).toEqual(before)
     }
   }
-  const validEmpty = { title: '', bot_id: '', input: JSON.stringify({}), zone: 'unregistered-zone', blocked_by: [] }
+  const validEmpty = { title: '', bot_id: '', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(validEmpty)))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -372,7 +372,7 @@ test('same-Map duplicates and concurrent creates are rejected without overwrite 
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
   const raw = '  ' + JSON.stringify(nodeContent(audit), null, 4) + '\n'
   const apiRaw = '  ' + JSON.stringify(audit, null, 4) + '\n'
-  await page.getByRole('textbox', { name: 'zone', exact: true }).fill(audit.zone)
+  await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(audit.dock)
   await (await openNodeJson(page)).fill(raw)
   const initial = await draft(page)
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
@@ -477,7 +477,7 @@ test('another node or external editor changing the whole Map rejects old drafts 
     await (await openNodeJson(page)).fill(raw)
     if (mode === 'other-node-client') {
       const other = await context.newPage()
-      await other.goto(`${server!.baseURL}?layout=expanded`)
+      await other.goto(server!.baseURL)
       await other.getByTestId('tab-scheduler').click()
       await other.locator('[data-map-file="work.JSON"]').click()
       await other.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '保留的工作 B', exact: true }).click()
@@ -522,7 +522,7 @@ test('filesystem write failures keep node identity and raw JSON without changing
     const content = { ...audit, title: create ? 'create after retry' : 'edit after retry' }
     const raw = '  ' + JSON.stringify(nodeContent(content), null, 4) + '\n'
     const apiRaw = '  ' + JSON.stringify(content, null, 4) + '\n'
-    if (create) await page.getByRole('textbox', { name: 'zone', exact: true }).fill(content.zone)
+    if (create) await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(content.dock)
     await (await openNodeJson(page)).fill(raw)
     try {
       execFileSync('icacls.exe', [root, '/deny', `${user}:(WD)`])
@@ -567,7 +567,7 @@ test('modified node drafts confirm return, Map and page switches, application re
       await page.getByRole('button', { name: create ? '新增 node' : '修改 node', exact: true }).click()
       if (create) {
         await page.getByLabel('node_id', { exact: true }).fill('navigation-draft')
-        await page.getByRole('textbox', { name: 'zone', exact: true }).fill(audit.zone)
+        await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(audit.dock)
       }
       await (await openNodeJson(page)).fill(raw)
       if (action === 'browser') {
@@ -582,7 +582,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         const acceptedDialog = await accepted
         expect(acceptedDialog.type()).toBe('beforeunload')
         await acceptedDialog.accept(); await loaded
-        await expect(page.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+        await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
         await browserPage.detach()
       } else {
         const exit = async () => {
@@ -604,7 +604,7 @@ test('modified node drafts confirm return, Map and page switches, application re
         if (action === 'file') await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
         else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
         else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-        else if (action === 'keyboard-tab') await expect(page.getByTestId(create ? 'tab-orchestrate' : 'tab-tasks')).toHaveAttribute('aria-selected', 'true')
+        else if (action === 'keyboard-tab') await expect(page.getByTestId(create ? 'tab-console' : 'tab-tasks')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
       }

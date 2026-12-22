@@ -7,9 +7,9 @@ export default defineAgentHost<Config, Target, Prepared>({
     launch: {
         captureEnv: seams.launch.captureEnv,
         prepare: seams.launch.prepare,
-        command: ({ config, prepared, title, cwd, agent }) => ({
+        command: ({ config, prepared, title, cwd, harness }) => ({
             argv: [config.app_executable ?? 'herdr-app', 'do', 'tab.new', JSON.stringify({
-                space: prepared.space, name: title, folder: cwd, focus: false, argv: agent.command,
+                space: prepared.space, name: title, folder: cwd, focus: false, argv: harness.command,
             })],
         }),
         observe: seams.launch.observe,

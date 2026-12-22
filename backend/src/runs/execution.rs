@@ -1,4 +1,4 @@
-//! Chat identities remain required for old executions; scripts have no Chat.
+//! Agent identities remain required for old executions; scripts have no Agent.
 use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -6,14 +6,14 @@ use super::*;
 pub enum ExecutionTarget {
     Script(ScriptExecution),
     LegacyScript(LegacyScriptExecution),
-    Chat(ChatExecution),
+    Agent(AgentExecution),
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChatExecution {
+pub struct AgentExecution {
     pub task_id: String,
-    pub agent: crate::tasks::Agent,
-    pub chat: Option<ChatReference>,
+    pub harness: crate::tasks::Harness,
+    pub agent: Option<AgentReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_run_id: Option<String>,
 }
@@ -45,5 +45,5 @@ pub enum Lifecycle {
     Failed { #[serde(rename = "startedAt")] started_at: u64, #[serde(rename = "endedAt")] ended_at: u64, failure: serde_json::Value },
 }
 impl NodeExecution {
-                pub(super) fn task_id(&self) -> Option<&str> { match &self.target { ExecutionTarget::Chat(chat) => Some(&chat.task_id), _ => None } }
+                pub(super) fn task_id(&self) -> Option<&str> { match &self.target { ExecutionTarget::Agent(agent) => Some(&agent.task_id), _ => None } }
         }

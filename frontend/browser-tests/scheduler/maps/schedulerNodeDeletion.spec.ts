@@ -7,9 +7,9 @@ import { startServer, type E2EServer } from '../../support/support'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const original = { title: '保留 Map 标题', description: '保留 Map 说明', nodes: {
-  A: { title: '独立审计', bot_id: 'audit', input: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] } }), zone: 'unregistered-zone', blocked_by: [] as string[] },
-  B: { title: '后继工作', bot_id: 'summary', input: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), zone: 'unregistered-zone', blocked_by: ['A'] },
-  D: { title: '独立工作', bot_id: 'missing', input: JSON.stringify({ untouched: [{ count: 9 }, null] }), zone: 'unregistered-zone', blocked_by: [] as string[] },
+  A: { title: '独立审计', bot_id: 'audit', input: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  B: { title: '后继工作', bot_id: 'summary', input: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: ['A'] },
+  D: { title: '独立工作', bot_id: 'missing', input: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: [] as string[] },
 } }
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
 async function setup(page: Page, source: unknown = original) {
@@ -18,7 +18,7 @@ async function setup(page: Page, source: unknown = original) {
   fs.mkdirSync(root, { recursive: true })
   fs.writeFileSync(path.join(root, 'work.JSON'), JSON.stringify(source))
   fs.writeFileSync(path.join(root, 'untouched.json'), '  ' + JSON.stringify(original) + '\n')
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="work.JSON"]').click()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
@@ -33,7 +33,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
   const map = { ...original, nodes: { A: original.nodes.A } }
   fs.writeFileSync(path.join(directory, 'map.json'), JSON.stringify(map))
   fs.writeFileSync(path.join(directory, 'run.json'), JSON.stringify({
-    id: 'retained-run', map: 'work.JSON', createdAt: 1000, status: 'completed', managerTaskId: 'manager', zone: server!.cwd,
+    id: 'retained-run', map: 'work.JSON', createdAt: 1000, status: 'completed', managerTaskId: 'manager', dock: server!.cwd,
     workspaceName: 'recorded workspace', mapInput: { runInput: 'Retained Run input', files: [] }, manager: null, finished: null,
     nodes: { A: { status: 'completed', execution: null, failure: null, completion: null, previousExecutions: [] } },
   }))
@@ -57,7 +57,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
 
   // Legacy Runs are offline archives. The live graph is reopened in nativeScheduler.spec.ts.
   await server!.restart()
-  await page.goto(`${server!.baseURL}?layout=expanded`)
+  await page.goto(server!.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.locator('[data-map-file="untouched.json"]')).toBeVisible()
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveCount(0)

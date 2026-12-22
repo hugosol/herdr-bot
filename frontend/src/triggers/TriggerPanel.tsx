@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
-import { LaunchStages } from '../chats/LaunchStages'
+import { LaunchStages } from '../agents/LaunchStages'
 import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
@@ -128,16 +128,16 @@ export function TriggerPanel({ active }: { active: boolean }) {
         </NierButton>
       </div>
     </header>
-    {feedback && !draft && <p data-success={feedback.kind === 'success' || undefined} className={feedback.kind === 'error' ? 'zone-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
+    {feedback && !draft && <p data-success={feedback.kind === 'success' || undefined} className={feedback.kind === 'error' ? 'dock-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
     {state.kind === 'loading' && <p className="trigger-notice" role="status">正在读取 Trigger 配置……</p>}
-    {state.kind === 'error' && <p className="zone-error" role="alert">{state.message}</p>}
+    {state.kind === 'error' && <p className="dock-error" role="alert">{state.message}</p>}
     {metadata && metadata.errors.length > 0 && <div className="trigger-metadata-error" role="alert">
       <p>部分目标名称不可用。Trigger 配置仍可查看。</p>
       <ul>{metadata.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>
     </div>}
     {state.kind === 'ready' && (state.triggers.length === 0 ? !selected && <div className="nier-sheet nier-empty">
         <h2>没有配置 Trigger。</h2>
-        <p>设置触发时间，自动调用 Bot 或向 Chat 发送消息。</p>
+        <p>设置触发时间，自动调用 Bot 或向 Agent 发送消息。</p>
       </div> :
       <div className="nier-sheet trigger-catalog" hidden={!!selected}>
       <div className="trigger-columns" aria-hidden="true"><span>规则</span><span>状态</span><span>主动作与目标</span><span>触发条件</span></div>
@@ -177,13 +177,13 @@ export function TriggerPanel({ active }: { active: boolean }) {
           setDraft({ kind: 'edit', revision: state.revision, trigger: selected, enabled: selected.status === 'enabled', condition: selected.condition, definition: selected.definition, action })
         }}>编辑规则</NierButton>}
       </div>
-      {selected.invalid && <p className="zone-error" role="alert">配置无效：{selected.invalid.message}</p>}
-      {!draft && selected.latestChatLaunches && <section className="trigger-section" aria-labelledby={id + '-results'}>
-        <h3 id={id + '-results'}>最近一次触发的 Chat 发起结果</h3>
-        {selected.latestChatLaunches.map(creation => <div key={creation.id}>
-          <h4>{creation.name}</h4>
-          <dl className="chat-result"><LaunchStages creation={creation} /></dl>
-          {creation.failure && <p className="zone-error">{creation.failure.message}</p>}
+      {selected.invalid && <p className="dock-error" role="alert">配置无效：{selected.invalid.message}</p>}
+      {!draft && selected.latestAgentLaunches && <section className="trigger-section" aria-labelledby={id + '-results'}>
+        <h3 id={id + '-results'}>最近一次触发的 Agent 发起结果</h3>
+        {selected.latestAgentLaunches.map(launch => <div key={launch.launchId}>
+          <h4>{launch.name}</h4>
+          <dl className="agent-result"><LaunchStages launch={launch} /></dl>
+          {launch.failure && <p className="dock-error">{launch.failure.message}</p>}
         </div>)}
       </section>}
       <div className="trigger-detail-grid">
@@ -202,7 +202,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
       <section className="trigger-section trigger-primary-section" aria-labelledby={`${id}-primary`}>
         <h3 id={`${id}-primary`}>主动作</h3>
         {draft && <fieldset className="trigger-condition-editor" disabled={busy !== null}>
-          <label>动作类型<select className="zone-form__input zone-form__select" value={draft.action.type} onChange={event => {
+          <label>动作类型<select className="dock-form__input dock-form__select" value={draft.action.type} onChange={event => {
             setLaunchOpen(false)
             setDraft({ ...draft, action: event.target.value === 'call_bot' ? { type: 'call_bot', configuration: null }
               : { type: 'send_message', target: { type: 'current_chief' }, input: '' } })
@@ -235,11 +235,11 @@ export function TriggerPanel({ active }: { active: boolean }) {
         <pre aria-labelledby={`${id}-raw`}>{JSON.stringify(selected.invalid.raw, null, 2)}</pre>
       </section>}
       {draft && <div className="trigger-actions trigger-save-actions">
-        {feedback?.kind === 'error' && <p className="zone-error" role="alert">{feedback.text}</p>}
+        {feedback?.kind === 'error' && <p className="dock-error" role="alert">{feedback.text}</p>}
         <p>保存后生效，不会立即执行动作。</p>
         <NierButton disabled={busy !== null} onClick={cancelEdit}>取消编辑</NierButton>
         <NierButton variant="primary" disabled={busy !== null || (draft.action.type === 'call_bot' ? !botConfiguration
-          : draft.action.target.type === 'chat' && !draft.action.target.chat_id.trim())} onClick={() => void updateDocument('save')}>
+          : draft.action.target.type === 'agent' && !draft.action.target.agent_id.trim())} onClick={() => void updateDocument('save')}>
           {busy === 'save' ? '正在保存……' : '保存规则'}
         </NierButton>
       </div>}
@@ -251,7 +251,7 @@ export function TriggerPanel({ active }: { active: boolean }) {
 
 function ConditionControls({ value, onChange }: { value: TriggerCondition; onChange: (condition: TriggerCondition) => void }) {
   return <>
-    <label>条件类型<select className="zone-form__input zone-form__select" value={value.type} onChange={event => {
+    <label>条件类型<select className="dock-form__input dock-form__select" value={value.type} onChange={event => {
       switch (event.target.value) {
         case 'startup': onChange({ type: 'startup' }); break
         case 'once': onChange({ type: 'once', at: '' }); break
@@ -260,12 +260,12 @@ function ConditionControls({ value, onChange }: { value: TriggerCondition; onCha
     }}>
       {Object.entries(CONDITION_NAMES).map(([type, name]) => <option key={type} value={type}>{name}</option>)}
     </select></label>
-    {value.type === 'once' && <label>时间（RFC3339）<input className="zone-form__input" placeholder="2099-01-01T09:00:00+08:00" value={value.at}
+    {value.type === 'once' && <label>时间（RFC3339）<input className="dock-form__input" placeholder="2099-01-01T09:00:00+08:00" value={value.at}
       onChange={event => onChange({ ...value, at: event.target.value })} /></label>}
     {value.type === 'cron' && <>
-      <label>Cron 表达式<input className="zone-form__input" placeholder="0 9 * * 1" value={value.expression}
+      <label>Cron 表达式<input className="dock-form__input" placeholder="0 9 * * 1" value={value.expression}
         onChange={event => onChange({ ...value, expression: event.target.value })} /></label>
-      <label>IANA 时区<input className="zone-form__input" placeholder="Asia/Shanghai" value={value.time_zone}
+      <label>IANA 时区<input className="dock-form__input" placeholder="Asia/Shanghai" value={value.time_zone}
         onChange={event => onChange({ ...value, time_zone: event.target.value })} /></label>
     </>}
   </>
@@ -273,15 +273,15 @@ function ConditionControls({ value, onChange }: { value: TriggerCondition; onCha
 
 function MessageControls({ action, onChange }: { action: SendMessage; onChange: (action: SendMessage) => void }) {
   return <>
-    <label>消息目标<select className="zone-form__input zone-form__select" value={action.target.type} onChange={event => {
-      onChange({ ...action, target: event.target.value === 'chat' ? { type: 'chat', chat_id: '' } : { type: 'current_chief' } })
+    <label>消息目标<select className="dock-form__input dock-form__select" value={action.target.type} onChange={event => {
+      onChange({ ...action, target: event.target.value === 'agent' ? { type: 'agent', agent_id: '' } : { type: 'current_chief' } })
     }}>
       <option value="current_chief">当前 chief</option>
-      <option value="chat">指定 Chat</option>
+      <option value="agent">指定 Agent</option>
     </select></label>
-    {action.target.type === 'chat' && <label>Chat ID<input className="zone-form__input" value={action.target.chat_id}
-      onChange={event => onChange({ ...action, target: { type: 'chat', chat_id: event.target.value } })} /></label>}
-    <label>消息正文<textarea className="zone-form__input trigger-message-input" rows={8} value={action.input}
+    {action.target.type === 'agent' && <label>Agent ID<input className="dock-form__input" value={action.target.agent_id}
+      onChange={event => onChange({ ...action, target: { type: 'agent', agent_id: event.target.value } })} /></label>}
+    <label>消息正文<textarea className="dock-form__input trigger-message-input" rows={8} value={action.input}
       onChange={event => onChange({ ...action, input: event.target.value })} /></label>
   </>
 }
@@ -305,19 +305,18 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
   return <div className="trigger-action">
     <p><ActionKind action={action} /><span>{label}</span>{target && <span>{target}</span>}</p>
     {action.kind === 'bot' && <dl className="trigger-fields">
-      <div><dt>{map ? '管理者 zone' : 'Zone'}</dt><dd>{action.zone ?? '未指定'}</dd></div>
+      <div><dt>{map ? '管理者 Dock' : 'Dock'}</dt><dd>{action.dock ?? '未指定'}</dd></div>
       {map &&
         <div><dt>管理者 Task</dt><dd>{action.managerId === undefined ? '未指定' : taskName(action.managerId, metadata)}</dd></div>
       }
       {launch && <>
-        <div><dt>agent</dt><dd>{launch.agent}</dd></div>
-        {launch.agent !== 'pi-durable' && <div><dt>Suite</dt><dd>{launch.suite ?? '不选 Suite'}</dd></div>}
+        <div><dt>harness</dt><dd>{launch.harness}</dd></div>
+        {launch.harness !== 'pi-durable' && <div><dt>Suite</dt><dd>{launch.suite ?? '不选 Suite'}</dd></div>}
         <div><dt>model</dt><dd>{launch.model}</dd></div>
         <div><dt>thinking</dt><dd>{launch.thinking}</dd></div>
-        {launch.agent !== 'pi-durable' &&
+        {launch.harness !== 'pi-durable' &&
           <div><dt>初始 Skill</dt><dd>{launch.skill ?? '无'}</dd></div>
         }
-        <div><dt>Chat 名称规则</dt><dd>{launch.chatNameRule}</dd></div>
         {launch.sendInitialMessage === false && <div><dt>初始指示</dt><dd>仅启动</dd></div>}
       </>}
       {action.parameters && Object.keys(action.parameters).length > 0 && <>{Object.entries(action.parameters).map(([id, value]) =>

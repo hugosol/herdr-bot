@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
+import { DetailList, DetailName } from './DetailList'
 import { needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
 
 const labels: Record<CheckState, string> = {
@@ -13,7 +14,7 @@ function Status({ state, suite = false }: { state: CheckState; suite?: boolean }
 }
 
 function Requirements({ keys, states }: { keys: string[]; states: Map<string, CheckState> }) {
-  return <ul className="environment-requires" aria-label="所需依赖">
+  return <ul className="environment-dependencies" aria-label="所需依赖">
     {keys.map(key => {
       const state = states.get(key)
       return <li key={key}><code>{key}</code> {state ? <Status state={state} /> : '未声明'}</li>
@@ -21,27 +22,41 @@ function Requirements({ keys, states }: { keys: string[]; states: Map<string, Ch
   </ul>
 }
 
-function Command({ dependency: { entry, probe } }: { dependency: Dependency }) {
+function Command({ dependency: { entry, checkParams } }: { dependency: Dependency }) {
   return <span className="environment-command">
     <code>{entry || '入口未解析'}</code>
-    {probe === null ? ' · 仅检查入口' : <> · 参数 <code>{JSON.stringify(probe)}</code></>}
+    {checkParams === null ? ' · 仅检查入口' : <> · 参数 <code>{JSON.stringify(checkParams)}</code></>}
+  </span>
+}
+
+function VerificationMethod({ command, legend = false }: { command: boolean; legend?: boolean }) {
+  const label = command ? '用命令验证' : '仅检查入口'
+  return <span className="environment-method" title={label} role={legend ? undefined : 'img'} aria-label={legend ? undefined : label}>
+    <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      {command ? <><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m6 9 3 3-3 3m6 0h5" /></>
+        : <><path d="M10 21H4V3h10l5 5v3m-5-8v6h5" /><circle cx="15" cy="16" r="4" /><path d="m18 19 3 3" /></>}
+    </svg>
+    {legend && label}
   </span>
 }
 
 function DependencyRow({ dependency, states }: { dependency: Dependency; states: Map<string, CheckState> }) {
-  const { key, state, message, probe, sources, expectPattern, requires, stdout, stderr } = dependency
-  const showOutput = probe !== null && state !== 'unchecked' && state !== 'invalid'
-  return <details aria-label={key} className="environment-dependency">
+  const { key, state, message, checkParams, sources, expectPattern, dependencies, stdout, stderr } = dependency
+  const showOutput = checkParams !== null && state !== 'unchecked' && state !== 'invalid'
+  return <details aria-label={key} className="config-detail environment-dependency">
     <summary>
-      <Status state={state} /> <code>{key}</code>
-      {dependency.thirdParty && <span className="environment-origin">第三方</span>}
-      <Command dependency={dependency} />
-      {showOutput && <span className="config-badge config-badge--info">探测输出</span>}
-      {message && <span className="environment-message">{message}</span>}
+      <DetailName label={key.slice(key.indexOf('.') + 1)} required={dependency.required}>
+        <VerificationMethod command={checkParams !== null} />
+      </DetailName>
+      <Status state={state} />
     </summary>
     <dl>
-      <dt>声明来源</dt><dd>{sources.join('\n')}</dd>
-      {requires.length > 0 && <><dt>所需依赖</dt><dd><Requirements keys={requires} states={states} /></dd></>}
+      {message && <><dt>检测说明</dt><dd className="environment-message">{message}</dd></>}
+      <dt>依赖键</dt><dd><code>{key}</code>{dependency.thirdParty && <span className="environment-origin">第三方</span>}</dd>
+      <dt>验证方式</dt><dd><Command dependency={dependency} /></dd>
+      {key.startsWith('features.') && <><dt>声明来源</dt><dd>{sources.join('\n')}</dd></>}
+      {dependencies.length > 0 && <><dt>所需依赖</dt><dd><Requirements keys={dependencies} states={states} /></dd></>}
       {expectPattern !== null && <><dt>预期输出</dt><dd><code>{expectPattern}</code></dd></>}
       {showOutput && <>
         <dt>标准输出</dt><dd><pre aria-label="标准输出" tabIndex={0}>{stdout}</pre></dd>
@@ -58,18 +73,27 @@ function Results({ snapshot: { dependencies, suites, errors } }: { snapshot: Env
       <strong>环境声明错误</strong>
       {errors.map((error, index) => <div key={index}>{error}</div>)}
     </div>}
-    <details className="environment-group" aria-label="依赖清单" open>
-      <summary>依赖清单 · {dependencies.length}</summary>
+    <DetailList title="依赖清单" count={dependencies.length} legend={<>
+      <VerificationMethod command legend />
+      <VerificationMethod command={false} legend />
+    </>}>
       {dependencies.length === 0 && <p className="inspector-note">没有环境依赖声明。</p>}
-      {dependencies.map(item => <DependencyRow key={item.key} dependency={item} states={states} />)}
-    </details>
+      {['core', 'features'].map(scope => {
+        const items = dependencies.filter(item => item.key.startsWith(`${scope}.`))
+        items.sort((a, b) => Number(a.checkParams === null) - Number(b.checkParams === null) || a.key.localeCompare(b.key, 'en'))
+        return items.length > 0 && <details key={scope} className="config-branch" open>
+          <summary>{scope} <span>{items.length}</span></summary>
+          {items.map(item => <DependencyRow key={item.key} dependency={item} states={states} />)}
+        </details>
+      })}
+    </DetailList>
     {suites.length > 0 && <details className="environment-group" aria-label="Suite 检查">
       <summary>Suite 检查 · {suites.length}</summary>
       <p className="inspector-note">检查结果仅供诊断，不限制发起操作，也不保证实际运行成功。</p>
       {suites.map(suite => <section key={suite.id} aria-label={suite.id} className="environment-suite">
         <h3><Status state={suite.state} suite /> {suite.name} · <code>{suite.id}</code></h3>
         {suite.issues.map((issue, index) => <p className="environment-message" key={index}>{issue}</p>)}
-        {suite.requires.length > 0 && <Requirements keys={suite.requires} states={states} />}
+        {suite.dependencies.length > 0 && <Requirements keys={suite.dependencies} states={states} />}
       </section>)}
     </details>}
   </>
@@ -84,18 +108,18 @@ function ConfirmProbes({ dependencies, cancel, approve }: {
     element.showModal()
     return () => element.close()
   }, [])
-  return <dialog ref={dialog} className="zone-dialog nier-dialog zone-modal--native environment-confirm"
+  return <dialog ref={dialog} className="dock-dialog nier-dialog dock-modal--native environment-confirm"
     aria-labelledby="environment-title" aria-describedby="environment-risk" onCancel={cancel}>
-    <h2 className="zone-dialog__title" id="environment-title">确认第三方探测命令</h2>
-    <p className="zone-dialog__hint" id="environment-risk">本次检查将在服务所在机器上运行以下第三方命令，可能更改本机文件或设置。请核对程序和参数。确认仅对本次检查有效。</p>
+    <h2 className="dock-dialog__title" id="environment-title">确认第三方探测命令</h2>
+    <p className="dock-dialog__hint" id="environment-risk">本次检查将在服务所在机器上运行以下第三方命令，可能更改本机文件或设置。请核对程序和参数。确认仅对本次检查有效。</p>
     <ul tabIndex={0} aria-label="第三方探测命令">
       {dependencies.map(item => needsConfirmation(item) && <li key={item.key}>
         <strong>{item.key}</strong>
         <Command dependency={item} />
-        {item.sources.map(source => <div key={source}>{source}</div>)}
+        {item.sources.map((source, index) => <div key={index}>{source}</div>)}
       </li>)}
     </ul>
-    <div className="zone-dialog__actions">
+    <div className="dock-dialog__actions">
       <NierButton onClick={cancel}>取消</NierButton>
       <NierButton variant="primary" onClick={approve}>确认并检查</NierButton>
     </div>
@@ -165,7 +189,7 @@ export function EnvironmentPanel() {
     </div>
     {state.kind === 'error' && <p role="alert" className="inspector-note">{state.message}</p>}
     {snapshot && <>
-      <p className="inspector-note">按本次启动的声明检查所有依赖。查看不会执行命令。安装工具后可重新检查，修改声明或入口后需重启。</p>
+      <p className="inspector-note">查看不会执行命令。安装工具后可重新检查，修改声明或入口后需重启。</p>
       <Results snapshot={snapshot} />
       {state.kind === 'confirming' && <ConfirmProbes dependencies={snapshot.dependencies}
         cancel={() => setState({ kind: 'ready', snapshot })} approve={() => check(snapshot)} />}

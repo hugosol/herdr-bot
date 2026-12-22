@@ -40,7 +40,7 @@ async fn snapshot(events: &mut SseConnection, predicate: impl Fn(&Value) -> bool
 }
 
 #[tokio::test]
-async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
+async fn tools_execute_in_dock_and_reconnect_to_the_same_native_calls() {
     // S1/S2/S3, P4/P28–P32/P44: the loopback provider emits fixed calls, not
     // results. Missing execution cannot produce file bytes or the selected
     // read line. A second assistant record reuses the read callId; a callId-
@@ -48,11 +48,11 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     // the same rows while the allowed command is gated and after it finishes.
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    for dir in ["left", "right"] { fs::create_dir(fixture.path(&format!("zone/{dir}"))).unwrap(); }
-    fs::write(fixture.path("zone/right/same.txt"), format!("keep\n{EDIT_BEFORE}\nend\n")).unwrap();
-    fs::write(fixture.path("zone/read.txt"), format!("line 1 must not return\n{READ_RESULT}\nline 3 must not return\n")).unwrap();
-    fs::write(fixture.path("zone/out.txt"), STDOUT).unwrap();
-    fs::write(fixture.path("zone/err.txt"), STDERR).unwrap();
+    for dir in ["left", "right"] { fs::create_dir(fixture.path(&format!("dock/{dir}"))).unwrap(); }
+    fs::write(fixture.path("dock/right/same.txt"), format!("keep\n{EDIT_BEFORE}\nend\n")).unwrap();
+    fs::write(fixture.path("dock/read.txt"), format!("line 1 must not return\n{READ_RESULT}\nline 3 must not return\n")).unwrap();
+    fs::write(fixture.path("dock/out.txt"), STDOUT).unwrap();
+    fs::write(fixture.path("dock/err.txt"), STDERR).unwrap();
     let rounds = Arc::new(AtomicUsize::new(0));
     let (requests, mut captured) = mpsc::unbounded_channel();
     let provider = TestServer::start_app(axum::Router::new().route("/v1/chat/completions", post(move |axum::Json(request): axum::Json<Value>| {
@@ -80,13 +80,13 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let launch = fixture.launch(&server).await;
     assert_eq!(launch.status, 201, "{}", launch.body);
-    let chat: Value = serde_json::from_str(&launch.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&launch.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let event_path = format!("{CREATE}/{id}/events");
     let mut events = SseConnection::open(server.addr(), &event_path, &[]).await;
     let receipt = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId":chat["runId"], "requestId":"do-tools", "text":"Perform the prearranged operations."
+        "runId":agent["runId"], "requestId":"do-tools", "text":"Perform the prearranged operations."
     }).to_string()).await;
     assert_eq!(receipt.status, 202, "{}", receipt.body);
     let first = timeout(WAIT, captured.recv()).await.unwrap().unwrap();
@@ -99,7 +99,7 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
         tool["callId"] == "gated-bash" && tool["status"] == "running"
     }))).await;
     let shell = timeout(WAIT, async { loop {
-        if let Ok(pid) = fs::read_to_string(fixture.path("zone/bash.pid")) {
+        if let Ok(pid) = fs::read_to_string(fixture.path("dock/bash.pid")) {
             if let Ok(pid) = pid.trim().parse::<u32>() { break OwnedNode::open(&json!({"pid":pid})); }
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -115,7 +115,7 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     let reconnected = snapshot(&mut events, |view| view["tools"][3]["status"] == "running").await;
     assert_eq!(reconnected["tools"].as_array().unwrap().len(), 4);
     assert_eq!(reconnected["tools"][3], *active);
-    fs::write(fixture.path("zone/gate"), b"go").unwrap();
+    fs::write(fixture.path("dock/gate"), b"go").unwrap();
     shell.assert_exited().await;
     let second = timeout(WAIT, captured.recv()).await.unwrap().unwrap();
     let results = second["messages"].as_array().unwrap();
@@ -126,8 +126,8 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     assert!(!contains("repeat-read", "must not return"));
     assert!(contains("gated-bash", STDOUT));
     assert!(contains("gated-bash", STDERR));
-    assert_eq!(fs::read(fixture.path("zone/left/same.txt")).unwrap(), WRITE_BODY.as_bytes());
-    assert_eq!(fs::read(fixture.path("zone/right/same.txt")).unwrap(), b"keep\nnew-edit-hidden\nend\n");
+    assert_eq!(fs::read(fixture.path("dock/left/same.txt")).unwrap(), WRITE_BODY.as_bytes());
+    assert_eq!(fs::read(fixture.path("dock/right/same.txt")).unwrap(), b"keep\nnew-edit-hidden\nend\n");
     assert_eq!(fs::read(fixture.path("bash-effect.txt")).unwrap(), STDOUT.as_bytes());
     let final_view = snapshot(&mut events, |view| view["inputCompleted"] == "do-tools").await;
     let tools = final_view["tools"].as_array().expect("historical tools");
@@ -145,7 +145,7 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     assert_eq!(tools[4]["path"], "missing.txt");
     assert_eq!(tools[4]["callId"], tools[0]["callId"]);
     assert_ne!(tools[4]["entryId"], tools[0]["entryId"]);
-    assert!(tools.iter().all(|tool| tool["conversationId"] == chat["conversationId"]));
+    assert!(tools.iter().all(|tool| tool["conversationId"] == agent["conversationId"]));
     assert_eq!(view(&server, id).await["tools"], final_view["tools"]);
     drop(events);
     let mut fresh = SseConnection::open(server.addr(), &event_path, &[]).await;

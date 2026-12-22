@@ -1,5 +1,5 @@
 //! P7 assembly guard: pi/omp chief and manager entries are retired.
-//! The public task catalog must reject their definition, and the generic Chat
+//! The public task catalog must reject their definition, and the generic Agent
 //! entry must reject a pre-existing stored task before any Herdr call.
 #[path = "../common/mod.rs"]
 mod common;
@@ -9,7 +9,7 @@ use std::{fs, path::Path};
 
 fn tasks(host: &str) -> Value {
     let task = |id: &str, task_type: &str| json!({
-        "id": id, "name": id, "chatName": "{chat.no}", "agent": host,
+        "id": id, "name": id, "harness": host,
         "taskType": task_type, "model": "default", "thinking": "default",
         "skill": null, "prompt": ""
     });
@@ -21,7 +21,7 @@ fn tasks(host: &str) -> Value {
 }
 
 #[tokio::test]
-async fn retired_pi_omp_chief_and_manager_entries_create_no_chat() {
+async fn retired_pi_omp_chief_and_manager_entries_launch_no_agent() {
     let root = TempDir::new("retired role entries");
     let herdr = HerdrFixture::new("retired role entries external CLI");
     let mut config = common::config(Path::new("unused.bat"), root.path());
@@ -30,15 +30,15 @@ async fn retired_pi_omp_chief_and_manager_entries_create_no_chat() {
     for host in ["omp", "pi"] {
         fs::write(&config.tasks.storage_file, tasks(host).to_string()).unwrap();
         let server = TestServer::start(&config).await;
-        let zone = root.path().join(format!("zone-{host}"));
-        fs::create_dir_all(&zone).unwrap();
-        let zone_id = format!("entry/{host}");
-        assert_eq!(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":zone_id,"path":zone}).to_string()).await.status, 200);
+        let dock = root.path().join(format!("dock-{host}"));
+        fs::create_dir_all(&dock).unwrap();
+        let dock_id = format!("entry/{host}");
+        assert_eq!(post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":dock_id,"path":dock}).to_string()).await.status, 200);
 
         // The shared Task catalog refuses to create a retired role.
         for role in ["manager", "chief"] {
             let created = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
-                "name": format!("new-{host}-{role}"), "chatName": "{chat.no}", "agent": host,
+                "name": format!("new-{host}-{role}"), "harness": host,
                 "taskType": role, "model": "default", "thinking": "default",
                 "skill": null, "prompt": ""
             }).to_string()).await;
@@ -46,18 +46,18 @@ async fn retired_pi_omp_chief_and_manager_entries_create_no_chat() {
             assert_eq!(serde_json::from_str::<Value>(&created.body).unwrap()["code"], "task-role-retired");
         }
 
-        // A stored pre-retirement task may still be read, but the generic Chat
-        // entry refuses it before creating a Tab or starting an agent.
+        // A stored pre-retirement task may still be read, but the generic Agent
+        // entry refuses it before creating a Tab or starting an harness.
         for role in ["manager", "chief"] {
-            let preview = post_json_over_tcp(server.addr(), "/api/chats/preview", &json!({
-                "taskId": format!("{host}-{role}"), "zone": zone_id
+            let preview = post_json_over_tcp(server.addr(), "/api/agents/preview", &json!({
+                "taskId": format!("{host}-{role}"), "dock": dock_id
             }).to_string()).await;
             assert_eq!(preview.status, 200, "{}", preview.body);
             let preview: Value = serde_json::from_str(&preview.body).unwrap();
             let calls = herdr.calls().len();
-            let launched = post_json_over_tcp(server.addr(), "/api/chats", &json!({
-                "taskId": format!("{host}-{role}"), "zone": zone_id,
-                "chatNo": preview["chatNo"], "input": "must be refused"
+            let launched = post_json_over_tcp(server.addr(), "/api/agents", &json!({
+                "taskId": format!("{host}-{role}"), "dock": dock_id,
+                "agentNo": preview["agentNo"], "input": "must be refused"
             }).to_string()).await;
             assert_eq!(launched.status, 400, "{}", launched.body);
             assert_eq!(serde_json::from_str::<Value>(&launched.body).unwrap()["code"], "task-role-retired");

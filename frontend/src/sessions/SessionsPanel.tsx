@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { NierButton } from '../app/NierButton'
 import { isAwaitingOnline, sortByTier } from './sessionOrdering'
-import type { AgentState, KeepAlive, SessionFeed, SessionView } from './sessionFeed'
+import type { SessionState, KeepAlive, SessionFeed, SessionView } from './sessionFeed'
 import {
   COUNTDOWN_ACTIVE,
   NOT_ELIGIBLE,
@@ -12,8 +12,8 @@ import {
 } from '../controllers/shutdownController'
 import { useSessionFeedSnapshot } from './useSessionFeed'
 
-/** agent 状态在界面上的中文名。 */
-const STATE_LABELS: Record<AgentState, string> = {
+/** 会话状态在界面上的中文名。 */
+const STATE_LABELS: Record<SessionState, string> = {
   idle: '空闲',
   working: '工作中',
   'awaiting-input': '等待用户输入',
@@ -53,7 +53,7 @@ type SessionCardProps = {
 function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
   const keepAlive = session.online ? 'online' : 'offline'
   const state = session.state ?? 'unknown'
-  // 离线的登记仍在列表里，但它的 agent 状态只是**最后上报值**：与「过期」一起呈现，
+  // 离线的登记仍在列表里，但它的 会话状态只是**最后上报值**：与「过期」一起呈现，
   // 不能被读成当前完成证据（等待用户输入也不等于现在轮次结束）。
   const lastReported = !session.online && session.state !== undefined
   return (
@@ -61,7 +61,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
       className={`nier-sheet session-card${session.online ? '' : ' is-offline'}${waiting ? ' is-waiting' : ''}`}
       data-testid="session-card"
       data-session-id={session.sessionId}
-      data-agent-type={session.agentType}
+      data-harness={session.harness}
       data-keepalive={keepAlive}
       data-state={state}
       data-waiting={waiting ? 'true' : undefined}
@@ -78,8 +78,8 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
         <strong className="session-card__name" data-testid="session-name">
           {session.displayName}
         </strong>
-        <span className="session-card__agent-type" data-testid="session-agent-type" aria-label="Agent 类型">
-          {session.agentType === 'pi' || session.agentType === 'omp' ? session.agentType : '未知'}
+        <span className="session-card__harness" data-testid="session-harness" aria-label="Harness 类型">
+          {session.harness === 'pi' || session.harness === 'omp' ? session.harness : '未知'}
         </span>
         {session.online ? null : (
           <span className="session-card__offline" data-testid="offline-tag">
@@ -102,10 +102,10 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
           </span>
         ) : null}
       </div>
-      {session.initialInputWarning && <p className="zone-feedback" data-kind="error" role="status">
+      {session.initialInputWarning && <p className="dock-feedback" data-kind="error" role="status">
         {session.initialInputWarning}
       </p>}
-      {session.hostControlWarning && <p className="zone-feedback" data-kind="error" role="status">
+      {session.hostControlWarning && <p className="dock-feedback" data-kind="error" role="status">
         {session.hostControlWarning}
       </p>}
       <dl className="session-card__meta">
@@ -168,7 +168,7 @@ function SessionCard({ session, waiting, monitoring }: SessionCardProps) {
  * 组件不直接依赖全局 `EventSource`——数据源在 `SessionFeed` 契约后面（真实 SSE 客户端在
  * `sseSessionFeed.ts`，运行时由 `main.tsx` 注入），测试用假数据源或假 `EventSource` 驱动同一段代码。
  *
- * 「完成后关机」按钮的选中态**只**来自后端权威集合（观察流的 `monitoredChatIds`），提交的是明确的
+ * 「完成后关机」按钮的选中态**只**来自后端权威集合（观察流的 `monitoredAgentIds`），提交的是明确的
  * 目标选中值，因此本地不做乐观翻转；命令回执只反馈本次命令的归宿（已被接受／未确认／明确拒绝），
  * 不拿来填补选中态，也不自动重发。
  */
@@ -191,20 +191,20 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
     setStatus((current) => {
       if (!Object.values(current).some((value) => value.kind === 'accepted')) return current
       const next: Record<string, MonitorStatus> = {}
-      for (const [chatId, value] of Object.entries(current)) {
-        if (value.kind !== 'accepted') next[chatId] = value
+      for (const [agentId, value] of Object.entries(current)) {
+        if (value.kind !== 'accepted') next[agentId] = value
       }
       return next
     })
   }, [snapshot.shutdown])
 
-  const monitored = new Set(shutdown.monitoredChatIds)
+  const monitored = new Set(shutdown.monitoredAgentIds)
   // 活动倒计时期间不接受新增监听，界面因此也不提供这个入口。
   const locked = shutdown.phase === 'counting-down' || shutdown.phase === 'executing'
 
   /** 某个会话的监听控件信息；返回 `null` 表示当前不提供按钮。 */
   function monitoringFor(session: SessionView) {
-    const selected = monitored.has(session.chatId)
+    const selected = monitored.has(session.agentId)
     if (locked) return null
     // 在线且工作中的会话可以新增监听；已经在集合里的会话即便进入等待用户输入也保留可撤销的按钮。
     if (!selected && !(session.online && session.state === 'working')) return null
@@ -213,7 +213,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       selected &&
       session.state === 'awaiting-input' &&
       snapshot.sessions.some((other) =>
-        monitored.has(other.chatId) &&
+        monitored.has(other.agentId) &&
         other !== session &&
         (!other.online || other.state !== 'awaiting-input'),
       )
@@ -223,26 +223,26 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       note: stillWaitingForOthers
         ? '已等待用户输入，正在等待其他被监听会话；它们都等待后才会开始关机倒计时。'
         : null,
-      status: status[session.chatId] ?? null,
-      busy: busy === session.chatId,
-      onToggle: (next: boolean) => void toggleMonitoring(session.chatId, next),
+      status: status[session.agentId] ?? null,
+      busy: busy === session.agentId,
+      onToggle: (next: boolean) => void toggleMonitoring(session.agentId, next),
     }
   }
 
-  async function toggleMonitoring(chatId: string, selected: boolean) {
-    setBusy(chatId)
+  async function toggleMonitoring(agentId: string, selected: boolean) {
+    setBusy(agentId)
     // 新的监听动作之后，上一次清空的说明不再代表当前状态。
     setClearing('idle')
-    const result = await setMonitoring(chatId, selected)
+    const result = await setMonitoring(agentId, selected)
     setBusy(null)
     if (result.kind === 'accepted') {
       // 这次命令被服务端接受：只反馈归宿，选中态仍等观察流的权威集合，绝不凭本地翻转。
-      setStatus((current) => ({ ...current, [chatId]: { kind: 'accepted' } }))
+      setStatus((current) => ({ ...current, [agentId]: { kind: 'accepted' } }))
       return
     }
     setStatus((current) => ({
       ...current,
-      [chatId]:
+      [agentId]:
         result.kind === 'rejected' ? { kind: 'refused', code: result.code } : { kind: 'unconfirmed' },
     }))
   }
@@ -259,7 +259,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       {/* 降级只在会话列表内呈现：断线时保留最后一帧快照，并说明它可能已经过期。 */}
       {snapshot.connection === 'interrupted' ? (
         <div className="session-stale" role="status" data-testid="connection-banner">
-          <strong>与 herdr-bot 的连接已中断</strong>
+          <strong>与 Pi-Argonauts 的连接已中断</strong>
           <span>下面是最后一次收到的快照，可能已经过期；连接恢复后会自动对齐。</span>
         </div>
       ) : null}
@@ -317,7 +317,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       {snapshot.sessions.length === 0 ? (
         <div className="nier-sheet nier-empty" data-testid="sessions-empty">
           <strong>面板已就绪，尚无会话接入</strong>
-          <p>在 agent 里执行 <code>/connect-bot</code> 后，会话会出现在这里。</p>
+          <p>在 harness 里执行 <code>/connect-bot</code> 后，会话会出现在这里。</p>
         </div>
       ) : (
         <>
@@ -332,7 +332,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
               </h2>
               {waiting.map((session) => (
                 <SessionCard
-                  key={JSON.stringify([session.agentType, session.sessionId])}
+                  key={JSON.stringify([session.harness, session.sessionId])}
                   session={session}
                   waiting
                   monitoring={monitoringFor(session)}
@@ -343,7 +343,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
 
           {rest.map((session) => (
             <SessionCard
-              key={JSON.stringify([session.agentType, session.sessionId])}
+              key={JSON.stringify([session.harness, session.sessionId])}
               session={session}
               waiting={false}
               monitoring={monitoringFor(session)}

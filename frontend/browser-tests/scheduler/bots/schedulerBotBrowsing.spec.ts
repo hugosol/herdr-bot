@@ -9,7 +9,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // An actual empty directory and same-page navigation, not a stub response.
 test('P1 bot tab opens an empty list in the same page', async ({ page, context }) => {
   server = await startServer({ separateCwd: true })
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   const originalURL = page.url()
   const openedPages: unknown[] = []
@@ -47,7 +47,7 @@ test('bot list sorts by descending mtime, breaks ties by filename, and reorders 
     const modified = file === 'z.json' ? newest : tied
     fs.utimesSync(filename, modified, modified)
   }
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-bot').click()
   const buttons = page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('listitem').getByRole('button')
   await expect(buttons).toHaveCount(3)
@@ -75,7 +75,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
   fs.mkdirSync(bots, { recursive: true })
   const capability = { id: 'catalog-life', name: '人工核对能力', visible: true, when: '需要只读核对时', description: '保留原始文本，不执行工作', input_rule: JSON.stringify({ inputs: { source: '原始说明' }, outputs: { note: '核对说明' } }), output_rule: '' }
   const healthy = { ...capability, id: 'healthy', name: '其他健康能力' }
-  const mapBytes = '{"title":"不改写的计划","description":"","nodes":{"A":{"title":"核对工作","bot_id":"catalog-life","input":"","zone":"unregistered-zone","blocked_by":[]}}}\n'
+  const mapBytes = '{"title":"不改写的计划","description":"","nodes":{"A":{"title":"核对工作","bot_id":"catalog-life","input":"","dock":"unregistered-dock","blocked_by":[]}}}\n'
   const botBytes = `${JSON.stringify(capability, null, 2)}\n`
   const healthyBytes = `${JSON.stringify(healthy)}\n`
   const definition = path.join(bots, 'personal-name.json')
@@ -98,7 +98,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
     catalog.bots.sort((left: { id: string }, right: { id: string }) => right.id.localeCompare(left.id))
     return catalog
   }
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '人工核对能力 · catalog-life', exact: true }).click()

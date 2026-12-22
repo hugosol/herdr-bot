@@ -74,12 +74,12 @@ impl CommandAction for NodeReportAction { const ACTION: &'static str = "节点�
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct NodeContextRequest { chat_id: String }
+pub(crate) struct NodeContextRequest { agent_id: String }
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NodeApproveRequest {
-    chat_id: String,
+    agent_id: String,
     execution_id: String,
     source: runs::ApprovalSource,
 }
@@ -87,7 +87,7 @@ pub(crate) struct NodeApproveRequest {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct NodeReportRequest {
-    chat_id: String,
+    agent_id: String,
     body: String,
     can_complete: bool,
     #[serde(default, deserialize_with = "crate::scheduler::object_array")]
@@ -98,7 +98,7 @@ fn native_node(result: Option<runs::RunResult>) -> Result<RunResponse, HttpError
     match result {
         Some(result) => result.map(RunResponse).map_err(HttpError),
         None => Err(HttpError(runs::RunError::Forbidden(serde_json::json!({
-            "code":"node-unassociated", "message":"当前 Chat 没有活动的原生节点派发。"
+            "code":"node-unassociated", "message":"当前 Agent 没有活动的原生节点派发。"
         })))),
     }
 }
@@ -108,7 +108,7 @@ pub(crate) async fn node_context(
     auth: crate::sessions::AgentAuth,
     input: CommandJson<NodeContextRequest, NodeContextAction>,
 ) -> Result<RunResponse, HttpError<runs::RunError>> {
-    native_node(native::node_context(&state.for_agent(auth), &input.value.chat_id).await)
+    native_node(native::node_context(&state.for_agent(auth), &input.value.agent_id).await)
 }
 
 pub(crate) async fn node_approve(
@@ -116,7 +116,7 @@ pub(crate) async fn node_approve(
     auth: crate::sessions::AgentAuth,
     input: CommandJson<NodeApproveRequest, NodeApproveAction>,
 ) -> Result<RunResponse, HttpError<runs::RunError>> {
-    native_node(native::node_approve(&state.for_agent(auth), &input.value.chat_id, &input.value.execution_id, input.value.source).await)
+    native_node(native::node_approve(&state.for_agent(auth), &input.value.agent_id, &input.value.execution_id, input.value.source).await)
 }
 
 pub(crate) async fn node_report(
@@ -124,5 +124,5 @@ pub(crate) async fn node_report(
     auth: crate::sessions::AgentAuth,
     input: CommandJson<NodeReportRequest, NodeReportAction>,
 ) -> Result<RunResponse, HttpError<runs::RunError>> {
-    native_node(native::node_report(&state.for_agent(auth), &input.value.chat_id, &input.value.body, input.value.can_complete, &input.value.outputs).await)
+    native_node(native::node_report(&state.for_agent(auth), &input.value.agent_id, &input.value.body, input.value.can_complete, &input.value.outputs).await)
 }

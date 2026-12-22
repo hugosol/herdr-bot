@@ -15,7 +15,7 @@ function shutdownWith(monitored: string[], phase: ShutdownView['phase'] = 'none'
   return {
     phase,
     serverTime: SERVER_TIME,
-    monitoredChatIds: monitored,
+    monitoredAgentIds: monitored,
     receivedAt: Date.now(),
   }
 }
@@ -46,8 +46,8 @@ function recordingFetch(reply: (url: string, body: string | null) => Promise<Res
   const calls: RecordedCall[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
-      return jsonResponse(200, { chats: [] })
+    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { agents: [] })
     }
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, body })
@@ -75,23 +75,23 @@ function deferredReply() {
   return { promise, settle }
 }
 
-/** 在线、agent 工作中的会话。 */
+/** 在线、会话工作中的会话。 */
 const WORKING: SessionView = {
-  chatId: 'sess-1',
+  agentId: 'sess-1',
   sessionId: 'native-first',
   displayName: '工作中会话',
-  cwd: 'E:\\Developer\\myhub\\herdr-bot',
+  cwd: 'E:\\Developer\\myhub\\pi-argonauts',
   online: true,
   state: 'working',
 }
 
 /** 在线、等待用户输入的会话。 */
-const WAITING: SessionView = { ...WORKING, chatId: 'sess-2', sessionId: 'native-2', displayName: '等待会话', state: 'awaiting-input' }
+const WAITING: SessionView = { ...WORKING, agentId: 'sess-2', sessionId: 'native-2', displayName: '等待会话', state: 'awaiting-input' }
 
 /** 离线（上报过期但登记仍在）、最后上报为工作中的会话。 */
 const OFFLINE: SessionView = {
   ...WORKING,
-  chatId: 'sess-offline', sessionId: 'native-offline',
+  agentId: 'sess-offline', sessionId: 'native-offline',
   displayName: '离线会话',
   online: false,
 }
@@ -99,7 +99,7 @@ const OFFLINE: SessionView = {
 /** 离线、未被监听的会话：用作「离线不能新增」的对照。 */
 const OFFLINE_UNMONITORED: SessionView = {
   ...OFFLINE,
-  chatId: 'sess-offline-plain', sessionId: 'native-offline-plain',
+  agentId: 'sess-offline-plain', sessionId: 'native-offline-plain',
   displayName: '离线未监听',
 }
 
@@ -108,7 +108,7 @@ async function showSessions(sessions: SessionView[], shutdown: ShutdownView = NO
   const { feed, push } = feedOf(sessions, shutdown)
   const user = userEvent.setup()
   render(<App sessionFeed={feed} />)
-  await user.click(screen.getByTestId('tab-sessions'))
+  await user.click(screen.getByTestId('tab-agent'))
   return { user, push }
 }
 
@@ -142,7 +142,7 @@ describe('完成后关机监听的选择与撤销', () => {
       select.settle(
         jsonResponse(200, {
           outcome: 'selected',
-          shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+          shutdown: { monitoredAgentIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
         }),
       )
     })
@@ -154,7 +154,7 @@ describe('完成后关机监听的选择与撤销', () => {
     recordingFetch(() =>
       jsonResponse(200, {
         outcome: 'selected',
-        shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+        shutdown: { monitoredAgentIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
       }),
     )
     const { user } = await showSessions([WORKING])
@@ -181,7 +181,7 @@ describe('完成后关机监听的选择与撤销', () => {
     await user.click(button)
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('/api/shutdown/monitor')
-    expect(calls[0].body).toBe(JSON.stringify({ chatId: 'sess-1', selected: true }))
+    expect(calls[0].body).toBe(JSON.stringify({ agentId: 'sess-1', selected: true }))
 
     // 答复到达之前不做本地乐观切换：按钮仍然未选中。
     expect(monitorButton('工作中会话').getByTestId('monitor-button')).toHaveAttribute(
@@ -195,7 +195,7 @@ describe('完成后关机监听的选择与撤销', () => {
         jsonResponse(200, {
           outcome: 'selected',
           shutdown: {
-            monitoredChatIds: ['sess-1'],
+            monitoredAgentIds: ['sess-1'],
             phase: 'none',
             serverTime: SERVER_TIME,
           },
@@ -224,7 +224,7 @@ describe('完成后关机监听的选择与撤销', () => {
       }),
     )
     await user.click(monitorButton('工作中会话').getByTestId('monitor-button'))
-    expect(calls[1].body).toBe(JSON.stringify({ chatId: 'sess-1', selected: false }))
+    expect(calls[1].body).toBe(JSON.stringify({ agentId: 'sess-1', selected: false }))
     expect(monitorButton('工作中会话').getByTestId('monitor-button')).toHaveAttribute(
       'data-selected',
       'true',
@@ -235,7 +235,7 @@ describe('完成后关机监听的选择与撤销', () => {
         jsonResponse(200, {
           outcome: 'unselected',
           shutdown: {
-            monitoredChatIds: [],
+            monitoredAgentIds: [],
             phase: 'none',
             serverTime: SERVER_TIME,
           },
@@ -254,9 +254,9 @@ describe('完成后关机监听的选择与撤销', () => {
     await showSessions([
       WORKING,
       WAITING,
-      { ...WORKING, chatId: 'sess-3', sessionId: 'native-3', displayName: '空闲会话', state: 'idle' },
-      { ...WORKING, chatId: 'sess-4', sessionId: 'native-4', displayName: '离线会话', online: false },
-      { ...WORKING, chatId: 'sess-5', sessionId: 'native-5', displayName: '状态未知会话', state: undefined },
+      { ...WORKING, agentId: 'sess-3', sessionId: 'native-3', displayName: '空闲会话', state: 'idle' },
+      { ...WORKING, agentId: 'sess-4', sessionId: 'native-4', displayName: '离线会话', online: false },
+      { ...WORKING, agentId: 'sess-5', sessionId: 'native-5', displayName: '状态未知会话', state: undefined },
     ])
 
     expect(monitorButton('工作中会话').queryByTestId('monitor-button')).not.toBeNull()
@@ -268,7 +268,7 @@ describe('完成后关机监听的选择与撤销', () => {
     const working = monitorButton('工作中会话')
     expect(working.getByTestId('session-state')).toHaveTextContent('工作中')
     expect(working.getByTestId('keepalive-dot')).toHaveAttribute('aria-label', '在线')
-    expect(working.getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\herdr-bot')
+    expect(working.getByTestId('session-cwd')).toHaveTextContent('E:\\Developer\\myhub\\pi-argonauts')
     expect(working.getByTestId('session-name')).toHaveTextContent('工作中会话')
   })
 
@@ -295,7 +295,7 @@ describe('完成后关机监听的选择与撤销', () => {
         jsonResponse(200, {
           outcome: 'unselected',
           shutdown: {
-            monitoredChatIds: ['sess-1'],
+            monitoredAgentIds: ['sess-1'],
             phase: 'none',
             serverTime: SERVER_TIME,
           },
@@ -364,14 +364,14 @@ describe('完成后关机监听的选择与撤销', () => {
     await user.click(offlineButton)
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('/api/shutdown/monitor')
-    expect(calls[0].body).toBe(JSON.stringify({ chatId: 'sess-offline', selected: false }))
+    expect(calls[0].body).toBe(JSON.stringify({ agentId: 'sess-offline', selected: false }))
 
     // 回执只反馈本次命令的归宿，不凭本地翻转选中态。
     await act(async () => {
       revoke.settle(
         jsonResponse(200, {
           outcome: 'unselected',
-          shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+          shutdown: { monitoredAgentIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
         }),
       )
     })
@@ -414,7 +414,7 @@ describe('全局清空监听', () => {
       clearing.settle(
         jsonResponse(200, {
           outcome: 'cancelled',
-          shutdown: { monitoredChatIds: [], phase: 'none', serverTime: SERVER_TIME },
+          shutdown: { monitoredAgentIds: [], phase: 'none', serverTime: SERVER_TIME },
         }),
       )
     })
@@ -437,7 +437,7 @@ describe('全局清空监听', () => {
     const { feed } = feedOf([WORKING], shutdownWith(['sess-1']))
     render(<App sessionFeed={feed} />)
 
-    fireEvent.click(screen.getByTestId('tab-sessions'))
+    fireEvent.click(screen.getByTestId('tab-agent'))
     expect(screen.getByTestId('monitoring-clear')).toBeVisible()
     fireEvent.click(screen.getByTestId('monitoring-clear'))
     await act(async () => {
@@ -469,7 +469,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     const { feed } = feedOf([WORKING])
     render(<App sessionFeed={feed} />)
 
-    fireEvent.click(screen.getByTestId('tab-sessions'))
+    fireEvent.click(screen.getByTestId('tab-agent'))
     expect(screen.getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(screen.getByTestId('monitor-button'))
     await act(async () => {
@@ -494,7 +494,7 @@ describe('监听命令的未确认与明确拒绝', () => {
     recordingFetch(() =>
       jsonResponse(200, {
         // 200，但正文里没有可确认的目标值；只有回执带来的集合与页面刚刚提交过的目标值。
-        shutdown: { monitoredChatIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
+        shutdown: { monitoredAgentIds: ['sess-1'], phase: 'none', serverTime: SERVER_TIME },
       }),
     )
     const { user } = await showSessions([WORKING])

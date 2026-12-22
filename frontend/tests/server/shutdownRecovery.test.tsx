@@ -21,12 +21,12 @@ import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSe
 const SERVER_TIME = 1_700_000_000_000
 
 /** wire 形状的会话视图。 */
-function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
+function wireSession(agentId: string, overrides: Record<string, unknown> = {}) {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
-    displayName: `会话 ${chatId}`,
-    cwd: `E:\\work\\${chatId}`,
+    agentId,
+    sessionId: `native-${agentId}`,
+    displayName: `会话 ${agentId}`,
+    cwd: `E:\\work\\${agentId}`,
     online: true,
     state: 'working',
     ...overrides,
@@ -40,13 +40,13 @@ function countingDown(seconds: number) {
     arrangementId: 'shutdown-7',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredChatIds: [] as string[],
+    monitoredAgentIds: [] as string[],
   }
 }
 
 /** 没有安排的权威状态。 */
 function idle() {
-  return { phase: 'none', serverTime: SERVER_TIME, monitoredChatIds: [] as string[] }
+  return { phase: 'none', serverTime: SERVER_TIME, monitoredAgentIds: [] as string[] }
 }
 
 /** 一个终局的权威状态。 */
@@ -55,7 +55,7 @@ function terminal(phase: 'cancelled' | 'issued' | 'failed') {
     phase,
     arrangementId: 'shutdown-7',
     serverTime: SERVER_TIME,
-    monitoredChatIds: [] as string[],
+    monitoredAgentIds: [] as string[],
   }
 }
 
@@ -64,8 +64,8 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
-      return jsonResponse(200, { chats: [] })
+    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { agents: [] })
     }
     calls.push(url)
     return reply(url)
@@ -174,7 +174,7 @@ describe('重连首帧覆盖过期视图并保留增量语义（P29、P46）', (
   it('断线期间的会话与安排变化由首帧完整快照覆盖，之后仍是会话增量', () => {
     const calls = recordingFetch(() => jsonResponse(200, {}))
     const { source } = mountPage(0)
-    fireEvent.click(page(0).getByTestId('tab-sessions'))
+    fireEvent.click(page(0).getByTestId('tab-agent'))
 
     act(() => {
       source.emit('snapshot', {
@@ -371,7 +371,7 @@ describe('未确认与明确拒绝互不混淆（P47）', () => {
       source.emit('snapshot', { sessions: [wireSession('sess-a')], shutdown: idle() })
     })
 
-    fireEvent.click(page(0).getByTestId('tab-sessions'))
+    fireEvent.click(page(0).getByTestId('tab-agent'))
     expect(page(0).getByTestId('monitor-button')).toBeVisible()
     fireEvent.click(page(0).getByTestId('monitor-button'))
     await flush()

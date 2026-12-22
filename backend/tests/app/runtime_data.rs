@@ -23,8 +23,8 @@ struct Panel {
 }
 
 fn command(root: &Path) -> Command {
-    let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_herdr-bot")));
-    command.arg("--config").arg(root.join("herdr-bot.toml"));
+    let mut command = backend_command(root, Path::new(env!("CARGO_BIN_EXE_pi-argonauts")));
+    command.arg("--config").arg(root.join("pi-argonauts.toml"));
     command
 }
 
@@ -141,7 +141,7 @@ fn configure(root: &Path, herdr: &HerdrFixture, storage: Option<&str>) {
     if let Some(storage) = storage {
         config.push_str(&format!("\n[tasks]\nstorage_file = '{storage}'\n"));
     }
-    fs::write(root.join("herdr-bot.toml"), config).unwrap();
+    fs::write(root.join("pi-argonauts.toml"), config).unwrap();
 }
 
 fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
@@ -151,15 +151,15 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
         ("project".into(), toml::Value::String(root.to_string_lossy().into_owned())),
         ("meta_data".into(), toml::Value::String("${core.roots.project}/meta-data".into())),
         ("data".into(), toml::Value::String("${core.roots.project}/.data".into())),
+        ("dock_parent".into(), toml::Value::try_from(root).unwrap()),
     ]);
-    let mut config: toml::Value = toml::from_str(include_str!("../../../herdr-bot.toml")).unwrap();
+    let mut config: toml::Value = toml::from_str(include_str!("../../../pi-argonauts.toml")).unwrap();
     let local = json!({
         "core": {
             "server": {"listen_addr": "127.0.0.1:0"},
             "agent_host":common::tui(herdr.executable()),
             "roots": roots,
         },
-        "features": {"roots": {"zone_parent": root}},
         "mdns": {"enabled": false},
     });
     fs::write(root.join(config["local_file"].as_str().unwrap()), toml::to_string(&local).unwrap()).unwrap();
@@ -175,7 +175,7 @@ fn configure_delivery(root: &Path, herdr: &HerdrFixture) {
             toml::Value::String(operations.to_string_lossy().into_owned());
     }
     fs::write(
-        root.join("herdr-bot.toml"),
+        root.join("pi-argonauts.toml"),
         toml::to_string(&config).unwrap(),
     )
     .unwrap();
@@ -186,10 +186,10 @@ fn body(response: HttpResponse) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
-fn legacy_data(root: &Path, zone: &Path) -> Vec<u8> {
-    let registry = serde_json::to_vec_pretty(&json!({"zones": [{"id":zone,"path": zone}]})).unwrap();
-    fs::write(root.join("zones.json"), &registry).unwrap();
-    fs::write(root.join("zones.json.tmp"), "old zone temporary").unwrap();
+fn legacy_data(root: &Path, dock: &Path) -> Vec<u8> {
+    let registry = serde_json::to_vec_pretty(&json!({"docks": [{"id":dock,"path": dock}]})).unwrap();
+    fs::write(root.join("docks.json"), &registry).unwrap();
+    fs::write(root.join("docks.json.tmp"), "old dock temporary").unwrap();
     fs::write(
         root.join("bot-templates.json"),
         r#"{"templates":[{"id":"legacy","name":"preserve me"}]}"#,
@@ -208,24 +208,24 @@ fn legacy_data(root: &Path, zone: &Path) -> Vec<u8> {
 
 async fn save(panel: &Panel) -> Value {
     let input = json!({
-        "name": "Fresh task", "chatName": "{zone.name}-{chat.no}",
-        "agent": "omp", "model": "default", "thinking": "default",
+        "name": "Fresh task", 
+        "harness": "omp", "model": "default", "thinking": "default",
         "skill": null, "prompt": "fresh prompt\nsecond line"
     });
     body(post_json_over_tcp(panel.addr, "/api/tasks", &input.to_string()).await)["tasks"][0].clone()
 }
 
-async fn create(panel: &Panel, zone: &Path, task: &Value) -> Value {
+async fn launch_agent(panel: &Panel, dock: &Path, task: &Value) -> Value {
     let preview = body(
         post_json_over_tcp(
             panel.addr,
-            "/api/chats/preview",
-            &json!({"zone": zone, "taskId": task["id"]}).to_string(),
+            "/api/agents/preview",
+            &json!({"dock": dock, "taskId": task["id"]}).to_string(),
         )
         .await,
     );
-    let response = post_json_over_tcp(panel.addr, "/api/chats", &json!({
-        "zone": zone, "taskId": task["id"], "chatNo": preview["chatNo"], "input": "new task"
+    let response = post_json_over_tcp(panel.addr, "/api/agents", &json!({
+        "dock": dock, "taskId": task["id"], "agentNo": preview["agentNo"], "input": "new task"
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -234,7 +234,7 @@ async fn create(panel: &Panel, zone: &Path, task: &Value) -> Value {
         let view = body(
             get_over_tcp(
                 panel.addr,
-                &format!("/api/chats/{}", accepted["id"].as_str().unwrap()),
+                &format!("/api/agents/{}", accepted["launchId"].as_str().unwrap()),
             )
             .await,
         );
@@ -252,23 +252,23 @@ async fn relocated_runtime_data_keeps_legacy_sources_beside_the_configuration() 
     let root = TempDir::new("relocated runtime markers");
     let herdr = HerdrFixture::new("relocated runtime calls");
     configure(root.path(), &herdr, None);
-    let config = root.path().join("herdr-bot.toml");
+    let config = root.path().join("pi-argonauts.toml");
     let raw = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("core.roots.data = 'separate runtime'\n{raw}")).unwrap();
     fs::create_dir_all(root.path().join(".data")).unwrap();
     fs::write(root.path().join(".data/tasks.json"), b"{\"tasks\":[]}\n").unwrap();
-    fs::write(root.path().join("zones.json"), b"{\"zones\":[]}\n").unwrap();
+    fs::write(root.path().join("docks.json"), b"{\"docks\":[]}\n").unwrap();
     let panel = Panel::start(root.path(), &herdr);
     assert_eq!(body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"], json!([]));
     assert!(root.path().join("separate runtime/.runtime-layout-v1").is_file());
     assert!(root.path().join("separate runtime/.definition-layout-v1-tasks").is_file());
     assert!(!root.path().join(".data/.runtime-layout-v1").exists());
-    assert!(root.path().join("separate runtime/herdr-bot.db").is_file());
-    assert!(!root.path().join(".data/herdr-bot.db").exists());
-    assert_eq!(fs::read(root.path().join("separate runtime/zones.json")).unwrap(), b"{\"zones\":[]}\n");
-    assert!(!root.path().join(".data/zones.json").exists());
+    assert!(root.path().join("separate runtime/pi-argonauts.db").is_file());
+    assert!(!root.path().join(".data/pi-argonauts.db").exists());
+    assert_eq!(fs::read(root.path().join("separate runtime/docks.json")).unwrap(), b"{\"docks\":[]}\n");
+    assert!(!root.path().join(".data/docks.json").exists());
     assert_eq!(fs::read(root.path().join("meta-data/tasks.json")).unwrap(), b"{\"tasks\":[]}\n");
-    assert!(root.path().join("zones.json").is_file());
+    assert!(root.path().join("docks.json").is_file());
     assert!(root.path().join(".data/tasks.json").is_file());
 }
 
@@ -290,28 +290,28 @@ fn native_snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Ve
     entries
 }
 
-// P23/P25, S4: public creations leave the complete old native tree unchanged;
+// P23/P25, S4: public launches leave the complete old native tree unchanged;
 // the actual delivered executable is stopped/restarted, not an in-process store double.
 #[tokio::test]
-async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
+async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
     for delivered in [false, true] {
-        let root = TempDir::new("runtime fresh creations");
-        let herdr = HerdrFixture::new("runtime fresh creation calls");
+        let root = TempDir::new("runtime fresh launches");
+        let herdr = HerdrFixture::new("runtime fresh launch calls");
         if delivered {
             configure_delivery(root.path(), &herdr);
         } else {
             configure(root.path(), &herdr, None);
         }
-        let zone = root.path().join("zone");
-        fs::create_dir(&zone).unwrap();
+        let dock = root.path().join("dock");
+        fs::create_dir(&dock).unwrap();
         assert!(!root.path().join(".data").exists());
         let panel = Panel::start(root.path(), &herdr);
         body(
-            post_json_over_tcp(panel.addr, "/api/zones", &json!({"id": zone, "path": zone}).to_string()).await,
+            post_json_over_tcp(panel.addr, "/api/docks", &json!({"id": dock, "path": dock}).to_string()).await,
         );
         let task = save(&panel).await;
         assert!(root.path().join("meta-data/tasks.json").is_file());
-        assert!(root.path().join(".data/zones.json").is_file());
+        assert!(root.path().join(".data/docks.json").is_file());
         // P25/S4: legacy main + nested sidecar bytes and directory inventory are
         // independent literals, not files produced by the implementation.
         let native = root.path().join(".data/bot-sessions");
@@ -319,17 +319,17 @@ async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
         fs::write(native.join("old-session/context.jsonl"), b"{\"type\":\"session\",\"id\":\"old-native\"}\n").unwrap();
         fs::write(native.join("old-session/records/tool.bin"), b"\0old-sidecar\xff\r\n").unwrap();
         let before = native_snapshot(&native);
-        let first = create(&panel, &zone, &task).await;
-        let second = create(&panel, &zone, &task).await;
-        assert_ne!(first["id"], second["id"]);
-        assert!(first["chatId"].is_string() && second["chatId"].is_string());
-        assert_ne!(first["chatId"], second["chatId"]);
+        let first = launch_agent(&panel, &dock, &task).await;
+        let second = launch_agent(&panel, &dock, &task).await;
+        assert_ne!(first["launchId"], second["launchId"]);
+        assert!(first["agentId"].is_string() && second["agentId"].is_string());
+        assert_ne!(first["agentId"], second["agentId"]);
         let data = root.path().join(".data");
         assert!(!data.join("session-history.json").exists());
         let stored = common::history_snapshot(&data);
-        for chat in [&first, &second] {
+        for agent in [&first, &second] {
             let session = stored["sessions"].as_array().unwrap().iter()
-                .find(|entry| entry["chatId"] == chat["chatId"]).unwrap();
+                .find(|entry| entry["agentId"] == agent["agentId"]).unwrap();
             assert_eq!(session["sourceTaskId"], task["id"]);
             assert_eq!(session["launchOptions"]["input"], "new task");
         }
@@ -371,9 +371,9 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
         let root = TempDir::new("runtime persistence restart");
         let herdr = HerdrFixture::new("runtime restart calls");
         configure(root.path(), &herdr, explicit);
-        let zone = root.path().join("zone");
-        fs::create_dir(&zone).unwrap();
-        legacy_data(root.path(), &zone);
+        let dock = root.path().join("dock");
+        fs::create_dir(&dock).unwrap();
+        legacy_data(root.path(), &dock);
         let storage = root
             .path()
             .join(explicit.unwrap_or("meta-data/tasks.json"));
@@ -400,7 +400,7 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
             "invalid old task source",
         )
         .unwrap();
-        fs::write(root.path().join("zones.json"), "invalid old zone source").unwrap();
+        fs::write(root.path().join("docks.json"), "invalid old dock source").unwrap();
         for _ in 0..2 {
             let restarted = Panel::start(root.path(), &herdr);
             assert_eq!(
@@ -418,20 +418,20 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
                 saved
             );
             assert_eq!(
-                body(get_over_tcp(restarted.addr, "/api/zones").await)["zones"],
-                json!([{"id":zone,"path": zone}])
+                body(get_over_tcp(restarted.addr, "/api/docks").await)["docks"],
+                json!([{"id":dock,"path": dock}])
             );
             assert_eq!(fs::read(&session).unwrap(), b"NEW SESSION\0\n");
         }
         fs::remove_file(&storage).unwrap();
-        fs::remove_file(root.path().join(".data/zones.json")).unwrap();
+        fs::remove_file(root.path().join(".data/docks.json")).unwrap();
         let restarted = Panel::start(root.path(), &herdr);
         assert_eq!(
             body(get_over_tcp(restarted.addr, "/api/tasks").await)["tasks"],
             json!([])
         );
         assert_eq!(
-            body(get_over_tcp(restarted.addr, "/api/zones").await)["zones"],
+            body(get_over_tcp(restarted.addr, "/api/docks").await)["docks"],
             json!([])
         );
         assert_eq!(
@@ -439,8 +439,8 @@ async fn default_and_explicit_task_locations_survive_two_restarts_without_legacy
             b"invalid old task source"
         );
         assert_eq!(
-            fs::read(root.path().join("zones.json")).unwrap(),
-            b"invalid old zone source"
+            fs::read(root.path().join("docks.json")).unwrap(),
+            b"invalid old dock source"
         );
         if explicit.is_some() {
             assert!(!root.path().join(".data/tasks.json").exists());
@@ -454,10 +454,10 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
     let herdr = HerdrFixture::new("empty database calls");
     configure(root.path(), &herdr, None);
     let data = root.path().join(".data");
-    let database = data.join("herdr-bot.db");
+    let database = data.join("pi-argonauts.db");
     let source = data.join("session-history.json");
     let archive = data.join("archive/session-history.20261217-153000.json");
-    let legacy = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1}],"sessions":[{"agentType":"pi","sessionId":"old-native","chatId":"old","firstRecordedAt":1}]}"#;
+    let legacy = br#"{"version":1,"agents":[{"agentId":"old","firstRecordedAt":1}],"sessions":[{"harness":"pi","sessionId":"old-native","agentId":"old","firstRecordedAt":1}]}"#;
     fs::create_dir(&data).unwrap();
     fs::write(&source, legacy).unwrap();
 
@@ -468,15 +468,15 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
             fs::rename(&source, &archive).unwrap();
         }
         let panel = Panel::start(root.path(), &herdr);
-        let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+        let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
         assert_eq!(history["total"], 0);
         assert_eq!(history["sessions"], json!([]));
-        assert_eq!(common::history_snapshot(&data), json!({"version":1,"chats":[],"sessions":[]}));
+        assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, 4);
         drop(db);
-        common::ChatCredentials::register(panel.addr, "new-native", json!({"agentType":"pi", "cwd":root.path()})).await;
+        common::AgentCredentials::register(panel.addr, "new-native", json!({"harness":"pi", "cwd":root.path()})).await;
         panel.finish();
         let stored = common::history_snapshot(&data);
         assert_eq!(stored["sessions"][0]["sessionId"], "new-native");
@@ -486,18 +486,39 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
 }
 
 #[test]
+fn startup_refuses_unmigrated_history_even_when_the_new_database_exists() {
+    let root = TempDir::new("project rename");
+    let herdr = HerdrFixture::new("project rename calls");
+    configure(root.path(), &herdr, None);
+    let data = root.path().join(".data");
+    fs::create_dir(&data).unwrap();
+    let old = data.join("herdr-bot.db");
+    let new = data.join("pi-argonauts.db");
+    fs::write(&old, b"original history").unwrap();
+    let diagnostic = startup_failure(root.path());
+    assert!(diagnostic.contains("migrate-pi-argonauts.py"), "{diagnostic}");
+    assert!(!new.exists());
+    common::seed_history(&data, json!({"agents": [], "sessions": []}));
+    let before = fs::read(&new).unwrap();
+    assert!(startup_failure(root.path()).contains("herdr-bot.db"));
+    assert_eq!(fs::read(&old).unwrap(), b"original history");
+    assert_eq!(fs::read(&new).unwrap(), before);
+}
+
+#[test]
 fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     let root = TempDir::new("invalid database startup");
     let herdr = HerdrFixture::new("invalid database calls");
     configure(root.path(), &herdr, None);
     let data = root.path().join(".data");
     fs::create_dir(&data).unwrap();
-    let database = data.join("herdr-bot.db");
+    let database = data.join("pi-argonauts.db");
     let rejected = || {
         let before = fs::read(&database).unwrap();
         let diagnostic = startup_failure(root.path());
-        assert!(diagnostic.contains("herdr-bot.db"), "{diagnostic}");
+        assert!(diagnostic.contains("pi-argonauts.db"), "{diagnostic}");
         assert_eq!(fs::read(&database).unwrap(), before);
+        diagnostic
     };
     fs::write(&database, b"not a SQLite database\0").unwrap();
     rejected();
@@ -507,12 +528,17 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     drop(db);
     rejected();
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
-    rejected();
+    let diagnostic = rejected();
+    assert!(diagnostic.contains("7865239f") && diagnostic.contains("docs/usage.md"), "{diagnostic}");
     fs::remove_file(&database).unwrap();
     common::seed_history(&data, json!({
-        "chats":[{"chatId":"preserve","firstRecordedAt":123}], "sessions":[]
+        "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
     }));
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    rejected();
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 3).unwrap();
+    rejected();
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 5).unwrap();
     rejected();
 }
 
@@ -536,9 +562,9 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     let root = TempDir::new("runtime blocked writes");
     configure(root.path(), &herdr, None);
     let panel = Panel::start(root.path(), &herdr);
-    let zone = root.path().join("zone");
-    fs::create_dir(&zone).unwrap();
-    body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id": zone, "path": zone}).to_string()).await);
+    let dock = root.path().join("dock");
+    fs::create_dir(&dock).unwrap();
+    body(post_json_over_tcp(panel.addr, "/api/docks", &json!({"id": dock, "path": dock}).to_string()).await);
     let saved = save(&panel).await;
     fs::write(
         root.path().join(".data/bot-sessions"),
@@ -548,16 +574,16 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     let preview = body(
         post_json_over_tcp(
             panel.addr,
-            "/api/chats/preview",
-            &json!({"zone": zone, "taskId": saved["id"]}).to_string(),
+            "/api/agents/preview",
+            &json!({"dock": dock, "taskId": saved["id"]}).to_string(),
         )
         .await,
     );
     let response = post_json_over_tcp(
         panel.addr,
-        "/api/chats",
+        "/api/agents",
         &json!({
-            "zone": zone, "taskId": saved["id"], "chatNo": preview["chatNo"], "input": "task"
+            "dock": dock, "taskId": saved["id"], "agentNo": preview["agentNo"], "input": "task"
         })
         .to_string(),
     )
@@ -566,7 +592,7 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        let view = body(get_over_tcp(panel.addr, &format!("/api/chats/{}", accepted["id"].as_str().unwrap())).await);
+        let view = body(get_over_tcp(panel.addr, &format!("/api/agents/{}", accepted["launchId"].as_str().unwrap())).await);
         if view["stage"] == "succeeded" { break; }
         assert_ne!(view["stage"], "failed", "{view}");
         assert!(Instant::now() < deadline, "{view}");
@@ -581,7 +607,7 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     readonly.set_readonly(true);
     fs::set_permissions(&storage, readonly).unwrap();
     let response = post_json_over_tcp(panel.addr, "/api/tasks", &json!({
-        "name": "must fail", "chatName": "new", "agent": "omp", "model": "default", "thinking": "default", "prompt": "new"
+        "name": "must fail", "harness": "omp", "model": "default", "thinking": "default", "prompt": "new"
     }).to_string()).await;
     fs::set_permissions(&storage, permissions).unwrap();
     assert_eq!(response.status, 500, "{}", response.body);
@@ -609,18 +635,18 @@ fn delivered_ignore_rules_exclude_runtime_and_temporary_files_but_not_metadata()
         .unwrap();
     assert!(initialized.status.success());
     for file in [
-        ".data/herdr-bot.db",
-        ".data/herdr-bot.db-journal",
-        ".data/herdr-bot.db-wal",
-        ".data/herdr-bot.db-shm",
-        ".data/zones.json",
-        ".data/zones.json.tmp",
+        ".data/pi-argonauts.db",
+        ".data/pi-argonauts.db-journal",
+        ".data/pi-argonauts.db-wal",
+        ".data/pi-argonauts.db-shm",
+        ".data/docks.json",
+        ".data/docks.json.tmp",
         ".data/tasks.json",
         ".data/tasks.json.tmp",
         ".data/bot-sessions/new/context.jsonl",
         ".data/.runtime-layout-v1",
-        "zones.json",
-        "zones.json.tmp",
+        "docks.json",
+        "docks.json.tmp",
         "bot-templates.json",
         "bot-templates.json.tmp",
         "bot-sessions/old/context.jsonl",
@@ -666,81 +692,81 @@ async fn session_identity_fork_groups_restart_revokes_admission_and_preserves_hi
     fs::write(&native_file, format!("{}\n", json!({"type":"session","id":"chief-native","cwd":root.path()}))).unwrap();
     herdr.set_behavior(json!({"native_session":{"source":"herdr:pi","agent":"pi","kind":"path","value":native_file}}));
     let panel = Panel::start(root.path(), &herdr);
-    let zone = root.path();
-    body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id":zone,"path":zone}).to_string()).await);
+    let dock = root.path();
+    body(post_json_over_tcp(panel.addr, "/api/docks", &json!({"id":dock,"path":dock}).to_string()).await);
     let saved = body(post_json_over_tcp(panel.addr, "/api/tasks", &json!({
-        "name":"Restart chat","taskType":"normal","agent":"pi","chatName":"Chat {chat.no}","model":"default"
+        "name":"Restart agent","taskType":"normal","harness":"pi","model":"default"
     }).to_string()).await);
-    let created = create(&panel, zone, &saved["tasks"][0]).await;
-    let old = herdr.chat_registration("chief-native");
-    assert_eq!(created["chatId"], old.chat_id);
-    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let created = launch_agent(&panel, dock, &saved["tasks"][0]).await;
+    let old = herdr.agent_registration("chief-native");
+    assert_eq!(created["agentId"], old.agent_id);
+    let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
     assert_eq!(history["sessions"][0]["records"][0]["sessionId"], "chief-native");
-    assert_eq!(snapshot(&panel).await["sessions"][0]["chatId"], old.chat_id);
+    assert_eq!(snapshot(&panel).await["sessions"][0]["agentId"], old.agent_id);
     let calls = herdr.calls().len();
     let before_restart_log = panel.finish();
 
     let restarted = Panel::start(root.path(), &herdr);
     assert_eq!(snapshot(&restarted).await["sessions"], json!([]));
     assert_eq!(old.event(restarted.addr, "heartbeat", None).await.status, 401);
-    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chats/history").await), history);
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/agents/history").await), history);
 
-    let fresh = common::ChatCredentials::register(restarted.addr, "chief-native", json!({
-        "agentType":"pi","cwd":zone,"sessionFile":native_file,"business":true
+    let fresh = common::AgentCredentials::register(restarted.addr, "chief-native", json!({
+        "harness":"pi","cwd":dock,"sessionFile":native_file,"business":true
     })).await;
-    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(fresh.agent_id, old.agent_id);
     assert!(fresh.token != old.token, "restart must issue fresh credentials");
     assert_eq!(fresh.event(restarted.addr, "heartbeat", None).await.status, 200);
-    // The ordinary startup workspace lookup is not a scan of agent processes.
+    // The ordinary startup workspace lookup is not a scan of harness processes.
     assert!(herdr.calls()[calls..].iter().all(|call| call["kind"] == "workspace_list"));
     let after_restart_log = restarted.finish();
-    assert!(after_restart_log.contains("invalid-chat-credentials"), "rejected requests must reach the real backend log");
+    assert!(after_restart_log.contains("invalid-agent-credentials"), "rejected requests must reach the real backend log");
     for log in [&before_restart_log, &after_restart_log] {
         assert!(!log.contains(&old.token) && !log.contains(&fresh.token), "backend output leaked admission credentials");
     }
 }
 
-// P48. Establish real session/monitor/countdown intent and an externally blocked creation
+// P48. Establish real session/monitor/countdown intent and an externally blocked launch
 // before stopping the process. Restart must not recover or replay any of these transient states.
 #[tokio::test]
-async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_creation() {
+async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_launch() {
     let root = TempDir::new("runtime transient lifecycle");
     let herdr = HerdrFixture::new("runtime transient calls");
     configure(root.path(), &herdr, None);
-    let config_path = root.path().join("herdr-bot.toml");
+    let config_path = root.path().join("pi-argonauts.toml");
     let mut config = fs::read_to_string(&config_path).unwrap();
     // Never risk an actual machine shutdown during acceptance.
     config.push_str("\n[shutdown]\ncountdown_seconds = 4294967295\n");
     fs::write(&config_path, config).unwrap();
-    let zone = root.path().join("zone");
-    fs::create_dir(&zone).unwrap();
+    let dock = root.path().join("dock");
+    fs::create_dir(&dock).unwrap();
     let release = root.path().join("release-agent-start");
     herdr
         .set_behavior(json!({"agent_start_gate": {"wait_for_file": release, "timeout_ms": 30000}}));
     let panel = Panel::start(root.path(), &herdr);
-    body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id": zone, "path": zone}).to_string()).await);
+    body(post_json_over_tcp(panel.addr, "/api/docks", &json!({"id": dock, "path": dock}).to_string()).await);
     let saved = save(&panel).await;
-    let chat = common::ChatCredentials::register(
-        panel.addr, "transient", json!({"cwd": zone, "agentType": "pi"}),
+    let agent = common::AgentCredentials::register(
+        panel.addr, "transient", json!({"cwd": dock, "harness": "pi"}),
     ).await;
-    body(chat.event(panel.addr, "state", Some(json!({"value": "working"}))).await);
+    body(agent.event(panel.addr, "state", Some(json!({"value": "working"}))).await);
     let monitored = body(
         post_json_over_tcp(
             panel.addr,
             "/api/shutdown/monitor",
             &json!({
-                "chatId": chat.chat_id, "selected": true
+                "agentId": agent.agent_id, "selected": true
             })
             .to_string(),
         )
         .await,
     );
     assert_eq!(
-        monitored["shutdown"]["monitoredChatIds"],
-        json!([chat.chat_id])
+        monitored["shutdown"]["monitoredAgentIds"],
+        json!([agent.agent_id])
     );
     let first = snapshot(&panel).await;
-    assert_eq!(first["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(first["sessions"][0]["agentId"], agent.agent_id);
     assert_eq!(first["sessions"][0]["sessionId"], "transient");
     let started = common::post_over_tcp(panel.addr, "/api/shutdown/start").await;
     assert_eq!(started.status, 200, "{}", started.body);
@@ -748,16 +774,16 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let preview = body(
         post_json_over_tcp(
             panel.addr,
-            "/api/chats/preview",
-            &json!({"zone": zone, "taskId": saved["id"]}).to_string(),
+            "/api/agents/preview",
+            &json!({"dock": dock, "taskId": saved["id"]}).to_string(),
         )
         .await,
     );
     let response = post_json_over_tcp(
         panel.addr,
-        "/api/chats",
+        "/api/agents",
         &json!({
-            "zone": zone, "taskId": saved["id"], "chatNo": preview["chatNo"], "input": "task"
+            "dock": dock, "taskId": saved["id"], "agentNo": preview["agentNo"], "input": "task"
         })
         .to_string(),
     )
@@ -771,9 +797,9 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
             .any(|call| call["kind"] == "agent_start"))
         .await
     );
-    let creation_path = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
+    let launch_path = format!("/api/agents/{}", accepted["launchId"].as_str().unwrap());
     assert_eq!(
-        body(get_over_tcp(panel.addr, &creation_path).await)["stage"],
+        body(get_over_tcp(panel.addr, &launch_path).await)["stage"],
         "starting"
     );
     drop(panel);
@@ -782,24 +808,24 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let restarted = Panel::start(root.path(), &herdr);
     let current = snapshot(&restarted).await;
     // Accepted registration metadata persists independently of transient runtime state.
-    let history = body(get_over_tcp(restarted.addr, "/api/chats/history").await);
+    let history = body(get_over_tcp(restarted.addr, "/api/agents/history").await);
     assert_eq!(history["sessions"].as_array().unwrap().len(), 1);
-    let saved_chat = &history["sessions"][0];
-    assert_eq!(saved_chat["chatId"], chat.chat_id);
-    assert_eq!(saved_chat["records"].as_array().unwrap().len(), 1);
-    assert_eq!(saved_chat["records"][0]["sessionId"], "transient");
-    assert_eq!(saved_chat["records"][0]["cwd"], json!(zone));
+    let saved_agent = &history["sessions"][0];
+    assert_eq!(saved_agent["agentId"], agent.agent_id);
+    assert_eq!(saved_agent["records"].as_array().unwrap().len(), 1);
+    assert_eq!(saved_agent["records"][0]["sessionId"], "transient");
+    assert_eq!(saved_agent["records"][0]["cwd"], json!(dock));
     assert_eq!(current["sessions"], json!([]));
     assert_eq!(current["shutdown"]["phase"], "none");
-    assert_eq!(current["shutdown"]["monitoredChatIds"], json!([]));
+    assert_eq!(current["shutdown"]["monitoredAgentIds"], json!([]));
     assert_eq!(
-        get_over_tcp(restarted.addr, &creation_path).await.status,
+        get_over_tcp(restarted.addr, &launch_path).await.status,
         404
     );
     assert_eq!(
         herdr.calls().len(),
         calls,
-        "restart replayed external creation"
+        "restart replayed external launch"
     );
 
 }
@@ -807,14 +833,14 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
 // P43/P47. A directory is not a new registry. A failed migration must not destroy
 // the only registration, nor report a successfully started application.
 #[test]
-fn invalid_zone_migration_target_fails_without_removing_the_old_registration() {
+fn invalid_dock_migration_target_fails_without_removing_the_old_registration() {
     let root = TempDir::new("runtime invalid migration target");
     let herdr = HerdrFixture::new("runtime invalid target calls");
     configure(root.path(), &herdr, None);
-    let zone = root.path().join("zone");
-    fs::create_dir(&zone).unwrap();
-    let registry = legacy_data(root.path(), &zone);
-    fs::create_dir_all(root.path().join(".data/zones.json")).unwrap();
+    let dock = root.path().join("dock");
+    fs::create_dir(&dock).unwrap();
+    let registry = legacy_data(root.path(), &dock);
+    fs::create_dir_all(root.path().join(".data/docks.json")).unwrap();
     let mut child = command(root.path()).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -833,64 +859,64 @@ fn invalid_zone_migration_target_fails_without_removing_the_old_registration() {
     }
     let output = child.wait_with_output().unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("zones.json"));
-    assert_eq!(fs::read(root.path().join("zones.json")).unwrap(), registry);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("docks.json"));
+    assert_eq!(fs::read(root.path().join("docks.json")).unwrap(), registry);
     assert!(!root.path().join(".data/.runtime-layout-v1").exists());
 }
 
 // P44. New and old registrations deliberately differ. A merge or overwrite must fail
 // either the byte comparison or the public list, even if startup otherwise succeeds.
 #[tokio::test]
-async fn existing_zone_target_wins_without_merging_or_stopping_startup() {
-    let root = TempDir::new("runtime existing zone target");
+async fn existing_dock_target_wins_without_merging_or_stopping_startup() {
+    let root = TempDir::new("runtime existing dock target");
     let herdr = HerdrFixture::new("runtime existing target calls");
     configure(root.path(), &herdr, None);
-    let old_zone = root.path().join("old zone");
-    let new_zone = root.path().join("new zone");
-    fs::create_dir(&old_zone).unwrap();
-    fs::create_dir(&new_zone).unwrap();
-    fs::write(old_zone.join("keep"), "old zone content").unwrap();
-    fs::write(new_zone.join("keep"), "new zone content").unwrap();
-    legacy_data(root.path(), &old_zone);
+    let old_dock = root.path().join("old dock");
+    let new_dock = root.path().join("new dock");
+    fs::create_dir(&old_dock).unwrap();
+    fs::create_dir(&new_dock).unwrap();
+    fs::write(old_dock.join("keep"), "old dock content").unwrap();
+    fs::write(new_dock.join("keep"), "new dock content").unwrap();
+    legacy_data(root.path(), &old_dock);
     fs::create_dir(root.path().join(".data")).unwrap();
     let target = format!(
-        "{{\n  \"zones\": [{{\"id\": \"target-zone\", \"path\": {}}}]\n}}\n",
-        serde_json::to_string(&new_zone).unwrap()
+        "{{\n  \"docks\": [{{\"id\": \"target-dock\", \"path\": {}}}]\n}}\n",
+        serde_json::to_string(&new_dock).unwrap()
     );
-    fs::write(root.path().join(".data/zones.json"), &target).unwrap();
+    fs::write(root.path().join(".data/docks.json"), &target).unwrap();
     let panel = Panel::start(root.path(), &herdr);
     assert_eq!(
-        body(get_over_tcp(panel.addr, "/api/zones").await)["zones"],
-        json!([{"id":"target-zone","path": new_zone}])
+        body(get_over_tcp(panel.addr, "/api/docks").await)["docks"],
+        json!([{"id":"target-dock","path": new_dock}])
     );
-    assert!(root.path().join("zones.json").is_file(), "the old registration is user data, even when the target differs");
+    assert!(root.path().join("docks.json").is_file(), "the old registration is user data, even when the target differs");
     assert_eq!(
-        fs::read(root.path().join(".data/zones.json")).unwrap(),
+        fs::read(root.path().join(".data/docks.json")).unwrap(),
         target.as_bytes()
     );
     assert_eq!(
-        fs::read(old_zone.join("keep")).unwrap(),
-        b"old zone content"
+        fs::read(old_dock.join("keep")).unwrap(),
+        b"old dock content"
     );
     assert_eq!(
-        fs::read(new_zone.join("keep")).unwrap(),
-        b"new zone content"
+        fs::read(new_dock.join("keep")).unwrap(),
+        b"new dock content"
     );
 }
 
-// P25 + existing zone cutover: literal registry, binary zone content, and old native
+// P25 + existing dock cutover: literal registry, binary dock content, and old native
 // main/sidecars are independent expectations. Violation: legacy cleanup deletes native
-// files on first startup. Observe directory/byte inventory plus public zone registration.
+// files on first startup. Observe directory/byte inventory plus public dock registration.
 #[tokio::test]
-async fn cutover_preserves_old_native_main_and_sidecars_while_moving_zone_registration() {
+async fn cutover_preserves_old_native_main_and_sidecars_while_moving_dock_registration() {
     let root = TempDir::new("runtime cutover");
     let herdr = HerdrFixture::new("runtime cutover external calls");
     configure(root.path(), &herdr, None);
-    let zone = root.path().join("actual zone");
-    fs::create_dir(&zone).unwrap();
-    let content = b"zone content\0\xff\n";
-    fs::write(zone.join("payload.bin"), content).unwrap();
-    let registry = legacy_data(root.path(), &zone);
+    let dock = root.path().join("actual dock");
+    fs::create_dir(&dock).unwrap();
+    let content = b"dock content\0\xff\n";
+    fs::write(dock.join("payload.bin"), content).unwrap();
+    let registry = legacy_data(root.path(), &dock);
     let old_native = root.path().join("bot-sessions");
     fs::create_dir_all(old_native.join("old.records/empty")).unwrap();
     fs::write(old_native.join("old.records/tool.bin"), b"\0old-record\xff").unwrap();
@@ -899,15 +925,15 @@ async fn cutover_preserves_old_native_main_and_sidecars_while_moving_zone_regist
     let panel = Panel::start(root.path(), &herdr);
     assert!(old_native.is_dir(), "P25: first startup must preserve old native files");
     assert_eq!(native_snapshot(&old_native), old_before);
-    let zones = body(get_over_tcp(panel.addr, "/api/zones").await);
-    assert_eq!(zones["zones"], json!([{"id":zone,"path": zone}]));
+    let docks = body(get_over_tcp(panel.addr, "/api/docks").await);
+    assert_eq!(docks["docks"], json!([{"id":dock,"path": dock}]));
     assert_eq!(
-        fs::read(root.path().join(".data/zones.json")).unwrap(),
+        fs::read(root.path().join(".data/docks.json")).unwrap(),
         registry
     );
     for old in [
-        "zones.json",
-        "zones.json.tmp",
+        "docks.json",
+        "docks.json.tmp",
         "bot-templates.json",
         "bot-templates.json.tmp",
     ] {
@@ -920,7 +946,7 @@ async fn cutover_preserves_old_native_main_and_sidecars_while_moving_zone_regist
         body(get_over_tcp(panel.addr, "/api/tasks").await)["tasks"],
         json!([])
     );
-    assert_eq!(fs::read(zone.join("payload.bin")).unwrap(), content);
+    assert_eq!(fs::read(dock.join("payload.bin")).unwrap(), content);
     assert_eq!(
         fs::read(root.path().join("unrelated.txt")).unwrap(),
         b"keep unrelated bytes\0\n"
@@ -970,7 +996,7 @@ fn definition_migration_rejects_wrong_types_before_any_cutover_and_allows_retry(
 #[test]
 fn definition_migration_rejects_nested_directory_links_without_reading_external_content() {
     #[cfg(not(windows))]
-    if std::env::var("HERDR_BOT_MANUAL_SYMLINKS").as_deref() != Ok("1") {
+    if std::env::var("PI_ARGONAUTS_MANUAL_SYMLINKS").as_deref() != Ok("1") {
         eprintln!("manual-only: definition symbolic link migration check skipped");
         return;
     }
@@ -1022,7 +1048,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     for path in [&bots, &maps, &archive.join("bots"), &archive.join("maps")] { fs::create_dir_all(path).unwrap(); }
     let live = json!({"id":"online","name":"Online draft","group":"published","when":"","description":"Just a draft","input_rule":"","output_rule":""});
     fs::write(bots.join("online.json"), live.to_string()).unwrap();
-    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","nodes":{"check":{"title":"Check","bot_id":"worker","input":"","zone":"node","blocked_by":[]}}}"#).unwrap();
+    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","nodes":{"check":{"title":"Check","bot_id":"worker","input":"","dock":"node","blocked_by":[]}}}"#).unwrap();
     let worker = br#"{"id":"worker","name":"Archived worker","when":"","description":"","input_rule":"","output_rule":"","script":"archive-only.ts"}"#;
     let old_bot = br#"{"id":"old-only","name":"Archived legacy","when":"","plan_guide":"old","node_guide":"old"}"#;
     let old_map = br#"{"title":"Archived definition","description":"","nodes":{}}"#;
@@ -1041,11 +1067,11 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     }
     let read = get_over_tcp(panel.addr, "/api/scheduler/maps/archived.json").await;
     assert!(read.status >= 400, "{}", read.body);
-    let zone = json!({"id":"node","path":root});
-    body(post_json_over_tcp(panel.addr, "/api/zones", &zone.to_string()).await);
-    let task = json!({"name":"Manager","taskType":"manager","agent":"pi-durable","model":"default","thinking":"default","skill":null,"prompt":"","chatName":"{chat.no}"});
+    let dock = json!({"id":"node","path":root});
+    body(post_json_over_tcp(panel.addr, "/api/docks", &dock.to_string()).await);
+    let task = json!({"name":"Manager","taskType":"manager","harness":"pi-durable","model":"default","thinking":"default","skill":null,"prompt":""});
     let task = body(post_json_over_tcp(panel.addr, "/api/tasks", &task.to_string()).await);
-    let start = json!({"managerTaskId":task["tasks"][0]["id"],"zone":"node","userInput":"Do not launch"});
+    let start = json!({"managerTaskId":task["tasks"][0]["id"],"dock":"node","userInput":"Do not launch"});
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;
     assert_eq!(preflight.status, 400, "{}", preflight.body);
     let problem: Value = serde_json::from_str(&preflight.body).unwrap();
@@ -1069,7 +1095,7 @@ async fn definition_migration_preserves_bytes_and_never_reimports_retained_backu
     assert!(!root.path().join(".data/.definition-layout-v1-tasks").exists());
     let task_bytes = fs::read(root.path().join(".data/tasks.json")).unwrap();
     // Earlier default Bot/Map startup is already complete; use fresh markers to
-    // model the first upgrade from an old executable, retaining its zone marker.
+    // model the first upgrade from an old executable, retaining its dock marker.
     for name in ["bots", "maps"] {
         fs::remove_file(root.path().join(format!(".data/.definition-layout-v1-{name}"))).unwrap();
     }
@@ -1145,7 +1171,7 @@ async fn custom_definition_targets_remain_authoritative_until_individually_chang
     let root = TempDir::new("definition custom targets");
     let herdr = HerdrFixture::new("definition custom calls");
     configure(root.path(), &herdr, Some("private/tasks.json"));
-    let config = root.path().join("herdr-bot.toml");
+    let config = root.path().join("pi-argonauts.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{text}\n[scheduler]\nbot_directory = 'private/bots'\nmap_directory = 'private/maps'\n")).unwrap();
     fs::create_dir_all(root.path().join(".data/bots")).unwrap();

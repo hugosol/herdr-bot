@@ -28,7 +28,7 @@ pub enum Observation {
     /// 某个会话被建行或发生了变化。
     SessionUpsert(SessionView),
     /// 某个会话被注销。
-    SessionRemove { chat_id: String, agent_type: String, session_id: String },
+    SessionRemove { agent_id: String, harness: String, session_id: String },
     /// 关机状态发生变化：携带**完整**关机状态，而不是差分。
     Shutdown(ShutdownView),
 }

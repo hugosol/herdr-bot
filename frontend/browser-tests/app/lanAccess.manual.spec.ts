@@ -12,8 +12,9 @@ import {
   jsonPost,
   saveTask,
   scrollToDialogAction,
+  selectAgentOption,
   switchToTaskList,
-  zoneRowFor,
+  dockRowFor,
 } from '../support/ui'
 
 /**
@@ -31,15 +32,13 @@ import {
 const HOST = lanIPv4()
 
 const TASK = { name: '局域网 Bot',
-chatName: '{zone.name} · {task.name} · {chat.no}',
-agent: 'pi',
+harness: 'pi',
 model: 'deepseek-flash',
 thinking: 'high',
 skill: 'code-review', prompt: '局域网第一行\n局域网第二行' }
 
 const EDITED = { name: '局域网 Bot（改）',
-chatName: '{zone.name} · {task.name} · {chat.no}',
-agent: 'omp',
+harness: 'omp',
 model: 'gpt-6.1-sol',
 thinking: 'max',
 skill: 'teach', prompt: '局域网编辑后的第一行\n局域网编辑后的第二行' }
@@ -47,16 +46,16 @@ skill: 'teach', prompt: '局域网编辑后的第一行\n局域网编辑后的�
 const INPUT = '局域网任务第一行\n局域网任务第二行'
 
 let server: E2EServer | null = null
-let zoneRoot: string | null = null
+let dockRoot: string | null = null
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
 test.afterEach(async () => {
   await server?.cleanup()
   server = null
-  if (zoneRoot !== null) {
-    fs.rmSync(zoneRoot, { recursive: true, force: true })
-    zoneRoot = null
+  if (dockRoot !== null) {
+    fs.rmSync(dockRoot, { recursive: true, force: true })
+    dockRoot = null
   }
 })
 
@@ -65,7 +64,7 @@ function taskFields(view: TaskView) {
   return fields
 }
 
-test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要求账号或令牌', async ({ page }) => {
+test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外要求账号或令牌', async ({ page }) => {
   test.skip(HOST === null, '本机没有可用的非回环 IPv4，无法构造真实局域网地址')
   if (HOST === null) return
 
@@ -88,18 +87,20 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
     }
   })
 
-  await page.goto(`${lanURL}?layout=expanded`)
+  await page.goto(lanURL)
   expect(new URL(page.url()).origin).toBe(new URL(lanURL).origin)
-  await expect(page.getByText('herdr-bot', { exact: true })).toBeVisible()
+  const brand = page.locator('.layout-brand > span[aria-hidden="true"]')
+  await expect(brand).toBeVisible()
+  await expect(brand).toHaveText('Pi-Argonauts')
   expect(await page.locator('input[type="password"]').count(), '页面不应要求登录或密码').toBe(0)
   await expectNoHorizontalOverflow(page)
 
   // 登记一个真实服务器目录；浏览器与接口都经局域网地址访问同一进程。
-  zoneRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'herdr-bot lan workflow '))
-  const directory = path.join(zoneRoot, 'alpha')
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts lan workflow '))
+  const directory = path.join(dockRoot, 'alpha')
   fs.mkdirSync(directory)
-  const listed = await jsonPost(lanURL, '/api/zones', { id: 'test/zone', path: directory })
-  const zone = listed.zones[0].id as string
+  const listed = await jsonPost(lanURL, '/api/docks', { id: 'test/dock', path: directory })
+  const dock = listed.docks[0].id as string
 
   // Task 新增：经局域网浏览器完成，独立客户端经同一地址读到相同字面值。
   await activate(page.getByRole('button', { name: '展开导航' }), true)
@@ -110,8 +111,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await expect(dialog).toBeVisible()
   await expectDialogInsideViewport(dialog)
   await page.getByTestId('task-name').fill(TASK.name)
-  await page.getByTestId('task-chat-name').fill(TASK.chatName)
-  await page.getByTestId('task-agent').selectOption(TASK.agent)
+  await page.getByTestId('task-harness').selectOption(TASK.harness)
   await page.getByTestId('task-model').selectOption(TASK.model)
   await page.getByTestId('task-thinking').selectOption(TASK.thinking)
   await page.getByTestId('task-skill').selectOption(TASK.skill)
@@ -129,8 +129,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await activate(row.getByTestId('task-edit'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await page.getByTestId('task-name').fill(EDITED.name)
-  await page.getByTestId('task-chat-name').fill(EDITED.chatName)
-  await page.getByTestId('task-agent').selectOption(EDITED.agent)
+  await page.getByTestId('task-harness').selectOption(EDITED.harness)
   await page.getByTestId('task-model').selectOption(EDITED.model)
   await page.getByTestId('task-thinking').selectOption(EDITED.thinking)
   await page.getByTestId('task-skill').selectOption(EDITED.skill)
@@ -147,7 +146,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await activate(page.getByTestId('task-create-open'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await page.getByTestId('task-name').fill('局域网创建')
-  await page.getByTestId('task-agent').selectOption('omp')
+  await page.getByTestId('task-harness').selectOption('omp')
   await page.getByTestId('task-model').selectOption('default')
   await page.getByTestId('task-thinking').selectOption('default')
   await page.getByTestId('task-skill').selectOption('')
@@ -155,46 +154,47 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await saveTask(page, true)
   await expect(page.getByTestId('task-item')).toHaveCount(2)
 
-  // 从 zone 发起 Chat：预览、提交、阶段、成功与定位都在局域网页面完成。
+  // 从 Dock 发起 Agent：预览、提交、阶段、成功与定位都在局域网页面完成。
   await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-files'), true)
-  const zoneRow = zoneRowFor(page, zone)
-  await activate(zoneRow.getByTestId('zone-create-chat'), true)
-  const creation = page.getByTestId('chat-creation-dialog')
-  await expect(creation).toBeVisible()
-  await expect(creation.getByTestId('chat-zone')).toContainText(zone)
-  await creation.getByTestId('task').selectOption({ label: '局域网创建（omp）' })
-  const preview = creation.getByTestId('chat-name-preview')
-  await expect(preview).toHaveText(/^alpha · 局域网创建 · [0-9a-f]{6}$/)
+  const dockRow = dockRowFor(page, dock)
+  await activate(dockRow.getByTestId('dock-launch-agent'), true)
+  const launch = page.getByTestId('agent-launch-dialog')
+  await expect(launch).toBeVisible()
+  await expect(launch.getByTestId('agent-dock')).toContainText(dock)
+  const launchTask = (await (await fetch(`${lanURL}/api/tasks`)).json()).tasks.find((task: TaskView) => task.name === '局域网创建')!
+  await selectAgentOption(launch.getByTestId('task'), launchTask.id, true)
+  const preview = launch.getByTestId('agent-name-preview')
+  await expect(preview).toHaveText(/^\[局域网创建\] dock · [0-9a-f]{6}$/)
   const previewName = (await preview.textContent()) ?? ''
 
-  await creation.getByTestId('chat-input').fill(INPUT)
-  await activate(creation.getByTestId('chat-create-submit'), true)
-  await expect(creation.getByTestId('chat-create-stage')).toHaveText('正在启动')
-  await expect(creation.getByTestId('chat-create-stage')).toHaveText('正在提交初始指示', {
+  await launch.getByTestId('agent-input').fill(INPUT)
+  await activate(launch.getByTestId('agent-launch-submit'), true)
+  await expect(launch.getByTestId('agent-launch-stage')).toHaveText('正在启动')
+  await expect(launch.getByTestId('agent-launch-stage')).toHaveText('正在提交初始指示', {
     timeout: 10_000,
   })
-  await expect(creation.getByTestId('chat-create-success')).toHaveText(
-    '创建成功，初始指示已提交',
+  await expect(launch.getByTestId('agent-launch-success')).toHaveText(
+    '发起成功，初始指示已提交',
     { timeout: 10_000 },
   )
-  await expect(creation.getByTestId('chat-result-name')).toHaveText(previewName)
-  await expectDialogInsideViewport(creation)
+  await expect(launch.getByTestId('agent-result-name')).toHaveText(previewName)
+  await expectDialogInsideViewport(launch)
   await expectNoHorizontalOverflow(page)
 
   const tabs = server.herdrTabs()
   expect(tabs).toHaveLength(1)
   expect(tabs[0].label).toBe(previewName)
-  expect(tabs[0].cwd).toBe(listed.zones[0].path)
+  expect(tabs[0].cwd).toBe(listed.docks[0].path)
   const prompts = server.herdrCalls().filter((call) => call.kind === 'connect_input')
   expect(prompts).toHaveLength(1)
   expect(prompts[0].input).toBe(INPUT)
 
   // 关闭后仍在文件列表；删除 Task 经局域网地址完成，独立客户端确认已不可用。
-  const close = creation.getByTestId('chat-create-close')
-  await scrollToDialogAction(creation, close)
+  const close = launch.getByTestId('agent-launch-close')
+  await scrollToDialogAction(launch, close)
   await close.tap()
-  await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)
+  await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
 
   await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-tasks'), true)

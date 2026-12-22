@@ -60,13 +60,13 @@ function FixedExtensions({ data }: { data: SuiteList }) {
       <summary>全局固定 extension <span>只读 · {data.fixedExtensions.length} 项</span></summary>
       <p className="scope-note" id="suite-fixed-note">固定 extension 按宿主、执行角色和实际委派关联加载，不受 Suite 选择影响。这里展示已配置的入口与适用范围，不表示已连接或正在运行。</p>
       <div className="suites-fixed-groups">
-        {hosts.map(agent => <section key={agent} aria-label={`${agent.toUpperCase()} 固定 extension`}>
-          <h4>{harnessLabels[agent]}</h4>
-          {data.fixedExtensions.some(extension => extension.agent === agent) ? <ul>
-            {data.fixedExtensions.filter(extension => extension.agent === agent).map(extension => <li key={extension.id}>
+        {hosts.map(harness => <section key={harness} aria-label={`${harness.toUpperCase()} 固定 extension`}>
+          <h4>{harnessLabels[harness]}</h4>
+          {data.fixedExtensions.some(extension => extension.harness === harness) ? <ul>
+            {data.fixedExtensions.filter(extension => extension.harness === harness).map(extension => <li key={extension.id}>
               <span className="suites-fixed-name">{extension.label}{extension.label !== extension.id && <> · <span className="suites-resource-id">{extension.id}</span></>}</span>
               <span className="suites-extension-path">{extension.entrypoint}</span>
-              <span className="suites-fixed-roles">适用：{extension.roles.map(role => ({ standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Chat' })[role]).join('、') || '无适用角色'}</span>
+              <span className="suites-fixed-roles">适用：{extension.roles.map(role => ({ standalone: '普通独立Agent', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Agent' })[role]).join('、') || '无适用角色'}</span>
             </li>)}
           </ul> : <p className="scope-note">此宿主暂无固定 extension。</p>}
         </section>)}
@@ -204,7 +204,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
       <div className="suites-guidance" role="status">
         {feedback.warnings.length ? <><strong>本次检查发现以下问题</strong><ul>{feedback.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></> : '本次检查未发现问题。'}
         <p>仅检查已保存的配置和声明的路径，不检查 skill 目录内容。结果只反映本次检查时的状态。</p>
-      </div> : <div ref={alert} tabIndex={-1} className="zone-error suites-alert" role="alert">
+      </div> : <div ref={alert} tabIndex={-1} className="dock-error suites-alert" role="alert">
         {feedback.message}
         {feedback.kind === 'conflict' && editor?.source && <>
           <p>文件已被其他人修改。当前草稿已保留，请复制需要的内容后重新读取文件。</p>

@@ -6,7 +6,7 @@ use common::{TempDir, TestServer, request_json_over_tcp, write_suite};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-fn config(root: &TempDir) -> herdr_bot::Config {
+fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.suites.directory = root.path().join("portable packages");
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -132,7 +132,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
         assert!(!package.join(file).exists(), "created {file} without a declaration");
     }
     fs::write(package.join("tasks.json"), r#"{"tasks":[]}"#).unwrap();
-    fs::write(package.join("setup.toml"), "[config.features.suite.dap]\ndebug = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[features.debug.config]\nfeatures.suite.dap.debug = '/*unset*/'\n").unwrap();
     fs::write(package.join("setup.md"), "Install the debugger.").unwrap();
     let preview = get(&server, "/api/suites/tools/removal").await;
     assert_eq!(preview["removed"], json!([]));
@@ -305,7 +305,7 @@ async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
         ("omp", "prompts", json!([])), ("omp", "codemode", json!("on")),
         ("pi", "codemode", json!(null)), ("pi", "codemode", json!("off")), ("pi", "codemode", json!(false)),
         ("pi", "prompts", json!([{}])), ("pi", "lsp", json!([])), ("omp", "dap", json!([])),
-        ("omp", "mcp", json!(["central"])), ("omp", "agents", json!(["omp"])),
+        ("omp", "mcp", json!(["central"])), ("omp", "harnesses", json!(["omp"])),
     ] {
         let mut draft = if id == "omp" { omp.clone() } else { pi.clone() };
         draft[key] = value;
@@ -424,7 +424,7 @@ async fn cwd_skills_are_unbound_during_checks_and_do_not_define_a_machine_root()
     fs::write(package.join("mcp.json"), json!({"mcpServers":{"tool":{"cwd":entry,"args":[entry]}}}).to_string()).unwrap();
     let roots = root.path().join("roots.toml");
     fs::write(&roots, format!("[core.roots]\nproject = '{entry}'\n")).unwrap();
-    assert!(herdr_bot::paths::Roots::load(&roots).is_err());
+    assert!(pi_argonauts::paths::Roots::load(&roots).is_err());
     let server = TestServer::start(&config).await;
     let result = api(&server, "POST", "/api/suites/checked/check", None, 200).await;
     let warnings = result["warnings"].as_array().unwrap();
@@ -457,13 +457,13 @@ async fn check_reports_native_commands_unresolved_roots_and_malformed_files_with
     assert!(!config.suites.generated_directory.exists());
 }
 
-fn shared_metadata(root: &TempDir, config: &mut herdr_bot::Config) -> String {
+fn shared_metadata(root: &TempDir, config: &mut pi_argonauts::Config) -> String {
     let directory = root.path().join("metadata elsewhere");
     fs::create_dir_all(&directory).unwrap();
     config.tasks.metadata_file = directory.join("options.toml");
     let roots_file = root.path().join("isolated-core.roots.toml");
     fs::write(&roots_file, "[features.suite.extensions]\npi_extensions = 'unavailable dependencies'\n").unwrap();
-    config.roots = herdr_bot::paths::Roots::load(&roots_file).unwrap();
+    config.roots = pi_argonauts::paths::Roots::load(&roots_file).unwrap();
     let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
     let extensions = metadata["extensions"].as_array_mut().unwrap();
     extensions.retain(|extension| extension["kind"].as_str() == Some("fixed"));
@@ -483,10 +483,10 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     let listing = get(&server, "/api/suites").await;
     let fixed = listing["fixedExtensions"].as_array().unwrap();
     for host in ["omp", "pi"] {
-        for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-chat", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
+        for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
             let id = format!("{host}-{suffix}");
             let option = fixed.iter().find(|option| option["id"] == id).unwrap();
-            assert_eq!(option["agent"], host);
+            assert_eq!(option["harness"], host);
             assert_eq!(option["kind"], "fixed");
             assert_eq!(option["roles"], roles);
         }
@@ -527,7 +527,7 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
     let edited = definition("existing", json!({"name":"Never updated","harness":"omp"}), &before["files"]["suite.json"]["hash"]);
     for damage in [
         "invalid TOML [".to_owned(),
-        metadata.replace("${features.suite.extensions.pi_extensions}", "${core.roots.unknown}"),
+        metadata.replace("${features.suite.extensions.pi_extensions}", "${}"),
         metadata.replace("${features.suite.extensions.pi_extensions}/connect-bot.ts", ""),
     ] {
         fs::write(&config.tasks.metadata_file, damage).unwrap();

@@ -9,8 +9,8 @@ it('preserves Markdown and file declarations in the same revisioned save', async
   const revision = { file: 'map.json', original: '{"title":"Map"}' }
   const ruleUrl = '/api/scheduler/maps/map.json/inputs'
   const fetcher = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
-    if (String(request) === '/api/tasks') return Response.json({ tasks: [], options: { agents: [], models: [], thinking: {}, skills: [], suites: [] } })
-    if (String(request) === '/api/zones') return Response.json({ zones: [] })
+    if (String(request) === '/api/tasks') return Response.json({ tasks: [], options: { harnesses: [], models: [], thinking: {}, skills: [], suites: [] } })
+    if (String(request) === '/api/docks') return Response.json({ docks: [] })
     if (String(request) !== ruleUrl) throw new Error(`Unexpected request ${request}`)
     return Response.json(init?.method === 'POST' ? { title: 'Map', description: '', nodes: {}, map_input_rule } : { map_input_rule, revision })
   })
@@ -30,12 +30,12 @@ it('preserves Markdown and file declarations in the same revisioned save', async
 
 it('loads unavailable defaults and saves selected or cleared values', async () => {
   const revision = { file: 'map.json', original: '{}' }
-  const previous = { default_manager_task_id: 'task-retired', default_zone: 'test/retired' }
+  const previous = { default_manager_task_id: 'task-retired', default_dock: 'test/retired' }
   const fetcher = vi.fn(async (request: RequestInfo | URL, init?: RequestInit) => {
     switch (String(request)) {
-      case '/api/tasks': return Response.json({ tasks: [{ id: 'task-next', name: 'Coordinator', taskType: 'manager', agent: 'pi-durable',
-        chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { agents: ['pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] } })
-      case '/api/zones': return Response.json({ zones: [{ id: 'test/available', path: 'C:/zones/available' }] })
+      case '/api/tasks': return Response.json({ tasks: [{ id: 'task-next', name: 'Coordinator', taskType: 'manager', harness: 'pi-durable',
+        model: 'default', thinking: 'default', skill: null, prompt: '' }], options: { harnesses: ['pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] } })
+      case '/api/docks': return Response.json({ docks: [{ id: 'test/available', path: 'C:/docks/available' }] })
       case '/api/scheduler/maps/map.json/inputs': return Response.json(init?.method === 'POST'
         ? { title: 'Map', description: '', nodes: {} } : { ...previous, revision })
       default: throw new Error(`Unexpected request ${request}`)
@@ -45,21 +45,21 @@ it('loads unavailable defaults and saves selected or cleared values', async () =
   const onSaved = vi.fn()
   render(<MapRulesEditor file="map.json" onClose={vi.fn()} onSaved={onSaved} />)
   const manager = screen.getByRole('combobox', { name: '默认管理者 Task' })
-  const zone = screen.getByRole('combobox', { name: '默认发起 zone' })
+  const dock = screen.getByRole('combobox', { name: '默认发起 Dock' })
   await waitFor(() => expect(manager).not.toBeDisabled())
   expect(manager).toHaveValue('task-retired')
-  expect(zone).toHaveValue('test/retired')
+  expect(dock).toHaveValue('test/retired')
   expect(screen.getByRole('option', { name: 'task-retired（不可用）' })).toBeDisabled()
   expect(screen.getByRole('option', { name: 'test/retired（不可用）' })).toBeDisabled()
   fireEvent.change(manager, { target: { value: 'task-next' } })
-  fireEvent.change(zone, { target: { value: 'test/available' } })
+  fireEvent.change(dock, { target: { value: 'test/available' } })
   fireEvent.click(screen.getByRole('button', { name: '保存公开规则' }))
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
-  fireEvent.change(zone, { target: { value: '' } })
+  fireEvent.change(dock, { target: { value: '' } })
   fireEvent.click(screen.getByRole('button', { name: '保存公开规则' }))
   await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2))
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
-    { default_manager_task_id: 'task-next', default_zone: 'test/available', revision },
+    { default_manager_task_id: 'task-next', default_dock: 'test/available', revision },
     { default_manager_task_id: 'task-next', revision },
   ])
 })

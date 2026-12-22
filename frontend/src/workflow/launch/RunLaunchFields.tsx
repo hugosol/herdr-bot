@@ -3,22 +3,22 @@ import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { fetchTasks, type Task } from '../../controllers/taskController'
 import type { RunPreflightInput } from '../../controllers/workflowController'
-import { fetchZones, type ZoneRegistration } from '../../controllers/zoneController'
+import { fetchDocks, type DockRegistration } from '../../controllers/dockController'
 import { MapInputRequirements } from '../../scheduler/maps/MapInputRequirements'
 
 export function useRunLaunchCatalog(active: boolean, revision: number) {
   const groups = useGroupRefresh()
-  const [catalog, setCatalog] = useState<{ tasks: Task[]; zones: ZoneRegistration[]; loading: boolean; error: string | null }>({ tasks: [], zones: [], loading: true, error: null })
+  const [catalog, setCatalog] = useState<{ tasks: Task[]; docks: DockRegistration[]; loading: boolean; error: string | null }>({ tasks: [], docks: [], loading: true, error: null })
   useEffect(() => {
     if (!active) return
     let valid = true
     setCatalog(previous => ({ ...previous, loading: true, error: null }))
-    void Promise.all([fetchTasks(), fetchZones()]).then(([tasks, zones]) => {
+    void Promise.all([fetchTasks(), fetchDocks()]).then(([tasks, docks]) => {
       if (!valid) return
-      const message = [tasks, zones].flatMap(result => result.kind === 'ok' ? [] : [result.kind === 'rejected' ? result.message : '启动选项读取失败。'])
+      const message = [tasks, docks].flatMap(result => result.kind === 'ok' ? [] : [result.kind === 'rejected' ? result.message : '启动选项读取失败。'])
       setCatalog({
-        tasks: tasks.kind === 'ok' ? tasks.tasks.filter(task => task.taskType === 'manager' && task.agent === 'pi-durable') : [],
-        zones: zones.kind === 'ok' ? zones.zones : [],
+        tasks: tasks.kind === 'ok' ? tasks.tasks.filter(task => task.taskType === 'manager' && task.harness === 'pi-durable') : [],
+        docks: docks.kind === 'ok' ? docks.docks : [],
         loading: false, error: message.length ? message.join('；') : null,
       })
     })
@@ -67,10 +67,10 @@ function ParameterFields({ declarations, values, onChange, disabled, prefix }: {
   </>
 }
 
-export function RunLaunchFields({ input, onChange, declarations, tasks, zones, loading = false, busy, requirements, prefix, manageTasks, manageZones }: {
-  input: RunLaunchValues; onChange: (patch: Partial<RunLaunchValues>) => void; declarations: MapFileInput[]; tasks: Task[]; zones: ZoneRegistration[];
+export function RunLaunchFields({ input, onChange, declarations, tasks, docks, loading = false, busy, requirements, prefix, manageTasks, manageDocks }: {
+  input: RunLaunchValues; onChange: (patch: Partial<RunLaunchValues>) => void; declarations: MapFileInput[]; tasks: Task[]; docks: DockRegistration[];
   loading?: boolean; busy: boolean; requirements: string; prefix: string;
-  manageTasks?: () => void; manageZones?: () => void;
+  manageTasks?: () => void; manageDocks?: () => void;
 }) {
   return <>
     <label>管理者 Task<select aria-label="管理者 Task" value={input.managerTaskId} disabled={loading || busy} onChange={event => onChange({ managerTaskId: event.target.value })}>
@@ -79,21 +79,21 @@ export function RunLaunchFields({ input, onChange, declarations, tasks, zones, l
       <GroupOptions items={tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
     </select></label>
     {!loading && tasks.length === 0 && <p>没有可选的 manager 类型 Task。{manageTasks && <button type="button" onClick={manageTasks}>管理 Task</button>}</p>}
-    <label>管理者 zone<select aria-label="管理者 zone" value={input.zone} disabled={loading || busy} onChange={event => onChange({ zone: event.target.value })}>
-      <option value="">请选择已登记 zone</option>
-      {input.zone && !zones.some(zone => zone.id === input.zone) && <option value={input.zone} disabled>{input.zone}（不可用）</option>}
-      {zones.map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
+    <label>管理者 Dock<select aria-label="管理者 Dock" value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
+      <option value="">请选择已登记 Dock</option>
+      {input.dock && !docks.some(dock => dock.id === input.dock) && <option value={input.dock} disabled>{input.dock}（不可用）</option>}
+      {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}
     </select></label>
-    {!loading && zones.length === 0 && <p>尚未登记 zone。{manageZones && <button type="button" onClick={manageZones}>管理 zone 登记</button>}</p>}
+    {!loading && docks.length === 0 && <p>尚未登记 Dock。{manageDocks && <button type="button" onClick={manageDocks}>管理 Dock 登记</button>}</p>}
     <ParameterFields declarations={declarations} values={input.parameters} onChange={parameters => onChange({ parameters })} disabled={busy} prefix={prefix} />
     <label>本次要求<textarea value={input.userInput} disabled={busy} onChange={event => onChange({ userInput: event.target.value })} placeholder="可空，支持 Markdown；不改写 node 输入或 Task 固定指示。" /></label>
     {requirements.trim() && <MapInputRequirements content={requirements} />}
   </>
 }
 
-export function RunFileFields({ declarations, pathFor, onPath, renderZone, disabled, prefix }: {
+export function RunFileFields({ declarations, pathFor, onPath, renderDock, disabled, prefix }: {
   declarations: MapFileInput[]; pathFor: (id: string) => string; onPath: (id: string, value: string) => void;
-  renderZone?: (id: string) => ReactNode; disabled: boolean; prefix: string;
+  renderDock?: (id: string) => ReactNode; disabled: boolean; prefix: string;
 }) {
   const files = declarations.filter(declaration => declaration.parameters !== 'json')
   return <fieldset disabled={disabled} aria-label="Run 文件输入绑定"><legend>本次文件输入</legend>
@@ -101,8 +101,8 @@ export function RunFileFields({ declarations, pathFor, onPath, renderZone, disab
     {files.map(declaration => <div key={declaration.id}>
       <label>{declaration.description?.trim() || `文件输入 ${declaration.id}`}（{declaration.required ? '必需' : '可选'}）<input
         id={`${prefix}-file-input-${declaration.id}`} value={pathFor(declaration.id)} onChange={event => onPath(declaration.id, event.target.value)}
-        placeholder={renderZone ? '相对于文件 zone 的路径' : '服务器已有文件的绝对路径'} /></label>
-      {renderZone?.(declaration.id)}
+        placeholder={renderDock ? '相对于文件 Dock 的路径' : '服务器已有文件的绝对路径'} /></label>
+      {renderDock?.(declaration.id)}
     </div>)}
   </fieldset>
 }

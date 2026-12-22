@@ -10,7 +10,7 @@ fn config(dir: &TempDir, settings: &str) -> PathBuf {
 }
 
 fn command(dir: &TempDir, path: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-bot"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"));
     command.current_dir(dir.path()).arg("--config").arg(path)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     command
@@ -89,7 +89,7 @@ async fn configuration_only(settings: &str, expected: &str) {
 
     let dir = TempDir::new("invalid host");
     let path = config(&dir, settings);
-    let herdr_bot::config::Startup::ConfigOnly(page) = herdr_bot::Config::load_for_startup(&path).unwrap() else {
+    let pi_argonauts::config::Startup::ConfigOnly(page) = pi_argonauts::Config::load_for_startup(&path).unwrap() else {
         panic!("an invalid selection must not start a different host");
     };
     let response = page.into_router().oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
@@ -110,8 +110,8 @@ async fn missing_node_override_uses_only_the_configuration_page() {
     let dir = TempDir::new("missing Node");
     fs::write(dir.path().join("host.mts"), "import './direct.mjs'; export default {launch(){}};").unwrap();
     let settings = format!("local_file = 'config.toml'\n{SELECTED}\n{HOST}");
-    let node = dir.path().join("missing/node.exe");
-    fs::write(dir.path().join("config.toml"), format!("environment.core.node.path = '{}'\n", node.display())).unwrap();
+    let node = dir.path().join("missing/custom-runtime.exe");
+    fs::write(dir.path().join("config.toml"), format!("[environment.core.node.executable]\ntype = 'file'\nentry = '{}'\n", node.display())).unwrap();
     node_configuration_only(&dir, &settings, "", "environment.core.node").await;
 }
 
@@ -130,7 +130,7 @@ async fn p49_incompatible_node_never_evaluates_the_host() {
 async fn p54_old_node_warns_before_reporting_unavailable_typescript() {
     let dir = TempDir::new("old Node");
     fs::write(dir.path().join("host.mts"), "import './direct.mjs'; export default {launch(){}};").unwrap();
-    let settings = format!("{SELECTED}\n{HOST}\ncore.chat.pi-durable.auth_file = 'auth.json'\n\
+    let settings = format!("{SELECTED}\n{HOST}\ncore.agent.pi-durable.auth_file = 'auth.json'\n\
         toolchain.node.minimum_version = '30.0.1'");
     let stderr = node_configuration_only(&dir, &settings,
         "--no-experimental-strip-types --import=data:text/javascript,Object.defineProperty(process.versions,%22node%22,%7Bvalue:%2230.0.0%22%7D)",

@@ -7,8 +7,8 @@ use super::roles;
 pub(crate) struct ChiefDelegationContext<'a> {
     pub id: &'a str,
     pub bot_id: &'a str,
-    pub chief_chat_id: &'a str,
-    pub zone_id: &'a str,
+    pub chief_agent_id: &'a str,
+    pub dock_id: &'a str,
     pub cwd: &'a str,
     pub materials: &'a [Material],
     pub output_rule: &'a [OutputRule],
@@ -33,8 +33,8 @@ pub(super) fn chief_delegated_task(context: &ChiefDelegationContext<'_>, input: 
     let facts = serde_json::json!({
         "delegationId": context.id,
         "botId": context.bot_id,
-        "sourceChiefChatId": context.chief_chat_id,
-        "zoneId": context.zone_id,
+        "sourceChiefAgentId": context.chief_agent_id,
+        "dockId": context.dock_id,
         "cwd": context.cwd,
         "materials": context.materials,
     });

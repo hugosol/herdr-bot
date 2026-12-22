@@ -26,11 +26,11 @@ function setup({ rejectSave = false, staleVisible = false } = {}) {
         content = JSON.parse(JSON.parse(String(request?.body)).content)
         return json(catalogBot())
       case '/api/scheduler/maps': return json({ files: ['review.json'], titles: { 'review.json': 'Review Map' } })
-      case '/api/tasks': return json({ tasks: [], options: { agents: [], models: [], skills: [], suites: [], thinking: {} } })
+      case '/api/tasks': return json({ tasks: [], options: { harnesses: [], models: [], skills: [], suites: [], thinking: {} } })
       default: throw new Error(`Unexpected request: ${url}`)
     }
   })
-  render(<SchedulerPanel onOrchestrateLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
+  render(<SchedulerPanel onConsoleLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onDocks={() => {}} />)
   const user = userEvent.setup()
   async function openDetail() {
     const list = screen.getByRole('region', { name: '共享 Bot 列表' })
@@ -59,9 +59,9 @@ it('filters visible Bots without saving, combines search and groups, and clears 
     { ...legacy, id: 'other', name: 'Other Bot', visible: true, group: 'Other' },
   ]
   const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/scheduler/bots'
-    ? { bots } : { tasks: [], options: { agents: [], models: [], skills: [], suites: [], thinking: {} } })))
+    ? { bots } : { tasks: [], options: { harnesses: [], models: [], skills: [], suites: [], thinking: {} } })))
   vi.stubGlobal('fetch', fetcher)
-  render(<SchedulerPanel onOrchestrateLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onZones={() => {}} />)
+  render(<SchedulerPanel onConsoleLaunched={vi.fn()} active view="bot" onViewChange={() => {}} onTask={() => {}} onDocks={() => {}} />)
   const user = userEvent.setup()
   const list = within(screen.getByRole('region', { name: '共享 Bot 列表' }))
   const toggle = await list.findByRole('button', { name: '仅显示 visible Bot' })

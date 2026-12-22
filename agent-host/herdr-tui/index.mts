@@ -6,9 +6,9 @@ export default defineAgentHost<Config, Target, Prepared, Checked>({
 
     launch: {
         prepare: seams.launch.prepare,
-        command: ({ config, agent, prepared: { target, args } }) => ({
+        command: ({ config, harness, prepared: { target, args } }) => ({
             argv: [
-                config.executable, ...sessionArgs(config), 'agent', 'start', target.name, '--kind', agent.kind,
+                config.executable, ...sessionArgs(config), 'agent', 'start', target.name, '--kind', harness.kind,
                 '--pane', target.pane_id, '--timeout', '30000', ...(args.length ? ['--', ...args] : []),
             ],
             options: { timeout: 40_000 },

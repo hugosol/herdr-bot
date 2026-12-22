@@ -2,7 +2,7 @@
 
 按[测试指引](agents/testing.md)设置 `$TESTER`、`$BOT`，并遵守通用隔离和取证规则。
 
-在 Windows 上用实际安装的 Herdr TUI 和 OMP，从当前 herdr-bot worktree 的公开 Task／Chat HTTP 发起和恢复。Runner 使用真实 OMP 原生交互及 Session 历史，受控模型只返回明确的本地工具调用，不替宿主执行工具，也不填写历史、状态或工具结果。它不使用用户 credential、既有会话或全局配置。不要同时运行其他占用已经配对的原生／全仓验收。
+在 Windows 上用实际安装的 Herdr TUI 和 OMP，从当前 Pi-Argonauts worktree 的公开 Task／Agent HTTP 发起和恢复。Runner 使用真实 OMP 原生交互及 Session 历史，受控模型只返回明确的本地工具调用，不替宿主执行工具，也不填写历史、状态或工具结果。它不使用用户 credential、既有会话或全局配置。不要同时运行其他占用已经配对的原生／全仓验收。
 
 ## 安装选择与构建
 
@@ -13,7 +13,7 @@ $Toolkit = 'C:/absolute/toolkit-worktree'
 $Config = 'C:/absolute/pstack-owned-installations.json'
 $Evidence = 'C:/absolute/pstack-new-evidence'
 $env:CARGO_TARGET_DIR = 'C:/absolute/fresh-exclusive-pstack-cargo'
-$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/herdr-bot.exe'
+$Backend = Join-Path $env:CARGO_TARGET_DIR 'debug/pi-argonauts.exe'
 $SafeShell = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
 
 Set-Location "$BOT/frontend"
@@ -23,7 +23,7 @@ npm --prefix frontend run build
 cargo build --manifest-path backend/Cargo.toml --locked --bins --example safe_shutdown_shell --example recovery_herdr_proxy
 Set-Location $Toolkit
 bun install --frozen-lockfile
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-pstack-suite `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-pstack-suite `
   --toolkit-worktree $Toolkit `
   --backend $Backend --isolated-config $Config --cases all --evidence-dir $Evidence
 ```
@@ -59,9 +59,9 @@ npm --prefix frontend test
 npm --prefix frontend run test:browser:build
 
 Set-Location $Toolkit
-$env:HERDR_BOT_REPO = $BOT
-$env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
-$env:HERDR_BOT_BINARY = $SafeShell
+$env:PI_ARGONAUTS_REPO = $BOT
+$env:PI_ARGONAUTS_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
+$env:PI_ARGONAUTS_BINARY = $SafeShell
 $env:OMP_BASELINE_RECORD_ROOT = 'C:/absolute/original-toolkit-checkout'
 $env:HARNESS_ACCEPTANCE_EVIDENCE_DIR = 'C:/absolute/owned-toolkit-check-results'
 bun run typecheck
@@ -79,9 +79,9 @@ Toolkit 的 dock 使用安全关机壳；原生专项的 `--backend` 使用生�
 ```powershell
 $Toolkit = 'C:/absolute/toolkit-worktree'
 $NewPackageEvidence = 'C:/absolute/pstack-package-evidence-new'
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" check-pstack-delivery `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" check-pstack-delivery `
   --toolkit-worktree $Toolkit --evidence-dir $NewPackageEvidence
-$env:HERDR_BOT_WORKTREE = $BOT
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 python "$TESTER/scripts/check-pstack-delivery.test.py" $Toolkit
 ```
 
@@ -103,7 +103,7 @@ python "$TESTER/scripts/check-pstack-delivery.test.py" $Toolkit
 | `resource-failure`（P46） | 创建真实历史，再移走已声明的入口。单独运行**检查配置**核对路径警告。公开发起及 Resume 仍向宿主传递可解析的路径。记录实际 Tab、加载结果、原生事件与请求。若 runner 仍要求启动前拒绝，记为未验证。 |
 | `assembly`（P2/P3/P14） | 其他 Suite 先成功使用同名异源技能，pstack 发起／恢复检查原生最终可见目录、真实 `read` 原文件头及正文、项目指令、官方状态上报和固定 `/budget` 执行。已验证 ACL 的只读交付、前后快照、Herdr/Bun/Git 调用与声明上游的回环观察核对启动不构建、不拉取。不是文件或网络沙箱。 |
 | `mode-resume-on`、`mode-resume-off`（P17） | 在两个独占宿主分别真实保存 on/off，公开 Resume 同一原生历史后独立读首轮请求及保存值、比较新旧提示贡献。不是 H1 人工签收。 |
-| `source-base`（P20） | 通过 Suite 装配的主 Chat 与实际独立 cwd 的 native task 分别明确读取，核对技能原路径、相对配套资源和子历史，排除 cwd 诱饵或父对话继承。 |
+| `source-base`（P20） | 通过 Suite 装配的主 Agent 与实际独立 cwd 的 native task 分别明确读取，核对技能原路径、相对配套资源和子历史，排除 cwd 诱饵或父对话继承。 |
 | `role-lifecycle`（P24/P28/P31） | 无绑定实际进入 setup；停止 owned 会话后用原生命令目录及明确 `--confirm` 生成 A，重新公开发起并调用原生角色。再次停用、确认 B、发起且实际消费 B；通过 Herdr 发起其他 Suite 的原生默认模型作前后对照。 |
 
 `--help` 列出参数。逗号分隔的子集只用于诊断，始终非零并清楚保留缺格状态。场景的 `summary.json` 中，`passed` 仅代表所有专项格通过，不表示仓库检查、H1/H2 或真实模型质量。外层 `run.py` 的 `tester-run.json` 记录所选产品根、验证代码身份和场景退出码，不判定覆盖。证据目录保留原生模型 wire、公开 HTTP 和构建页面正文、Herdr 请求、实际历史和输出；每格 `evidence.json` 给出独占短路径及所属程序退出记录。清理或取证失败不算通过。专项保留状态供复核，不访问既有会话；确认所属程序已退出后才删除本轮目录。

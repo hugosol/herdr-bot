@@ -9,7 +9,7 @@ use super::startup::{Fixture, ok};
 const API: &str = "/api/triggers";
 
 fn bot_action(bot: &str, input: &str) -> Value {
-    json!({"type":"call_bot","bot_id":bot,"zone_id":"selected","input":input,"file_inputs":[]})
+    json!({"type":"call_bot","bot_id":bot,"dock_id":"selected","input":input,"file_inputs":[]})
 }
 
 fn definition(id: &str, enabled: bool, condition: Value, action: Value) -> Value {
@@ -38,19 +38,19 @@ async fn preserves_configured_actions_input_files_and_fallback_order() {
     let backend = fixture.start().await;
     let mut task = bot_action("task-bot", "  指示\r\n\tkeep literal whitespace  ");
     task["file_inputs"] = json!([
-        {"id":"brief","zone_id":"materials","path":"reports/Brief draft.txt"},
-        {"id":"notes","zone_id":"selected","path":"notes.txt"}
+        {"id":"brief","dock_id":"materials","path":"reports/Brief draft.txt"},
+        {"id":"notes","dock_id":"selected","path":"notes.txt"}
     ]);
     let mut map = bot_action("map-bot", "map input");
     map["manager_task_id"] = json!("manager-task");
     let script = bot_action("script-bot", "  script input\n");
     let message = json!({"type":"send_message","target":{"type":"current_chief"},"input":"chief input"});
-    let chat = json!({"type":"send_message","target":{"type":"chat","chat_id":"exact-chat"},"input":"  chat input\r\n\t "});
+    let agent = json!({"type":"send_message","target":{"type":"agent","agent_id":"exact-agent"},"input":"  agent input\r\n\t "});
 
     let mut task_rule = definition("task", true, json!({"type":"startup"}), task);
     task_rule["fallbacks"] = json!([
-        {"on":{"domain":"chat","error":"AgentStartRejected"},"action":chat},
-        {"on":{"domain":"chat","error":"ChiefAbsent"},"action":script}
+        {"on":{"domain":"agent","error":"HarnessStartRejected"},"action":agent},
+        {"on":{"domain":"agent","error":"ChiefAbsent"},"action":script}
     ]);
     let map_rule = definition("map", true, json!({"type":"once","at":"2035-05-09T14:30:00+05:30"}), map);
     let script_rule = definition("script", false, json!({"type":"cron","expression":"5 8 * * 1","time_zone":"Asia/Shanghai"}), script);
@@ -73,13 +73,13 @@ async fn keeps_invalid_and_duplicate_definitions_in_source_order() {
     let action = bot_action("worker", "");
     let first = definition("duplicate", true, startup.clone(), action.clone());
     let invalid_duplicate = json!({"id":"duplicate","enabled":"no","other":{"raw":[true,42]}});
-    let disabled = definition("disabled-invalid", false, json!({"type":"cron","expression":"0 0 * * *","time_zone":"not-a-zone"}), action.clone());
+    let disabled = definition("disabled-invalid", false, json!({"type":"cron","expression":"0 0 * * *","time_zone":"not-a-dock"}), action.clone());
     let mut unknown_field = definition("unknown-field", false, startup.clone(), action.clone());
     unknown_field["action"]["extra"] = json!({"unknown":["still here"]});
     let mut bad_fallback = definition("bad-fallback", true, startup, action.clone());
     bad_fallback["fallbacks"] = json!([
-        {"on":{"domain":"chat","error":"AgentStartRejected"},"action":action},
-        {"on":{"domain":"chat","error":"Timeout"},"action":action}
+        {"on":{"domain":"agent","error":"HarnessStartRejected"},"action":action},
+        {"on":{"domain":"agent","error":"Timeout"},"action":action}
     ]);
     fixture.definitions(json!([first, null, disabled, invalid_duplicate, unknown_field, bad_fallback]));
 
@@ -99,9 +99,9 @@ async fn ah19_migration_cannot_make_a_duplicate_action_field_executable() {
     fixture.configure_bots(json!({})).await;
     let file = fixture.path().join("meta-data/triggers.json");
     let raw = r#"[{"id":"duplicate","enabled":true,"condition":{"type":"startup"},"fallbacks":[],
-        "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","zone_id":"selected",
-        "input":"must not run","file_inputs":[],"task_launch":{"agent":"omp","suite":null,"model":"default",
-        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Old","workspaceTarget":"current"}}}]"#;
+        "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","dock_id":"selected",
+        "input":"must not run","file_inputs":[],"task_launch":{"harness":"omp","suite":null,"model":"default",
+        "thinking":"default","skill":null,"prompt":"","workspaceTarget":"current"}}}]"#;
     fs::write(&file, raw).unwrap();
     let backend = fixture.start().await;
     let list = ok(get_over_tcp(backend.addr, API).await);
@@ -158,7 +158,7 @@ async fn gets_current_disk_configuration_without_reloading_or_mutating() {
         assert_eq!(response.status, 405, "{method}: {}", response.body);
     }
     assert!(!wait_until(Duration::from_millis(350), || !fixture.host.calls().is_empty()).await);
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/agents/history").await)["total"], 0);
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
@@ -180,19 +180,19 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
 
     let mut renamed = original.clone();
     renamed["id"] = json!("not-an-edit");
-    let mut empty_chat = original.clone();
-    empty_chat["action"]["target"] = json!({"type":"chat","chat_id":" "});
+    let mut empty_agent = original.clone();
+    empty_agent["action"]["target"] = json!({"type":"agent","agent_id":" "});
     let mut no_snapshot = original.clone();
     no_snapshot["action"] = bot_action("worker", "not-yet-configured");
     let mut changed_fallbacks = original.clone();
     changed_fallbacks["fallbacks"] = json!([{
-        "on":{"domain":"chat","error":"ChiefAbsent"},"action":bot_action("worker", "not-editable")
+        "on":{"domain":"agent","error":"ChiefAbsent"},"action":bot_action("worker", "not-editable")
     }]);
     let mut bad_condition = original.clone();
     bad_condition["condition"] = json!({"type":"once","at":"not-a-time"});
     for (candidate, code) in [
         (renamed, "trigger-edit-read-only"),
-        (empty_chat, "chat-id-required"),
+        (empty_agent, "agent-id-required"),
         (no_snapshot, "task-launch-required"),
         (changed_fallbacks, "trigger-edit-read-only"),
         (bad_condition, "expected-rfc3339-time"),
@@ -283,7 +283,7 @@ async fn live_create_rejects_duplicate_stale_and_invalid_rules_without_writing()
 
 #[tokio::test]
 async fn live_edit_message_body_preserves_target_and_does_not_dispatch() {
-    for target in [json!({"type":"current_chief"}), json!({"type":"chat","chat_id":"fixed-chat"})] {
+    for target in [json!({"type":"current_chief"}), json!({"type":"agent","agent_id":"fixed-agent"})] {
         let fixture = Fixture::new();
         fixture.configure_bots(json!({})).await;
         let mut rule = definition("message-edit", false, json!({"type":"startup"}),
@@ -317,8 +317,8 @@ async fn ah19_live_edit_action_validation_checks_live_suite_resources_without_as
     fixture.configure_bots(json!({})).await;
     let backend = fixture.start().await;
     let mut action = bot_action("worker", "DO NOT SUBMIT");
-    action["task_launch"] = json!({"agent":"omp","suite":"validation-only","model":"default",
-        "thinking":"default","skill":null,"prompt":"","chatNameRule":"Validated {chat.no}"});
+    action["task_launch"] = json!({"harness":"omp","suite":"validation-only","model":"default",
+        "thinking":"default","skill":null,"prompt":""});
     let url = "/api/triggers/validate-action";
     let body = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&body)).await), json!({"valid":true}));
@@ -331,7 +331,7 @@ async fn ah19_live_edit_action_validation_checks_live_suite_resources_without_as
 
     action["task_launch"]["sendInitialMessage"] = json!(false);
     action["task_launch"]["skill"] = json!("retired-skill");
-    action["file_inputs"] = json!([{"id":"brief","zone_id":"selected","path":"missing.txt"}]);
+    action["file_inputs"] = json!([{"id":"brief","dock_id":"selected","path":"missing.txt"}]);
     let silent = json!({"action":action}).to_string();
     assert_eq!(ok(request_json_over_tcp(backend.addr, "POST", url, Some(&silent)).await), json!({"valid":true}));
     fs::remove_file(extension).unwrap();
@@ -343,7 +343,7 @@ async fn ah19_live_edit_action_validation_checks_live_suite_resources_without_as
     assert!(!fixture.path().join(".data/suites").exists());
     assert!(!fixture.path().join("meta-data/triggers.json").exists());
     assert!(fixture.host.calls().is_empty());
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/agents/history").await)["total"], 0);
 }
 
 #[tokio::test]
@@ -353,7 +353,7 @@ async fn live_edit_rejects_invalid_launches_in_other_rules_before_writing() {
     let adjustable = definition("first", false, json!({"type":"startup"}), bot_action("worker", "first"));
     let mut bad = definition("other", false, json!({"type":"startup"}), bot_action("worker", "other"));
     bad["fallbacks"] = json!([{
-        "on":{"domain":"chat","error":"AgentStartRejected"},"action":bot_action("absent", "fallback")
+        "on":{"domain":"agent","error":"HarnessStartRejected"},"action":bot_action("absent", "fallback")
     }]);
     fixture.definitions(json!([adjustable, bad]));
     let backend = fixture.start().await;

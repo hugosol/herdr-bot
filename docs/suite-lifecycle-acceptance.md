@@ -1,10 +1,10 @@
-# Suite Chat lifecycle acceptance
+# Suite Agent lifecycle acceptance
 
 Set `$TESTER` and `$BOT` and follow the isolation and evidence rules in the [testing guide](agents/testing.md).
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-lifecycle` owns P12/P13/P28/P29/P30/P31/P32 and
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-lifecycle` owns P12/P13/P28/P29/P30/P31/P32 and
 P35's **real concurrent startup consumption**. P35 assembly/publication tests
-remain separate. The approved boundaries are public Task/Suite/Chat/workflow HTTP
+remain separate. The approved boundaries are public Task/Suite/Agent/workflow HTTP
 (S2), isolated deployment/startup and restart (S3), and installed native agents
 launched by real Herdr (S4). This is not a replacement for either repository's
 full regression suite or for the other Suite resource/MCP/mode acceptance.
@@ -80,7 +80,7 @@ or a fresh directory for every launch cannot certify this matrix.
 
 Prepare frontend dependencies with `bun install --cwd=frontend --frozen-lockfile` and toolkit
 dependencies with `bun install --frozen-lockfile` using its declared Bun version.
-Use a Cargo target directory inside this herdr-bot worktree. Build frontend
+Use a Cargo target directory inside this Pi-Argonauts worktree. Build frontend
 assets before process-level backend checks; the backend embeds source identity.
 The runner verifies the Cargo depfile/source timestamps, binary hash, frontend
 freshness, both worktree revisions/diffs/file hashes, native package/launcher
@@ -104,19 +104,19 @@ npm --prefix frontend run test:browser:build
 Set-Location $TOOLKIT_WT
 bun install --frozen-lockfile
 $env:OMP_BASELINE_RECORD_ROOT = $ORIGINAL_TOOLKIT_ROOT
-$env:HERDR_BOT_REPO = $BOT
-$env:HERDR_BOT_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
-$env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
+$env:PI_ARGONAUTS_REPO = $BOT
+$env:PI_ARGONAUTS_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
+$env:PI_ARGONAUTS_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
 bun run typecheck
 bun run check:integrations
 bun run test
 
 $env:LIFECYCLE_TOOLKIT_WORKTREE = $TOOLKIT_WT
-$env:HERDR_BOT_WORKTREE = $BOT
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 python "$TESTER/scripts/accept-suite-lifecycle.test.py"
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-lifecycle `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-lifecycle `
   --toolkit-worktree "$TOOLKIT_WT" `
-  --backend "$env:CARGO_TARGET_DIR/debug/herdr-bot.exe" `
+  --backend "$env:CARGO_TARGET_DIR/debug/pi-argonauts.exe" `
   --paths-file "$ISOLATED_PATHS" --scenario all --host all `
   --evidence-dir "$EVIDENCE_DIR"
 ```
@@ -136,14 +136,14 @@ headers in evidence, or logs; credential stores are removed after confirmed exit
 
 | Coverage | Scenario/oracle |
 | --- | --- |
-| P12 | Each host starts ordinary Chats with and without Suite, loads its real shipped model-cost entry, executes `/budget help` locally, and observes `detail`, `holiday`, `clear` without another model request. The real installed Herdr state integration supplies native identity. Pi's shipped fixed pi-suite consumes real selected resources. Role entries are exercised, not substituted by observer tools. |
+| P12 | Each host starts ordinary Agents with and without Suite, loads its real shipped model-cost entry, executes `/budget help` locally, and observes `detail`, `holiday`, `clear` without another model request. The real installed Herdr state integration supplies native identity. Pi's shipped fixed pi-suite consumes real selected resources. Role entries are exercised, not substituted by observer tools. |
 | P13 | Use the same Task independently and as a dispatched node. The expected workflow tools are normal `{}`, manager `{run,collect}`, and node `{approve,report}`. Observe actual native calls and public workflow HTTP, with approval and reporting recorded separately. Within the creating backend, manager and node identity and execution IDs survive native process exit and explicit Resume without replay. After a real backend restart, the original Run remains read-only. Native role loading and identity remain, role actions return `manager-unassociated` or `node-unassociated`, `managed=false`, and saved Run and report facts stay unchanged. Resume cannot take over a Run or dispatch another execution. |
 | P28 | Model definitions contain no apiKey. Native auth is seeded using installed hosts' public native auth-storage APIs, with random test-owned data, then every real model request must authenticate with that single key (only match booleans are retained). Same/different Suite startup overlaps. Two native credential writers update independent provider rows in the same default native store; native readback must preserve both rows and the launch credential. No absent `--agentDir` argument is used as evidence. |
 | P29 | The observer reads the effective native model and thinking level; a separate installed native SessionManager opens the actual native history and reads original identity/branch. Histories must stay under the test's native session root. Both native model configuration formats are independently reread unchanged. |
-| P30 | Literal provider/model `lifecycle-owned/lifecycle-probe`, thinking `high`, initial Skill body `LIFECYCLE-INITIAL-SKILL-463`, fixed text `LIFECYCLE-FIXED-172`, input `LIFECYCLE-INPUT-298`, and `Lifecycle {chat.no}` naming are independent oracles. Native user history contains the initial Skill and each fixed/input marker exactly once. Suite resources contain no replacement trigger. |
+| P30 | Literal provider/model `lifecycle-owned/lifecycle-probe`, thinking `high`, initial Skill body `LIFECYCLE-INITIAL-SKILL-463`, fixed text `LIFECYCLE-FIXED-172`, input `LIFECYCLE-INPUT-298`, and `[Task name] dock ID suffix · display number` naming are independent oracles. Native user history contains the initial Skill and each fixed/input marker exactly once. Suite resources contain no replacement trigger. |
 | P31 | Launch with Suite A. Edit that package to serve B, then change the source Task to a different Suite that serves C. Restart the backend. Resume the original session and verify B, not A or C. Recorded launch options retain the Suite ID and model settings. No initial Skill, prompt, input or rename repeats. Check the native branch before and after one explicit new user message. For legacy histories without launch options, verify current source Task selection separately. A deleted Task and a same-name decoy must not lead to a guessed Suite. |
-| P32 | A live A Chat remains the same PID with no new model request or before-agent-start event across save/read barriers and a 1.25-second quiet observation; an explicit subsequent user turn consumes A, while a later launch consumes B. This does not disable native reload or freeze third-party source bytes; only the Suite definition is changed in this scenario. |
-| P35 | Both same-Suite and different-Suite pairs run real native hosts. A documented native session-start handler blocks before the installed state integration publishes readiness. The first public creation must still be `starting` or `submitting`; a second launch must actually consume both complete sentinels before the first is released. Finally the first also consumes its complete set. A/B/C skill and package-asset literals are independently declared; mixed/missing sets fail. No file-coordination lock may extend over that external startup effect. |
+| P32 | An Agent running with Suite A keeps its PID with no new model request or before-agent-start event across save/read barriers and a 1.25-second quiet observation; an explicit subsequent user turn consumes A, while a later launch consumes B. This does not disable native reload or freeze third-party source bytes; only the Suite definition is changed in this scenario. |
+| P35 | Both same-Suite and different-Suite pairs run real native hosts. A documented native session-start handler blocks before the installed state integration publishes readiness. The first public launch must still be `starting` or `submitting`; a second launch must actually consume both complete sentinels before the first is released. Finally the first also consumes its complete set. A/B/C skill and package-asset literals are independently declared; mixed/missing sets fail. No file-coordination lock may extend over that external startup effect. |
 
 `auth-native` holds the first authenticated **model request**, then launches the
 second host and releases only after both native credential-resolved requests have

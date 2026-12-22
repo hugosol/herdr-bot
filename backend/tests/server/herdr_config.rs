@@ -17,7 +17,7 @@ const STARTUP_DEADLINE: Duration = Duration::from_secs(20);
 
 /// 一份除 `[core.herdr]` 外可启动的配置；`herdr_section` 为空表示整段缺失。
 fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
-    let path = dir.path().join("herdr-bot.toml");
+    let path = dir.path().join("pi-argonauts.toml");
     let page = dir.path().join("page");
     std::fs::create_dir_all(&page).unwrap();
     std::fs::write(page.join("index.html"), "owned page").unwrap();
@@ -41,25 +41,38 @@ fn write_config(dir: &TempDir, herdr_section: &str) -> PathBuf {
 
 #[test]
 fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restarts() {
-    use herdr_bot::{Config, config::Startup};
+    use pi_argonauts::{Config, config::Startup};
     use std::fs;
     let dir = TempDir::new("shipped configuration");
     let root = dir.path();
-    let main = root.join("herdr-bot.toml");
+    let main = root.join("pi-argonauts.toml");
     let local = root.join("config.toml");
     fs::create_dir_all(root.join("backend/static")).unwrap();
     fs::write(root.join("backend/static/index.html"), "owned page").unwrap();
-    fs::write(&main, include_str!("../../../herdr-bot.toml")).unwrap();
+    fs::write(&main, include_str!("../../../pi-argonauts.toml")).unwrap();
     fs::write(root.join("setup.toml"), include_str!("../../../setup.toml")).unwrap();
-    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("missing core") };
-    assert!(page.listen_addr.ip().is_loopback());
+    let Startup::Normal(initial) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
+    assert!(initial.pi_durable.is_none());
+    let reason = initial.feature_error("core.agent.pi-durable.auth_file").unwrap();
+    assert!(reason.contains("core.agent.harnesses.pi"), "{reason}");
+    let options = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/task-options.toml");
+    let catalog = pi_argonauts::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
+    assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.agent.toolkit"))));
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
     let core = settings["core"].as_table_mut().unwrap();
-    assert!(!core.contains_key("roots") && !core.contains_key("agent_host"));
-    core["chat"]["toolkit"] = "toolkit".into();
-    core["chat"]["agents"]["omp"] = "omp".into();
-    core["chat"]["agents"]["pi"] = "pi".into();
+    assert_eq!(core["roots"]["dock_parent"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["agent"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["operations"]["streaming"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));
+    for (toolkit, omp, pi) in [("/*unset*/", "omp", "pi"), ("tools", "/*unset*/", "pi"), ("tools", "omp", "/*unset*/")] {
+        fs::write(&local, format!("[core.agent]\ntoolkit = '{toolkit}'\n[core.agent.harnesses]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
+        let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("{toolkit} {omp} {pi}") };
+        assert_eq!(config.pi_durable.is_some(), pi != "/*unset*/");
+    }
+    core["agent"]["toolkit"] = "toolkit".into();
+    core["agent"]["harnesses"]["omp"] = "omp".into();
+    core["agent"]["harnesses"]["pi"] = "pi".into();
     let filled = toml::to_string(&settings).unwrap();
     fs::write(&local, &filled).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
@@ -68,7 +81,8 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     assert_eq!(config.data_directory, root.join(".data"));
     assert_eq!(fs::read_to_string(&local).unwrap(), filled);
 
-    let custom = format!("core.server.listen_addr = '127.0.0.1:0'\ncore.agent_host.active = 'direct'\n{filled}");
+    settings["core"]["server"].as_table_mut().unwrap().insert("listen_addr".into(), "127.0.0.1:0".into());
+    let custom = format!("{}\n[core.agent_host]\nactive = 'direct'\n", toml::to_string(&settings).unwrap());
     fs::write(&local, &custom).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("local overrides rejected") };
     assert_eq!(config.listen_addr, "127.0.0.1:0");
@@ -80,13 +94,13 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
 #[tokio::test]
 async fn startup_gates_business_routes_and_uses_only_published_configuration() {
     use axum::{body::{Body, to_bytes}, http::Request};
-    use herdr_bot::{Config, config::Startup};
+    use pi_argonauts::{Config, config::Startup};
     use std::fs;
     use tower::ServiceExt;
 
     let dir = TempDir::new("configuration-only deployment");
     let root = dir.path();
-    let main = root.join("herdr-bot.toml");
+    let main = root.join("pi-argonauts.toml");
     let machine = root.join("local.toml");
     fs::create_dir(root.join("page")).unwrap();
     fs::write(root.join("page/index.html"), "config page").unwrap();
@@ -104,21 +118,31 @@ working_directory = '.'
 script = 'unused.cmd'
 working_directory = '.'
 "#).unwrap();
-    fs::write(root.join("setup.toml"), r#"config.core.chat.toolkit = '/*unset*/'
-config.features.share.temp = '/*unset*/'
-[environment.core.node]
+    fs::write(root.join("setup.toml"), r#"[core.toolkit]
+required = true
+[core.toolkit.config]
+core.agent.toolkit = '/*unset*/'
+[features.share.config]
+features.share.temp = '/*unset*/'
+[core.node]
+required = true
+[core.node.executable]
+type = 'command'
+command = 'node'
+check_params = ['--version']
 "#).unwrap();
     for (id, source) in [
-        ("a", "config.features.share.token = 'hide-alpha'\nconfig.features.share.temp = '/*unset*/'"),
-        ("b", "config.features.share.token = 'hide-beta'\nconfig.features.share.tool = '${features.share.temp}/tool'"),
-        ("c", "config.features.share.password = 'hide-parser-error"),
-        ("d", "config.core.chat.toolkit = 'unauthorized'\nconfig.features.share.other = 'ignored'"),
+        ("a", "[features.share.config]\nfeatures.share.token = 'hide-alpha'\nfeatures.share.temp = '/*unset*/'"),
+        ("b", "[features.share.config]\nfeatures.share.token = 'hide-beta'\nfeatures.share.tool = '${features.share.temp}/tool'"),
+        ("c", "[features.share.config]\nfeatures.share.password = 'hide-parser-error"),
+        ("d", "[features.share.config]\ncore.agent.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
     ] {
         let package = root.join("packages").join(id);
         fs::create_dir_all(&package).unwrap();
         fs::write(package.join("setup.toml"), source).unwrap();
     }
-    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("core pending") };
+    fs::write(&machine, "core.server.listen_addr = 'bad-address'\n").unwrap();
+    let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("invalid listener") };
     assert!(page.listen_addr.ip().is_loopback());
     let app = page.into_router();
     for (method, route) in [("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/operations/start")] {
@@ -127,21 +151,30 @@ config.features.share.temp = '/*unset*/'
     }
     let generated = fs::read_to_string(&machine).unwrap();
     let table: toml::Table = toml::from_str(&generated).unwrap();
-    assert_eq!(table["core"]["chat"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(table["core"]["agent"]["toolkit"].as_str(), Some("/*unset*/"));
     assert_eq!(table["features"]["share"]["tool"].as_str(), Some("${features.share.temp}/tool"));
     assert!(table["features"]["share"].get("token").is_none());
     assert!(table["features"]["share"].get("other").is_none());
     assert!(!root.join("state").exists());
-    let read_config = || {
+    let read_config = |path: &'static str| {
         let router = app.clone();
         async move {
-            let response = router.oneshot(Request::get("/api/config/source").body(Body::empty()).unwrap()).await.unwrap();
+            let peer = "127.0.0.1:49152".parse::<std::net::SocketAddr>().unwrap();
+            let request = Request::get(path).extension(axum::extract::ConnectInfo(peer)).body(Body::empty()).unwrap();
+            let response = router.oneshot(request).await.unwrap();
             assert_eq!(response.status(), 200);
             serde_json::from_slice::<serde_json::Value>(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
         }
     };
+    let environment = read_config("/api/config/environment").await;
+    let dependencies = environment["dependencies"].as_array().unwrap();
+    assert_eq!(dependencies.len(), 1, "{environment}");
+    assert_eq!(dependencies[0]["key"], "core.node");
+    assert_eq!(dependencies[0]["required"], true);
+    assert_eq!(dependencies[0]["checkParams"], serde_json::json!(["--version"]));
+    assert!(dependencies[0].get("probe").is_none());
     let task = |name: &str| serde_json::json!({"tasks":[{
-        "id":"shared", "name":name, "chatName":"{task.name}", "agent":"omp", "taskType":"normal",
+        "id":"shared", "name":name, "harness":"omp", "taskType":"normal",
         "model":"default", "thinking":"default", "skill":null, "prompt":"hide-prompt"
     }]});
     for id in ["a", "b"] {
@@ -151,8 +184,8 @@ config.features.share.temp = '/*unset*/'
     }
     fs::create_dir(root.join("meta-data")).unwrap();
     let broken = root.join("meta-data").join("tasks.json");
-    fs::write(&broken, r#"{"tasks":[{"agent":"hide-invalid-agent"}]}"#).unwrap();
-    let data = read_config().await;
+    fs::write(&broken, r#"{"tasks":[{"harness":"hide-invalid-harness"}]}"#).unwrap();
+    let data = read_config("/api/config/source").await;
     assert_eq!(data["taskIssues"][0]["code"], "tasks-corrupt");
     assert_eq!(data["taskIssues"][0]["path"], serde_json::json!(broken));
     assert_eq!(data["taskIssues"][1], serde_json::json!({
@@ -162,11 +195,11 @@ config.features.share.temp = '/*unset*/'
         ]
     }));
     assert_eq!(fs::read_to_string(&machine).unwrap(), generated);
-    let edited = generated.replace("/*unset*/", "tools");
+    let edited = generated.replace("bad-address", "127.0.0.1:0");
     fs::write(&machine, &edited).unwrap();
     fs::write(&broken, r#"{"tasks":[]}"#).unwrap();
     fs::remove_file(root.join("packages").join("b").join("tasks.json")).unwrap();
-    let repaired = read_config().await;
+    let repaired = read_config("/api/config/source").await;
     assert_eq!(repaired["taskIssues"], serde_json::json!([]));
     assert_eq!(repaired["diagnostics"], data["diagnostics"]);
     assert_eq!(repaired["files"], data["files"]);
@@ -174,13 +207,15 @@ config.features.share.temp = '/*unset*/'
     assert!(!root.join("state").exists());
     assert!(!data.to_string().contains("hide-"));
     let issues = data["diagnostics"].as_array().unwrap();
-    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.chat.toolkit"));
+    assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.server.listen_addr"));
+    assert!(issues.iter().any(|d| d["kind"] == "unset" && d["key"] == "core.agent.toolkit"));
     assert_eq!(issues.iter().filter(|d| d["kind"] == "unset" && d["key"] == "features.share.temp").count(), 1);
     assert!(issues.iter().any(|d| d["kind"] == "conflict" && d["key"] == "features.share.token"));
     let comparison = |key: &str| {
         &issues.iter().find(|d| d["kind"] == "source" && d["key"] == key).unwrap()["comparison"]
     };
-    assert_eq!(comparison("core.chat.toolkit")["state"], "unset");
+    assert_eq!(comparison("core.agent.toolkit")["state"], "unset");
+    assert_eq!(comparison("core.agent.toolkit")["required"], true);
     assert_eq!(comparison("features.share.temp")["localFile"], serde_json::json!(machine));
     assert_eq!(comparison("features.share.temp")["state"], "unset");
     assert_eq!(comparison("features.share.tool")["state"], "dependency");
@@ -190,12 +225,18 @@ config.features.share.temp = '/*unset*/'
     assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::Normal(_)));
 
     for invalid in [
-        "core.chat.toolkit = '${core.roots.missing}'",
-        "core.chat.toolkit = 3",
-        "core.chat.toolkit = '${features.share.temp}'",
-        "core.chat.toolkit = ''",
-        "core.chat.toolkit = 'tools'\ncore.chat.teh_toolkit = 'typo'",
-        "core.chat.toolkit = 'hide-parser-error",
+        "core.agent.toolkit = '${core.roots.missing}'",
+        "core.agent.toolkit = 3",
+        "core.agent.toolkit = '${features.share.temp}'",
+        "core.agent.toolkit = ''",
+    ] {
+        fs::write(&machine, invalid).unwrap();
+        let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("{invalid}") };
+        assert!(config.feature_error("core.agent.toolkit").is_some(), "{invalid}");
+    }
+    for invalid in [
+        "core.agent.toolkit = 'tools'\ncore.agent.teh_toolkit = 'typo'",
+        "core.agent.toolkit = 'hide-parser-error",
     ] {
         fs::write(&machine, invalid).unwrap();
         assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::ConfigOnly(_)), "{invalid}");
@@ -214,7 +255,7 @@ config.features.share.temp = '/*unset*/'
 fn assert_startup_rejected(label: &str, section: &str) {
     let dir = TempDir::new(&format!("herdr config {label}"));
     let config_path = write_config(&dir, section);
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+    let output = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
         .current_dir(common::repo_fixtures_dir().parent().unwrap())
         .arg("--config")
         .arg(&config_path)
@@ -302,14 +343,14 @@ fn p47_local_override_preserves_source_paths_and_rejects_backup_conflicts() {
     std::fs::write(&local, machine).unwrap();
     let backup = local.with_added_extension("pre-agent-host");
     std::fs::write(&backup, "unrelated").unwrap();
-    let error = herdr_bot::Config::load_for_startup(&main).unwrap_err();
+    let error = pi_argonauts::Config::load_for_startup(&main).unwrap_err();
     assert!(format!("{error:#}").contains("machine.toml.pre-agent-host"));
     assert_eq!(std::fs::read_to_string(&main).unwrap(), original);
     assert_eq!(std::fs::read_to_string(&local).unwrap(), machine);
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), "unrelated");
     std::fs::remove_file(&backup).unwrap();
     start(&main, "app");
-    let host = herdr_bot::Config::load(&main).unwrap().agent_host;
+    let host = pi_argonauts::Config::load(&main).unwrap().agent_host;
     let app = &host.implementations["app"].config;
     assert_eq!(app["workspace_name"].as_str(), Some("Local Space"));
     assert_eq!(Path::new(app["app_executable"].as_str().unwrap()), dir.path().join("local/app.exe"));
@@ -375,7 +416,7 @@ fn start(config_path: &Path, active: &str) {
     let target = format!("AgentHost：{active}");
     let observed = config_path.with_extension("imports");
     std::fs::write(&observed, "").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
         .current_dir(common::repo_fixtures_dir().parent().unwrap())
         .arg("--config")
         .arg(&config_path)

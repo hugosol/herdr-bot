@@ -5,16 +5,19 @@ import { startServer, writeSuite } from '../support/support'
 
 const args = ['-e', 'process.stdout.write("first\\n  second\\n"); process.stderr.write("notice\\n")']
 const declaration = `
-[environment.features.node]
-path = '${process.execPath}'
-probe = ${JSON.stringify(args)}
+[features.node.executable]
+type = 'file'
+entry = '${process.execPath}'
+check_params = ${JSON.stringify(args)}
 `
 
 for (const mode of ['normal', 'config-only']) {
   test(`Config checks dependencies only on request and shares both streams without a pattern (${mode})`, async ({ page }, info) => {
     const configOnly = mode === 'config-only'
-    const server = await startServer({ separateCwd: true, firstRunSetup: configOnly
-      ? `[config.core.chat]\ntoolkit = "/*unset*/"\n${declaration}` : '' })
+    const server = await startServer({
+      separateCwd: true, nodePath: configOnly ? './missing/node.exe' : process.execPath,
+      firstRunSetup: `[core.alpha.executable]\ntype = 'file'\nentry = './missing/other-name.exe'\n${configOnly ? declaration : ''}`,
+    })
     try {
       if (!configOnly) {
         const suite = writeSuite(server, { id: 'inspect', name: 'Inspect', harness: 'omp' })
@@ -28,17 +31,40 @@ for (const mode of ['normal', 'config-only']) {
         if (request.url() === `${environment}/check`) checks.push(request.postDataJSON())
       })
       async function open(target: Page) {
-        await target.goto(`${server.baseURL}?layout=expanded`)
+        await target.goto(server.baseURL)
         if (!configOnly) await target.getByRole('tab', { name: 'config', exact: true }).click()
         const panel = target.getByRole('region', { name: '环境依赖' })
         await expect(panel.getByText('尚未检测')).toBeVisible()
         return panel
       }
       const panel = await open(page)
-      const row = panel.getByRole('group', { name: 'features.node', exact: true })
+      const list = panel.getByRole('group', { name: '依赖清单' })
+      const node = list.getByRole('group', { name: 'core.node', exact: true })
+      const entry = list.getByRole('group', { name: 'core.alpha', exact: true })
+      const row = list.getByRole('group', { name: 'features.node', exact: true })
+      const marker = node.getByRole('img', { name: '启动必需' })
+      const names = list.getByRole('group', { name: /^(core|features)\./ }).locator('summary code')
+      await expect(names).toHaveText(['node', 'alpha', 'node'])
+      await expect(marker).toBeVisible()
+      await expect(marker).toHaveText('*')
+      await expect(node.getByRole('img', { name: '用命令验证' })).toHaveAttribute('title', '用命令验证')
+      await expect(entry.getByRole('img', { name: '仅检查入口' })).toHaveAttribute('title', '仅检查入口')
+      await expect(row.getByRole('img', { name: '启动必需' })).toHaveCount(0)
+      await expect(list.getByText('启动必需')).toBeVisible()
+      await expect(list.getByText('用命令验证', { exact: true })).toBeVisible()
+      await expect(list.getByText('仅检查入口', { exact: true })).toBeVisible()
+      await list.screenshot({ path: info.outputPath('dependency-marks.png'), animations: 'disabled' })
+      await node.locator('summary').click()
+      await expect(node.getByText('验证方式')).toBeVisible()
+      await expect(node.getByText('声明来源')).toHaveCount(0)
+      await node.locator('summary').click()
       await expect(row.getByText('未检测', { exact: true })).toBeVisible()
-      await expect(row.getByText(JSON.stringify(args), { exact: true })).toBeVisible()
+      const parameters = row.getByText(JSON.stringify(args), { exact: true })
+      await expect(parameters).toBeHidden()
       await row.locator('summary').click()
+      await expect(parameters).toBeVisible()
+      await expect(row.getByText('声明来源')).toBeVisible()
+      await expect(row.getByText(configOnly ? 'builtin' : 'inspect', { exact: true })).toBeVisible()
       await expect(row.getByLabel('标准输出')).toHaveCount(0)
       const observer = await page.context().newPage()
       const other = await open(observer)
@@ -56,13 +82,24 @@ for (const mode of ['normal', 'config-only']) {
       const initial = await (await page.request.get(environment)).json()
       expect(initial).toMatchObject({ checkedAt: null, running: false })
       expect(initial.dependencies).toContainEqual(expect.objectContaining({
-        key: 'features.node', state: 'unchecked', expectPattern: null, stdout: '', stderr: '',
+        key: 'features.node', state: 'unchecked', checkParams: args, expectPattern: null, stdout: '', stderr: '',
+        required: false, dependencies: [], sources: [configOnly ? 'builtin' : 'inspect'],
+      }))
+      expect(initial.dependencies).toContainEqual(expect.objectContaining({
+        key: 'core.alpha', checkParams: null, required: false, state: 'unchecked',
+      }))
+      expect(initial.dependencies).toContainEqual(expect.objectContaining({
+        key: 'core.node', checkParams: ['--version'], required: true, dependencies: [], sources: ['builtin'], state: 'unchecked',
       }))
       expect(checks).toEqual([])
       await panel.screenshot({ path: info.outputPath('before-check.png'), animations: 'disabled' })
       await start.click()
       if (!configOnly) await dialog.getByRole('button', { name: '确认并检查' }).click()
       await expect(row.getByText('通过', { exact: true })).toBeVisible()
+      await expect(entry.getByText('检测失败', { exact: true })).toBeVisible()
+      await expect(node.getByText(configOnly ? '检测失败' : '通过', { exact: true })).toBeVisible()
+      await expect(marker).toBeVisible()
+      await expect(names).toHaveText(['node', 'alpha', 'node'])
       await expect(row.getByLabel('标准输出')).toBeVisible()
       await expect(row.getByLabel('标准错误')).toBeVisible()
       expect(await row.getByLabel('标准输出').textContent()).toBe('first\n  second\n')

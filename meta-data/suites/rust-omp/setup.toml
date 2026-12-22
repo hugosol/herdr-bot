@@ -1,20 +1,28 @@
-[config.features.suite.skills]
-matt_pocock = "/*unset*/"
-matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
+[features.suite.skills.matt_pocock.config]
+features.suite.skills.matt_pocock = "/*unset*/"
 
-[config.features.suite.mcp]
-codebase_memory_mcp = "/*unset*/"
+[features.suite.skills.matt_pocock_skills.config]
+features.suite.skills.matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
 
-[config.features.suite.dap]
-codelldb = "/*unset*/"
+[features.codebase-memory-mcp.executable]
+type = "file"
+entry = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
 
-[environment.features.codebase-memory-mcp]
-path = "${features.suite.mcp.codebase_memory_mcp}/codebase-memory-mcp.exe"
+[features.codebase-memory-mcp.config]
+features.suite.mcp.codebase_memory_mcp = "/*unset*/"
 
-[environment.features.actionbook-mcp]
+[features.actionbook-mcp.executable]
+type = "command"
+command = "actionbook-mcp"
 
-[environment.features.rust-analyzer]
-probe = ["--version"]
+[features.rust-analyzer.executable]
+type = "command"
+command = "rust-analyzer"
+check_params = ["--version"]
 
-[environment.features.codelldb]
-path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+[features.codelldb.executable]
+type = "file"
+entry = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
+
+[features.codelldb.config]
+features.suite.dap.codelldb = "/*unset*/"

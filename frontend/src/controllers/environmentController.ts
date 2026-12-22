@@ -2,9 +2,10 @@ export type CheckState = 'unchecked' | 'passed' | 'failed' | 'blocked' | 'invali
 export type Dependency = {
   key: string
   entry: string
-  probe: string[] | null
+  checkParams: string[] | null
   expectPattern: string | null
-  requires: string[]
+  required: boolean
+  dependencies: string[]
   sources: string[]
   thirdParty: boolean
   state: CheckState
@@ -12,7 +13,7 @@ export type Dependency = {
   stdout: string
   stderr: string
 }
-type SuiteCheck = { id: string; name: string; requires: string[]; issues: string[]; state: CheckState }
+type SuiteCheck = { id: string; name: string; dependencies: string[]; issues: string[]; state: CheckState }
 export type EnvironmentSnapshot = {
   running: boolean
   checkedAt: number | null
@@ -31,20 +32,21 @@ const isState = (value: unknown): value is CheckState =>
 
 function isDependency(value: unknown): value is Dependency {
   return isObject(value) && typeof value.key === 'string' && typeof value.entry === 'string' &&
-    (value.probe === null || isStringArray(value.probe)) &&
+    (value.checkParams === null || isStringArray(value.checkParams)) &&
     (value.expectPattern === null || typeof value.expectPattern === 'string') &&
-    isStringArray(value.requires) && isStringArray(value.sources) && typeof value.thirdParty === 'boolean' &&
+    typeof value.required === 'boolean' && isStringArray(value.dependencies) &&
+    isStringArray(value.sources) && typeof value.thirdParty === 'boolean' &&
     isState(value.state) && (value.message === null || typeof value.message === 'string') &&
     typeof value.stdout === 'string' && typeof value.stderr === 'string'
 }
 
 function isSuiteCheck(value: unknown): value is SuiteCheck {
   return isObject(value) && typeof value.id === 'string' && typeof value.name === 'string' &&
-    isStringArray(value.requires) && isStringArray(value.issues) && isState(value.state)
+    isStringArray(value.dependencies) && isStringArray(value.issues) && isState(value.state)
 }
 
 export function needsConfirmation(item: Dependency) {
-  return item.thirdParty && item.probe !== null && item.state !== 'invalid'
+  return item.thirdParty && item.checkParams !== null && item.state !== 'invalid'
 }
 
 function isSnapshot(value: unknown): value is EnvironmentSnapshot {

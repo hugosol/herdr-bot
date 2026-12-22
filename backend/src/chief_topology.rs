@@ -1,4 +1,4 @@
-//! Chief-rooted Chat topology: which Chat a chief dispatched, with the
+//! Chief-rooted Agent topology: which Agent a chief dispatched, with the
 //! delegation/run identity needed for query and display.
 //!
 //! This is a projection, not a resume prerequisite. The durable data lives in
@@ -21,24 +21,24 @@ pub(crate) const TOPOLOGY_VERSION: u8 = VERSION;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ChatTopology {
+struct AgentTopology {
     version: u8,
     /// One-time projection backfill from the independent records. A missing or
     /// older file is false and triggers a full scan; later reads only merge the
     /// journal for new dispatches.
     #[serde(default)]
     backfilled: bool,
-    chats: BTreeMap<String, ChatNode>,
+    agents: BTreeMap<String, AgentNode>,
 }
 
-/// One dispatched Chat. `root` and `parent` are materialized so a tree can be
+/// One dispatched Agent. `root` and `parent` are materialized so a tree can be
 /// rendered without walking delegation records.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ChatNode {
-    pub(crate) chat_id: String,
+pub(crate) struct AgentNode {
+    pub(crate) agent_id: String,
     pub(crate) root: String,
-    pub(crate) parent: ChatParent,
+    pub(crate) parent: AgentParent,
     pub(crate) delegation_id: String,
     pub(crate) source_task_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,8 +49,8 @@ pub(crate) struct ChatNode {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub(crate) enum ChatParent {
-    Chief { chat_id: String },
+pub(crate) enum AgentParent {
+    Chief { agent_id: String },
     Task { run_id: String, node_id: String, execution_id: String },
 }
 
@@ -62,7 +62,7 @@ pub(crate) struct Topology {
 impl Topology {
     pub(crate) fn new(config: &Config, clock: Arc<dyn Clock>) -> Self {
         let file = match &config.pi_durable {
-            Some(durable) => durable.data_directory.join("chat-topology.json"),
+            Some(durable) => durable.data_directory.join("agent-topology.json"),
             None => config.data_directory.join("session-history.topology.json"),
         };
         Self { file, clock }
@@ -71,22 +71,22 @@ impl Topology {
     fn access<T>(
         &self,
         write: bool,
-        action: impl FnOnce(&mut ChatTopology) -> io::Result<(T, bool)>,
+        action: impl FnOnce(&mut AgentTopology) -> io::Result<(T, bool)>,
     ) -> io::Result<T> {
         FileStore.with(std::slice::from_ref(&self.file), |access| {
             let mut topology = match access.read(&self.file) {
                 Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => ChatTopology {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => AgentTopology {
                     version: VERSION,
                     backfilled: false,
-                    chats: BTreeMap::new(),
+                    agents: BTreeMap::new(),
                 },
                 Err(error) => return Err(error),
             };
             if topology.version != VERSION {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "unsupported chat topology version",
+                    "unsupported agent topology version",
                 ));
             }
             let (result, changed) = action(&mut topology)?;
@@ -103,13 +103,13 @@ impl Topology {
         })?
     }
 
-    /// Idempotent: an existing Chat keeps its original edge and timestamp.
-    pub(crate) fn upsert(&self, mut node: ChatNode) -> io::Result<()> {
+    /// Idempotent: an existing Agent keeps its original edge and timestamp.
+    pub(crate) fn upsert(&self, mut node: AgentNode) -> io::Result<()> {
         self.access(true, |topology| {
-            let inserted = !topology.chats.contains_key(&node.chat_id);
+            let inserted = !topology.agents.contains_key(&node.agent_id);
             if inserted {
                 node.created_at = self.clock.unix_millis();
-                topology.chats.insert(node.chat_id.clone(), node);
+                topology.agents.insert(node.agent_id.clone(), node);
             }
             Ok(((), inserted))
         })
@@ -117,13 +117,13 @@ impl Topology {
 
     /// Backfill missing nodes from the independent records; never overwrites an
     /// edge that a live dispatch already wrote.
-    pub(crate) fn merge(&self, nodes: Vec<ChatNode>) -> io::Result<()> {
+    pub(crate) fn merge(&self, nodes: Vec<AgentNode>) -> io::Result<()> {
         self.access(true, |topology| {
             let mut changed = false;
             for mut node in nodes {
-                if !topology.chats.contains_key(&node.chat_id) {
+                if !topology.agents.contains_key(&node.agent_id) {
                     node.created_at = self.clock.unix_millis();
-                    topology.chats.insert(node.chat_id.clone(), node);
+                    topology.agents.insert(node.agent_id.clone(), node);
                     changed = true;
                 }
             }
@@ -137,13 +137,13 @@ impl Topology {
 
     /// One-time (per file) historical scan. The marker is written even when the
     /// records are empty, so later requests never re-read every Run.
-    pub(crate) fn backfill(&self, nodes: Vec<ChatNode>) -> io::Result<()> {
+    pub(crate) fn backfill(&self, nodes: Vec<AgentNode>) -> io::Result<()> {
         self.access(true, |topology| {
             let mut changed = !topology.backfilled;
             for mut node in nodes {
-                if !topology.chats.contains_key(&node.chat_id) {
+                if !topology.agents.contains_key(&node.agent_id) {
                     node.created_at = self.clock.unix_millis();
-                    topology.chats.insert(node.chat_id.clone(), node);
+                    topology.agents.insert(node.agent_id.clone(), node);
                     changed = true;
                 }
             }
@@ -152,11 +152,11 @@ impl Topology {
         })
     }
 
-    pub(crate) fn view(&self, root: Option<&str>) -> io::Result<Vec<ChatNode>> {
+    pub(crate) fn view(&self, root: Option<&str>) -> io::Result<Vec<AgentNode>> {
         self.access(false, |topology| {
             Ok((
                 topology
-                    .chats
+                    .agents
                     .values()
                     .filter(|node| root.map_or(true, |root| node.root == root))
                     .cloned()

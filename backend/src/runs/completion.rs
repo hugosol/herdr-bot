@@ -1,8 +1,8 @@
-//! Host-side Chat closure shared by native auto_close.
+//! Host-side Agent closure shared by native auto_close.
 use super::*;
 
-pub(crate) async fn close_chat_sessions(state: &AppState, chat_id: &str) -> Result<usize, (&'static str, String)> {
-    let targets = state.sessions.targets_for_chat(chat_id).await
+pub(crate) async fn close_agent_sessions(state: &AppState, agent_id: &str) -> Result<usize, (&'static str, String)> {
+    let targets = state.sessions.targets_for_agent(agent_id).await
         .map_err(|error| (error.code(), error.message()))?;
     let mut closed = 0;
     let mut first_error = None;

@@ -21,13 +21,13 @@ import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSe
 const SERVER_TIME = 1_700_000_000_000
 
 /** wire 形状的会话视图：缺省是在线、工作中的会话。 */
-function wireSession(chatId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
+function wireSession(agentId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
-    agentType: 'omp',
+    agentId,
+    sessionId: `native-${agentId}`,
+    harness: 'omp',
     displayName: sessionName,
-    cwd: `E:\\work\\${chatId}`,
+    cwd: `E:\\work\\${agentId}`,
     online: true,
     state: 'working',
     ...overrides,
@@ -36,7 +36,7 @@ function wireSession(chatId: string, sessionName: string, overrides: Record<stri
 
 /** 一帧 `snapshot` / `shutdown` 里的关机状态。 */
 function shutdownFrame(monitored: string[]) {
-  return { phase: 'none', monitoredChatIds: monitored, serverTime: SERVER_TIME }
+  return { phase: 'none', monitoredAgentIds: monitored, serverTime: SERVER_TIME }
 }
 
 /** 一个已打开的页面：它的容器，以及它自己那条观察连接的假 `EventSource`。 */
@@ -84,8 +84,8 @@ describe('多页面经由各自的观察连接收敛', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
-          return Response.json({ chats: [] })
+        if (String(input) === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
+          return Response.json({ agents: [] })
         }
         const body = typeof init?.body === 'string' ? init.body : null
         calls.push({ url: String(input), body })
@@ -104,8 +104,8 @@ describe('多页面经由各自的观察连接收敛', () => {
     const user = userEvent.setup()
     const pageA = openPage()
     const pageB = openPage()
-    await user.click(within(pageA.container).getByTestId('tab-sessions'))
-    await user.click(within(pageB.container).getByTestId('tab-sessions'))
+    await user.click(within(pageA.container).getByTestId('tab-agent'))
+    await user.click(within(pageB.container).getByTestId('tab-agent'))
 
     // 两页各自的观察连接各收到首帧快照。
     const snapshot = {
@@ -121,7 +121,7 @@ describe('多页面经由各自的观察连接收敛', () => {
     await user.click(card(pageA, '会话甲').getByTestId('monitor-button'))
     expect(calls).toHaveLength(1)
     expect(calls[0].url).toBe('/api/shutdown/monitor')
-    expect(calls[0].body).toBe(JSON.stringify({ chatId: 'a', selected: true }))
+    expect(calls[0].body).toBe(JSON.stringify({ agentId: 'a', selected: true }))
     // 回执不参与业务展示：两页都还没变色，另一页也没有任何命令回执。
     expect(card(pageA, '会话甲').getByTestId('monitor-button')).toHaveAttribute('data-selected', 'false')
     expect(card(pageB, '会话甲').getByTestId('monitor-button')).toHaveAttribute('data-selected', 'false')
@@ -139,7 +139,7 @@ describe('多页面经由各自的观察连接收敛', () => {
     // 第二页也设置一个监听：命令由第二页发出，两页仍各自经自己的观察连接收敛同一份集合。
     await user.click(card(pageB, '会话乙').getByTestId('monitor-button'))
     expect(calls).toHaveLength(2)
-    expect(calls[1].body).toBe(JSON.stringify({ chatId: 'b', selected: true }))
+    expect(calls[1].body).toBe(JSON.stringify({ agentId: 'b', selected: true }))
     act(() => {
       pageA.source.emit('shutdown', { shutdown: shutdownFrame(['a', 'b']) })
       pageB.source.emit('shutdown', { shutdown: shutdownFrame(['a', 'b']) })
@@ -164,7 +164,7 @@ describe('多页面经由各自的观察连接收敛', () => {
     // 一页撤销监听（撤销的正是那个已离线的成员）：回执回到这一页，两页仍各自收敛。
     await user.click(card(pageA, '会话甲').getByTestId('monitor-button'))
     expect(calls).toHaveLength(3)
-    expect(calls[2].body).toBe(JSON.stringify({ chatId: 'a', selected: false }))
+    expect(calls[2].body).toBe(JSON.stringify({ agentId: 'a', selected: false }))
     act(() => pageA.source.emit('shutdown', { shutdown: shutdownFrame(['b']) }))
     expect(within(pageA.container).getByTestId('monitoring-summary')).toHaveTextContent('1 个')
     expect(card(pageA, '会话甲').queryByTestId('monitor-button')).toBeNull()
@@ -176,8 +176,8 @@ describe('多页面经由各自的观察连接收敛', () => {
 
     // 登记清除：移除登记，并把不再存在的成员移出集合同步反映于两页。
     act(() => {
-      pageA.source.emit('remove', { chatId: 'a', sessionId: 'native-a', agentType: 'omp' })
-      pageB.source.emit('remove', { chatId: 'a', sessionId: 'native-a', agentType: 'omp' })
+      pageA.source.emit('remove', { agentId: 'a', sessionId: 'native-a', harness: 'omp' })
+      pageB.source.emit('remove', { agentId: 'a', sessionId: 'native-a', harness: 'omp' })
     })
     for (const page of [pageA, pageB]) {
       expect(within(page.container).getAllByTestId('session-name').map((node) => node.textContent)).toEqual([

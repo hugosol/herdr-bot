@@ -23,7 +23,7 @@ use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Roots;
-pub(crate) use catalog::{Catalog, valid_key};
+pub(crate) use catalog::{Catalog, core_reference, valid_key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,7 +39,7 @@ pub(crate) enum State {
 pub(crate) struct SuiteStatus {
     pub id: String,
     pub name: String,
-    pub requires: Vec<String>,
+    pub dependencies: Vec<String>,
     pub issues: Vec<String>,
     pub state: State,
 }
@@ -49,10 +49,11 @@ pub(crate) struct SuiteStatus {
 struct DependencyStatus {
     key: String,
     entry: PathBuf,
-    probe: Option<Vec<String>>,
+    check_params: Option<Vec<String>>,
     expect_pattern: Option<String>,
-    requires: BTreeSet<String>,
-    sources: BTreeSet<String>,
+    dependencies: BTreeSet<String>,
+    required: bool,
+    sources: Vec<String>,
     third_party: bool,
     state: State,
     message: Option<String>,
@@ -71,7 +72,7 @@ impl DependencyStatus {
             return;
         };
         self.state = State::Passed;
-        let Some(args) = &self.probe else { return };
+        let Some(args) = &self.check_params else { return };
         let output = probe::run(&program, args).await;
         self.stdout = output.stdout;
         self.stderr = output.stderr;
@@ -111,6 +112,9 @@ fn locate(entry: &Path) -> Option<PathBuf> {
     }
     for directory in std::env::split_paths(&std::env::var_os("PATH")?).filter(|p| p.is_absolute()) {
         let path = directory.join(entry);
+        if executable(&path) {
+            return Some(path);
+        }
         #[cfg(windows)]
         for extension in std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into()).split(';')
         {
@@ -120,10 +124,6 @@ fn locate(entry: &Path) -> Option<PathBuf> {
             if executable(&candidate) {
                 return Some(candidate);
             }
-        }
-        #[cfg(unix)]
-        if executable(&path) {
-            return Some(path);
         }
     }
     None
@@ -146,9 +146,9 @@ impl Report {
         let mut confirmation = None;
         for (key, dep) in &catalog.dependencies {
             let declaration = &dep.declaration;
-            let third_party = dep.sources.iter().any(|source| source != "产品");
+            let third_party = dep.sources.iter().any(Option::is_some);
             let error = dep.error.as_ref().or(dep.check_error.as_ref());
-            if third_party && declaration.probe.is_some() && error.is_none() {
+            if third_party && declaration.check_params.is_some() && error.is_none() {
                 confirmation.get_or_insert_with(|| {
                     crate::herdr::secure_id().expect("environment confirmation nonce")
                 });
@@ -156,10 +156,11 @@ impl Report {
             dependencies.push(DependencyStatus {
                 key: key.clone(),
                 entry: dep.entry.clone(),
-                probe: declaration.probe.clone(),
+                check_params: declaration.check_params.clone(),
                 expect_pattern: declaration.expect_pattern.clone(),
-                requires: declaration.requires.clone(),
-                sources: dep.sources.clone(),
+                dependencies: declaration.dependencies.clone(),
+                required: declaration.required,
+                sources: dep.sources.iter().map(|id| id.as_deref().unwrap_or("builtin").to_owned()).collect(),
                 third_party,
                 state: if error.is_some() { State::Invalid } else { State::Unchecked },
                 message: error.cloned(),
@@ -190,7 +191,7 @@ impl Report {
                 if item.state != State::Passed {
                     continue;
                 }
-                if let Some(missing) = item.requires.iter().find(|k| status.get(*k) != Some(&State::Passed)) {
+                if let Some(missing) = item.dependencies.iter().find(|k| status.get(*k) != Some(&State::Passed)) {
                     item.state = State::Blocked;
                     item.message = Some(format!("自身检查通过，依赖 {missing} 未满足"));
                     status.insert(item.key.clone(), item.state);
@@ -203,13 +204,13 @@ impl Report {
         }
         for suite in &mut self.suites {
             if let Some(group) = catalog.suites.get(&suite.id) {
-                suite.requires.extend(group.keys.iter().cloned());
+                suite.dependencies.extend(group.keys.iter().cloned());
                 suite.issues.extend(group.errors.iter().cloned());
                 suite.issues.extend(group.settings.iter().map(|s| format!("配置未满足：{s}")));
             }
-            suite.requires.sort();
-            suite.requires.dedup();
-            for key in &suite.requires {
+            suite.dependencies.sort();
+            suite.dependencies.dedup();
+            for key in &suite.dependencies {
                 if !status.contains_key(key) {
                     suite.issues.push(format!("未声明依赖：{key}"));
                 }
@@ -218,7 +219,7 @@ impl Report {
                 State::Invalid
             } else if self.checked_at.is_none() {
                 State::Unchecked
-            } else if suite.requires.iter().all(|k| status.get(k) == Some(&State::Passed)) {
+            } else if suite.dependencies.iter().all(|k| status.get(k) == Some(&State::Passed)) {
                 State::Passed
             } else {
                 State::Blocked
@@ -292,7 +293,7 @@ fn local(peer: SocketAddr, headers: &HeaderMap) -> bool {
         let Ok(host) = host.to_str() else { return false };
         let Ok(authority) = host.parse::<axum::http::uri::Authority>() else { return false };
         let name = authority.host().trim_matches(['[', ']']);
-        if !matches!(name, "localhost" | "herdr-bot.local")
+        if !matches!(name, "localhost" | "pi-argonauts.local")
             && !name.parse().is_ok_and(crate::sessions::is_local_source)
         {
             return false;

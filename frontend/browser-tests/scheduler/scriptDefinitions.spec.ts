@@ -29,7 +29,7 @@ test.afterEach(async ({ browser }, info) => {
     })
     const root = path.resolve(import.meta.dirname, '../../..')
     const target = process.env.CARGO_TARGET_DIR ?? path.join(root, 'backend/target')
-    const files = ['frontend/bun.lock', 'backend/Cargo.lock', 'backend/src/scheduler/mod.rs', 'backend/src/scheduler/maps/mod.rs', 'backend/src/scheduler/bots/mod.rs', 'backend/src/runs/scripts.rs', 'backend/src/runs/preflight.rs', 'frontend/src/scheduler/bots/BotTargetSelect.tsx', 'frontend/src/scheduler/maps/MapNodeDetails.tsx', 'frontend/src/scheduler/maps/NodeSettings.tsx', 'frontend/src/scheduler/SchedulerPanel.tsx', 'frontend/src/controllers/schedulerController.ts', 'backend/src/controllers/scheduler_controller.rs', 'frontend/src/controllers/botController.ts', 'backend/src/controllers/bots_controller.rs', 'frontend/browser-tests/scheduler/scriptDefinitions.spec.ts', 'backend/static/index.html', ...fs.readdirSync(path.join(root, 'backend/static/assets')).map(file => `backend/static/assets/${file}`), path.join(target, 'debug/herdr-bot.exe')]
+    const files = ['frontend/bun.lock', 'backend/Cargo.lock', 'backend/src/scheduler/mod.rs', 'backend/src/scheduler/maps/mod.rs', 'backend/src/scheduler/bots/mod.rs', 'backend/src/runs/scripts.rs', 'backend/src/runs/preflight.rs', 'frontend/src/scheduler/bots/BotTargetSelect.tsx', 'frontend/src/scheduler/maps/MapNodeDetails.tsx', 'frontend/src/scheduler/maps/NodeSettings.tsx', 'frontend/src/scheduler/SchedulerPanel.tsx', 'frontend/src/controllers/schedulerController.ts', 'backend/src/controllers/scheduler_controller.rs', 'frontend/src/controllers/botController.ts', 'backend/src/controllers/bots_controller.rs', 'frontend/browser-tests/scheduler/scriptDefinitions.spec.ts', 'backend/static/index.html', ...fs.readdirSync(path.join(root, 'backend/static/assets')).map(file => `backend/static/assets/${file}`), path.join(target, 'debug/pi-argonauts.exe')]
     record.files = files.map(file => ({ file, sha256: createHash('sha256').update(fs.readFileSync(path.resolve(root, file))).digest('hex') }))
   } finally {
     try {
@@ -81,7 +81,7 @@ for (const capability of ['create-blank-bot.ts', 'save-bot-guides.ts', 'custom/d
 test(`P30 ${capability} is maintained and reloaded without copying Task or Map configuration`, async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', chatName: '{chat.no}', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasksBefore = await taskResponse.json()
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')
@@ -89,7 +89,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   fs.mkdirSync(maps, { recursive: true })
   const child = { title: '页面 Map 目标', description: '', nodes: {} }
   fs.writeFileSync(path.join(maps, 'page-child.json'), JSON.stringify(child))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-bot').click()
   await page.getByRole('button', { name: '新增 Bot', exact: true }).click()
   await page.getByLabel('Bot ID', { exact: true }).fill('script-page-only')
@@ -107,7 +107,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   const first = await readBot(page)
   expect(first.content).toEqual({ ...guides, script: capability })
   await evidence(page, info, 'created-empty-guides', first)
-  await page.getByTestId('tab-sessions').click()
+  await page.getByTestId('tab-agent').click()
   await reopenBot(page)
   expect(JSON.parse(await json.inputValue())).toEqual(first.content)
 
@@ -152,18 +152,18 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
 
 // P30/P32 definition partition. A script node has no ordinary Task/manager
 // binding, consumes named materials rather than input, and cannot be configured
-// to await manual approval or close a nonexistent Chat. A UI-only restriction
+// to await manual approval or close a nonexistent Agent. A UI-only restriction
 // is insufficient: submit each illegal policy through real HTTP and compare
 // the public definition plus original file bytes after every refusal.
-test('P30 P32 scheduler saves empty-input script nodes and refuses Chat-only policy through HTTP', async ({ page }, info) => {
+test('P30 P32 scheduler saves empty-input script nodes and refuses Agent-only policy through HTTP', async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
   const bots = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(bots, { recursive: true }); fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(bots, 'only-script.json'), JSON.stringify({ id: 'script-page-only', ...guides, script: 'create-blank-bot.ts' }))
   const mapFile = path.join(maps, 'script-page.json')
-  fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', nodes: { script: { title: '文件业务', bot_id: 'draft-unbound', input: '', zone: 'test/script', blocked_by: [] } } }))
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', nodes: { script: { title: '文件业务', bot_id: 'draft-unbound', input: '', dock: 'test/script', blocked_by: [] } } }))
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '文件业务 script', exact: true }).click()
@@ -179,7 +179,7 @@ test('P30 P32 scheduler saves empty-input script nodes and refuses Chat-only pol
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
   const before = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/script-page.json`)).json()
-  expect(before.nodes.script).toEqual({ title: '文件业务', bot_id: 'script-page-only', input: '', input_rule: [], output_rule: [], auto_approved: true, auto_close: false, end_node: false, zone: 'test/script', blocked_by: [] })
+  expect(before.nodes.script).toEqual({ title: '文件业务', bot_id: 'script-page-only', input: '', input_rule: [], output_rule: [], auto_approved: true, auto_close: false, end_node: false, dock: 'test/script', blocked_by: [] })
   await page.reload()
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
@@ -212,10 +212,10 @@ test('P32 existing script policy conflict retains original values until the user
   const bots = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(bots, { recursive: true }); fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(bots, 'repair-script.json'), JSON.stringify({ id: 'repair-script', ...guides, script: 'create-blank-bot.ts' }))
-  const node = { title: '修正策略', bot_id: 'repair-script', input: '', zone: 'test/script', blocked_by: [], auto_approved: false, auto_close: true, manager_task_id: 'old-manager' }
+  const node = { title: '修正策略', bot_id: 'repair-script', input: '', dock: 'test/script', blocked_by: [], auto_approved: false, auto_close: true, manager_task_id: 'old-manager' }
   const mapFile = path.join(maps, 'repair-script.json'), original = JSON.stringify({ title: '显式修正脚本策略', description: '', nodes: { script: node } })
   fs.writeFileSync(mapFile, original)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '显式修正脚本策略', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '修正策略 script', exact: true }).click()
@@ -233,7 +233,7 @@ test('P32 existing script policy conflict retains original values until the user
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
   const saved = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/repair-script.json`)).json()
-  expect(saved.nodes.script).toEqual({ title: '修正策略', bot_id: 'repair-script', input: '', zone: 'test/script', blocked_by: [], auto_approved: true, auto_close: false, end_node: false, input_rule: [], output_rule: [] })
+  expect(saved.nodes.script).toEqual({ title: '修正策略', bot_id: 'repair-script', input: '', dock: 'test/script', blocked_by: [], auto_approved: true, auto_close: false, end_node: false, input_rule: [], output_rule: [] })
   expect(server.herdrCalls()).toEqual([])
   await evidence(page, info, 'script-explicitly-repaired', saved)
 })

@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use common::sse::{SseConnection, SseFrame};
 use common::{HttpResponse, TestServer, post_json_over_tcp, post_over_tcp};
-use herdr_bot::PowerOff;
-use herdr_bot::sessions::SessionsState;
+use pi_argonauts::PowerOff;
+use pi_argonauts::sessions::SessionsState;
 use serde_json::{Value, json};
 
 /// 记录型关机动作：只记录调用次数，**绝不**接触系统关机。
@@ -30,7 +30,7 @@ struct RecordingPowerOff {
 }
 
 impl PowerOff for RecordingPowerOff {
-    fn power_off(&self) -> Result<(), herdr_bot::PowerOffFailure> {
+    fn power_off(&self) -> Result<(), pi_argonauts::PowerOffFailure> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
@@ -56,7 +56,7 @@ impl Panel {
         let double = Arc::new(RecordingPowerOff {
             calls: AtomicUsize::new(0),
         });
-        let (app, _state) = herdr_bot::app_with_state(&config, double.clone(), sessions);
+        let (app, _state) = pi_argonauts::app_with_state(&config, double.clone(), sessions);
         Self {
             server: TestServer::start_app(app).await,
             double,
@@ -82,20 +82,20 @@ impl Panel {
     }
 
     /// 注册一个会话（可选带上一个很长的 cwd，用来把帧撑大）。
-    async fn register(&self, session_id: &str, cwd: &str) -> common::ChatCredentials {
-        common::ChatCredentials::register(self.addr(), session_id, json!({"cwd": cwd, "agentType": "pi"})).await
+    async fn register(&self, session_id: &str, cwd: &str) -> common::AgentCredentials {
+        common::AgentCredentials::register(self.addr(), session_id, json!({"cwd": cwd, "harness": "pi"})).await
     }
 
-    /// 上报一次 agent 状态。
-    async fn state(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
-        chat.event(self.addr(), "state", Some(json!({"value": value}))).await
+    /// 上报一次 Session 状态。
+    async fn state(&self, agent: &common::AgentCredentials, value: &str) -> HttpResponse {
+        agent.event(self.addr(), "state", Some(json!({"value": value}))).await
     }
 
     /// 提交一次监听命令：明确的目标选中值。
-    async fn monitor(&self, chat: &common::ChatCredentials, selected: bool) -> HttpResponse {
+    async fn monitor(&self, agent: &common::AgentCredentials, selected: bool) -> HttpResponse {
         self.post_json(
             "/api/shutdown/monitor",
-            json!({ "chatId": chat.chat_id, "selected": selected }),
+            json!({ "agentId": agent.agent_id, "selected": selected }),
         )
         .await
     }
@@ -141,7 +141,7 @@ fn shutdown_of(response: &HttpResponse) -> Value {
 
 /// 权威监听集合（顺序稳定：升序）。
 fn monitored_ids(view: &Value) -> Vec<String> {
-    view["monitoredChatIds"]
+    view["monitoredAgentIds"]
         .as_array()
         .unwrap_or_else(|| panic!("监听集合必须可读：{view}"))
         .iter()
@@ -150,21 +150,21 @@ fn monitored_ids(view: &Value) -> Vec<String> {
 }
 
 /// 会话视图里的某个会话。
-fn session_of(sessions: &[Value], chat: &common::ChatCredentials) -> Value {
+fn session_of(sessions: &[Value], agent: &common::AgentCredentials) -> Value {
     sessions
         .iter()
-        .find(|session| session["chatId"] == chat.chat_id)
+        .find(|session| session["agentId"] == agent.agent_id)
         .cloned()
-        .unwrap_or_else(|| panic!("首帧里应有 Chat {}：{sessions:?}", chat.chat_id))
+        .unwrap_or_else(|| panic!("首帧里应有 Agent {}：{sessions:?}", agent.agent_id))
 }
 
 /// 验收 P29、P46：断线期间另一个调用者改变了监听与安排，重连的**首帧**同时给出会话与关机的当下
 /// 完整状态；之后关机变化仍是携带完整状态的独立事件，字段与顺序稳定。
 #[tokio::test]
-async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_then_complete_events() {
+async fn a_reconnecting_reader_recovers_both_domains_in_the_first_frame_and_then_complete_events() {
     let panel = Panel::start(30).await;
-    let chat = panel.register("s-1", "C:\\work").await;
-    assert_eq!(panel.state(&chat, "working").await.status, 200);
+    let agent = panel.register("s-1", "C:\\work").await;
+    assert_eq!(panel.state(&agent, "working").await.status, 200);
 
     // 第一个读者：首帧同时带会话快照与关机状态。
     let (mut first_reader, first_frame) = panel.observe().await;
@@ -179,15 +179,15 @@ async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_the
     assert!(monitored_ids(&initial).is_empty());
 
     // 监听变化由独立命名事件 `shutdown` 承载，且携带**完整**关机状态。
-    assert_eq!(first_data["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(first_data["sessions"][0]["agentId"], agent.agent_id);
     assert_eq!(first_data["sessions"][0]["sessionId"], "s-1");
-    assert_eq!(panel.monitor(&chat, true).await.status, 200);
+    assert_eq!(panel.monitor(&agent, true).await.status, 200);
     let monitored = first_reader.next_event("shutdown").await;
     let view = shutdown_payload(&monitored);
-    assert_eq!(monitored_ids(&view), vec![chat.chat_id.clone()]);
+    assert_eq!(monitored_ids(&view), vec![agent.agent_id.clone()]);
     // 没有安排时状态就是「没有安排」：可空字段（安排标识、截止时间）按契约缺省即省略，
     // 而不是留着上一个安排的值——其余字段必须齐全，顺序稳定。
-    for field in ["monitoredChatIds", "phase", "serverTime"] {
+    for field in ["monitoredAgentIds", "phase", "serverTime"] {
         assert!(
             monitored.raw.contains(field),
             "关机变化必须是完整状态，缺字段 {field}：{}",
@@ -201,7 +201,7 @@ async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_the
     );
     let position = |field: &str| monitored.raw.find(field).expect("字段在帧里");
     assert!(
-        position("monitoredChatIds") < position("phase")
+        position("monitoredAgentIds") < position("phase")
             && position("phase") < position("serverTime"),
         "字段顺序必须稳定：{}",
         monitored.raw
@@ -214,7 +214,7 @@ async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_the
 
     // 这个读者断线，于是漏掉接下来发生的变化：会话进入等待输入 → 形成安排；随后被全局取消。
     drop(first_reader);
-    assert_eq!(panel.state(&chat, "awaiting-input").await.status, 200);
+    assert_eq!(panel.state(&agent, "awaiting-input").await.status, 200);
     let arranged = panel.authoritative().await;
     assert_eq!(arranged["phase"], json!("counting-down"), "{arranged}");
     assert!(arranged["deadline"].is_u64(), "截止时间可观察：{arranged}");
@@ -234,7 +234,7 @@ async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_the
         .cloned()
         .unwrap_or_default();
     assert_eq!(
-        session_of(&sessions, &chat)["state"],
+        session_of(&sessions, &agent)["state"],
         json!("awaiting-input"),
         "会话那一半也收敛到当下：{sessions:?}"
     );
@@ -251,7 +251,7 @@ async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_the
     assert_ne!(restarted_view["arrangementId"], recovered["arrangementId"]);
     assert!(restarted_view["deadline"].is_u64());
     for field in [
-        "monitoredChatIds",
+        "monitoredAgentIds",
         "arrangementId",
         "phase",
         "deadline",
@@ -265,7 +265,7 @@ async fn a_reconnecting_reader_recovers_chath_domains_in_the_first_frame_and_the
     }
     let restart_position = |field: &str| restarted.raw.find(field).expect("字段在帧里");
     assert!(
-        restart_position("monitoredChatIds") < restart_position("arrangementId")
+        restart_position("monitoredAgentIds") < restart_position("arrangementId")
             && restart_position("arrangementId") < restart_position("phase")
             && restart_position("phase") < restart_position("deadline")
             && restart_position("deadline") < restart_position("serverTime"),

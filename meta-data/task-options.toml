@@ -2,13 +2,13 @@
 # 模型与初始 Skill 的 id 是 Task 保存的稳定标识；label 只影响显示。
 # 固定扩展按执行角色加载；其余既有入口仅作资源位置参考，不再作为 Task 勾选项或运行时选择。
 # 场景扩展只在 Suite 中按宿主声明具体路径。不要把映射副本写入 Task。
-[[agents]]
+[[harnesses]]
 id = 'omp'
 label = 'oh-my-pi'
-[[agents]]
+[[harnesses]]
 id = 'pi'
 label = 'Pi'
-[[agents]]
+[[harnesses]]
 id = 'pi-durable'
 label = 'pi-durable'
 
@@ -107,72 +107,72 @@ native_name = 'ok-use'
 [[extensions]]
 id = 'omp-herdr-agent-state'
 label = 'herdr-agent-state'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.chat.agents.omp}/extensions/herdr-omp-agent-state.ts'
+entrypoint = '${core.agent.harnesses.omp}/extensions/herdr-omp-agent-state.ts'
 [[extensions]]
 id = 'omp-model-cost'
 label = 'model-cost'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/omp/model-cost.ts'
-# Code selects node-chat by execution role. pi/omp chief and manager role entries are retired.
+entrypoint = '${core.agent.toolkit}/entrypoints/omp/model-cost.ts'
+# Code selects node-agent by execution role. pi/omp chief and manager role entries are retired.
 # Code selects chief-report separately, only for a directly chief-delegated Task Chat.
 [[extensions]]
 id = 'omp-chief-report'
 label = 'chief-report'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/chief-report.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/chief-report.ts'
 [[extensions]]
 id = 'pi-chief-report'
 label = 'chief-report'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/chief-report.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/chief-report.ts'
 # Role entries load only for their execution role, never unrelated normal Tasks.
 # Entrypoints remain configurable; saving a Task does not verify native loading.
 [[extensions]]
-id = 'omp-node-chat'
-label = 'node-chat'
-agent = 'omp'
+id = 'omp-node-agent'
+label = 'node-agent'
+harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/node-chat.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/node-agent.ts'
 [[extensions]]
 id = 'omp-connect-bot'
 label = 'connect-bot'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/omp-auto/connect-bot.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/connect-bot.ts'
 
 [[extensions]]
 id = 'pi-herdr-agent-state'
 label = 'herdr-agent-state'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.chat.agents.pi}/extensions/herdr-agent-state.ts'
+entrypoint = '${core.agent.harnesses.pi}/extensions/herdr-agent-state.ts'
 [[extensions]]
 id = 'pi-model-cost'
 label = 'model-cost'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/pi/model-cost.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/pi/model-cost.ts'
 [[extensions]]
 id = 'pi-suite'
 label = 'pi-suite'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/pi/pi-suite.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/pi/pi-suite.ts'
 [[extensions]]
-id = 'pi-node-chat'
-label = 'node-chat'
-agent = 'pi'
+id = 'pi-node-agent'
+label = 'node-agent'
+harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/node-chat.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/node-agent.ts'
 [[extensions]]
 id = 'pi-connect-bot'
 label = 'connect-bot'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/entrypoints/pi-auto/connect-bot.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/connect-bot.ts'
 

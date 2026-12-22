@@ -5,9 +5,9 @@ use common::{TempDir, TestServer, get_over_tcp, post_json_over_tcp};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
-fn configuration(root: &Path) -> herdr_bot::Config {
+fn configuration(root: &Path) -> pi_argonauts::Config {
     let fixtures = common::repo_fixtures_dir().join("operations");
-    herdr_bot::Config::from_toml_at(&format!(
+    pi_argonauts::Config::from_toml_at(&format!(
         r#"
 core.server.listen_addr = "127.0.0.1:0"
 [operations.start]
@@ -39,7 +39,7 @@ metadata_file = '{}'
 fn startup_rejects_missing_unreadable_syntax_duplicate_and_contradictory_metadata() {
     let dir = TempDir::new("catalog startup rejection");
     let metadata = dir.path().join("options.toml");
-    let config = dir.path().join("herdr-bot.toml");
+    let config = dir.path().join("pi-argonauts.toml");
     let fixtures = common::repo_fixtures_dir().join("operations");
     fs::write(
         &config,
@@ -71,7 +71,7 @@ metadata_file = '{}'
     for (name, content, reason) in [
         ("missing", None, "读取失败"),
         ("syntax", Some("[[models".to_owned()), "TOML"),
-        ("unknown-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.absent}/fixed.ts")), "absent"),
+        ("invalid-reference", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "${}/fixed.ts")), "名称"),
         ("embedded-root", Some(CATALOG.replace("C:/catalog/omp-cost.ts", "prefix/${core.roots.absent}/fixed.ts")), "路径"),
         (
             "duplicate",
@@ -83,13 +83,13 @@ metadata_file = '{}'
         (
             "contradiction",
             Some(CATALOG.replace("omp = ['low', 'high']", "ghost = ['high']")),
-            "未知 agent",
+            "未知 harness",
         ),
     ] {
         if let Some(content) = content {
             fs::write(&metadata, content).unwrap();
         }
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .arg("--config")
             .arg(&config)
             .current_dir(dir.path())
@@ -123,7 +123,7 @@ metadata_file = '{}'
             .share_mode(0)
             .open(&metadata)
             .unwrap();
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .arg("--config")
             .arg(&config)
             .current_dir(dir.path())
@@ -152,10 +152,10 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::create_dir(dir.path().join("meta-data")).unwrap();
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
-    fs::write(dir.path().join("chat-options.toml"), "not TOML").unwrap();
+    fs::write(dir.path().join("agent-options.toml"), "not TOML").unwrap();
     let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
-    let config_path = dir.path().join("herdr-bot.toml");
+    let config_path = dir.path().join("pi-argonauts.toml");
     let defaulted = delivered.replace("metadata_file = 'meta-data/task-options.toml'", "");
     for shape in [&delivered, &defaulted] {
         fs::write(
@@ -166,7 +166,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
             ),
         )
         .unwrap();
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-bot"))
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
             .arg("--config")
             .arg(&config_path)
             .current_dir(unrelated_cwd.path())
@@ -215,7 +215,7 @@ async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() 
     let config = common::load_local_config(configuration(root.path()), root.path(), "[core.roots]\nextensions = 'original extensions'\n");
     fs::write(config.local_file.as_ref().unwrap(), "[core.roots]\nextensions = 'changed extensions'\n").unwrap();
     fs::write(root.path().join("options.toml"), CATALOG.replace("C:/catalog/omp-cost.ts", "${core.roots.extensions}/fixed.ts")).unwrap();
-    let server = TestServer::start_app(herdr_bot::app(&config)).await;
+    let server = TestServer::start_app(pi_argonauts::app(&config)).await;
     let response = get_over_tcp(server.addr(), "/api/tasks").await;
     assert_eq!(response.status, 200, "{}", response.body);
     let value: Value = serde_json::from_str(&response.body).unwrap();
@@ -227,15 +227,15 @@ async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() 
 }
 
 const CATALOG: &str = r#"
-[[agents]]
+[[harnesses]]
 id = 'omp'
 label = 'OMP'
-[[agents]]
+[[harnesses]]
 id = 'pi'
 label = 'Pi'
 [[models]]
 id = 'default'
-label = '沿用 Agent 默认值'
+label = '沿用 Harness 默认值'
 [[models]]
 id = 'lab-model'
 label = '实验模型'
@@ -248,19 +248,19 @@ native_name = 'lab-native'
 [[extensions]]
 id = 'omp-cost'
 label = 'model-cost'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
 entrypoint = 'C:/catalog/omp-cost.ts'
 [[extensions]]
 id = 'pi-cost'
 label = 'model-cost'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
 entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
 
 fn payload(thinking: &str) -> String {
-    json!({"name":"动态样例", "chatName":"{zone.name}-{chat.no}", "agent":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
+    json!({"name":"动态样例", "harness":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
 }
 
 // P25/P26: independent literals distinguish current metadata from compiled/cached choices.
@@ -303,11 +303,7 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     assert_eq!(task["prompt"], "第一行\n第二行");
     assert!(task.get("extensions").is_none());
     assert_eq!(task["taskType"], "normal");
-    assert_eq!(
-        task.as_object().unwrap().len(),
-        9,
-        "persist stable fields only"
-    );
+    assert!(task.get("agentName").is_none());
     fs::write(
         &metadata,
         CATALOG

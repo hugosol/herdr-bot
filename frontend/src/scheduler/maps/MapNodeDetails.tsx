@@ -87,7 +87,7 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit }: {
   const problem = catalog?.problems?.find(item => item.bot_id === botId)
   const botProblem = catalog && botId ? problem ? `共享 Bot ${botId}：${problem.message}` : !bot ? `缺失共享 Bot：${botId}` : undefined : undefined
   const node = map.nodes[nodeId]
-  const settings = edit?.settings ?? { zone: node.zone ?? '', auto_approved: node.auto_approved ?? true, auto_close: node.auto_close ?? false, end_node: node.end_node ?? false }
+  const settings = edit?.settings ?? { dock: node.dock ?? '', auto_approved: node.auto_approved ?? true, auto_close: node.auto_close ?? false, end_node: node.end_node ?? false }
   const endTask = managerLookup?.kind === 'ok' ? managerLookup.tasks.find(task => task.id === bot?.task_id) : undefined
   const endNodeProblem = !edit ? undefined
     : !bot || botProblem || bot.script != null || bot.map_file != null || !endTask || endTask.taskType !== 'normal' ? '结束节点需要已核实的普通 normal Task Bot'
@@ -127,8 +127,8 @@ export function MapNodeDetails({ map, nodeId, catalog, onSelect, edit }: {
         {edit && <button type="button" disabled={edit.disabled} onClick={() => changeField('manager_task_id', undefined)}>移除 manager_task_id</button>}
       </> : edit && !showJson ? <select id={`${id}-manager`} value={typeof definition?.manager_task_id === 'string' ? definition.manager_task_id : ''} disabled={edit.disabled || managerLookup?.kind !== 'ok'} onChange={event => changeField('manager_task_id', event.target.value || undefined)}>
         <option value="">未指定</option>
-        {typeof definition?.manager_task_id === 'string' && !(managerLookup?.kind === 'ok' && managerLookup.tasks.some(task => task.id === definition.manager_task_id && task.taskType === 'manager' && task.agent === 'pi-durable')) && <option value={definition.manager_task_id} disabled>{definition.manager_task_id}（不存在、类型或 agent 无效，或尚未核实）</option>}
-        {managerLookup?.kind === 'ok' && <GroupOptions items={managerLookup.tasks.filter(task => task.taskType === 'manager' && task.agent === 'pi-durable')} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name} · {task.id}</option>}</GroupOptions>}
+        {typeof definition?.manager_task_id === 'string' && !(managerLookup?.kind === 'ok' && managerLookup.tasks.some(task => task.id === definition.manager_task_id && task.taskType === 'manager' && task.harness === 'pi-durable')) && <option value={definition.manager_task_id} disabled>{definition.manager_task_id}（不存在、类型或 harness 无效，或尚未核实）</option>}
+        {managerLookup?.kind === 'ok' && <GroupOptions items={managerLookup.tasks.filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name} · {task.id}</option>}</GroupOptions>}
       </select> : <p className="scheduler-identifier">{typeof definition?.manager_task_id === 'string' ? definition.manager_task_id : '未指定 manager Task'}</p>}
       {edit && managerLookup && managerLookup.kind !== 'ok' && <p role="status">manager Task 列表读取失败；当前配置未改变。</p>}
       <p className="scheduler-help">manager_task_id 属于本次调用节点，不保存到 Bot；仅 manager 类型 Task 可管理子 Run。</p>

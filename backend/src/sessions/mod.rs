@@ -1,13 +1,13 @@
 //! 会话事件的读写两端与会话内存态。
 //!
-//! herdr-bot 服务端的「会话」第一次在这里落地：扩展把每个会话的生命周期事件（`register` /
+//! pi-argonauts 服务端的「会话」第一次在这里落地：扩展把每个会话的生命周期事件（`register` /
 //! `heartbeat` / `state` / `unregister`）都发到同一条 `POST /api/sessions/events`，
 //! 服务端把它们写进**进程内**的会话表，并在同一把锁内把浏览器可见的变化发布给订阅者
-//! （当前登记的读路径只做只读转发，不重放、不落盘，herdr-bot 重启即清空）。
-//! 另由 [`crate::chats::history`] 保存登记元数据和后续上报的原生名称；历史不恢复当前登记或关机意图。
+//! （当前登记的读路径只做只读转发，不重放、不落盘，pi-argonauts 重启即清空）。
+//! 另由 [`crate::agents::history`] 保存登记元数据和后续上报的原生名称；历史不恢复当前登记或关机意图。
 //!
-//! 每个原生身份（agent 类型与 session ID）同时最多有一条登记；同一 Chat 最多一条业务登记。
-//! 原生身份切换、注销或过期结束旧登记，不转移其 token，也不清除持久 Chat 角色。
+//! 每个原生身份（harness 类型与 session ID）同时最多有一条登记；同一 Agent 最多一条业务登记。
+//! 原生身份切换、注销或过期结束旧登记，不转移其 token，也不清除持久 Agent 角色。
 //!
 //! 在线与否只由服务端判定：[`SessionPolicy::is_online`] 是唯一判定式，[`SessionPolicy`] 是唯一的阈值来源
 //! （启动期由 `[sessions]` 配置给出，缺省在线有效期 10 秒、离线保留期 30 秒），快照（读路径）、写入与
@@ -124,15 +124,15 @@ impl Default for SessionPolicy {
 /// 不改变判定。
 pub const EXPIRY_SCAN_INTERVAL: Duration = Duration::from_secs(5);
 
-/// agent 状态：恰三个值的封闭枚举。
+/// 会话工作状态：恰三个值的封闭枚举。
 ///
 /// 缺省（`None`）表示服务端还没收到任何状态，与三个取值都不是一回事；不引入 `unknown` 哨兵。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StateValue {
-    /// 会话在线、agent 没在跑，且本次接入后尚未观察到轮次结束。
+    /// 会话在线、会话未工作，且本次接入后尚未观察到轮次结束。
     Idle,
-    /// agent 正在执行一轮对话。
+    /// 会话正在执行一轮对话。
     Working,
     /// 一次轮次已经结束，会话停下来等用户回应。
     AwaitingInput,
@@ -145,7 +145,7 @@ pub enum StateValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
-    pub chat_id: String,
+    pub agent_id: String,
     pub business: bool,
     /// 当前原生会话身份，来自扩展上报的 `sessionId`。
     pub session_id: String,
@@ -154,7 +154,7 @@ pub struct SessionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
     /// 原生 harness 类型。
-    pub agent_type: String,
+    pub harness: String,
     /// 会话的工作目录，注册时必填。
     pub cwd: String,
     /// 模型的展示名，来自注册快照；为空即省略。
@@ -169,7 +169,7 @@ pub struct SessionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_control_warning: Option<&'static str>,
     pub round_sequence: u64,
-    /// agent 状态；缺省表示还没收到过状态。
+    /// 会话工作状态；缺省表示还没收到过状态。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<StateValue>,
 }
@@ -180,7 +180,7 @@ pub struct SessionView {
 /// [`SessionPolicy::is_online`] 的判定保持一致，同时是「这个值已经
 /// 广播过」的标记（见 [`SessionsState::scan_expired`]）——视图里的在线与否仍按 [`SessionRow::view`] 现算。
 struct SessionRow {
-    chat_id: String,
+    agent_id: String,
     token: String,
     input_port: Option<std::num::NonZeroU16>,
     initial_input_warning: Option<String>,
@@ -192,7 +192,7 @@ struct SessionRow {
     cwd: String,
     session_name: Option<String>,
     launch_title: Option<String>,
-    agent_type: String,
+    harness: String,
     session_file: Option<String>,
     model: Option<String>,
     pid: Option<u32>,
@@ -204,8 +204,8 @@ struct SessionRow {
 }
 
 impl SessionRow {
-    fn is_native(&self, agent_type: &str, session_id: &str) -> bool {
-        self.session_id == session_id && self.agent_type == agent_type
+    fn is_native(&self, harness: &str, session_id: &str) -> bool {
+        self.session_id == session_id && self.harness == harness
     }
 
     /// 从当前行取出浏览器可见视图。
@@ -215,12 +215,12 @@ impl SessionRow {
     fn view(&self, now: Instant, policy: SessionPolicy) -> SessionView {
         let online = policy.is_online(self.last_seen, now);
         SessionView {
-            chat_id: self.chat_id.clone(),
+            agent_id: self.agent_id.clone(),
             business: self.business,
             session_id: self.session_id.clone(),
             session_name: self.session_name.clone(),
-            display_name: crate::chats::history::display_name(&self.session_id, self.session_name.as_deref(), self.launch_title.as_deref()).to_owned(),
-            agent_type: self.agent_type.clone(),
+            display_name: crate::agents::history::display_name(&self.session_id, self.session_name.as_deref(), self.launch_title.as_deref()).to_owned(),
+            harness: self.harness.clone(),
             cwd: self.cwd.clone(),
             model: self.model.clone(),
             online,
@@ -259,20 +259,20 @@ struct Inner {
 }
 
 impl Inner {
-    fn business_row(&self, chat_id: &str) -> Option<&SessionRow> {
-        self.rows.values().find(|row| row.chat_id == chat_id && row.business)
+    fn business_row(&self, agent_id: &str) -> Option<&SessionRow> {
+        self.rows.values().find(|row| row.agent_id == agent_id && row.business)
     }
 
-    fn target_row(&self, chat_id: &str) -> Option<&SessionRow> {
-        if let Some(row) = self.business_row(chat_id) { return Some(row); }
-        let mut matching = self.rows.values().filter(|row| row.chat_id == chat_id);
+    fn target_row(&self, agent_id: &str) -> Option<&SessionRow> {
+        if let Some(row) = self.business_row(agent_id) { return Some(row); }
+        let mut matching = self.rows.values().filter(|row| row.agent_id == agent_id);
         let only = matching.next()?;
         matching.next().is_none().then_some(only)
     }
 }
 
 /// A released process may register another native session. This is only a
-/// candidate for fresh host verification; it does not occupy a Chat/session
+/// candidate for fresh host verification; it does not occupy a Agent/session
 /// or grant access to the former registration.
 struct RetiredTarget {
     kind: String,
@@ -406,42 +406,42 @@ impl SessionsState {
         for generation in expired {
             let row = inner.rows.remove(&generation).expect("expired row");
             if let Some(managed) = row.managed { managed.revoke(); }
-            self.hub.publish(Observation::SessionRemove { chat_id: row.chat_id, agent_type: row.agent_type, session_id: row.session_id });
+            self.hub.publish(Observation::SessionRemove { agent_id: row.agent_id, harness: row.harness, session_id: row.session_id });
         }
         for view in flipped {
             self.hub.publish(Observation::SessionUpsert(view));
         }
     }
 
-    pub(crate) async fn check_occupancy(&self, chat_id: &str, kind: &str, session_id: &str, business: bool) -> Result<(), SessionEventError> {
+    pub(crate) async fn check_occupancy(&self, agent_id: &str, kind: &str, session_id: &str, business: bool) -> Result<(), SessionEventError> {
         let inner = self.inner.lock().await;
         if inner.rows.values().any(|row| row.is_native(kind, session_id)) {
             return Err(SessionEventError::SessionOccupied);
         }
-        if business && inner.business_row(chat_id).is_some() {
-            return Err(SessionEventError::ChatOccupied);
+        if business && inner.business_row(agent_id).is_some() {
+            return Err(SessionEventError::AgentOccupied);
         }
         Ok(())
     }
 
     
 
-    /// Every online, managed target belonging to one Chat. Auto-close uses
-    /// this instead of picking a single business target: the Chat may have
+    /// Every online, managed target belonging to one Agent. Auto-close uses
+    /// this instead of picking a single business target: the Agent may have
     /// several sessions (business/native, reconnect/fork), and all of their
-    /// tabs belong to the completed node's Chat.
-    pub(crate) async fn targets_for_chat(
-        &self, chat_id: &str,
+    /// tabs belong to the completed node's Agent.
+    pub(crate) async fn targets_for_agent(
+        &self, agent_id: &str,
     ) -> Result<Vec<Arc<dyn crate::herdr::AgentTarget>>, crate::herdr::HerdrError> {
         let now = self.now();
         let rows: Vec<_> = {
             let inner = self.inner.lock().await;
             inner.rows.values()
-                .filter(|row| row.chat_id == chat_id && self.policy.is_online(row.last_seen, now))
+                .filter(|row| row.agent_id == agent_id && self.policy.is_online(row.last_seen, now))
                 .filter_map(|row| {
                     let target = row.managed.as_ref()?.target()?;
                     let pid = row.pid?;
-                    Some((Arc::clone(target), row.agent_type.clone(), row.cwd.clone(), pid,
+                    Some((Arc::clone(target), row.harness.clone(), row.cwd.clone(), pid,
                         row.session_id.clone(), row.session_file.clone()))
                 })
                 .collect()
@@ -462,13 +462,13 @@ impl SessionsState {
         Ok(targets)
     }
 
-    pub(crate) async fn verify_target(&self, chat_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
+    pub(crate) async fn verify_target(&self, agent_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
         let (target, stamp, kind, cwd, pid, session_id, session_file) = {
             let inner = self.inner.lock().await;
-            let Some(row) = inner.business_row(chat_id).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
+            let Some(row) = inner.business_row(agent_id).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
             let Some(target) = row.managed.as_ref().and_then(|managed| managed.target()) else { return Ok(None); };
             let Some(pid) = row.pid else { return Ok(None); };
-            (Arc::clone(target), row.stamp, row.agent_type.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
+            (Arc::clone(target), row.stamp, row.harness.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
         };
         match target.verify(crate::herdr::OwnerEvidence {
             kind: &kind, cwd: &cwd, pid, id: &session_id, file: session_file.as_deref(),
@@ -480,14 +480,14 @@ impl SessionsState {
         Ok(Some(VerifiedTarget { target, stamp, cwd, session_file }))
     }
 
-    pub(crate) async fn current_target(&self, chat_id: &str, verified: VerifiedTarget) -> Option<Arc<dyn crate::herdr::AgentTarget>> {
+    pub(crate) async fn current_target(&self, agent_id: &str, verified: VerifiedTarget) -> Option<Arc<dyn crate::herdr::AgentTarget>> {
         let inner = self.inner.lock().await;
-        self.current_target_row(&inner, chat_id, &verified, self.now())?;
+        self.current_target_row(&inner, agent_id, &verified, self.now())?;
         Some(verified.target)
     }
 
-    fn current_target_row<'a>(&self, inner: &'a Inner, chat_id: &str, verified: &VerifiedTarget, now: Instant) -> Option<&'a SessionRow> {
-        inner.business_row(chat_id).filter(|row| row.stamp == verified.stamp
+    fn current_target_row<'a>(&self, inner: &'a Inner, agent_id: &str, verified: &VerifiedTarget, now: Instant) -> Option<&'a SessionRow> {
+        inner.business_row(agent_id).filter(|row| row.stamp == verified.stamp
             && row.cwd == verified.cwd && row.session_file == verified.session_file
             && self.policy.is_online(row.last_seen, now))
     }
@@ -499,7 +499,7 @@ impl SessionsState {
         let row = self.checked(&inner, credentials, now, false)?;
         if !row.business { return Err(SessionEventError::InvalidCredentials); }
         if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
-        Ok(AgentAuth { chat_id: row.chat_id.clone(), stamp: row.stamp })
+        Ok(AgentAuth { agent_id: row.agent_id.clone(), stamp: row.stamp })
     }
 
     pub(crate) async fn warn_host_control(&self, stamp: AgentStamp, message: &'static str) {
@@ -518,11 +518,11 @@ impl SessionsState {
         }
     }
 
-    pub(crate) async fn recheck(&self, chat_id: &str, stamp: AgentStamp) -> Result<(), SessionEventError> {
+    pub(crate) async fn recheck(&self, agent_id: &str, stamp: AgentStamp) -> Result<(), SessionEventError> {
         let inner = self.inner.lock().await;
         let now = self.now();
         let row = inner.rows.get(&stamp.generation)
-            .filter(|row| row.chat_id == chat_id && row.stamp == stamp && !self.policy.is_expired(row.last_seen, now))
+            .filter(|row| row.agent_id == agent_id && row.stamp == stamp && !self.policy.is_expired(row.last_seen, now))
             .ok_or(SessionEventError::InvalidCredentials)?;
         if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
         Ok(())
@@ -530,7 +530,7 @@ impl SessionsState {
 
     fn checked<'a>(&self, inner: &'a Inner, credentials: Credentials<'_>, now: Instant, online: bool) -> Result<&'a SessionRow, SessionEventError> {
         let row = inner.rows.values().find(|row| {
-            row.chat_id == credentials.chat_id && row.token.len() == credentials.token.len()
+            row.agent_id == credentials.agent_id && row.token.len() == credentials.token.len()
                 && row.token.bytes().zip(credentials.token.bytes())
                     .fold(0, |diff, (expected, supplied)| diff | (expected ^ supplied)) == 0
         }).filter(|row| !self.policy.is_expired(row.last_seen, now))
@@ -579,7 +579,7 @@ mod events;
 pub(crate) use events::{SessionEvent, SessionEventError, accept_event};
 
 pub(crate) struct Credentials<'a> {
-    pub(crate) chat_id: &'a str,
+    pub(crate) agent_id: &'a str,
     pub(crate) token: &'a str,
 }
 
@@ -597,6 +597,6 @@ pub(crate) struct VerifiedTarget {
 }
 
 pub(crate) struct AgentAuth {
-    pub(crate) chat_id: String,
+    pub(crate) agent_id: String,
     pub(crate) stamp: AgentStamp,
 }

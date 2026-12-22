@@ -51,19 +51,19 @@ export function GroupButton({ name, group, names, disabled, onSave }: { name: st
     finally { setBusy(false) }
   }
   return <><button type="button" className="entity-group-button" disabled={disabled} aria-haspopup="dialog" aria-label={`group：${name}（${group ?? '未分组'}）`} onClick={() => { setValue(''); setError(null); setOpened(true) }} title={`调整分组：${group ?? '未分组'}`}><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="miter"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" /></svg></button>
-    {opened && createPortal(<dialog ref={dialog} className="zone-dialog entity-group-dialog" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); if (!busy) setOpened(false) }}>
-      <h2 id={`${id}-title`} className="zone-dialog__title">{name} · group</h2>
+    {opened && createPortal(<dialog ref={dialog} className="dock-dialog entity-group-dialog" aria-labelledby={`${id}-title`} onCancel={event => { event.preventDefault(); if (!busy) setOpened(false) }}>
+      <h2 id={`${id}-title`} className="dock-dialog__title">{name} · group</h2>
       <label htmlFor={`${id}-existing`}>选择分组</label>
-      <select id={`${id}-existing`} className="zone-form__input zone-form__select" value={group ?? ''} disabled={busy} onChange={event => void save(event.target.value || null)}>
+      <select id={`${id}-existing`} className="dock-form__input dock-form__select" value={group ?? ''} disabled={busy} onChange={event => void save(event.target.value || null)}>
         <option value="">未分组</option>
         {[...new Set(names.filter((name): name is string => typeof name === 'string'))].sort().map(name => <option key={name} value={name}>组：{name}</option>)}
       </select>
       <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); void save(value) }}>
         <label htmlFor={`${id}-new`}>新组名</label>
-        <input id={`${id}-new`} className="zone-form__input" value={value} disabled={busy} onChange={event => setValue(event.target.value)} aria-describedby={`${id}-help`} />
-        <p id={`${id}-help`} className="zone-dialog__hint">区分大小写；非空，不能有首尾空白。</p>
+        <input id={`${id}-new`} className="dock-form__input" value={value} disabled={busy} onChange={event => setValue(event.target.value)} aria-describedby={`${id}-help`} />
+        <p id={`${id}-help`} className="dock-dialog__hint">区分大小写；非空，不能有首尾空白。</p>
         {error && <p role="alert">{error}</p>}
-        <div className="zone-dialog__actions">
+        <div className="dock-dialog__actions">
           <NierButton type="submit" variant="primary" disabled={busy}>保存新组名</NierButton>
           <NierButton disabled={busy} onClick={() => setOpened(false)}>取消</NierButton>
         </div>

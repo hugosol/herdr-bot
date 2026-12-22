@@ -2,6 +2,7 @@
 
 - 状态：accepted；普通历史切换到 SQLite，旧 JSON 导入工具已归档，见[升级前检查](../usage.md#升级前检查)
 - 日期：2026-12-17
+- 后续决策：[ADR 0031](0031-orchestrate-history-sqlite.md) 将 Orchestrate 历史目录纳入共享数据库，并选用独立维护脚本升级到版本 2。
 - 部分替代：[ADR 0016](0016-unified-file-persistence.md) 关于系统持久数据统一采用文件的决定。仍以文件保存的数据继续通过 `files` 访问。
 
 ## 存储边界

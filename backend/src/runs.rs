@@ -17,8 +17,8 @@ pub(crate) mod completion;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChatReference {
-    pub chat_id: String,
+pub struct AgentReference {
+    pub agent_id: String,
     pub workspace_id: String,
     pub tab_id: String,
     pub pane_id: String,
@@ -56,7 +56,7 @@ impl NodeState {
 pub struct Completion {
     pub id: String,
     pub at: u64,
-    pub actor: ChatReference,
+    pub actor: AgentReference,
     pub reason: String,
 }
 mod execution;
@@ -74,8 +74,8 @@ pub struct NodeExecution {
     #[serde(flatten)]
     pub target: ExecutionTarget,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zone_id: Option<String>,
-    pub zone: String,
+    pub dock_id: Option<String>,
+    pub dock: String,
     #[serde(default)]
     pub input_rule: Option<Vec<crate::scheduler::maps::InputRule>>,
     #[serde(default, deserialize_with = "crate::scheduler::optional_object_array")]
@@ -104,7 +104,7 @@ pub struct Finished {
     pub reason: Option<String>,
     pub id: String,
     pub at: u64,
-    pub actor: ChatReference,
+    pub actor: AgentReference,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -142,17 +142,17 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub manager_zone_id: Option<String>,
+    pub manager_dock_id: Option<String>,
     #[serde(default)]
-    pub zone_bindings: BTreeMap<String, String>,
-    pub zone: String,
+    pub dock_bindings: BTreeMap<String, String>,
+    pub dock: String,
     pub workspace_name: String,
     pub map_input: MapInput,
     #[serde(default, deserialize_with = "map_output_object")]
     pub map_output: MapOutput,
     #[serde(default)]
     pub inputs_ready: bool,
-    pub manager: Option<ChatReference>,
+    pub manager: Option<AgentReference>,
     pub status: String,
     pub finished: Option<Finished>,
     pub nodes: BTreeMap<String, NodeState>,
@@ -185,7 +185,7 @@ impl RunNaming {
     
 }
 
-pub(crate) struct ChatRunAssociation {
+pub(crate) struct AgentRunAssociation {
     pub(crate) run_id: String,
     pub(crate) role: crate::tasks::catalog::ExecutionRole,
 }
@@ -193,38 +193,38 @@ pub(crate) struct ChatRunAssociation {
 // Resume needs durable identity, not the business schema of each Run.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RunChatAssociations {
+struct RunAgentAssociations {
     id: String,
     manager_task_id: String,
     parent: Option<ParentExecution>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    manager: Option<ChatReference>,
-    nodes: BTreeMap<String, ChatNodeAssociations>,
+    manager: Option<AgentReference>,
+    nodes: BTreeMap<String, AgentNodeAssociations>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatNodeAssociations {
+struct AgentNodeAssociations {
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    execution: Option<ChatExecutionAssociation>,
-    previous_executions: Vec<ChatExecutionFact>,
+    execution: Option<AgentExecutionAssociation>,
+    previous_executions: Vec<AgentExecutionFact>,
 }
 
 #[derive(Deserialize)]
-struct ChatExecutionFact {
+struct AgentExecutionFact {
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    execution: Option<ChatExecutionAssociation>,
+    execution: Option<AgentExecutionAssociation>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChatExecutionAssociation {
+struct AgentExecutionAssociation {
     id: String,
     kind: Option<AssociationScriptKind>,
     task_id: Option<String>,
-    agent: Option<crate::tasks::Agent>,
-    #[serde(default, deserialize_with = "present_chat")]
-    chat: Option<Option<ChatReference>>,
+    harness: Option<crate::tasks::Harness>,
+    #[serde(default, deserialize_with = "present_agent")]
+    agent: Option<Option<AgentReference>>,
     child_run_id: Option<String>,
     #[serde(default)]
     end_node: bool,
@@ -234,8 +234,8 @@ struct ChatExecutionAssociation {
 #[serde(rename_all = "snake_case")]
 enum AssociationScriptKind { Typescript, RustScript }
 
-// A missing Chat field is not the same as a recorded absence of native identity.
-fn present_chat<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<ChatReference>>, D::Error> {
+// A missing Agent field is not the same as a recorded absence of native identity.
+fn present_agent<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Option<AgentReference>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
 }
 
@@ -253,10 +253,10 @@ pub struct Effects {
     pub agent_name: Option<String>,
     pub agent_started: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_start_outcome: Option<crate::herdr::AgentLaunchEffect>,
+    pub harness_start_outcome: Option<crate::herdr::HarnessStartOutcome>,
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat_id: Option<String>,
+    pub agent_id: Option<String>,
     pub association_saved: bool,
     pub input_attempted: bool,
     pub input_submitted: bool,
@@ -272,7 +272,7 @@ pub enum InputOutcome { Submitted, Rejected, Unknown }
 pub struct StartupFailure {
     pub stage: String,
     pub message: String,
-    // Execution failure records its original Chat through NodeExecution; it
+    // Execution failure records its original Agent through NodeExecution; it
     // does not manufacture a new observation of startup/submission effects.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
@@ -313,7 +313,7 @@ impl Runs {
             Box::pin(async move {
                 for ancestor in path.ancestors() {
                     let metadata = access.symlink_metadata(ancestor)?;
-                    if crate::zones::browse::is_link_like(&metadata)
+                    if crate::docks::browse::is_link_like(&metadata)
                         || !(if ancestor == path { metadata.is_file() } else { metadata.is_dir() }) {
                         return Err(std::io::Error::other(format!("Map 路径不能经过链接或不匹配的文件类型：{}", ancestor.display())));
                     }
@@ -326,68 +326,68 @@ impl Runs {
     
 
     /// Recover the persisted execution association, including retired attempts.
-    pub(crate) async fn chat_association(&self, state: &AppState, chat_id: &str, task_id: Option<&str>, agent: crate::tasks::Agent) -> Result<Option<ChatRunAssociation>, String> {
+    pub(crate) async fn agent_association(&self, state: &AppState, agent_id: &str, task_id: Option<&str>, harness: crate::tasks::Harness) -> Result<Option<AgentRunAssociation>, String> {
         let root = state.run_directory.clone();
         let entries = match self.files.with_async(&[root.clone()], move |access| Box::pin(async move { access.read_dir(&root) })).await.map_err(|e| e.to_string())? {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };
-        const INVALID_LINK: &str = "原生 Chat 的持久执行关联不唯一或缺少合法父子关系。";
+        const INVALID_LINK: &str = "原生 Agent 的持久执行关联不唯一或缺少合法父子关系。";
         struct NodeMatch {
             node_id: String,
             execution_id: String,
             child_run_id: Option<String>,
             end_node: bool,
-            chat: ChatReference,
+            agent: AgentReference,
         }
         let mut manager_match = None;
         let mut node_match = None;
         for entry in entries {
             if !entry.file_type().map_err(|error| error.to_string())?.is_dir() { continue; }
             let id = entry.file_name().to_string_lossy().into_owned();
-            let SavedRun::Execution(run) = self.read_record::<RunChatAssociations>(state, &id).await? else { continue };
+            let SavedRun::Execution(run) = self.read_record::<RunAgentAssociations>(state, &id).await? else { continue };
             if run.id != id { return Err(identity_mismatch(&id, &run.id)); }
             let mut run_match = None;
             for (node_id, node) in run.nodes {
                 let mut matched = None;
                 for execution in node.execution.into_iter().chain(node.previous_executions.into_iter().filter_map(|fact| fact.execution)) {
-                    match (execution.kind, execution.task_id, execution.agent, execution.chat) {
+                    match (execution.kind, execution.task_id, execution.harness, execution.agent) {
                         (Some(_), None, None, None) if execution.child_run_id.is_none() => {},
-                        (None, Some(source), Some(host), Some(chat)) => {
-                            if let Some(chat) = chat.filter(|chat| chat.chat_id == chat_id) {
-                                if task_id.is_some_and(|id| id != source) || host != agent {
-                                    return Err("原生 Chat 的持久执行关联与来源 Task 或 agent 不一致。".into());
+                        (None, Some(source), Some(host), Some(agent)) => {
+                            if let Some(agent) = agent.filter(|agent| agent.agent_id == agent_id) {
+                                if task_id.is_some_and(|id| id != source) || host != harness {
+                                    return Err("原生 Agent 的持久执行关联与来源 Task 或 harness 不一致。".into());
                                 }
                                 if matched.is_some() || run_match.is_some() || node_match.is_some() { return Err(INVALID_LINK.into()); }
-                                matched = Some((execution.id, execution.child_run_id, execution.end_node, chat));
+                                matched = Some((execution.id, execution.child_run_id, execution.end_node, agent));
                             }
                         }
-                        _ => return Err(format!("Run {id} / node {node_id} / execution {} 的 Chat 关联无效。", execution.id)),
+                        _ => return Err(format!("Run {id} / node {node_id} / execution {} 的 Agent 关联无效。", execution.id)),
                     }
                 }
-                if let Some((execution_id, child_run_id, end_node, chat)) = matched {
-                    run_match = Some(NodeMatch { node_id, execution_id, child_run_id, end_node, chat });
+                if let Some((execution_id, child_run_id, end_node, agent)) = matched {
+                    run_match = Some(NodeMatch { node_id, execution_id, child_run_id, end_node, agent });
                 }
             }
             if let Some(matched) = run_match { node_match = Some((id, matched)); }
-            if let Some(chat) = run.manager.filter(|chat| chat.chat_id == chat_id) {
-                if task_id.is_some_and(|id| id != run.manager_task_id) { return Err("原生 Chat 的持久角色关联与来源 Task 不一致。".into()); }
+            if let Some(agent) = run.manager.filter(|agent| agent.agent_id == agent_id) {
+                if task_id.is_some_and(|id| id != run.manager_task_id) { return Err("原生 Agent 的持久角色关联与来源 Task 不一致。".into()); }
                 if manager_match.is_some() { return Err(INVALID_LINK.into()); }
-                manager_match = Some((run.id, run.parent, chat));
+                manager_match = Some((run.id, run.parent, agent));
             }
         }
         use crate::tasks::catalog::ExecutionRole;
         match (manager_match, node_match) {
             (None, None) => Ok(None),
-            (Some((run_id, None, _)), None) => Ok(Some(ChatRunAssociation { run_id, role: ExecutionRole::Manager })),
-            (None, Some((run_id, node))) if node.child_run_id.is_none() => Ok(Some(ChatRunAssociation {
+            (Some((run_id, None, _)), None) => Ok(Some(AgentRunAssociation { run_id, role: ExecutionRole::Manager })),
+            (None, Some((run_id, node))) if node.child_run_id.is_none() => Ok(Some(AgentRunAssociation {
                 run_id, role: if node.end_node { ExecutionRole::Standalone } else { ExecutionRole::Node },
             })),
             (Some((child_id, Some(link), manager)), Some((parent_id, node)))
                 if child_id != parent_id && link.run_id == parent_id && link.node_id == node.node_id
                     && link.execution_id == node.execution_id && node.child_run_id.as_deref() == Some(child_id.as_str())
-                    && manager == node.chat => Ok(Some(ChatRunAssociation { run_id: child_id, role: ExecutionRole::NestedManager })),
+                    && manager == node.agent => Ok(Some(AgentRunAssociation { run_id: child_id, role: ExecutionRole::NestedManager })),
             _ => Err(INVALID_LINK.into()),
         }
     }
@@ -468,7 +468,7 @@ pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &pref
 }
 
 pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest, trigger_id: &str) -> Result<RootLaunch, RunError> {
-    let prepared = prelaunch::prepare(&state, map, input, crate::chats::new_creation_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
+    let prepared = prelaunch::prepare(&state, map, input, crate::agents::new_launch_id(), prelaunch::Origin::Trigger { trigger_id: trigger_id.to_owned() }).await?;
     prelaunch::start_trigger(state, prepared).await
 }
 

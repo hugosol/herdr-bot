@@ -4,12 +4,12 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 /** 各字段齐全的在线会话视图（wire 形状）。 */
-function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
+function wireSession(agentId: string, overrides: Record<string, unknown> = {}) {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
-    displayName: `会话 ${chatId}`,
-    cwd: 'E:\\Developer\\myhub\\herdr-bot',
+    agentId,
+    sessionId: `native-${agentId}`,
+    displayName: `会话 ${agentId}`,
+    cwd: 'E:\\Developer\\myhub\\pi-argonauts',
     model: 'claude-sonnet-4-5',
     online: true,
     state: 'working',
@@ -19,7 +19,7 @@ function wireSession(chatId: string, overrides: Record<string, unknown> = {}) {
 
 /** 一帧 `snapshot` 的载荷：会话快照 + **同一帧**里的权威关机状态（真实后端两半都带）。 */
 function snapshot(payload: { sessions: unknown[] }) {
-  return { ...payload, shutdown: { phase: 'none', serverTime: 0, monitoredChatIds: [] } }
+  return { ...payload, shutdown: { phase: 'none', serverTime: 0, monitoredAgentIds: [] } }
 }
 
 /** 建立一条订阅并返回新开的假连接（页面的真实路径：订阅即连线）。 */
@@ -44,11 +44,11 @@ describe('SSE 数据源接线', () => {
     expect(feed.getSnapshot().sessions).toEqual([])
 
     source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b')] }))
-    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'b'])
+    expect(feed.getSnapshot().sessions.map((session) => session.agentId)).toEqual(['a', 'b'])
 
     // 重连后的快照是「重置」而不是合并：断线期间注销的会话不能留在列表里。
     source.emit('snapshot', snapshot({ sessions: [wireSession('b')] }))
-    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['b'])
+    expect(feed.getSnapshot().sessions.map((session) => session.agentId)).toEqual(['b'])
 
     unsubscribe()
     expect(source.closed).toBe(true)
@@ -60,57 +60,57 @@ describe('SSE 数据源接线', () => {
 
     // 已存在的会话就地在原位更新（服务端按注册顺序下发，增量不该把行挪位）。
     source.emit('upsert', { session: wireSession('a', { state: 'awaiting-input' }) })
-    expect(feed.getSnapshot().sessions.map((session) => [session.chatId, session.sessionId, session.state])).toEqual([
+    expect(feed.getSnapshot().sessions.map((session) => [session.agentId, session.sessionId, session.state])).toEqual([
       ['a', 'native-a', 'awaiting-input'],
       ['b', 'native-b', 'idle'],
     ])
 
     // 未知会话追加到末位——新注册的会话正是最后一行。
     source.emit('upsert', { session: wireSession('c', { online: false }) })
-    expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'b', 'c'])
+    expect(feed.getSnapshot().sessions.map((session) => session.agentId)).toEqual(['a', 'b', 'c'])
   })
 
   it('snapshot 与 upsert 只认原生 pi/omp，缺省、未来值和非法类型归一化为未知', () => {
     const { feed, source } = subscribed()
     source.emit('snapshot', snapshot({ sessions: [
-      wireSession('pi', { agentType: 'pi' }),
-      wireSession('omp', { agentType: 'omp' }),
+      wireSession('pi', { harness: 'pi' }),
+      wireSession('omp', { harness: 'omp' }),
       wireSession('legacy'),
-      wireSession('future', { agentType: 'future-harness' }),
-      wireSession('invalid', { agentType: 42 }),
-      wireSession('prototype', { agentType: '__proto__' }),
-      wireSession('uppercase', { agentType: 'PI' }),
+      wireSession('future', { harness: 'future-harness' }),
+      wireSession('invalid', { harness: 42 }),
+      wireSession('prototype', { harness: '__proto__' }),
+      wireSession('uppercase', { harness: 'PI' }),
     ] }))
-    expect(feed.getSnapshot().sessions.map((session) => session.agentType)).toEqual([
+    expect(feed.getSnapshot().sessions.map((session) => session.harness)).toEqual([
       'pi', 'omp', undefined, undefined, undefined, undefined, undefined,
     ])
-    source.emit('upsert', { session: wireSession('pi', { agentType: 'omp' }) })
-    expect(feed.getSnapshot().sessions[0].agentType).toBe('pi')
-    expect(feed.getSnapshot().sessions.at(-1)?.agentType).toBe('omp')
-    source.emit('upsert', { session: wireSession('pi', { agentType: 'future-harness' }) })
-    expect(feed.getSnapshot().sessions.at(-1)).not.toHaveProperty('agentType')
-    expect(feed.getSnapshot().sessions[0].agentType).toBe('pi')
+    source.emit('upsert', { session: wireSession('pi', { harness: 'omp' }) })
+    expect(feed.getSnapshot().sessions[0].harness).toBe('pi')
+    expect(feed.getSnapshot().sessions.at(-1)?.harness).toBe('omp')
+    source.emit('upsert', { session: wireSession('pi', { harness: 'future-harness' }) })
+    expect(feed.getSnapshot().sessions.at(-1)).not.toHaveProperty('harness')
+    expect(feed.getSnapshot().sessions[0].harness).toBe('pi')
     expect(feed.getSnapshot().connection).toBe('live')
   })
 
-  it('keeps same-Chat siblings and cross-agent IDs when one native registration is removed', () => {
+  it('keeps same-Agent siblings and cross-harness IDs when one native registration is removed', () => {
     const { feed, source } = subscribed()
     source.emit('snapshot', snapshot({ sessions: [
-      wireSession('a', { sessionId: 'shared', agentType: 'omp', business: false }),
-      wireSession('c', { sessionId: 'shared', agentType: 'pi', business: true }),
+      wireSession('a', { sessionId: 'shared', harness: 'omp', business: false }),
+      wireSession('c', { sessionId: 'shared', harness: 'pi', business: true }),
     ] }))
-    source.emit('upsert', { session: wireSession('a', { sessionId: 'fork', agentType: 'omp', business: false }) })
-    expect(feed.getSnapshot().sessions.map(row => [row.chatId, row.sessionId, row.agentType, row.business])).toEqual([
+    source.emit('upsert', { session: wireSession('a', { sessionId: 'fork', harness: 'omp', business: false }) })
+    expect(feed.getSnapshot().sessions.map(row => [row.agentId, row.sessionId, row.harness, row.business])).toEqual([
       ['a', 'shared', 'omp', false], ['c', 'shared', 'pi', true], ['a', 'fork', 'omp', false],
     ])
-    source.emit('upsert', { session: wireSession('a', { sessionId: 'fork', agentType: 'omp', business: false, state: 'awaiting-input' }) })
+    source.emit('upsert', { session: wireSession('a', { sessionId: 'fork', harness: 'omp', business: false, state: 'awaiting-input' }) })
     expect(feed.getSnapshot().sessions[0].state).toBe('working')
     expect(feed.getSnapshot().sessions[2].state).toBe('awaiting-input')
-    source.emit('remove', { chatId: 'a', sessionId: 'shared', agentType: 'omp' })
-    expect(feed.getSnapshot().sessions.map(row => [row.chatId, row.sessionId, row.agentType])).toEqual([
+    source.emit('remove', { agentId: 'a', sessionId: 'shared', harness: 'omp' })
+    expect(feed.getSnapshot().sessions.map(row => [row.agentId, row.sessionId, row.harness])).toEqual([
       ['c', 'shared', 'pi'], ['a', 'fork', 'omp'],
     ])
-    source.emit('remove', { chatId: 'nope', sessionId: 'fork', agentType: 'omp' })
+    source.emit('remove', { agentId: 'nope', sessionId: 'fork', harness: 'omp' })
     expect(feed.getSnapshot().sessions.map(row => row.sessionId)).toEqual(['shared', 'fork'])
   })
 
@@ -122,20 +122,20 @@ describe('SSE 数据源接线', () => {
       snapshot({
         sessions: [
           // state 缺省：视图里就没有 state（界面据此显示中性占位「状态同步中…」）。
-          { chatId: 'a', sessionId: 'native-a', displayName: 'native-a', cwd: 'E:\\a', online: true },
+          { agentId: 'a', sessionId: 'native-a', displayName: 'native-a', cwd: 'E:\\a', online: true },
           // online 缺省按离线处理；非法状态值当作未知，不写进视图。
-          { chatId: 'b', sessionId: 'native-b', displayName: 'native-b', cwd: 'E:\\b', state: 'paused' },
+          { agentId: 'b', sessionId: 'native-b', displayName: 'native-b', cwd: 'E:\\b', state: 'paused' },
           // 明确清空原生名称后，保留服务端给出的显示名称。
-          { chatId: 'c', sessionId: 'native-c', displayName: '发起名称', cwd: 'E:\\c', online: false, sessionName: null, model: 'claude-sonnet-4-5', state: 'idle' },
+          { agentId: 'c', sessionId: 'native-c', displayName: '发起名称', cwd: 'E:\\c', online: false, sessionName: null, model: 'claude-sonnet-4-5', state: 'idle' },
         ],
       }),
     )
 
     expect(feed.getSnapshot().sessions).toEqual([
-      { chatId: 'a', sessionId: 'native-a', displayName: 'native-a', cwd: 'E:\\a', online: true },
-      { chatId: 'b', sessionId: 'native-b', displayName: 'native-b', cwd: 'E:\\b', online: false },
+      { agentId: 'a', sessionId: 'native-a', displayName: 'native-a', cwd: 'E:\\a', online: true },
+      { agentId: 'b', sessionId: 'native-b', displayName: 'native-b', cwd: 'E:\\b', online: false },
       {
-        chatId: 'c',
+        agentId: 'c',
         sessionId: 'native-c',
         cwd: 'E:\\c',
         online: false,
@@ -157,7 +157,7 @@ describe('SSE 数据源接线', () => {
     source.emit('snapshot', snapshot({ sessions: [wireSession('b', { cwd: undefined })] }))
     source.emit('snapshot', snapshot({ sessions: [wireSession('b', { displayName: undefined })] }))
     source.emit('upsert', { session: wireSession('a', { displayName: null }) })
-    source.emit('upsert', { session: wireSession('b', { chatId: undefined }) })
+    source.emit('upsert', { session: wireSession('b', { agentId: undefined }) })
     source.emit('remove', { sessionId: 'native-a' })
     source.emitRaw('upsert', 'null')
     source.emit('remove', {})
@@ -175,7 +175,7 @@ describe('SSE 数据源接线', () => {
       const interrupted = feed.getSnapshot()
       expect(interrupted.connection).toBe('interrupted')
       // 事件不是「清空列表」，而是保留最后一帧并标注可能过期（降级标记由会话列表呈现）。
-      expect(interrupted.sessions.map((session) => session.chatId)).toEqual(['a'])
+      expect(interrupted.sessions.map((session) => session.agentId)).toEqual(['a'])
 
       // 前端零轮询、零时钟逻辑：不管等多久都不会冒出第二条连接或新的帧，快照引用也不变。
       vi.runAllTimers()
@@ -191,7 +191,7 @@ describe('SSE 数据源接线', () => {
       // 一份完整的首帧快照才完成收敛。
       source.emit('snapshot', snapshot({ sessions: [wireSession('a'), wireSession('b')] }))
       expect(feed.getSnapshot().connection).toBe('live')
-      expect(feed.getSnapshot().sessions.map((session) => session.chatId)).toEqual(['a', 'b'])
+      expect(feed.getSnapshot().sessions.map((session) => session.agentId)).toEqual(['a', 'b'])
     } finally {
       vi.useRealTimers()
     }

@@ -31,7 +31,7 @@
       "auto_approved": true,
       "auto_close": true,
       "end_node": false,
-      "zone": "hugosol/herdr-bot",
+      "dock": "hugosol/pi-argonauts",
       "blocked_by": [
         "outline"
       ]
@@ -68,7 +68,7 @@
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,
-      "zone": "hugosol/herdr-bot",
+      "dock": "hugosol/pi-argonauts",
       "blocked_by": [
         "generate_map"
       ]
@@ -86,7 +86,7 @@
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,
-      "zone": "hugosol/herdr-bot",
+      "dock": "hugosol/pi-argonauts",
       "blocked_by": []
     }
   }

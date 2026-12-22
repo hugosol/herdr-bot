@@ -31,14 +31,14 @@
     "script_result": {"type":"object","additionalProperties":false,"required":["status"],"properties":{"status":{"enum":["success","failure"]},"outputs":{"type":"array","items":{"$ref":"#/$defs/resolved_file"}},"failure":{}}},
     "script_execution": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "kind", "script", "zone", "inputRule", "outputRule", "inputs", "autoApproved", "approved", "approvalSource", "autoClose", "lifecycle"],
+      "required": ["id", "kind", "script", "dock", "inputRule", "outputRule", "inputs", "autoApproved", "approved", "approvalSource", "autoClose", "lifecycle"],
       "properties": {
-        "id": {"$ref": "#/$defs/nonempty"}, "kind": {"const": "typescript"}, "script": {"$ref": "#/$defs/script_path"}, "zone": {"$ref": "#/$defs/nonempty"}, "zoneId": {"$ref": "#/$defs/nonempty"},
+        "id": {"$ref": "#/$defs/nonempty"}, "kind": {"const": "typescript"}, "script": {"$ref": "#/$defs/script_path"}, "dock": {"$ref": "#/$defs/nonempty"}, "dockId": {"$ref": "#/$defs/nonempty"},
         "inputRule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/input_rule"}}, "outputRule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/output_rule"}}, "inputs": {"type": "array", "items": {"$ref": "#/$defs/resolved_file"}},
         "autoApproved": {"const": true}, "approved": {"type": "boolean"}, "approvalSource": {"enum": ["auto", null]}, "autoClose": {"const": false}, "endNode": {"const": false}, "lifecycle": {"$ref": "#/$defs/lifecycle"}
       }
     },
-    "chat_reference": {
+    "agent_reference": {
       "type": "object", "additionalProperties": false, "required": ["sessionId", "workspaceId", "tabId", "paneId", "agentName"],
       "properties": {"sessionId": {"$ref": "#/$defs/nonempty"}, "workspaceId": {"$ref": "#/$defs/nonempty"}, "tabId": {"$ref": "#/$defs/nonempty"}, "paneId": {"$ref": "#/$defs/nonempty"}, "agentName": {"$ref": "#/$defs/nonempty"}}
     },
@@ -49,7 +49,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/nonempty"}, "type": {"const": "report"}, "at": {"type": "integer", "minimum": 0},
         "runId": {"$ref": "#/$defs/nonempty"}, "nodeId": {"$ref": "#/$defs/nonempty"}, "executionId": {"$ref": "#/$defs/nonempty"},
-        "from": {"type": "null"}, "source": {"$ref": "#/$defs/script_source"}, "to": {"$ref": "#/$defs/chat_reference"},
+        "from": {"type": "null"}, "source": {"$ref": "#/$defs/script_source"}, "to": {"$ref": "#/$defs/agent_reference"},
         "body": {"type": "string"}, "canComplete": {"type": "boolean"}, "outputs": {"type": "array", "items": {"$ref": "#/$defs/resolved_file"}}
       }
     },
@@ -103,27 +103,27 @@
     },
     "task_configuration": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "name", "chatName", "agent", "taskType", "model", "thinking", "skill", "prompt"],
+      "required": ["id", "name", "harness", "taskType", "model", "thinking", "skill", "prompt"],
       "properties": {
         "id": {"$ref": "#/$defs/nonempty"}, "name": {"type": "string"}, "group": {"type": ["string", "null"]},
-        "chatName": {"type": "string"}, "agent": {"enum": ["omp", "pi"]}, "taskType": {"const": "normal"},
+        "harness": {"enum": ["omp", "pi"]}, "taskType": {"const": "normal"},
         "model": {"type": "string"}, "thinking": {"type": "string"}, "skill": {"type": ["string", "null"]},
         "prompt": {"type": "string"}, "suite": {"type": ["string", "null"]},
-        "defaultZone": {"type": ["string", "null"]}
+        "defaultDock": {"type": ["string", "null"]}
       }
     },
     "input_rule": {
       "oneOf": [
         {"type": "object", "additionalProperties": false, "required": ["type", "id", "run_file_ref"], "properties": {"type": {"const": "run"}, "id": {"$ref": "#/$defs/nonempty"}, "run_file_ref": {"$ref": "#/$defs/nonempty"}}},
         {"type": "object", "additionalProperties": false, "required": ["type", "id", "source_node_ref", "node_output_ref"], "properties": {"type": {"const": "node"}, "id": {"$ref": "#/$defs/nonempty"}, "source_node_ref": {"$ref": "#/$defs/nonempty"}, "node_output_ref": {"$ref": "#/$defs/nonempty"}}},
-        {"type": "object", "additionalProperties": false, "required": ["type", "id", "path"], "properties": {"type": {"const": "file"}, "id": {"$ref": "#/$defs/nonempty"}, "zone_id": {"type": ["string", "null"]}, "path": {"$ref": "#/$defs/nonempty"}}}
+        {"type": "object", "additionalProperties": false, "required": ["type", "id", "path"], "properties": {"type": {"const": "file"}, "id": {"$ref": "#/$defs/nonempty"}, "dock_id": {"type": ["string", "null"]}, "path": {"$ref": "#/$defs/nonempty"}}}
       ]
     },
     "output_rule": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"$ref": "#/$defs/nonempty"}}},
     "map_node": {
-      "type": "object", "additionalProperties": false, "required": ["title", "bot_id", "input", "zone", "blocked_by"],
+      "type": "object", "additionalProperties": false, "required": ["title", "bot_id", "input", "dock", "blocked_by"],
       "properties": {
-        "title": {"type": "string"}, "bot_id": {"type": "string"}, "input": {"type": "string"}, "zone": {"oneOf": [{"type": "string"}, {"type": "object", "additionalProperties": false, "required": ["type"], "properties": {"type": {"const": "dynamic"}, "input_id": {"type": "string", "pattern": "\\S"}}}]},
+        "title": {"type": "string"}, "bot_id": {"type": "string"}, "input": {"type": "string"}, "dock": {"oneOf": [{"type": "string"}, {"type": "object", "additionalProperties": false, "required": ["type"], "properties": {"type": {"const": "dynamic"}, "input_id": {"type": "string", "pattern": "\\S"}}}]},
         "manager_task_id": {"type": ["string", "null"]}, "skill_args": {"type": ["string", "null"]}, "blocked_by": {"type": "array", "items": {"type": "string"}},
         "input_rule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/input_rule"}}, "output_rule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/output_rule"}},
         "auto_approved": {"type": "boolean"}, "auto_close": {"type": "boolean"}, "end_node": {"type": "boolean"}

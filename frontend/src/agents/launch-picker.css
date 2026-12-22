@@ -1,0 +1,125 @@
+.launch-picker,
+.launch-picker__list [role='option'] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+}
+.launch-picker {
+  width: 100%;
+  min-height: 48px;
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-control-radius);
+  background: var(--nier-surface);
+  color: var(--nier-ink);
+  font-weight: 700;
+}
+.launch-picker span, .launch-picker__list span { flex: 1; min-width: 0; }
+.launch-picker small, .launch-picker__list small {
+  flex: none;
+  font: 13px var(--nier-code-font);
+  color: var(--nier-muted);
+}
+.launch-picker svg { flex: none; }
+.launch-picker[aria-expanded='true'] svg { transform: rotate(180deg); }
+.launch-picker:disabled { color: var(--nier-muted); border-color: var(--nier-control); cursor: not-allowed; }
+.launch-picker[aria-expanded='true'] { background: var(--nier-raised); border-color: var(--nier-info); }
+.launch-picker[data-prefilled]:not([aria-invalid='true']) {
+  border-color: var(--nier-prefill);
+  box-shadow: inset 0 0 0 1px var(--nier-prefill);
+}
+.launch-picker[aria-invalid='true'] { border-color: var(--nier-negative); color: var(--nier-negative); }
+
+.launch-picker__panel, .launch-picker__list {
+  box-sizing: border-box;
+  position: fixed;
+  margin: 0;
+  padding: 6px;
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-inset-radius);
+  background: var(--nier-raised);
+  color: var(--nier-ink);
+  box-shadow: 0 10px 24px rgb(63 61 54 / 18%);
+  overscroll-behavior: contain;
+}
+.launch-picker__list {
+  z-index: 2;
+  overflow-y: auto;
+  scroll-padding-block: 36px 6px;
+}
+.launch-picker__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 8px;
+}
+.launch-picker__list[data-kind='task'] .launch-picker__group {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.launch-picker__heading {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: -6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding-inline: 10px;
+  background: var(--nier-raised);
+  color: var(--nier-muted);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.launch-picker__heading::after { content: ''; flex: 1; border-top: var(--nier-panel-edge); }
+.launch-picker__list [role='option'] { min-height: 44px; border-radius: var(--nier-control-radius); }
+.launch-picker__list [data-value=''] { margin-top: 6px; font-size: 14px; color: var(--nier-muted); }
+@media (hover: hover) {
+  .launch-picker:enabled:hover { background: var(--nier-raised); }
+  .launch-picker__list [role='option']:hover { background: var(--nier-surface); }
+}
+.launch-picker__list [role='option'][aria-selected='true'] { background: var(--nier-ink); color: var(--nier-raised); }
+.launch-picker__list [aria-selected='true'] small { color: inherit; }
+.launch-picker__list [data-active] { outline: 2px solid var(--nier-info); outline-offset: -2px; }
+
+.launch-picker__panel[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  inset: calc(var(--agent-top, 0px) + 12px) 12px auto;
+  width: auto;
+  max-width: none;
+  height: calc(var(--agent-height, 100dvh) - 24px);
+  max-height: none;
+  padding: 14px 10px max(10px, env(safe-area-inset-bottom));
+  border-radius: var(--nier-panel-radius);
+}
+.launch-picker__panel::backdrop { background: rgb(63 61 54 / 55%); }
+.launch-picker__panel strong { padding-inline: 10px; font-size: 16px; }
+.launch-picker__panel .launch-picker__list {
+  position: static;
+  flex: 1;
+  min-height: 0;
+  padding-inline: 0;
+  border: 0;
+  border-block: var(--nier-panel-edge);
+  border-radius: 0;
+  box-shadow: none;
+}
+.launch-picker__panel .launch-picker__list[data-kind='task'] .launch-picker__group { grid-template-columns: minmax(0, 1fr); }
+.launch-picker__panel [role='option'] { min-height: 48px; }
+@media (forced-colors: active) {
+  .launch-picker__list [role='option'][aria-selected='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .launch-picker__list [data-active] { outline: 2px solid CanvasText; }
+}

@@ -1,4 +1,4 @@
-//! Public Chat launch publishes an incremental LSP plugin, never a project override.
+//! Public Agent launch publishes an incremental LSP plugin, never a project override.
 #[path = "../common/mod.rs"]
 mod common;
 mod launch;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 
 #[tokio::test]
-async fn omp_chat_delivers_lsp_declarations_as_incremental_native_plugin() {
+async fn omp_agent_delivers_lsp_declarations_as_incremental_native_plugin() {
     let root = TempDir::new("native LSP plugin");
     let herdr = HerdrFixture::new("native LSP Herdr");
     let config = config(&root, &herdr);

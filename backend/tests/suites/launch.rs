@@ -2,7 +2,7 @@ use crate::common::{self, HerdrFixture, TempDir, TestServer};
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 
-pub fn config(root: &TempDir, herdr: &HerdrFixture) -> herdr_bot::Config {
+pub fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     let mut config = common::config(Path::new("unused.bat"), root.path());
     config.agent_host = crate::common::tui(herdr.executable());
     config.tasks.storage_file = root.path().join("tasks.json");
@@ -13,16 +13,16 @@ pub async fn post(server: &TestServer, path: &str, value: Value) -> common::Http
     common::request_json_over_tcp(server.addr(), "POST", path, Some(&value.to_string())).await
 }
 
-pub async fn start(config: &herdr_bot::Config, root: &TempDir) -> TestServer {
+pub async fn start(config: &pi_argonauts::Config, root: &TempDir) -> TestServer {
     let server = TestServer::start(config).await;
-    let zone = post(&server, "/api/zones", json!({"id":"owned", "path":root.path()})).await;
-    assert_eq!(zone.status, 200, "{}", zone.body);
+    let dock = post(&server, "/api/docks", json!({"id":"owned", "path":root.path()})).await;
+    assert_eq!(dock.status, 200, "{}", dock.body);
     server
 }
 
 pub async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
-    let reply = post(server, "/api/tasks", json!({"name":name, "chatName":"{task.name}",
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
+    let reply = post(server, "/api/tasks", json!({"name":name, 
+        "harness":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
         "prompt":"unchanged", "suite":suite})).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     let reply: Value = serde_json::from_str(&reply.body).unwrap();
@@ -30,21 +30,21 @@ pub async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
 }
 
 pub async fn launch_body(server: &TestServer, id: &Value) -> Value {
-    let preview = post(server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
+    let preview = post(server, "/api/agents/preview", json!({"dock":"owned", "taskId":id})).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"observe publication"})
+    json!({"dock":"owned", "taskId":id, "agentNo":preview["agentNo"], "input":"observe publication"})
 }
 
 pub async fn accept(server: &TestServer, body: Value) -> String {
-    let reply = post(server, "/api/chats", body).await;
+    let reply = post(server, "/api/agents", body).await;
     assert_eq!(reply.status, 202, "{}", reply.body);
     let accepted: Value = serde_json::from_str(&reply.body).unwrap();
-    accepted["id"].as_str().unwrap().to_owned()
+    accepted["launchId"].as_str().unwrap().to_owned()
 }
 
 pub async fn wait_finished(server: &TestServer, id: &str) {
-    let path = format!("/api/chats/{id}");
+    let path = format!("/api/agents/{id}");
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let reply = common::get_over_tcp(server.addr(), &path).await;

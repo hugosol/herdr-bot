@@ -1,6 +1,6 @@
 # 分布式环境依赖与按需检测
 
-- 状态：accepted
+- 状态：accepted（[ADR 0030](0030-unified-dependency-declarations.md) 取代下文的声明结构、命名限制、入口覆盖和 `probe` 字段。下文示例保留历史格式，按需检测与执行边界不变。）
 - 日期：2026-12-20
 - 术语：[环境声明、依赖入口、探测输出](../../GLOSSARY.md#主界面与外部系统)
 - 调整 [ADR 0027](0027-distributed-configuration.md) 的声明格式和仅配置模式，取代 [ADR 0026](0026-distributed-setup-manifests.md) 的环境声明与持续检测方案。保留 [ADR 0024](0024-portable-suite-packages.md) 的 Suite 独立检查，不在装配或检查 Suite 时启动第三方程序。
@@ -16,7 +16,7 @@
 codelldb = "/*unset*/"
 
 [environment]
-requires = ["core.git"]
+dependencies = ["core.git"]
 
 [environment.features.codelldb]
 path = "${features.suite.dap.codelldb}/extension/adapter/codelldb.exe"
@@ -26,9 +26,9 @@ probe = ["--version"]
 expect_pattern = '^rust-analyzer'
 ```
 
-只有产品可声明 `core`。产品和 Suite 都可声明 `features`。按完整环境依赖键合并相同声明，保留全部来源；不同定义报冲突，不取扫描顺序中的赢家。末段是命令名，不设别名。声明错误、缺少配置、找不到程序和执行失败分别报告，不牵连无关依赖。
+[ADR 0029](0029-capability-scope-and-startup-requirements.md) 区分内置能力和扩展能力。只有产品可声明内置能力的 `core` 依赖，产品和 Suite 都可声明扩展能力的 `features` 依赖。是否为启动必需项不由分组决定。按完整环境依赖键合并相同声明，保留全部来源；不同定义报冲突，不取扫描顺序中的赢家。末段是命令名，不设别名。声明错误、缺少配置、找不到程序和执行失败分别报告，不牵连无关依赖。
 
-根声明可让一个核心依赖通过 `requires` 引用其他核心依赖。Suite 的宿主决定其 `core.pi` 或 `core.omp` 依赖；命令字段直接引用的核心依赖也参与判断。额外要求写入 `environment.requires`。缺少定义、越权和循环是声明问题。缺少间接依赖不跳过上层探测。
+根声明可让一个核心依赖引用其他核心依赖。Suite 的宿主决定其 `core.pi` 或 `core.omp` 依赖；命令字段直接引用的核心依赖也参与判断。按 [ADR 0029](0029-capability-scope-and-startup-requirements.md) 使用 `dependencies`，Suite 的额外要求写在 `environment.dependencies`。缺少定义、越权和循环是声明问题。缺少间接依赖不跳过上层探测。
 
 ## 同一入口
 

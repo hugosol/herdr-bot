@@ -10,7 +10,7 @@ import { MapNodeDetails } from './maps/MapNodeDetails'
 import { BotPreview } from './bots/BotPreview'
 import { BotTargetSelect } from './bots/BotTargetSelect'
 import { RunLaunchForm } from '../workflow/launch/RunLaunchForm'
-import type { OrchestrateChat } from '../controllers/chatController'
+import type { ConsoleAgent } from '../controllers/agentController'
 import { MapRulesEditor, MapRulesSummary } from './maps/MapRulesEditor'
 import { EditableTitle } from '../app/EditableTitle'
 import { fetchTasks, type TaskResult } from '../controllers/taskController'
@@ -19,7 +19,7 @@ import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
 
-export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onZones, navigationRequest, onNavigateTask, onOrchestrateLaunched }: { onOrchestrateLaunched: (chat: OrchestrateChat) => void; navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onZones: () => void }) {
+export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onDocks, navigationRequest, onNavigateTask, onConsoleLaunched }: { onConsoleLaunched: (agent: ConsoleAgent) => void; navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onDocks: () => void }) {
   const botView = view === 'bot'
   const editorState = useSchedulerEditor({ active, view, onViewChange })
   const { listing, bots, file, preview, selectedId, botId, draft, editingBusy, editError, returnProblem, deleteMapTarget, deletingMap, deleteMapError,
@@ -165,7 +165,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   }
 
   function targetLink(item: Bot) {
-    if (item.script != null) return <span className="scheduler-target">TypeScript 脚本：{item.script}；仅在 Map 节点执行，不创建 Chat。</span>
+    if (item.script != null) return <span className="scheduler-target">TypeScript 脚本：{item.script}；仅在 Map 节点执行，不发起 Agent。</span>
     const mapTarget = item.map_file != null
     const id = mapTarget ? item.map_file : item.task_id
     if (!id) return <span className="scheduler-target">执行目标：未绑定</span>
@@ -211,7 +211,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     {draft.kind === 'Bot' && <label>Bot ID<input value={draft.id} readOnly={!draft.create} disabled={editingBusy} onChange={(event) => editDraft({ id: event.target.value })} /></label>}
     {draft.kind === 'node' && map && draft.settings && <MapNodeDetails key={`${draft.file}:${draft.initialId}`} map={map} nodeId={draft.id} catalog={bots.kind === 'ready' ? bots : undefined} onSelect={selectRelatedNode} edit={{ content: draft.content, settings: draft.settings, create: draft.create, disabled: editingBusy, onContentChange: content => editDraft({ content }), onSettingsChange: settings => editDraft({ settings }), onIdChange: id => editDraft({ id }) }} />}
     <details className="scheduler-format-help"><summary>字段格式与保存约束</summary><p>内容不含顶层 id；身份由独立 ID 决定。保存期间请勿用外部编辑器修改定义。</p>
-    <p>{draft.kind === 'node' ? 'node ID 独立填写；zone、auto_approved、auto_close 使用独立控件，不放入内容 JSON。其余字段保持原格式 JSON：必填 title、bot_id、字符串 input 和 blocked_by。可选 input_rule 数组填写 {id:"输入 ID",type:"file",path:"relative/file.txt",zone_id:"namespace/name"}（zone_id 可省略，默认使用本次 Run 的管理者 zone，不使用 node zone；path 必须为 / 分隔的相对路径，不可越界） 或 {id:"输入 ID",type:"node",source_node_ref:"来源 ID",node_output_ref:"输出 ID"}，或 {id:"本地 ID",type:"run",run_file_ref:"本 Map 声明的输入 ID"}（仅本次 Run，不接受 run_id；未提供的可选项不生成地址）。实际文件在启动／派发时须存在且可读；output_rule 数组填写 {id:"输出 ID"}。各数组内 ID 唯一；输出 ID 不是文件名。调用子 Map 时，本地输入 ID 和所需输出 ID 必须由子 Map 公开规则同名声明；不填写子图内部 node 或输出 ID。输入引用不增加 blocked_by。允许暂未登记的 Bot 或 zone；来源 node 和其声明的 output_rule ID 必须存在，同图依赖必须存在且无环。' : 'Bot 必须填写 name、when、description、input_rule、output_rule；四个说明字段允许空文本。可未绑定，或只填写 task_id（普通 normal Task）、map_file（Map 文件名）与 script（scripts 目录内相对 .ts 路径）之一，三者互斥。Map 型调用节点填写 manager_task_id（manager Task）；Bot 不固化 manager。脚本使用命名文件材料，node.input 可为空，不绑定普通 Task 或 manager Task；仅允许自动批准、成功后自动报告、无自动关闭。不复制 Task、Map 或 Chat。'} 不支持 schema_version 或旧格式字段。</p></details>
+    <p>{draft.kind === 'node' ? 'node ID 独立填写；dock、auto_approved、auto_close 使用独立控件，不放入内容 JSON。其余字段保持原格式 JSON：必填 title、bot_id、字符串 input 和 blocked_by。可选 input_rule 数组填写 {id:"输入 ID",type:"file",path:"relative/file.txt",dock_id:"namespace/name"}（dock_id 可省略，默认使用本次 Run 的管理者 Dock，不使用 node dock；path 必须为 / 分隔的相对路径，不可越界） 或 {id:"输入 ID",type:"node",source_node_ref:"来源 ID",node_output_ref:"输出 ID"}，或 {id:"本地 ID",type:"run",run_file_ref:"本 Map 声明的输入 ID"}（仅本次 Run，不接受 run_id；未提供的可选项不生成地址）。实际文件在启动／派发时须存在且可读；output_rule 数组填写 {id:"输出 ID"}。各数组内 ID 唯一；输出 ID 不是文件名。调用子 Map 时，本地输入 ID 和所需输出 ID 必须由子 Map 公开规则同名声明；不填写子图内部 node 或输出 ID。输入引用不增加 blocked_by。允许暂未登记的 Bot 或 Dock；来源 node 和其声明的 output_rule ID 必须存在，同图依赖必须存在且无环。' : 'Bot 必须填写 name、when、description、input_rule、output_rule；四个说明字段允许空文本。可未绑定，或只填写 task_id（普通 normal Task）、map_file（Map 文件名）与 script（scripts 目录内相对 .ts 路径）之一，三者互斥。Map 型调用节点填写 manager_task_id（manager Task）；Bot 不固化 manager。脚本使用命名文件材料，node.input 可为空，不绑定普通 Task 或 manager Task；仅允许自动批准、成功后自动报告、无自动关闭。不复制 Task、Map 或 Agent。'} 不支持 schema_version 或旧格式字段。</p></details>
     {draft.kind === 'Bot' && <BotTargetSelect content={draft.content} disabled={editingBusy} onChange={content => editDraft({ content })} />}
     {draft.kind === 'Bot' && <><label htmlFor="definition-content-json">Bot 内容 JSON</label><textarea id="definition-content-json" aria-label="Bot 内容 JSON" spellCheck={false} value={draft.content} disabled={editingBusy} onChange={(event) => editDraft({ content: event.target.value })} /></>}
     <div className="scheduler-actions work-actions">
@@ -319,12 +319,12 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           </>}
         </div>}
         {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onOrchestrateLaunched={onOrchestrateLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description}
-          defaultManagerTaskId={map?.default_manager_task_id} defaultZone={map?.default_zone} active={active && !botView && !draft}
+        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onConsoleLaunched={onConsoleLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description}
+          defaultManagerTaskId={map?.default_manager_task_id} defaultDock={map?.default_dock} active={active && !botView && !draft}
           onClose={() => { setLaunchOpen(false); void returnToMap() }}
           onNode={(id) => { selectNode(id); void beginEdit(id, 'node') }}
           onBot={(id) => { openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}
-          onTask={onTask} onZones={onZones} /></div>}
+          onTask={onTask} onDocks={onDocks} /></div>}
         {file === null && <div className="scheduler-placeholder"><h3>选择一个 Map</h3><p>从目录中选择文件，阅读节点定义与前置依赖。</p></div>}
         {preview?.kind === 'loading' && <p role="status" className="scheduler-placeholder">正在读取 Map……</p>}
         {preview?.kind === 'error' && <div className="scheduler-placeholder"><h3 className="scheduler-text">{file}</h3><p role="alert">{preview.message}</p><p>可选择其他 Map；修复文件后点击刷新全部。</p></div>}
@@ -363,23 +363,23 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
                   <NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeSelectedNode()}>删除 node</NierButton>
                 </div>}
                 <MapNodeDetails key={`${file}:${selectedId}`} map={map} nodeId={selectedId} onSelect={selectRelatedNode} catalog={bots.kind === 'ready' ? bots : undefined} />
-              </> : <div className="scheduler-placeholder"><h4>选择一个节点</h4><p>查看本次输入、zone ID 引用、前置依赖与共享 Bot。</p></div>}
+              </> : <div className="scheduler-placeholder"><h4>选择一个节点</h4><p>查看本次输入、Dock ID 引用、前置依赖与共享 Bot。</p></div>}
             </aside>
           </div>
         </section>}
       </div>
     </div>}
-    {deleteMapTarget !== null && <dialog ref={deleteMapDialog} className="zone-dialog scheduler-map-delete-dialog" data-testid="scheduler-map-delete-dialog"
+    {deleteMapTarget !== null && <dialog ref={deleteMapDialog} className="dock-dialog scheduler-map-delete-dialog" data-testid="scheduler-map-delete-dialog"
       aria-modal="true" aria-labelledby="scheduler-map-delete-title" aria-describedby="scheduler-map-delete-description" aria-busy={deletingMap}
       onCancel={(event) => { event.preventDefault(); closeMapDeletion() }}>
-      <h2 id="scheduler-map-delete-title" className="zone-dialog__title">删除 Map「{deleteMapTarget}」？</h2>
-      <div id="scheduler-map-delete-description" className="zone-dialog__hint">
+      <h2 id="scheduler-map-delete-title" className="dock-dialog__title">删除 Map「{deleteMapTarget}」？</h2>
+      <div id="scheduler-map-delete-description" className="dock-dialog__hint">
         <p>只删除此 Map 定义，不能撤销。关联 Run 及其冻结图仍可在 workflow 查看。</p>
-        <p>不会停止 Chat，也不会删除共享 Bot、Task、对话历史或工作文件。</p>
+        <p>不会停止 Agent，也不会删除共享 Bot、Task、对话历史或工作文件。</p>
       </div>
       {deleteMapError && <p role="alert">{deleteMapError}</p>}
       {deletingMap && <p role="status">正在删除，请勿重复提交……</p>}
-      <div className="zone-dialog__actions">
+      <div className="dock-dialog__actions">
         <NierButton variant="danger-confirm" disabled={deletingMap} onClick={() => void removeMap()}>删除 Map</NierButton>
         <NierButton ref={cancelMapDeletion} autoFocus disabled={deletingMap} onClick={closeMapDeletion}>取消</NierButton>
       </div>

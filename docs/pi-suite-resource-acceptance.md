@@ -2,7 +2,7 @@
 
 Set `$TESTER` and `$BOT` and follow the isolation and evidence rules in the [testing guide](agents/testing.md).
 
-`python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-resources` covers public HTTP, startup, and native Pi launched by Herdr. A separate OMP Suite selects the same source resources as a comparison. That comparison does not replace the OMP matrix. Use installed agents and the native MCP manager, without SDK launch, source CLI, monkey-patching, or resource copies as a fallback.
+`python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-pi-resources` covers public HTTP, startup, and native Pi launched by Herdr. A separate OMP Suite selects the same source resources as a comparison. That comparison does not replace the OMP matrix. Use installed agents and the native MCP manager, without SDK launch, source CLI, monkey-patching, or resource copies as a fallback.
 
 ## Prerequisites and commands
 
@@ -21,7 +21,7 @@ $env:CARGO_TARGET_DIR = Join-Path $BOT 'backend/target'
 Set-Location $BOT
 bun install --cwd=frontend --frozen-lockfile
 npm --prefix frontend run build
-cargo build --manifest-path backend/Cargo.toml --bin herdr-bot --bin herdr-paths
+cargo build --manifest-path backend/Cargo.toml --bin pi-argonauts --bin pi-argonauts-paths
 ```
 
 Supply a dedicated dependency-only TOML file, never the user's business/config
@@ -35,7 +35,7 @@ pi_package = 'D:/node_modules/@earendil-works/pi-coding-agent'
 omp_package = 'D:/node_modules/@oh-my-pi/pi-coding-agent'
 ```
 
-The runner resolves this file through the `herdr-paths.exe` built beside the
+The runner resolves this file through the `pi-argonauts-paths.exe` built beside the
 specified backend. It checks the backend's Cargo depfile names the supplied
 source root and that the binary does not predate current Rust sources/manifest/
 lockfile. It retains those source hashes, binary hash, tracked source hashes,
@@ -45,9 +45,9 @@ arguments must match what the installed PATH launchers actually load. There is
 no fallback to another worktree, installed toolkit or user deployment.
 
 ```powershell
-python "$TESTER/run.py" --herdr-bot-worktree "$BOT" accept-suite-pi-resources `
+python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-suite-pi-resources `
   --toolkit-worktree "$TOOLKIT_WT" `
-  --backend "$env:CARGO_TARGET_DIR/debug/herdr-bot.exe" `
+  --backend "$env:CARGO_TARGET_DIR/debug/pi-argonauts.exe" `
   --paths-file "$ISOLATED_PATHS" --scenario all --evidence-dir "$EVIDENCE_DIR"
 ```
 
@@ -64,7 +64,7 @@ paths without creating symlinks. Missing dependencies, startup failure,
 mismatched results and cleanup failure return
 nonzero. The runner does not install programs, elevate privileges, modify PATH,
 read real authentication, enable LAN/mDNS, run real shutdown or operate existing
-user Chat/daemon processes.
+user Agent/daemon processes.
 
 ## Independent observations
 
@@ -105,12 +105,12 @@ for repair, reference protection and conflict handling.
 The runner's S3 fail-closed regression does not launch agents:
 
 ```powershell
-$env:HERDR_BOT_WORKTREE = $BOT
+$env:PI_ARGONAUTS_WORKTREE = $BOT
 $env:SUITE_ACCEPTANCE_TOOLKIT = $TOOLKIT_WT
 python "$TESTER/scripts/accept-suite-pi-resources.test.py"
 ```
 
-From the herdr-bot worktree, record each result separately:
+From the Pi-Argonauts worktree, record each result separately:
 
 ```powershell
 Set-Location $BOT
@@ -120,14 +120,14 @@ npm --prefix frontend run test:browser:build
 ```
 
 From the toolkit worktree, use the prescribed Bun and frozen dependencies. Set
-all interop inputs explicitly; `HERDR_BOT_BINARY`/`HERDR_BOT_METADATA` do not set
+all interop inputs explicitly; `PI_ARGONAUTS_BINARY`/`PI_ARGONAUTS_METADATA` do not set
 the separate workflow fixture's source root:
 
 ```powershell
 Set-Location $TOOLKIT_WT
-$env:HERDR_BOT_REPO = $BOT
-$env:HERDR_BOT_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
-$env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
+$env:PI_ARGONAUTS_REPO = $BOT
+$env:PI_ARGONAUTS_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
+$env:PI_ARGONAUTS_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
 # If temporary worktrees do not share the recorded sibling baseline checkouts:
 $ORIGINAL_TOOLKIT_ROOT = 'D:/sources/original-toolkit-checkout'
 $env:OMP_BASELINE_RECORD_ROOT = $ORIGINAL_TOOLKIT_ROOT

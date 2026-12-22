@@ -8,13 +8,13 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 /** wire 形状的会话视图。 */
-function wireSession(chatId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
+function wireSession(agentId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
+    agentId,
+    sessionId: `native-${agentId}`,
     sessionName,
     displayName: sessionName,
-    cwd: `E:\\Developer\\myhub\\${chatId}`,
+    cwd: `E:\\Developer\\myhub\\${agentId}`,
     model: 'claude-sonnet-4-5',
     online: true,
     state: 'working',
@@ -26,7 +26,7 @@ function wireSession(chatId: string, sessionName: string, overrides: Record<stri
 function snapshot(sessions: unknown[]) {
   return {
     sessions,
-    shutdown: { phase: 'none', monitoredChatIds: [] as string[], serverTime: Date.now() },
+    shutdown: { phase: 'none', monitoredAgentIds: [] as string[], serverTime: Date.now() },
   }
 }
 
@@ -39,13 +39,13 @@ afterEach(() => {
 })
 
 describe('主界面接线（真实 SSE 数据源）', () => {
-  it('keeps same-Chat native cards independent through status changes and unregister', async () => {
+  it('keeps same-Agent native cards independent through status changes and unregister', async () => {
     const feed = createSseSessionFeed({ eventSourceFactory: url => new FakeSessionEventSource(url) })
     render(<App sessionFeed={feed} />)
-    await userEvent.setup().click(screen.getByTestId('tab-sessions'))
+    await userEvent.setup().click(screen.getByTestId('tab-agent'))
     const source = FakeSessionEventSource.instances.at(-1)!
-    const root = wireSession('shared-chat', 'Root session', { agentType: 'omp', sessionId: 'root-native', business: false })
-    const fork = wireSession('shared-chat', 'Fork session', { agentType: 'omp', sessionId: 'fork-native', business: false })
+    const root = wireSession('shared-agent', 'Root session', { harness: 'omp', sessionId: 'root-native', business: false })
+    const fork = wireSession('shared-agent', 'Fork session', { harness: 'omp', sessionId: 'fork-native', business: false })
     act(() => source.emit('snapshot', snapshot([root, fork])))
     expect(screen.getAllByTestId('session-card')).toHaveLength(2)
     const card = (name: string) => within(screen.getByText(name).closest('article')!)
@@ -54,14 +54,14 @@ describe('主界面接线（真实 SSE 数据源）', () => {
     act(() => source.emit('upsert', { session: { ...fork, state: 'awaiting-input' } }))
     expect(card('Root session').getByTestId('session-state')).toHaveTextContent('工作中')
     expect(card('Fork session').getByTestId('session-state')).toHaveTextContent('等待用户输入')
-    act(() => source.emit('shutdown', { shutdown: { phase: 'none', serverTime: 0, monitoredChatIds: ['shared-chat'] } }))
+    act(() => source.emit('shutdown', { shutdown: { phase: 'none', serverTime: 0, monitoredAgentIds: ['shared-agent'] } }))
     expect(card('Fork session').getByTestId('monitor-note')).toHaveTextContent('正在等待其他被监听会话')
     act(() => source.emit('upsert', { session: { ...fork, sessionName: 'Renamed', displayName: 'Renamed' } }))
     expect(card('Renamed').getByTestId('session-native-id')).toHaveTextContent('fork-native')
     act(() => source.emit('upsert', { session: { ...fork, sessionName: null, displayName: 'Launch name' } }))
     expect(card('Launch name').getByTestId('session-native-id')).toHaveTextContent('fork-native')
     expect(screen.queryByText('Renamed')).not.toBeInTheDocument()
-    act(() => source.emit('remove', { chatId: 'shared-chat', sessionId: 'fork-native', agentType: 'omp' }))
+    act(() => source.emit('remove', { agentId: 'shared-agent', sessionId: 'fork-native', harness: 'omp' }))
     expect(screen.queryByText('Launch name')).not.toBeInTheDocument()
     expect(card('Root session').getByTestId('session-state')).toHaveTextContent('工作中')
   })
@@ -83,7 +83,7 @@ describe('主界面接线（真实 SSE 数据源）', () => {
     })
     const user = userEvent.setup()
     const { unmount } = render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
 
     const source = FakeSessionEventSource.instances.at(-1)!
     expect(source.url).toBe('/api/sessions/events')

@@ -23,12 +23,12 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
   const quotaBytes = JSON.stringify({ id: 'quota', name: '额度恢复时间', when: '<img src=x onerror="window.templateExecuted=true">', description: '<script>window.templateExecuted=true</script>', input_rule: JSON.stringify({ inputs: { account: '仅作说明的账户名称。' }, outputs: { reset: '预计恢复时间；不是实际结果。' } }), output_rule: '' })
   fs.writeFileSync(path.join(bots, 'quota-description.json'), quotaBytes)
   const mapBytes = JSON.stringify({ title: '业务核对', description: '只读定义', nodes: {
-    A: { title: '查询上海', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), zone: 'unregistered-zone', blocked_by: [] },
-    B: { title: '核对额度', bot_id: 'quota', input: JSON.stringify({ account: 'not-a-real-account' }), zone: 'unregistered-zone', blocked_by: ['A'] },
-    C: { title: '查询北京', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), zone: 'unregistered-zone', blocked_by: [] },
+    A: { title: '查询上海', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '核对额度', bot_id: 'quota', input: JSON.stringify({ account: 'not-a-real-account' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+    C: { title: '查询北京', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
   } })
   fs.writeFileSync(path.join(maps, 'work.json'), mapBytes)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
@@ -107,15 +107,15 @@ test('P6 P16 configured config-relative bots are independent and reusable across
   fs.writeFileSync(path.join(wrongCwd, 'not-weather.JSON'), JSON.stringify({ ...weather, name: '工作目录错误能力' }))
   fs.writeFileSync(path.join(bots, 'plan-decoy.txt'), 'not a Map')
   fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify({ title: '第一张计划', description: '', nodes: {
-    A: { title: '上海天气', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), zone: 'unregistered-zone', blocked_by: [] },
-    B: { title: '北京天气', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), zone: 'unregistered-zone', blocked_by: ['A'] },
+    A: { title: '上海天气', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '北京天气', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: ['A'] },
   } }))
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ title: '第二张计划', description: '', nodes: {
-    C: { title: '广州天气', bot_id: 'weather', input: JSON.stringify({ city: '广州' }), zone: 'unregistered-zone', blocked_by: [] },
+    C: { title: '广州天气', bot_id: 'weather', input: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   configureScheduler(server, { map_directory: 'plans', bot_directory: 'capabilities' })
   await server.restart()
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   const catalog = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
   expect(catalog.status()).toBe(200)
@@ -160,7 +160,7 @@ test('P7 P8 bot parents are created while obstructing files report a distinct cr
   configureScheduler(server, { bot_directory: 'missing/parents/bots' })
   await server.restart()
   expect(fs.existsSync(parent)).toBe(false)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-bot-empty')).toBeVisible()
   expect(fs.readdirSync(bots)).toEqual([])
@@ -192,7 +192,7 @@ test('P5 P35 actual unreadable shared bot directory reports read failure and rec
   fs.mkdirSync(bots, { recursive: true })
   const bytes = `${JSON.stringify(weather, null, 2)}\n`
   fs.writeFileSync(path.join(bots, 'weather.json'), bytes)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('tab-bot').click()
   const initial = await page.request.get(`${server.baseURL}/api/scheduler/bots`)
@@ -229,7 +229,7 @@ test('P7 shared bot default creates empty parents and preserves existing definit
   server = await startServer({ separateCwd: true })
   const directory = path.join(server.cwd, 'meta-data', 'bots')
   expect(fs.existsSync(directory)).toBe(false)
-  await page.goto(`${server.baseURL}?layout=expanded`)
+  await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await expect(page.getByTestId('scheduler-bot-empty')).toHaveText('共享 Bot 目录没有 Bot JSON 文件。')
   expect(fs.readdirSync(directory)).toEqual([])

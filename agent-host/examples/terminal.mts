@@ -6,7 +6,7 @@ const cli = join(dirname(process.execPath), 'node_modules/@earendil-works/pi-cod
 
 export default defineAgentHost({
     launch(request: LaunchRequest) {
-        if (request.agent !== 'pi') return { effect: 'not_started' };
+        if (request.harness !== 'pi') return { effect: 'not_started' };
         return launchInTerminal(request, process.execPath, [cli]);
     },
 });

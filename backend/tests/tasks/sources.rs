@@ -6,14 +6,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn package(config: &herdr_bot::Config, id: &str) -> PathBuf {
+fn package(config: &pi_argonauts::Config, id: &str) -> PathBuf {
     common::write_suite(&config.suites.directory, id, json!({"name":id, "harness":"omp"})).join("tasks.json")
 }
 
 fn task(id: &str, name: &str) -> Value {
     json!({
-        "id":id, "name":name, "group":"Operations", "chatName":"{task.name}",
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default",
+        "id":id, "name":name, "group":"Operations",
+        "harness":"omp", "taskType":"normal", "model":"default", "thinking":"default",
         "skill":null, "prompt":""
     })
 }
@@ -58,7 +58,7 @@ async fn writes_follow_the_source_file_not_the_selected_suite() {
     assert_clean(&list);
     assert_eq!(list["tasks"], json!([first, target, sibling, last]));
 
-    let input = json!({"name":"New", "agent":"omp", "chatName":"{task.name}", "suite":"alpha-omp"});
+    let input = json!({"name":"New", "harness":"omp", "suite":"alpha-omp"});
     let created = ok_body(&post_json_over_tcp(addr, "/api/tasks", &input.to_string()).await);
     let new_task = &created["tasks"][1];
     assert_eq!(new_task["name"], "New");
@@ -72,7 +72,7 @@ async fn writes_follow_the_source_file_not_the_selected_suite() {
     let root_after_create = fs::read(&root).unwrap();
 
     let path = "/api/tasks/second";
-    let edit = json!({"name":"Edited", "agent":"omp", "chatName":"{task.name}", "suite":"zulu-omp"});
+    let edit = json!({"name":"Edited", "harness":"omp", "suite":"zulu-omp"});
     let updated = ok_body(&request_json_over_tcp(addr, "PUT", path, Some(&edit.to_string())).await);
     target["name"] = json!("Edited");
     target["suite"] = json!("zulu-omp");
@@ -118,8 +118,8 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
     let before = [&root, &alpha, &zulu].map(|file| fs::read(file).unwrap());
     let server = TestServer::start(&config).await;
     let addr = server.addr();
-    let zone = json!({"id":"zone", "path":dir.path()});
-    ok_body(&post_json_over_tcp(addr, "/api/zones", &zone.to_string()).await);
+    let dock = json!({"id":"dock", "path":dir.path()});
+    ok_body(&post_json_over_tcp(addr, "/api/docks", &dock.to_string()).await);
     let list = ok_body(&get_over_tcp(addr, "/api/tasks").await);
     assert_eq!(list["tasks"], json!([alpha_tasks[1], other]));
     let issues = list["issues"].as_array().unwrap();
@@ -143,16 +143,16 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
         }
         let route = format!("/api/tasks/{id}");
         let group = format!("{route}/group");
-        let preview = json!({"zone":"zone", "taskId":id}).to_string();
-        let launch = json!({"zone":"zone", "taskId":id, "chatNo":"a12345"}).to_string();
-        let edit = r#"{"name":"Changed","chatName":"{task.name}","agent":"omp"}"#;
+        let preview = json!({"dock":"dock", "taskId":id}).to_string();
+        let launch = json!({"dock":"dock", "taskId":id, "agentNo":"a12345"}).to_string();
+        let edit = r#"{"name":"Changed","harness":"omp"}"#;
         for (method, path, payload) in [
             ("GET", route.as_str(), None),
             ("PUT", &route, Some(edit)),
             ("PATCH", &group, Some(r#"{"group":"Changed"}"#)),
             ("DELETE", &route, None),
-            ("POST", "/api/chats/preview", Some(preview.as_str())),
-            ("POST", "/api/chats", Some(launch.as_str())),
+            ("POST", "/api/agents/preview", Some(preview.as_str())),
+            ("POST", "/api/agents", Some(launch.as_str())),
         ] {
             let response = request_json_over_tcp(addr, method, path, payload).await;
             let error = assert_rejected(&response, 409, "task-id-conflict");
@@ -179,8 +179,8 @@ async fn every_duplicate_is_reported_and_blocked_but_siblings_remain_usable() {
     assert_clean(&repaired);
     assert_eq!(repaired["tasks"], json!([root_shared, alpha_tasks[0], alpha_tasks[1], other]));
     for (id, name) in [("local", "First copy"), ("shared", "Root copy")] {
-        let preview = json!({"zone":"zone", "taskId":id});
-        let result = ok_body(&post_json_over_tcp(addr, "/api/chats/preview", &preview.to_string()).await);
+        let preview = json!({"dock":"dock", "taskId":id});
+        let result = ok_body(&post_json_over_tcp(addr, "/api/agents/preview", &preview.to_string()).await);
         assert_eq!(result["taskName"], name);
     }
 }
@@ -203,7 +203,7 @@ async fn a_corrupt_file_is_excluded_as_a_unit_and_reloaded_after_repair() {
     assert_eq!(list["tasks"], json!([first]));
     assert_eq!(ok_body(&get_over_tcp(addr, "/api/tasks/root").await)["task"], first);
     assert_rejected(&get_over_tcp(addr, "/api/tasks/bundled").await, 500, "tasks-corrupt");
-    let input = r#"{"name":"Created","chatName":"{task.name}","agent":"omp"}"#;
+    let input = r#"{"name":"Created","harness":"omp"}"#;
     let created = ok_body(&post_json_over_tcp(addr, "/api/tasks", input).await);
     let new_task = &created["tasks"][1];
     assert_eq!(new_task["name"], "Created");

@@ -33,9 +33,9 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(launched.status, 201, "{}", launched.body);
     let secrets = [EXPIRED_ACCESS, OLD_REFRESH];
     assert_no_secret(&launched.body, &secrets);
-    let chat: Value = serde_json::from_str(&launched.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let (id, run) = (chat["chatId"].as_str().unwrap(), chat["runId"].as_str().unwrap());
+    let agent: Value = serde_json::from_str(&launched.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let (id, run) = (agent["agentId"].as_str().unwrap(), agent["runId"].as_str().unwrap());
     let mut events = SseConnection::open(server.addr(), &format!("{CREATE}/{id}/events"), &[]).await;
     assert_no_secret(&submit(&server, id, run, "refresh-denied", "Answer after refreshing").await, &secrets);
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/oauth/token".into(), true));
@@ -44,7 +44,7 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(failed["inputFailure"]["message"], "无法刷新所选 provider 的 Pi OAuth 凭据。请启动一次 Pi，使用所选 provider 刷新凭据后，再返回此对话重试。");
     assert!(failed["messages"].as_array().unwrap().iter().all(|message| message["role"] == "user"));
     assert_no_secret(&view(&server, id).await.to_string(), &secrets);
-    assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &secrets);
+    assert_no_secret(&fixture.history_record(id).unwrap().to_string(), &secrets);
     assert!(requests.try_recv().is_err(), "a model request followed a failed refresh");
     assert!(fs::read_to_string(fixture.path("local/owned-auth/credentials.json")).unwrap() == auth, "failed refresh changed the file");
     drop((events, server, provider));
@@ -53,7 +53,7 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
 }
 
 #[tokio::test]
-async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
+async fn parallel_agents_share_rotating_credentials_under_the_file_lock() {
     // S1/S2/S3 P33/P34/P35/P36: hold the first real refresh in-flight while a
     // second Node admits and places input. Without a shared read/modify/write
     // lock each can spend the old token; both must instead use the rotation.
@@ -93,10 +93,10 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
     let addr = panel.addr;
     let secrets = [EXPIRED_ACCESS, OLD_REFRESH, NEW_ACCESS, NEW_REFRESH];
     register(addr, &fixture).await;
-    let first = open_chat(addr, &secrets).await;
-    let second = open_chat(addr, &secrets).await;
-    let started: Vec<_> = [&first, &second].iter().map(|chat| OwnedNode::open(chat)).collect();
-    let identity = |chat: &Value| (chat["chatId"].as_str().unwrap().to_owned(), chat["runId"].as_str().unwrap().to_owned());
+    let first = open_agent(addr, &secrets).await;
+    let second = open_agent(addr, &secrets).await;
+    let started: Vec<_> = [&first, &second].iter().map(|agent| OwnedNode::open(agent)).collect();
+    let identity = |agent: &Value| (agent["agentId"].as_str().unwrap().to_owned(), agent["runId"].as_str().unwrap().to_owned());
     let (first_id, first_run) = identity(&first);
     let (second_id, second_run) = identity(&second);
     assert_ne!(first["pid"], second["pid"]);
@@ -121,7 +121,7 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
     for (id, events) in [(&first_id, &mut first_events), (&second_id, &mut second_events)] {
         snapshot(events, &secrets, |data| data["messages"][1]["text"] == "Rotated answer").await;
         assert_no_secret(&get_over_tcp(addr, &format!("{CREATE}/{id}")).await.body, &secrets);
-        assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &secrets);
+        assert_no_secret(&fixture.history_record(id).unwrap().to_string(), &secrets);
     }
     assert!(requests.try_recv().is_err(), "unexpected additional OAuth or model request");
     let saved: Value = serde_json::from_str(&fs::read_to_string(fixture.path("local/owned-auth/credentials.json")).unwrap()).unwrap();
@@ -138,7 +138,7 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
 fn configure_expired_auth(fixture: &Fixture) -> String {
     let overrides = fixture.path("local/override.toml");
     let mut toml = fs::read_to_string(&overrides).unwrap();
-    toml.push_str("\ncore.roots.pi_credentials = 'owned-auth'\ncore.chat.pi-durable.auth_file = '${core.roots.pi_credentials}/credentials.json'\n");
+    toml.push_str("\ncore.roots.pi_credentials = 'owned-auth'\ncore.agent.pi-durable.auth_file = '${core.roots.pi_credentials}/credentials.json'\n");
     fs::write(overrides, toml).unwrap();
     let auth = json!({
         "fixture":{"type":"oauth","access":EXPIRED_ACCESS,"refresh":OLD_REFRESH,"expires":1},
@@ -191,9 +191,9 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     let panel = OwnedBackend::start(&fixture, &source);
     let addr = panel.addr;
     register(addr, &fixture).await;
-    let chat = open_chat(addr, &[BAD_KEY]).await;
-    let process = OwnedNode::open(&chat);
-    let (id, run) = (chat["chatId"].as_str().unwrap(), chat["runId"].as_str().unwrap());
+    let agent = open_agent(addr, &[BAD_KEY]).await;
+    let process = OwnedNode::open(&agent);
+    let (id, run) = (agent["agentId"].as_str().unwrap(), agent["runId"].as_str().unwrap());
     let mut events = SseConnection::open(addr, &format!("{CREATE}/{id}/events"), &[]).await;
     let receipt = submit_at(addr, id, run, "refused", "Keep the submitted question").await;
     assert_no_secret(&receipt, &[BAD_KEY]);
@@ -201,14 +201,14 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     let failed = snapshot(&mut events, &[BAD_KEY], |data| data["inputFailure"]["requestId"] == "refused").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-invalid");
     assert_eq!(failed["inputFailure"]["message"], "所选 provider 拒绝了 Pi 凭据。");
-    assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Chat.
+    assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Agent.
     let messages = failed["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
     assert!(messages[0]["entryId"].is_u64());
     assert_eq!(messages[0]["role"], "user");
     assert_eq!(messages[0]["text"], "Keep the submitted question");
     assert_no_secret(&get_over_tcp(addr, &format!("{CREATE}/{id}")).await.body, &[BAD_KEY]);
-    assert_no_secret(&fs::read_to_string(fixture.durable_root().join(id).join("chat.json")).unwrap(), &[BAD_KEY]);
+    assert_no_secret(&fixture.history_record(id).unwrap().to_string(), &[BAD_KEY]);
     assert!(requests.try_recv().is_err(), "an additional model request left the runtime");
     drop((events, provider, panel));
     process.assert_exited().await;
@@ -230,7 +230,7 @@ impl OwnedBackend {
         fs::create_dir(fixture.path("meta-data")).unwrap();
         fs::copy(super::super::common::test_metadata_file(), fixture.path("meta-data/task-options.toml")).unwrap();
         let mut log = fs::File::create(fixture.path("stdout.log")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_herdr-bot")).arg("--config").arg(source)
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts")).arg("--config").arg(source)
             .current_dir(fixture.root.path()).stdin(Stdio::null()).stdout(Stdio::piped())
             .stderr(fs::File::create(fixture.path("stderr.log")).unwrap()).spawn().unwrap();
         let stream = child.stdout.take().unwrap();
@@ -239,7 +239,7 @@ impl OwnedBackend {
             for line in BufReader::new(stream).lines() {
                 let line = line.unwrap();
                 writeln!(log, "{line}").unwrap();
-                if let Some(url) = line.strip_prefix("[herdr-bot] 监听：http://") {
+                if let Some(url) = line.strip_prefix("[pi-argonauts] 监听：http://") {
                     let _ = send.send(url.trim_end_matches('/').parse().unwrap());
                 }
             }
@@ -264,19 +264,19 @@ impl Drop for OwnedBackend {
 
 fn check_logs(fixture: &Fixture, secrets: &[&str]) {
     let stdout = fs::read_to_string(fixture.path("stdout.log")).unwrap();
-    assert!(stdout.contains("[herdr-bot] 监听："));
+    assert!(stdout.contains("[pi-argonauts] 监听："));
     assert_no_secret(&stdout, secrets);
     assert_no_secret(&fs::read_to_string(fixture.path("stderr.log")).unwrap(), secrets);
 }
 
 async fn register(addr: std::net::SocketAddr, fixture: &Fixture) {
-    let result = post_json_over_tcp(addr, "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await;
+    let result = post_json_over_tcp(addr, "/api/docks", &json!({"id":"runtime-dock","path":fixture.path("dock")}).to_string()).await;
     assert_eq!(result.status, 200, "{}", result.body);
 }
 
-async fn open_chat(addr: std::net::SocketAddr, secrets: &[&str]) -> Value {
+async fn open_agent(addr: std::net::SocketAddr, secrets: &[&str]) -> Value {
     let result = timeout(WAIT, post_json_over_tcp(addr, CREATE, &json!({
-        "zoneId":"runtime-zone","name":"Owned authenticated Chat","model":"fixture/mechanical"
+        "dockId":"runtime-dock","name":"Owned authenticated Agent","model":"fixture/mechanical"
     }).to_string())).await.unwrap();
     assert_no_secret(&result.body, secrets);
     assert_eq!(result.status, 201, "{}", result.body);
@@ -304,7 +304,7 @@ async fn snapshot(events: &mut SseConnection, secrets: &[&str], done: impl Fn(&V
             assert_no_secret(&data.to_string(), secrets);
             if done(&data) { break data; }
         }
-    }).await.expect("Chat did not publish the expected state")
+    }).await.expect("Agent did not publish the expected state")
 }
 
 #[tokio::test]
@@ -361,22 +361,22 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
         import { setTimeout as delay } from 'node:timers/promises';
         const rl = createInterface({input:process.stdin});
         const { value } = await rl[Symbol.asyncIterator]().next();
-        const { chatId, runId } = JSON.parse(value);
+        const { agentId, runId } = JSON.parse(value);
         await writeFile('partial-effect', String(process.pid));
         for (;;) {
             try { await access('send-ready'); break; }
             catch (error) { if (error.code !== 'ENOENT') throw error; await delay(10); }
         }
-        process.stdout.write(JSON.stringify({chatId, runId, type:'ready', pid:process.pid, conversationId:1}) + '\n');
+        process.stdout.write(JSON.stringify({agentId, runId, type:'ready', pid:process.pid, conversationId:1}) + '\n');
         await delay(10_000);
     "#).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     register(server.addr(), &fixture).await;
     let addr = server.addr();
     let launch = tokio::spawn(async move {
-        post_json_over_tcp(addr, CREATE, r#"{"zoneId":"runtime-zone","name":"Unconfirmed Chat","model":"fixture/mechanical"}"#).await
+        post_json_over_tcp(addr, CREATE, r#"{"dockId":"runtime-dock","name":"Unconfirmed Agent","model":"fixture/mechanical"}"#).await
     });
-    let marker = fixture.path("zone/partial-effect");
+    let marker = fixture.path("dock/partial-effect");
     let pid = timeout(WAIT, async {
         loop {
             if let Ok(raw) = fs::read_to_string(&marker) {
@@ -386,17 +386,17 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
         }
     }).await.unwrap();
     let process = OwnedNode::open(&json!({"pid":pid}));
-    fs::write(fixture.path("zone/send-ready"), b"now").unwrap();
+    fs::write(fixture.path("dock/send-ready"), b"now").unwrap();
     let response = timeout(WAIT, launch).await.unwrap().unwrap();
     assert_eq!(response.status, 502, "{}", response.body);
     let failed: Value = serde_json::from_str(&response.body).unwrap();
-    let id = failed["chatId"].as_str().unwrap();
+    let id = failed["agentId"].as_str().unwrap();
     assert_eq!(failed["failure"]["code"], "invalid-protocol");
     assert_eq!(view(&server, id).await, failed);
     assert!(failed.get("conversationId").is_none());
     assert!(failed["failure"].get("exitUnconfirmed").is_none());
     assert_eq!(fs::read_to_string(marker).unwrap(), pid.to_string());
-    assert!(!fixture.durable_root().join(id).join("chat.json").exists());
+    assert!(fixture.history_record(id).is_none());
     process.assert_exited().await;
     drop(server);
     fixture.close().await;
@@ -427,11 +427,11 @@ async fn missing_selected_credentials_prevent_ready_without_contacting_model() {
     fs::write(fixture.path("auth.json"), "{}").unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let failed = expect_launch_failure(&fixture, &server, "auth-missing").await;
-    let chat_id = failed["chatId"].as_str().unwrap();
-    let mut events = super::super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{chat_id}/events"), &[]).await;
+    let agent_id = failed["agentId"].as_str().unwrap();
+    let mut events = super::super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{agent_id}/events"), &[]).await;
     assert_eq!(events.next_named_frame().await.json(), failed);
     assert!(requests.try_recv().is_err());
-    assert!(!fixture.durable_root().join(chat_id).join("chat.json").exists());
+    assert!(fixture.history_record(agent_id).is_none());
     drop((events, server, provider));
     fixture.close().await;
 }

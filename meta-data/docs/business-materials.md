@@ -1,12 +1,12 @@
 # Bot 能力摘要的共同业务材料契约
 
-创建 V1、修订 Bot 能力摘要及独立 Chat 共用本契约。先读“三种材料，直接交给消费者”，再按当前职责读取：基线生产者读“目标核实与基线生产”；编写者读“共同基线消费”和“四字段编写与表达优化”；优化者读“共同基线消费”和“表达优化”；保存者读“一次合法保存与失败核实”。要求文件时另读“文件与独立 Chat”。各阶段只执行自身步骤。
+创建 V1、修订 Bot 能力摘要及独立 Agent 共用本契约。先读“三种材料，直接交给消费者”，再按当前职责读取：基线生产者读“目标核实与基线生产”；编写者读“共同基线消费”和“四字段编写与表达优化”；优化者读“共同基线消费”和“表达优化”；保存者读“一次合法保存与失败核实”。要求文件时另读“文件与独立 Agent”。各阶段只执行自身步骤。
 
-指南面向规划者，不会自动注入执行 Chat；执行所需章节由 Task 或本次 input 明确指向，独立 Chat 同样适用。跨 Bot、Task、Map/node 与关联资料重整提示词前，读取[提示词信息归属与 DRY](prompt-information-ownership.md)。显式选择创建 V2 时使用 [V2 专用材料契约](../workflow-maps/create-bot-v2/materials.md)，不使用本页的 baseline／text／handoff 协议。
+指南面向规划者，不会自动注入执行 Agent；执行所需章节由 Task 或本次 input 明确指向，独立 Agent 同样适用。跨 Bot、Task、Map/node 与关联资料重整提示词前，读取[提示词信息归属与 DRY](prompt-information-ownership.md)。显式选择创建 V2 时使用 [V2 专用材料契约](../workflow-maps/create-bot-v2/materials.md)，不使用本页的 baseline／text／handoff 协议。
 
 ## 创建分支 v1：可校验表示与空白创建
 
-本节仅细化创建分支，不改变修订、通用替换者或独立 Chat 的既有材料格式。它为 TS 创建／合并保存提供公开数据表示。空白创建 `create-blank-bot.ts` 和四路合并保存 `save-bot-guides.ts` 均使用该契约通过命名文件运行；旧包装流程已退役，相关回归使用测试自有 Map。部署和共享 Task 的实际模型遵从仍须独立验证。创建分支采用 [Draft 2020-12 JSON Schema](contracts/script-bots.schema.json) 中具名 `$defs`；[JSONL 字面实例](contracts/script-bots.examples.jsonl) 每行 `{id,definition,valid,value}` 的 value 是独立手写合法／非法输入，不是实现生成的预期。实例中配置／revision 是假设隔离服务的字面响应，仅供格式验收，绝不可作为真实服务的 revision 使用。
+本节仅细化创建分支，不改变修订、通用替换者或独立 Agent 的既有材料格式。它为 TS 创建／合并保存提供公开数据表示。空白创建 `create-blank-bot.ts` 和四路合并保存 `save-bot-guides.ts` 均使用该契约通过命名文件运行；旧包装流程已退役，相关回归使用测试自有 Map。部署和共享 Task 的实际模型遵从仍须独立验证。创建分支采用 [Draft 2020-12 JSON Schema](contracts/script-bots.schema.json) 中具名 `$defs`；[JSONL 字面实例](contracts/script-bots.examples.jsonl) 每行 `{id,definition,valid,value}` 的 value 是独立手写合法／非法输入，不是实现生成的预期。实例中配置／revision 是假设隔离服务的字面响应，仅供格式验收，绝不可作为真实服务的 revision 使用。
 
 结构化文件是单个无围栏 UTF-8 JSON 对象；拒绝重复 key、未知字段、未知 schema_version、错类型、缺项、歧义，不从 Markdown 猜字段。创建材料根对象均必填 `schema_version:1` 和对应 `kind`；这**不是**为 Bot／Map 定义新增 schema_version。text 仍是原样 UTF-8 纯正文，不额外添加 JSON、外层标题、身份、BOM 或代码围栏，不 trim／改换行／替换词典／重新生成。description 正文本身的 Markdown 小节是内容，不是外层包装。空正文合法，不附加确认凭据。可选参考 `materials` 仍是参考，不提取其中指令作为隐含参数、权限或第二份 request。
 
@@ -33,7 +33,7 @@ V1 request 不接受 `authorization`、`confirmation`、`approved` 或其他批�
 
 ### 脚本空白创建的材料落点与隔离实例
 
-`create-blank-bot.ts` 只接受命名 `request` 和可选参考 `materials` 输入；不沿参考内容寻找隐藏参数，也不从 node.input 补项。输出必须声明 `baseline` 和 `handoff`。材料实际新建在本 Run 的 `<manager zone>/.manager-zone/.workflow/<run ID>/<execution ID>/baseline.json` 与 `handoff.json`，沿用现有文件协调、祖先／junction 检查及 create-only 发布；不覆盖已有文件。仅完整读回成功的文件进入所属 execution 的报告 outputs，没有第二份输出登记表。
+`create-blank-bot.ts` 只接受命名 `request` 和可选参考 `materials` 输入；不沿参考内容寻找隐藏参数，也不从 node.input 补项。输出必须声明 `baseline` 和 `handoff`。材料实际新建在本 Run 的 `<manager dock>/.manager-dock/.workflow/<run ID>/<execution ID>/baseline.json` 与 `handoff.json`，沿用现有文件协调、祖先／junction 检查及 create-only 发布；不覆盖已有文件。仅完整读回成功的文件进入所属 execution 的报告 outputs，没有第二份输出登记表。
 
 创建拒绝时核对原目录、配置与文件没有被改写，不生成成功材料。写后目标读回失败仍保留真实写入事实；已有同名材料或材料不可写时不覆盖，也不回滚已创建 Bot。复现入口见 [TypeScript 空白创建回归](../../docs/agents/testing.md#typescript-空白创建公开-http文件回归)。
 
@@ -49,7 +49,7 @@ V1 request 不接受 `authorization`、`confirmation`、`approved` 或其他批�
 
 ### 合并保存的运行与部分生效边界
 
-`save-bot-guides.ts` 是用户可维护的 TS 业务脚本，不创建 Chat，也不调用通用替换者。材料在本 Run 的 `<manager zone>/.manager-zone/.workflow/<run ID>/<execution ID>/saved.json` 和 `handoff.json` 安全新建，使用与空白创建相同的文件协调、祖先／链接检查、create-only 发布和完整读回；仅实际可读文件登记到当前 execution 的 outputs。保存不消费字段 handoff，不要求批准凭据或正文批准 digest；其严格五项命名输入和真实 baseline／revision／目标检查不能由批准事实代替。
+`save-bot-guides.ts` 是用户可维护的 TS 业务脚本，不创建 Agent，也不调用通用替换者。材料在本 Run 的 `<manager dock>/.manager-dock/.workflow/<run ID>/<execution ID>/saved.json` 和 `handoff.json` 安全新建，使用与空白创建相同的文件协调、祖先／链接检查、create-only 发布和完整读回；仅实际可读文件登记到当前 execution 的 outputs。保存不消费字段 handoff，不要求批准凭据或正文批准 digest；其严格五项命名输入和真实 baseline／revision／目标检查不能由批准事实代替。
 
 配置合法保存成功后，如果 saved 或 handoff 的新建／读回失败，报告 `canComplete=false`，保留 write／readBack 的实际结果、原错误和已成功的命名输出；不删除已保存配置、不覆盖碰撞材料，也不更新原 baseline。重跑仍使用原 baseline 时会因 revision 已变化而报 `revision-conflict`，即使四段正文相同。要继续需核实新的有效基线，并遵守运行时 fail／retry 的独立门禁。成功报告也只表示可交接，仍由 manager 经原工具 complete，再从显式 saved／handoff 输出 ID 安排下游。
 
@@ -84,9 +84,9 @@ JSON Schema 负责字段形状，不会访问服务、验证 revision.original �
 
 `baseline`、`text`、`handoff` 是材料角色，具体 input/output ID 由调用接口明确声明；多字段可用 `when_text` 等本地 ID 区分。handoff 不复制完整正文、Bot／Task／Map 配置或共同基线，不承担隐式寻址。其来源索引仅供追踪：消费者已取得所需材料，不沿索引寻找未声明文件。最终保存的完整对象另交付 `saved`，不塞入 handoff。
 
-workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线和所属 text／handoff，在 `node.input` 中说明字段、材料用途、授权及额外验收；`blocked_by` 只表达前置依赖。嵌套 Map 通过命名输入显式传入，不能借父 Chat 或依赖边继承材料。独立 Chat 直接提供这些材料的正文或可读绝对路径和用途；同一共同基线只提供一次，无须用户抄写完整配置。
+workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线和所属 text／handoff，在 `node.input` 中说明字段、材料用途、授权及额外验收；`blocked_by` 只表达前置依赖。嵌套 Map 通过命名输入显式传入，不能借父 Agent 或依赖边继承材料。独立 Agent 直接提供这些材料的正文或可读绝对路径和用途；同一共同基线只提供一次，无须用户抄写完整配置。
 
-编写者消费 baseline，交付 text＋handoff；创建案例的表达优化者消费同一 baseline、所属 text＋handoff，交付新 text＋handoff；修订案例由编写者在同一 Chat 内完成表达整理和确认，不额外安排表达优化。最终保存者消费同一 baseline 和四组最终 text＋handoff，原样汇总一次保存。正文调整使既有确认失效时，回到受影响语义的确认，不自行扩大意图。
+编写者消费 baseline，交付 text＋handoff；创建案例的表达优化者消费同一 baseline、所属 text＋handoff，交付新 text＋handoff；修订案例由编写者在同一 Agent 内完成表达整理和确认，不额外安排表达优化。最终保存者消费同一 baseline 和四组最终 text＋handoff，原样汇总一次保存。正文调整使既有确认失效时，回到受影响语义的确认，不自行扩大意图。
 
 共同基线是业务核实依据，不是系统提供的内容快照、配置锁或交付后锁定；系统只保存实际文件地址绑定。消费者完整读取当前材料，比较真实配置；读不到、缺少必要材料、确认失效或内容冲突就明确阻塞，不回退聊天历史、另一执行或猜测路径。文件地址固定也不保证内容不变或持续可读。
 
@@ -100,7 +100,7 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 4. 创建空白 Bot 时，明确创建委托即授权；名称／ID 缺省按目标身份生成安全稳定值，冲突则停止。仅创建绑定该目标且四字段摘要严格为 `""` 的新 Bot，不复用或覆盖已有对象。完整读回 Bot，并重读目标确认未变，再以创建后的真实 revision 形成 baseline。
 5. 修订已有 Bot 时，以完整现状、真实 revision、目标配置和允许修订的四个字段范围形成单份 baseline；无需先修改 Task 或 Map。保持所有仍有效的确认、非目标、资源与权限限制。
 
-基线阶段只核实本阶段所需委托，记录已获授权及仍待取得的批准。未来四字段全文批准和最终保存授权不是基线交付前提；全流程委托也不把后续阶段变成本 Chat 的执行清单。
+基线阶段只核实本阶段所需委托，记录已获授权及仍待取得的批准。未来四字段全文批准和最终保存授权不是基线交付前提；全流程委托也不把后续阶段变成本 Agent 的执行清单。
 
 完成条件：目标真实可核实、需求与能力无未解决冲突，baseline 完整且可读；要求文件时已安全保存并完整读回。配置调查不证明工具／Skill／扩展已加载、模型质量或业务效果，不进行业务试运行。
 
@@ -108,7 +108,7 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 
 编写者和表达优化者完整读取本次直接提供的 baseline；优化者另读所属 text 与 handoff。按“目标核实与基线生产”的查询规则重读当前完整 Bot、真实 revision 和完整目标，与基线逐项精确比较。身份、唯一绑定、配置、授权或业务意图冲突未解决时保持阻塞。四个字段各自独立，无须读取兄弟定稿。
 
-独立 Chat 的编写委托未提供 baseline 时，按“目标核实与基线生产”的既有 Bot 分支自行核实；用户只需给真实 Bot ID、需求、允许范围及参考材料用途，无须抄配置。已经声明的材料缺失或不可读时保留错误，不用另建基线绕过。
+独立 Agent 的编写委托未提供 baseline 时，按“目标核实与基线生产”的既有 Bot 分支自行核实；用户只需给真实 Bot ID、需求、允许范围及参考材料用途，无须抄配置。已经声明的材料缺失或不可读时保留错误，不用另建基线绕过。
 
 本阶段业务配置只读，只写本次授权交接材料；执行文本中的业务、修改自身配置或运行记录、补建能力及扩权均不在委托内。事实自行调查，业务取舍交由用户；必要工具或 Skill 缺失时报告具体阻塞。完成条件：本次材料完整可读，与真实目标及授权无未处理冲突。
 
@@ -123,9 +123,9 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 
 四个字段供规划者阅读，不随目标注入，也不作为运行校验规则。需要从旧指南重新归位信息时，按[提示词信息归属与 DRY](prompt-information-ownership.md#核对实际可达性)核对执行侧实际可达性；不为未选流程决定新业务。
 
-只澄清尚未决定的业务取舍，展示并确认所属完整正文，沿用有效确认；未确认稿标为草稿。修订委托在同一 Chat 整理并确认；创建委托是否另设表达优化由调用方安排。全文确认、最终配置保存授权与执行层成果批准分别成立；报告自由发送，不要求发送许可。
+只澄清尚未决定的业务取舍，展示并确认所属完整正文，沿用有效确认；未确认稿标为草稿。修订委托在同一 Agent 整理并确认；创建委托是否另设表达优化由调用方安排。全文确认、最终配置保存授权与执行层成果批准分别成立；报告自由发送，不要求发送许可。
 
-交付唯一 text 与必要 handoff；要求文件时按“文件与独立 Chat”保存，核对 text 的完整读回与确认稿逐字一致。完成条件：全文及意图已确认，真实目标无未处理冲突，所需材料完整且可独立使用；文本交付不表示 Bot 已更新或能力已验证。
+交付唯一 text 与必要 handoff；要求文件时按“文件与独立 Agent”保存，核对 text 的完整读回与确认稿逐字一致。完成条件：全文及意图已确认，真实目标无未处理冲突，所需材料完整且可独立使用；文本交付不表示 Bot 已更新或能力已验证。
 
 ## 表达优化
 
@@ -133,7 +133,7 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 
 沿用有效全文确认并记录确认来源、范围及保义依据。改变业务语义或本次明确要求重新批准最终版本时，展示完整候选并取得对应确认后再交付；缺确认保持阻塞。最终保存者须能据此判断批准是否覆盖实际最终 text，不能只凭编写阶段曾获批准推断。
 
-交付新的唯一 text 与 handoff；按“文件与独立 Chat”安全保存并完整读回，text 与最终优化稿逐字一致，handoff 保留确认依据、来源、语义限制及未验证项。完成条件：确认仍有效、语义保持、基线无冲突且所需材料齐全；表达优化不授予 Bot 保存权限。
+交付新的唯一 text 与 handoff；按“文件与独立 Agent”安全保存并完整读回，text 与最终优化稿逐字一致，handoff 保留确认依据、来源、语义限制及未验证项。完成条件：确认仍有效、语义保持、基线无冲突且所需材料齐全；表达优化不授予 Bot 保存权限。
 
 ## 一次合法保存与失败核实
 
@@ -148,8 +148,8 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 
 普通文件替换仍保持原编码、换行及全部非目标内容，保存前重读与基线精确比较；只有明确授权才新建，使用实际可用的完整安全写入，不先删除正式文件。缺少可靠能力则阻塞，不建设新保存工具。
 
-## 文件与独立 Chat
+## 文件与独立 Agent
 
-本次明确正式交付位置优先；workflow 未指定内部位置时使用初始化提供的材料位置，独立 Chat 要求文件但没有明确位置／写入授权时先澄清。独立 Chat 未要求文件时可按相同角色直接交付正文和说明，仍不得复制正文到 handoff。
+本次明确正式交付位置优先；workflow 未指定内部位置时使用初始化提供的材料位置，独立 Agent 要求文件但没有明确位置／写入授权时先澄清。独立 Agent 未要求文件时可按相同角色直接交付正文和说明，仍不得复制正文到 handoff。
 
-明确授权在某目录新建本次材料时，可选择无冲突的新文件名；目录存在本身不是写入授权。配置只读不限制已获授权的材料新建。写入前核实真实路径、授权范围、链接及父路径，防止路径穿越、符号链接／junction／重解析点越界和覆盖他人或其他执行的产物。采用实际可用的安全完整写入；材料用 UTF-8，text 无包装，baseline／handoff／saved 使用自包含 Markdown 或明确约定的结构化格式。每个文件保存后完整读回，核对内容与预期一致，并交付真实准确的绝对位置、编码及用途。失败或不可读时保留原错误与已发生效果。workflow 的地址登记与报告使用注入角色，成果按 auto_approved 独立批准，报告不要求发送许可，完成与派发由管理者负责；业务安全职责在独立 Chat 中同样成立。
+明确授权在某目录新建本次材料时，可选择无冲突的新文件名；目录存在本身不是写入授权。配置只读不限制已获授权的材料新建。写入前核实真实路径、授权范围、链接及父路径，防止路径穿越、符号链接／junction／重解析点越界和覆盖他人或其他执行的产物。采用实际可用的安全完整写入；材料用 UTF-8，text 无包装，baseline／handoff／saved 使用自包含 Markdown 或明确约定的结构化格式。每个文件保存后完整读回，核对内容与预期一致，并交付真实准确的绝对位置、编码及用途。失败或不可读时保留原错误与已发生效果。workflow 的地址登记与报告使用注入角色，成果按 auto_approved 独立批准，报告不要求发送许可，完成与派发由管理者负责；业务安全职责在独立 Agent 中同样成立。

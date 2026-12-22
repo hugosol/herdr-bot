@@ -10,7 +10,7 @@ use super::{Task, TaskError, Tasks, TasksDocument, parse_tasks};
 use crate::{
     files::{FileAccess, FileStore, PublishMode},
     suites::valid_id,
-    zones::browse::is_link_like,
+    docks::browse::is_link_like,
 };
 
 struct Source {

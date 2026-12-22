@@ -34,7 +34,7 @@ impl<S: Send + Sync> FromRequest<S> for TaskInput {
             rejected_owned(StatusCode::PAYLOAD_TOO_LARGE, "payload-too-large", "Task请求体超过 1 MiB 上限。".to_string())
         })?;
         serde_json::from_slice(&bytes).map(Self).map_err(|error| {
-            rejected_owned(StatusCode::BAD_REQUEST, "invalid-request", format!("无法解析Task命令：{error}；请发送包含 name、chatName、agent、model、thinking、skill、prompt 的 JSON。"))
+            rejected_owned(StatusCode::BAD_REQUEST, "invalid-request", format!("无法解析Task命令：{error}；请发送包含 name、harness、model、thinking、skill、prompt 的 JSON。"))
         })
     }
 }

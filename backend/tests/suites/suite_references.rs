@@ -5,7 +5,7 @@ use common::{TempDir, TestServer, get_over_tcp, request_json_over_tcp};
 use serde_json::{Value, json};
 use std::fs;
 
-fn config(root: &TempDir) -> herdr_bot::Config {
+fn config(root: &TempDir) -> pi_argonauts::Config {
     let mut config = common::config(std::path::Path::new("unused.bat"), root.path());
     config.tasks.storage_file = root.path().join("tasks.json");
     let shared = common::write_suite(&config.suites.directory, "shared-omp", json!({"name":"Shared tools","harness":"omp"}));
@@ -14,7 +14,7 @@ fn config(root: &TempDir) -> herdr_bot::Config {
     config
 }
 fn task(name: &str, suite: Value) -> Value {
-    json!({"name":name,"chatName":"{task.name}","agent":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"Keep my trigger","suite":suite})
+    json!({"name":name,"harness":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"Keep my trigger","suite":suite})
 }
 async fn send(server: &TestServer, method: &str, path: &str, body: &Value) -> common::HttpResponse {
     request_json_over_tcp(server.addr(), method, path, Some(&body.to_string())).await
@@ -52,7 +52,7 @@ async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references(
     }
     let path = format!("/api/tasks/{id1}");
     let mut switched = task("First", json!("shared-omp"));
-    switched["agent"] = json!("pi");
+    switched["harness"] = json!("pi");
     let rejected = send(&server, "PUT", &path, &switched).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     assert_eq!(body(&rejected)["code"], "task-suite-invalid");
@@ -62,7 +62,7 @@ async fn task_accepts_one_compatible_suite_or_none_and_shares_stable_references(
     let saved = send(&server, "PUT", &path, &switched).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let read = body(&get_over_tcp(server.addr(), &path).await);
-    assert_eq!(read["task"]["agent"], "pi");
+    assert_eq!(read["task"]["harness"], "pi");
     assert_eq!(read["task"]["suite"], "pi-only-pi");
 
     switched["suite"] = Value::Null;
@@ -86,22 +86,22 @@ async fn deleted_or_incompatible_suite_after_preview_never_starts_an_empty_envir
         assert_eq!(saved.status, 200, "{}", saved.body);
         let mut persisted = body(&saved)["tasks"][0].clone();
         let id = persisted["id"].as_str().unwrap().to_owned();
-        let registered = send(&server, "POST", "/api/zones", &json!({"id":"zone", "path":root.path()})).await;
+        let registered = send(&server, "POST", "/api/docks", &json!({"id":"dock", "path":root.path()})).await;
         assert_eq!(registered.status, 200, "{}", registered.body);
-        let preview = send(&server, "POST", "/api/chats/preview", &json!({"zone":"zone", "taskId":id})).await;
+        let preview = send(&server, "POST", "/api/agents/preview", &json!({"dock":"dock", "taskId":id})).await;
         assert_eq!(preview.status, 200, "{}", preview.body);
         if external_task_change {
             // Keep the incompatible ID in the valid Task shape; only the
             // Task/Suite relationship is invalid, not either wire schema.
-            input["agent"] = json!("pi");
-            persisted["agent"] = json!("pi");
+            input["harness"] = json!("pi");
+            persisted["harness"] = json!("pi");
             fs::write(&config.tasks.storage_file, json!({"tasks":[persisted]}).to_string()).unwrap();
         } else {
             fs::remove_file(config.suites.directory.join("shared-omp/suite.json")).unwrap();
         }
         let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &input).await;
         assert_eq!(rejected.status, 400, "{}", rejected.body);
-        let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatNo":body(&preview)["chatNo"], "input":"must not start"})).await;
+        let launch = send(&server, "POST", "/api/agents", &json!({"dock":"dock", "taskId":id, "agentNo":body(&preview)["agentNo"], "input":"must not start"})).await;
         assert_eq!(launch.status, 400, "{}", launch.body);
         assert_eq!(body(&launch)["code"], "task-suite-invalid");
         assert!(launch.body.contains("shared-omp"));
@@ -156,19 +156,19 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     let local = root.path().join("config.toml");
     config.local_file = Some(local.clone());
     fs::write(&local, "[features.suite.mcp]\nsearch = 'controlled-search'\n").unwrap();
-    fs::write(package.join("setup.toml"), "[config.features.suite.mcp]\nsearch = '/*unset*/'\n").unwrap();
+    fs::write(package.join("setup.toml"), "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n").unwrap();
     let tool = root.path().join("controlled-search");
     fs::write(&tool, "installed tool").unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
-        "chats":[{"chatId":"past","firstRecordedAt":123}],
-        "sessions":[{"chatId":"past","sessionId":"session","agentType":"omp","cwd":root.path(),
+        "agents":[{"agentId":"past","firstRecordedAt":123}],
+        "sessions":[{"agentId":"past","sessionId":"session","harness":"omp","cwd":root.path(),
             "sourceTaskId":"worker","firstRecordedAt":123}]
     }));
     let server = TestServer::start(&config).await;
     let bots = get_over_tcp(server.addr(), "/api/scheduler/bots").await;
     assert_eq!(body(&bots)["bots"][0]["task_id"], "worker", "{}", bots.body);
-    let zone = send(&server, "POST", "/api/zones", &json!({"id":"zone", "path":root.path()})).await;
-    assert_eq!(zone.status, 200, "{}", zone.body);
+    let dock = send(&server, "POST", "/api/docks", &json!({"id":"dock", "path":root.path()})).await;
+    assert_eq!(dock.status, 200, "{}", dock.body);
     let history = common::history_snapshot(&config.data_directory);
     let outsiders = || [root_file, &external, &bot, &local, &tool].map(|file| fs::read(file).unwrap());
     let before = outsiders();
@@ -195,7 +195,7 @@ async fn referenced_suite_deletion_lists_tasks_and_preserves_references() {
     assert_eq!(get_over_tcp(server.addr(), "/api/tasks/worker").await.status, 404);
     assert_eq!(body(&get_over_tcp(server.addr(), "/api/tasks/root").await)["task"], retained);
     assert_eq!(body(&get_over_tcp(server.addr(), "/api/tasks/same").await)["task"]["name"], "Another source");
-    let rejected = send(&server, "POST", "/api/chats/preview", &json!({"zone":"zone", "taskId":"root"})).await;
+    let rejected = send(&server, "POST", "/api/agents/preview", &json!({"dock":"dock", "taskId":"root"})).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     assert_eq!(body(&rejected)["code"], "task-suite-invalid");
     assert!(rejected.body.contains("shared-omp"));
@@ -248,7 +248,7 @@ async fn stale_removal_rejects_package_task_and_external_association_changes_bef
     let mut worker = stored_task("worker", "Worker", "shared-omp");
     fs::write(&bundled, json!({"tasks":[worker]}).to_string()).unwrap();
     fs::write(outside, r#"{"tasks":[]}"#).unwrap();
-    fs::write(&setup, "[config.features.suite.mcp]\n").unwrap();
+    fs::write(&setup, "[features.search.config]\nfeatures.suite.mcp.search = 'search'\n").unwrap();
     fs::write(&instructions, "Install search").unwrap();
     let server = TestServer::start(&config).await;
     let files = [&suite, &mcp, &setup, &instructions, &bundled, outside];
@@ -257,7 +257,7 @@ async fn stale_removal_rejects_package_task_and_external_association_changes_bef
     for (file, change) in [
         (&suite, r#"{"name":"Renamed","harness":"omp"}"#.to_owned()),
         (&mcp, r#"{"mcpServers":{}}"#.to_owned()),
-        (&setup, "[config.features.suite.mcp]\nsearch = '/*unset*/'\n".to_owned()),
+        (&setup, "[features.search.config]\nfeatures.suite.mcp.search = '/*unset*/'\n".to_owned()),
         (&instructions, "Updated instructions".to_owned()),
         (&bundled, json!({"tasks":[worker]}).to_string()),
         (outside, json!({"tasks":[stored_task("new", "New", "shared-omp")]}).to_string()),
@@ -343,9 +343,9 @@ async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch
     let saved = send(&server, "POST", "/api/tasks", &task("MCP source", json!("shared-omp"))).await;
     assert_eq!(saved.status, 200, "{}", saved.body);
     let id = body(&saved)["tasks"][0]["id"].as_str().unwrap().to_owned();
-    let registered = send(&server, "POST", "/api/zones", &json!({"id":"zone", "path":root.path()})).await;
+    let registered = send(&server, "POST", "/api/docks", &json!({"id":"dock", "path":root.path()})).await;
     assert_eq!(registered.status, 200, "{}", registered.body);
-    let preview = send(&server, "POST", "/api/chats/preview", &json!({"zone":"zone", "taskId":id})).await;
+    let preview = send(&server, "POST", "/api/agents/preview", &json!({"dock":"dock", "taskId":id})).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let bytes = fs::read(&config.tasks.storage_file).unwrap();
     let package = config.suites.directory.join("shared-omp");
@@ -357,7 +357,7 @@ async fn malformed_native_config_preserves_saved_task_but_blocks_save_and_launch
     let rejected = send(&server, "PUT", &format!("/api/tasks/{id}"), &task("MCP source", json!("shared-omp"))).await;
     assert_eq!(rejected.status, 400, "{}", rejected.body);
     assert!(rejected.body.contains("mcp.json"), "{}", rejected.body);
-    let launch = send(&server, "POST", "/api/chats", &json!({"zone":"zone", "taskId":id, "chatNo":body(&preview)["chatNo"], "input":"must not start"})).await;
+    let launch = send(&server, "POST", "/api/agents", &json!({"dock":"dock", "taskId":id, "agentNo":body(&preview)["agentNo"], "input":"must not start"})).await;
     assert_eq!(launch.status, 400, "{}", launch.body);
     assert_eq!(body(&launch)["code"], "task-suite-invalid");
     assert!(launch.body.contains("mcp.json"), "{}", launch.body);

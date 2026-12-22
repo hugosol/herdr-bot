@@ -8,7 +8,7 @@ keys its "allow this app" rules by executable path, so every rebuild can create 
 new rule and show a new prompt. This script copies the two mDNS test executables
 and the session_write_boundary/monitoring LAN test executables to stable paths
 under backend\target\debug and runs only their ignored tests. Real NIC listeners
-are authorized with HERDR_BOT_MANUAL_NETWORK=1 only while those runners execute;
+are authorized with PI_ARGONAUTS_MANUAL_NETWORK=1 only while those runners execute;
 the previous environment value is restored afterward. Default cargo test stays
 loopback-only.
 
@@ -18,13 +18,13 @@ Run -ConfigureFirewall once (the script asks for UAC elevation):
 Then run the tests:
     .\scripts\run-mdns-tests.ps1
 
-The mdns_conflict tests require exclusive ownership of herdr-bot.local. Stop the
-running herdr-bot panel before running this script. The script refuses to run
+The mdns_conflict tests require exclusive ownership of pi-argonauts.local. Stop the
+running pi-argonauts panel before running this script. The script refuses to run
 mdns_conflict while port 8787 is listening.
 
 .PARAMETER ConfigureFirewall
 Adds inbound allow rules for the four stable LAN/mDNS test runners and the debug
-herdr-bot.exe. Requires administrator privileges; the script self-elevates.
+pi-argonauts.exe. Requires administrator privileges; the script self-elevates.
 
 .PARAMETER NoBuild
 Reuse the existing stable runner copies instead of rebuilding and copying.
@@ -109,11 +109,11 @@ function Configure-TestFirewallRules {
     }
 
     $programs = @(
-        @{ Name = 'herdr-bot-mdns-test-mdns-failure-runner'; Path = (Get-StableRunnerPath 'mdns_failure') },
-        @{ Name = 'herdr-bot-mdns-test-mdns-conflict-runner'; Path = (Get-StableRunnerPath 'mdns_conflict') },
-        @{ Name = 'herdr-bot-mdns-test-session-write-boundary-runner'; Path = (Get-StableRunnerPath 'session_write_boundary') },
-        @{ Name = 'herdr-bot-mdns-test-monitoring-runner'; Path = (Get-StableRunnerPath 'monitoring') },
-        @{ Name = 'herdr-bot-mdns-test-debug-panel'; Path = (Join-Path $debugDir 'herdr-bot.exe') }
+        @{ Name = 'pi-argonauts-mdns-test-mdns-failure-runner'; Path = (Get-StableRunnerPath 'mdns_failure') },
+        @{ Name = 'pi-argonauts-mdns-test-mdns-conflict-runner'; Path = (Get-StableRunnerPath 'mdns_conflict') },
+        @{ Name = 'pi-argonauts-mdns-test-session-write-boundary-runner'; Path = (Get-StableRunnerPath 'session_write_boundary') },
+        @{ Name = 'pi-argonauts-mdns-test-monitoring-runner'; Path = (Get-StableRunnerPath 'monitoring') },
+        @{ Name = 'pi-argonauts-mdns-test-debug-panel'; Path = (Join-Path $debugDir 'pi-argonauts.exe') }
     )
 
     foreach ($program in $programs) {
@@ -163,11 +163,11 @@ if ($ListOnly) {
 $failureRunner = Get-StableRunnerPath 'mdns_failure'
 $conflictRunner = Get-StableRunnerPath 'mdns_conflict'
 $exitCode = 0
-$previousManualNetwork = [Environment]::GetEnvironmentVariable('HERDR_BOT_MANUAL_NETWORK', 'Process')
+$previousManualNetwork = [Environment]::GetEnvironmentVariable('PI_ARGONAUTS_MANUAL_NETWORK', 'Process')
 
 Push-Location $backendDir
 try {
-    [Environment]::SetEnvironmentVariable('HERDR_BOT_MANUAL_NETWORK', '1', 'Process')
+    [Environment]::SetEnvironmentVariable('PI_ARGONAUTS_MANUAL_NETWORK', '1', 'Process')
     foreach ($name in @('session_write_boundary', 'monitoring')) {
         Write-Host ("Running {0} manual LAN tests..." -f $name)
         $runner = Get-StableRunnerPath $name
@@ -180,7 +180,7 @@ try {
     if ($LASTEXITCODE -ne 0) { $exitCode = 1 }
 
     if (Test-PanelIsListening) {
-        Write-Warning 'Port 8787 is listening. mdns_conflict requires exclusive herdr-bot.local.; stop the panel and rerun.'
+        Write-Warning 'Port 8787 is listening. mdns_conflict requires exclusive pi-argonauts.local.; stop the panel and rerun.'
         $exitCode = 1
     } else {
         Write-Host 'Running mdns_conflict tests...'
@@ -188,7 +188,7 @@ try {
         if ($LASTEXITCODE -ne 0) { $exitCode = 1 }
     }
 } finally {
-    [Environment]::SetEnvironmentVariable('HERDR_BOT_MANUAL_NETWORK', $previousManualNetwork, 'Process')
+    [Environment]::SetEnvironmentVariable('PI_ARGONAUTS_MANUAL_NETWORK', $previousManualNetwork, 'Process')
     Pop-Location
 }
 

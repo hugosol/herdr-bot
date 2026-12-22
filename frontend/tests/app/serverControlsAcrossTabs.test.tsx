@@ -11,7 +11,7 @@ import type {
 } from '../../src/sessions/sessionFeed'
 import type { ShutdownView } from '../../src/server/shutdown/shutdownView'
 
-const ZONE = 'C:\\work\\project'
+const DOCK = 'C:\\work\\project'
 const SERVER_TIME = 1_700_000_000_000
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -29,7 +29,7 @@ function countingDown(seconds: number, receivedAt: number): ShutdownView {
     arrangementId: 'shutdown-1',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredChatIds: [],
+    monitoredAgentIds: [],
     receivedAt,
   }
 }
@@ -64,8 +64,8 @@ function mockFetch(
       const method = init?.method ?? 'GET'
       calls.push({ url, method })
       return (
-        (url.pathname === '/api/chats/orchestrate' && method === 'GET'
-          ? jsonResponse(200, { chats: [] })
+        (url.pathname === '/api/agents/console' && method === 'GET'
+          ? jsonResponse(200, { agents: [] })
           : await reply(url, method)) ??
         jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
       )
@@ -83,10 +83,10 @@ afterEach(() => {
 })
 
 describe('跨流程回归：文件功能不改变既有行为', () => {
-  it('全局关机提醒在 Orchestrate、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
+  it('全局关机提醒在 Console、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
     const sessions: SessionView[] = [
       {
-        chatId: 'chat-one-id',
+        agentId: 'agent-one-id',
         sessionId: 'session-one-id',
         displayName: 'session-one',
         cwd: 'C:\\work',
@@ -96,28 +96,28 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     ]
     const { feed } = sessionFeed(sessions, countingDown(30, Date.now()))
     const calls = mockFetch((url, method) => {
-      if (url.pathname === '/api/zones' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
+      if (url.pathname === '/api/docks' && method === 'GET') {
+        return jsonResponse(200, { docks: [] })
       }
-      if (url.pathname === '/api/zones/overview' && method === 'GET') {
-        return jsonResponse(200, { zones: [] })
+      if (url.pathname === '/api/docks/overview' && method === 'GET') {
+        return jsonResponse(200, { docks: [] })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
-    expect(screen.getByTestId('tab-orchestrate')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
     await user.click(screen.getByTestId('tab-files'))
-    await screen.findByTestId('zone-empty')
+    await screen.findByTestId('dock-empty')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
@@ -126,7 +126,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
     await user.click(screen.getByTestId('server-back'))
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
 
@@ -140,16 +140,16 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const { feed } = sessionFeed([], {
       phase: 'none',
       serverTime: SERVER_TIME,
-      monitoredChatIds: [],
+      monitoredAgentIds: [],
       receivedAt: Date.now(),
     })
     const calls = mockFetch((url, method) => {
-      if (url.pathname === '/api/zones' && method === 'GET') {
-        return jsonResponse(200, { zones: [{ id: 'test/zone', path: ZONE }] })
+      if (url.pathname === '/api/docks' && method === 'GET') {
+        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
       }
-      if (url.pathname === '/api/zones/overview' && method === 'GET') {
+      if (url.pathname === '/api/docks/overview' && method === 'GET') {
         return jsonResponse(200, {
-          zones: [{ path: ZONE, repository: false, conflict: false }],
+          docks: [{ path: DOCK, repository: false, conflict: false }],
         })
       }
       if (url.pathname === '/api/operations/start' && method === 'POST') {
@@ -167,7 +167,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     render(<App sessionFeed={feed} />)
 
     await user.click(screen.getByTestId('tab-files'))
-    await screen.findByTestId('zone-list')
+    await screen.findByTestId('dock-list')
     await user.click(screen.getByTestId('server-button'))
     await user.click(screen.getByTestId('start-button'))
     await waitFor(() =>

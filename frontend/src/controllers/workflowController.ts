@@ -1,14 +1,14 @@
-import type { OrchestrateChat } from './chatController'
+import type { ConsoleAgent } from './agentController'
 
 export type RunFileInput = { id: string; path: string }
 export type RunPreflightInput = {
   managerTaskId: string
-  zone: string
+  dock: string
   userInput: string
   fileInputs?: RunFileInput[]
   parameters?: Record<string, Record<string, unknown>>
 }
-export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'zone' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
+export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'dock' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }
 export type RunPreflightResult = { kind: 'valid' } | LaunchRejection
 
@@ -39,7 +39,7 @@ export function preflightRun(file: string, input: RunPreflightInput): Promise<Ru
 }
 
 export type MapLaunchPreview = { previewId: string; title: string; message: string; expiresAt: number }
-export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'orchestrate'; chat: OrchestrateChat }
+export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'console'; agent: ConsoleAgent }
 export type MapLaunchReceipt = { kind: 'accepted'; result: MapLaunchResult } | { kind: 'rejected' | 'uncertain'; message: string }
 
 async function launchPreview(url: string, command: RequestInit): Promise<MapLaunchPreview | LaunchRejection> {
@@ -59,11 +59,11 @@ export function previewMapLaunch(file: string, input: RunPreflightInput): Promis
 function isMapLaunchResult(value: unknown): value is MapLaunchResult {
   if (!value || typeof value !== 'object') return false
   if ('kind' in value && value.kind === 'native') return 'runId' in value && typeof value.runId === 'string' && value.runId.length > 0
-  if (!('kind' in value) || value.kind !== 'orchestrate' || !('chat' in value) || !value.chat || typeof value.chat !== 'object') return false
-  const chat = value.chat as Record<string, unknown>
-  return ['chatId', 'runId', 'name', 'model', 'thinking'].every(key => typeof chat[key] === 'string') &&
-    Number.isSafeInteger(chat.conversationId) && (chat.conversationId as number) > 0 &&
-    ['ready', 'aborting', 'releasing', 'release-unconfirmed', 'failed'].includes(String(chat.status))
+  if (!('kind' in value) || value.kind !== 'console' || !('agent' in value) || !value.agent || typeof value.agent !== 'object') return false
+  const agent = value.agent as Record<string, unknown>
+  return ['agentId', 'runId', 'name', 'model', 'thinking'].every(key => typeof agent[key] === 'string') &&
+    Number.isSafeInteger(agent.conversationId) && (agent.conversationId as number) > 0 &&
+    ['ready', 'aborting', 'releasing', 'release-unconfirmed', 'failed'].includes(String(agent.status))
 }
 
 async function mapLaunchReceipt(previewId: string, command?: RequestInit): Promise<MapLaunchReceipt> {

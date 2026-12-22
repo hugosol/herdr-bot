@@ -6,9 +6,8 @@
       "cardStyle": {
         "front": "lights"
       },
-      "defaultZone": "default/bot-playground",
-      "chatName": " {task.name} · {chat.no}",
-      "agent": "pi",
+      "defaultDock": "default/bot-playground",
+      "harness": "pi",
       "taskType": "normal",
       "model": "gpt-6.1-sol",
       "thinking": "medium",

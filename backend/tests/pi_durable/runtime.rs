@@ -1,4 +1,4 @@
-//! Approved seams: S1 public Chat HTTP/SSE, S2 real Node/SQLite, S3 loopback provider.
+//! Approved seams: S1 public Agent HTTP/SSE, S2 real Node/SQLite, S3 loopback provider.
 #[path = "auth_errors.rs"]
 mod auth_errors;
 #[path = "proxy.rs"]
@@ -17,7 +17,7 @@ mod confirm;
 mod native_scheduler;
 
 use super::common::{TestServer, get_over_tcp, post_json_over_tcp};
-use herdr_bot::Config;
+use pi_argonauts::Config;
 use serde_json::{Value, json};
 use std::{env, fs, path::{Path, PathBuf}, process::Command, time::Duration};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -25,7 +25,7 @@ use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Thre
 use tokio::time::timeout;
 
 const CLI: &str = "pi-durable/dist/cli.mjs";
-const CREATE: &str = "/api/chats/orchestrate";
+const CREATE: &str = "/api/agents/console";
 const LAUNCH_WAIT: Duration = Duration::from_secs(40);
 const WAIT: Duration = Duration::from_secs(8);
 
@@ -45,7 +45,26 @@ impl Fixture {
 
     fn path(&self, path: &str) -> PathBuf { self.root.path().join(path) }
 
-    fn durable_root(&self) -> PathBuf { self.path("local/sqlite-root/pi-durable-native") }
+    fn data_root(&self) -> PathBuf { self.path("local/sqlite-root") }
+
+    fn durable_root(&self) -> PathBuf { self.data_root().join("pi-durable-native") }
+
+    fn history_db(&self, flags: rusqlite::OpenFlags) -> rusqlite::Connection {
+        rusqlite::Connection::open_with_flags(self.data_root().join("pi-argonauts.db"), flags).unwrap()
+    }
+
+    fn history_record(&self, id: &str) -> Option<Value> {
+        use rusqlite::OptionalExtension;
+        self.history_db(rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).query_row(
+            "SELECT json_object('agentId', agent_id, 'conversationId', conversation_id,
+                'anchorConversationId', anchor_conversation_id, 'launchRunId', launch_run_id,
+                'runtimeKind', runtime_kind, 'purpose', purpose, 'name', name, 'dockId', dock_id,
+                'cwd', cwd, 'model', model, 'thinking', thinking, 'sourceTaskId', source_task_id,
+                'launchOptions', json(launch_options), 'instructions', instructions,
+                'firstRecordedAt', first_recorded_at) FROM inner_agents WHERE agent_id = ?1",
+            [id], |row| Ok(serde_json::from_str(row.get_ref(0)?.as_str().unwrap()).unwrap()),
+        ).optional().unwrap()
+    }
 
     fn config_source(&self, executable: &Path) -> PathBuf {
         self.config_source_in(executable, Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
@@ -53,12 +72,13 @@ impl Fixture {
 
     fn config_source_in(&self, executable: &Path, project: &Path) -> PathBuf {
         fs::create_dir(self.path("local")).unwrap();
-        fs::create_dir(self.path("zone")).unwrap();
+        fs::create_dir(self.path("dock")).unwrap();
         let quote = |path: &Path| toml::Value::String(path.to_str().unwrap().to_owned()).to_string();
+        let filename = executable.file_name().unwrap().to_str().unwrap();
         fs::write(self.path("local/override.toml"), format!(r#"
             core.roots.project = {}
             core.roots.runtime = {}
-            environment.core.node.path = '${{core.roots.runtime}}/node.exe'
+            environment.core.node.executable = {{ type = 'file', entry = '${{core.roots.runtime}}/{filename}' }}
             core.roots.data = 'sqlite-root'
         "#, quote(project), quote(executable.parent().unwrap()))).unwrap();
         let source = self.path("bot.toml");
@@ -75,10 +95,10 @@ impl Fixture {
             core.agent_host.implementations.tui.entry = '{}'
             core.agent_host.implementations.tui.config.workspace_name = 'absent'
             core.roots.data = 'wrong-storage'
-            core.chat.pi-durable.auth_file = 'auth.json'
-            core.chat.agents.omp = 'owned-omp'
-            core.chat.agents.pi = 'owned-pi'
-            core.chat.toolkit = 'owned-toolkit'
+            core.agent.pi-durable.auth_file = 'auth.json'
+            core.agent.harnesses.omp = 'owned-omp'
+            core.agent.harnesses.pi = 'owned-pi'
+            core.agent.toolkit = 'owned-toolkit'
             mdns.enabled = false
             operations.start.script = './unused.bat'
             operations.start.working_directory = '.'
@@ -90,7 +110,7 @@ impl Fixture {
     }
 
     // The resident host shares the config directory with this fixture.
-    // Record its PID separately from each independently owned durable Chat.
+    // Record its PID separately from each independently owned durable Agent.
     fn observe_worker(&self, entry: &Path) -> PathBuf {
         let observer = self.path("observe-worker.mjs");
         fs::write(&observer, format!(r#"
@@ -114,14 +134,14 @@ impl Fixture {
         let cli = self.path(CLI);
         fs::create_dir_all(cli.parent().unwrap()).unwrap();
         fs::write(cli, driver).unwrap();
-        self.append_local(&format!("features.chat.pi-durable.native_workflow.module = '../{CLI}'"));
+        self.append_local(&format!("core.agent.pi-durable.native_workflow.module = '../{CLI}'"));
         source
     }
 
     fn remove_native_workflow(&self) {
         let local = self.path("local/override.toml");
         let config = fs::read_to_string(&local).unwrap();
-        let without_native = config.lines().filter(|line| !line.starts_with("features.chat.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
+        let without_native = config.lines().filter(|line| !line.starts_with("core.agent.pi-durable.native_workflow.module")).collect::<Vec<_>>().join("\n");
         fs::write(local, without_native).unwrap();
     }
 
@@ -155,56 +175,67 @@ impl Fixture {
     }
 
     async fn launch(&self, server: &TestServer) -> super::common::HttpResponse {
-        let response = post_json_over_tcp(server.addr(), "/api/zones", &json!({
-            "id":"runtime-zone", "path": self.path("zone")
+        let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({
+            "id":"runtime-dock", "path": self.path("dock")
         }).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({
-            "zoneId":"runtime-zone", "name":"Owned durable Chat", "model":"fixture/mechanical"
-        }).to_string())).await.expect("bounded Chat launch")
+            "dockId":"runtime-dock", "name":"Owned durable Agent", "model":"fixture/mechanical"
+        }).to_string())).await.expect("bounded Agent launch")
     }
 }
 
-async fn view(server: &TestServer, chat_id: &str) -> Value {
-    let response = get_over_tcp(server.addr(), &format!("{CREATE}/{chat_id}")).await;
+async fn view(server: &TestServer, agent_id: &str) -> Value {
+    let response = get_over_tcp(server.addr(), &format!("{CREATE}/{agent_id}")).await;
     assert_eq!(response.status, 200, "{}", response.body);
     serde_json::from_str(&response.body).unwrap()
 }
 
 #[tokio::test]
 async fn initializes_real_conversation_without_herdr_or_session_registration() {
-    // P9/P33: starting a process isn't evidence of a ready Chat. The public
+    // P9/P33: starting a process isn't evidence of a ready Agent. The public
     // receipt must resolve to an independently readable native conversation
     // under the overridden data root before any input or registration.
     let fixture = Fixture::new();
-    let executable = fixture.path("node.exe");
+    let executable = fixture.path("custom-runtime.exe");
     fs::copy(node(), &executable).unwrap();
     let source = fixture.config_source(&executable);
-    fs::write(fixture.path("setup.toml"), "[environment.core.node]\npath = '${core.roots.runtime}/wrong/node.exe'\n").unwrap();
+    fs::write(fixture.path("setup.toml"), r#"[core.node.executable]
+type = 'file'
+entry = '${core.roots.runtime}/wrong/node.exe'
+"#).unwrap();
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    let process = OwnedNode::open(&chat);
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&agent);
     assert_eq!(process.image().canonicalize().unwrap(), executable.canonicalize().unwrap());
-    let chat_id = chat["chatId"].as_str().unwrap();
-    let instance = chat["runId"].as_str().unwrap();
-    let conversation = chat["conversationId"].as_u64().unwrap();
-    assert_ne!(chat_id, instance);
-    assert_ne!(chat_id, conversation.to_string());
+    let agent_id = agent["agentId"].as_str().unwrap();
+    let instance = agent["runId"].as_str().unwrap();
+    let conversation = agent["conversationId"].as_u64().unwrap();
+    assert_ne!(agent_id, instance);
+    assert_ne!(agent_id, conversation.to_string());
     assert_ne!(instance, conversation.to_string());
-    assert_eq!(chat["status"], "ready");
-    assert_eq!(view(&server, chat_id).await, chat);
+    assert_eq!(agent["status"], "ready");
+    assert_eq!(view(&server, agent_id).await, agent);
     assert!(!fixture.path("wrong-storage").exists());
-    let storage = fixture.durable_root().join(chat_id);
-    let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
-    assert_eq!(metadata["chatId"], chat_id);
+    let storage = fixture.durable_root().join(agent_id);
+    assert!(!storage.join("agent.json").exists());
+    let metadata = fixture.history_record(agent_id).unwrap();
+    assert_eq!(metadata["agentId"], agent_id);
     assert_eq!(metadata["conversationId"], conversation);
-    assert_eq!(metadata["name"], "Owned durable Chat");
-    assert!(metadata.get("runId").is_none());
+    assert_eq!(metadata["name"], "Owned durable Agent");
+    assert!(metadata["launchRunId"].is_null());
+    assert!(!metadata.to_string().contains(instance));
+    let history = get_over_tcp(server.addr(), &format!("{CREATE}/history")).await;
+    assert_eq!(history.status, 200, "{}", history.body);
+    let history: Value = serde_json::from_str(&history.body).unwrap();
+    assert_eq!(history["agents"][0]["agentId"], agent_id);
+    assert_eq!(history["agents"][0]["status"], "ready");
+    assert!(history["agents"][0].get("runId").is_none());
     let result = Command::new(node()).args(["--input-type=module", "-e", r#"
         import { DatabaseSync } from 'node:sqlite';
         const db = new DatabaseSync(process.argv[1], { readOnly: true });
@@ -246,27 +277,27 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let chat_id = chat["chatId"].as_str().unwrap();
-    let mut events = super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{chat_id}/events"), &[]).await;
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let agent_id = agent["agentId"].as_str().unwrap();
+    let mut events = super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{agent_id}/events"), &[]).await;
     let first = events.next_named_frame().await;
     first.named("snapshot");
     assert_eq!(first.json()["status"], "ready");
     assert_eq!(first.json()["messages"], json!([]));
 
     let text = "你好，裸连。\n  Keep this indent.";
-    let response = timeout(WAIT, post_json_over_tcp(server.addr(), &format!("{CREATE}/{chat_id}/input"), &json!({
-        "runId": chat["runId"], "requestId":"first-input", "text":text
+    let response = timeout(WAIT, post_json_over_tcp(server.addr(), &format!("{CREATE}/{agent_id}/input"), &json!({
+        "runId": agent["runId"], "requestId":"first-input", "text":text
     }).to_string())).await.unwrap();
     assert_eq!(response.status, 202, "{}", response.body);
     let receipt: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(receipt["chatId"], chat_id);
-    assert_eq!(receipt["runId"], chat["runId"]);
+    assert_eq!(receipt["agentId"], agent_id);
+    assert_eq!(receipt["runId"], agent["runId"]);
     assert_eq!(receipt["requestId"], "first-input");
     assert!(receipt["submissionId"].as_u64().is_some());
     let Ok(Some((request, authorized))) = timeout(WAIT, requests.recv()).await else {
-        panic!("the selected provider did not receive the input; Chat: {}", view(&server, chat_id).await);
+        panic!("the selected provider did not receive the input; Agent: {}", view(&server, agent_id).await);
     };
     assert!(authorized, "Pi auth selection did not reach the controlled provider");
     assert_eq!(request["model"], "mechanical");
@@ -279,17 +310,17 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
             let event = events.next_named_frame().await;
             event.named("snapshot");
             let data = event.json();
-            assert_eq!(data["chatId"], chat_id);
-            assert_eq!(data["runId"], chat["runId"]);
-            assert_eq!(data["conversationId"], chat["conversationId"]);
+            assert_eq!(data["agentId"], agent_id);
+            assert_eq!(data["runId"], agent["runId"]);
+            assert_eq!(data["conversationId"], agent["conversationId"]);
             if data["messages"].as_array().unwrap().iter().any(|m| m["role"] == "assistant") { break data; }
         }
     }).await.unwrap();
     let history: Vec<_> = observed["messages"].as_array().unwrap().iter()
         .map(|m| (m["role"].as_str().unwrap(), m["text"].as_str().unwrap())).collect();
     assert_eq!(history, [("user", text), ("assistant", "受控答复")]);
-    assert_eq!(view(&server, chat_id).await["messages"], observed["messages"]);
-    let storage = fixture.durable_root().join(chat_id);
+    assert_eq!(view(&server, agent_id).await["messages"], observed["messages"]);
+    let storage = fixture.durable_root().join(agent_id);
     let raw = Command::new(node()).args(["--input-type=module", "-e", r#"
         import { DatabaseSync } from 'node:sqlite';
         const db = new DatabaseSync(process.argv[1], { readOnly: true });
@@ -297,7 +328,7 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
         console.log(JSON.stringify(rows.flatMap(({ record }) => JSON.parse(record).model ?? [])
             .filter(m => m.role === 'user' || m.role === 'assistant')
             .map(m => [m.role, typeof m.content === 'string' ? m.content : m.content.filter(p => p.type === 'text').map(p => p.text).join('')])));
-    "#]).arg(storage.join("conversation.sqlite")).arg(chat["conversationId"].to_string()).output().unwrap();
+    "#]).arg(storage.join("conversation.sqlite")).arg(agent["conversationId"].to_string()).output().unwrap();
     assert!(raw.status.success(), "{}", String::from_utf8_lossy(&raw.stderr));
     assert_eq!(serde_json::from_slice::<Value>(&raw.stdout).unwrap(), json!([["user",text],["assistant","受控答复"]]));
     let mut registrations = super::common::sse::SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
@@ -309,7 +340,7 @@ async fn accepts_input_and_observes_native_answer_over_sse() {
 
 #[tokio::test]
 async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
-    // P43: an already initialized Chat must not stay ready or lose the
+    // P43: an already initialized Agent must not stay ready or lose the
     // independent process failure. Inject exit through the retained Node handle.
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
@@ -318,24 +349,24 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let mut events = super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{id}/events"), &[]).await;
     assert_eq!(events.next_named_frame().await.json()["status"], "ready");
     assert_ne!(unsafe { TerminateProcess(process.0.as_raw_handle(), 23) }, 0);
     process.assert_exited().await;
     let failed = events.next_named_frame().await.json();
-    assert_eq!(failed["chatId"], id);
-    assert_eq!(failed["runId"], chat["runId"]);
-    assert_eq!(failed["conversationId"], chat["conversationId"]);
+    assert_eq!(failed["agentId"], id);
+    assert_eq!(failed["runId"], agent["runId"]);
+    assert_eq!(failed["conversationId"], agent["conversationId"]);
     assert_eq!(failed["status"], "failed");
     assert_eq!(failed["failure"]["code"], "process-exited");
     assert_eq!(failed["failure"]["exitCode"], 23);
     assert_eq!(failed["failure"]["message"], "pi-durable 进程已退出。");
     assert_eq!(view(&server, id).await, failed);
     let reply = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId": chat["runId"], "requestId":"after-exit", "text":"Do not submit"
+        "runId": agent["runId"], "requestId":"after-exit", "text":"Do not submit"
     }).to_string()).await;
     assert_eq!(reply.status, 409, "{}", reply.body);
     assert!(fixture.durable_root().join(id).join("conversation.sqlite").is_file());
@@ -344,17 +375,32 @@ async fn auth_errors_preserves_unexpected_node_exit_on_the_original_run() {
 }
 
 #[tokio::test]
-async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
+async fn unset_pi_directory_reports_the_missing_key_only_when_launching() {
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    fixture.append_local("core.agent.harnesses.pi = '/*unset*/'\ncore.agent.pi-durable.auth_file = '${core.agent.harnesses.pi}/auth.json'");
+    let server = TestServer::start(&Config::load(&source).unwrap()).await;
+    let response = fixture.launch(&server).await;
+    assert_eq!(response.status, 503, "{}", response.body);
+    let error: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(error["code"], "durable-not-configured");
+    assert!(error["message"].as_str().unwrap().contains("core.agent.harnesses.pi"));
+    drop(server);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn broken_native_workflow_reference_blocks_chief_but_not_direct_agent() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
     let provider = TestServer::start_app(axum::Router::new()).await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
-    let key = "features.chat.pi-durable.native_workflow.module";
-    fixture.append_local(&format!("{key} = '${{features.roots.workflow}}/module.mjs'\nfeatures.server.proxy = '/*unset*/'"));
+    let key = "core.agent.pi-durable.native_workflow.module";
+    fixture.append_local(&format!("{key} = '${{core.roots.workflow}}/module.mjs'\ncore.server.proxy = '/*unset*/'"));
     fs::create_dir_all(fixture.path("meta-data")).unwrap();
     fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
     fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{
-        "id":"chief-bot", "name":"Chief", "chatName":"Chief", "agent":"pi-durable", "taskType":"chief",
+        "id":"chief-bot", "name":"Chief", "harness":"pi-durable", "taskType":"chief",
         "model":"gpt-6.2-sol", "thinking":"medium", "skill":null, "prompt":""
     }]}).to_string()).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
@@ -362,13 +408,13 @@ async fn broken_native_workflow_reference_blocks_chief_but_not_direct_chat() {
     assert_eq!(response.status, 201, "{}", response.body);
     let direct: Value = serde_json::from_str(&response.body).unwrap();
     let process = OwnedNode::open(&direct);
-    let response = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#).await;
+    let response = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","dockId":"runtime-dock","purpose":"chief"}"#).await;
     assert_eq!(response.status, 503, "{}", response.body);
     let rejected: Value = serde_json::from_str(&response.body).unwrap();
     assert_eq!(rejected["code"], "durable-workflow-not-configured");
     let message = rejected["message"].as_str().unwrap();
-    assert!(message.contains(key) && message.contains("features.roots.workflow"), "{message}");
-    assert_eq!(view(&server, direct["chatId"].as_str().unwrap()).await["status"], "ready");
+    assert!(message.contains(key) && message.contains("core.roots.workflow"), "{message}");
+    assert_eq!(view(&server, direct["agentId"].as_str().unwrap()).await["status"], "ready");
     drop((server, provider));
     process.assert_exited().await;
     fixture.close().await;
@@ -399,8 +445,8 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
     let source = fixture.config_source(&fixture.path("missing/node.exe"));
     // A business router requires the shared Node runtime.
     let config = Config::load(&source).unwrap();
-    let sessions = herdr_bot::sessions::SessionsState::with_policy(config.sessions.policy());
-    let Err(error) = herdr_bot::try_app_with_state(&config, std::sync::Arc::new(herdr_bot::SystemPowerOff), std::sync::Arc::new(sessions))
+    let sessions = pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy());
+    let Err(error) = pi_argonauts::try_app_with_state(&config, std::sync::Arc::new(pi_argonauts::SystemPowerOff), std::sync::Arc::new(sessions))
         else { panic!("missing configured Node must prevent startup"); };
     assert!(error.to_string().contains("environment.core.node"), "{error:#}");
     assert!(!fixture.path("workers").exists());
@@ -409,7 +455,7 @@ async fn auth_errors_missing_configured_node_does_not_fall_back_to_path() {
 }
 
 #[tokio::test]
-async fn auth_errors_unusable_data_root_does_not_publish_initialized_chat() {
+async fn auth_errors_unusable_data_root_does_not_publish_initialized_agent() {
     // P33/P43: block only pi-durable storage, not the server's own database.
     // Neither the main-config location nor an in-memory database may stand in for it.
     let fixture = Fixture::new();
@@ -435,8 +481,10 @@ async fn expect_launch_failure(fixture: &Fixture, server: &TestServer, code: &st
     assert_eq!(failed["failure"]["code"], code);
     assert!(failed.get("conversationId").is_none());
     assert!(failed.get("pid").is_none());
-    assert_ne!(failed["chatId"].as_str().unwrap(), failed["runId"].as_str().unwrap());
-    assert_eq!(view(server, failed["chatId"].as_str().unwrap()).await, failed);
+    assert_ne!(failed["agentId"].as_str().unwrap(), failed["runId"].as_str().unwrap());
+    let id = failed["agentId"].as_str().unwrap();
+    assert_eq!(view(server, id).await, failed);
+    assert!(fixture.history_record(id).is_none());
     failed
 }
 
@@ -444,8 +492,8 @@ mod launch {
     use super::*;
 
     #[tokio::test]
-    async fn saves_pi_durable_as_a_task_agent() {
-        // S1 / P2: a new selectable agent must survive a public save and independent read.
+    async fn saves_pi_durable_as_a_task_harness() {
+        // S1 / P2: a new selectable harness must survive a public save and independent read.
         // A catalog-only implementation (or fallback to Pi) cannot pass both observations.
         let fixture = Fixture::new();
         let source = fixture.config_source(&node());
@@ -453,17 +501,17 @@ mod launch {
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
         let saved = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
-            "name":"Owned launch Task", "chatName":"{task.name} at {zone.name}", "agent":"pi-durable",
+            "name":"Owned launch Task", "harness":"pi-durable",
             "taskType":"normal", "model":"gpt-6.2-sol", "thinking":"medium", "prompt":"Fixed launch directive"
         }).to_string()).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let saved: Value = serde_json::from_str(&saved.body).unwrap();
-        assert!(saved["options"]["agents"].as_array().unwrap().contains(&json!("pi-durable")));
+        assert!(saved["options"]["harnesses"].as_array().unwrap().contains(&json!("pi-durable")));
         let id = saved["tasks"][0]["id"].as_str().unwrap();
         let read = get_over_tcp(server.addr(), &format!("/api/tasks/{id}")).await;
         assert_eq!(read.status, 200, "{}", read.body);
         let task: Value = serde_json::from_str(&read.body).unwrap();
-        assert_eq!(task["task"]["agent"], "pi-durable");
+        assert_eq!(task["task"]["harness"], "pi-durable");
         assert_eq!(task["task"]["thinking"], "medium");
         drop(server);
         fixture.close().await;
@@ -481,30 +529,30 @@ mod launch {
             "name":"Fixture","harness":"pi","codemode":"on"
         }));
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
-        let original = json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol"});
+        let original = json!({"name":"Fixture", "harness":"pi-durable", "model":"gpt-6.2-sol"});
         for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {
             let mut task = original.clone();
             task[field] = value.clone();
             let response = post_json_over_tcp(server.addr(), "/api/tasks", &task.to_string()).await;
             assert_eq!(response.status, 400, "{field}: {}", response.body);
-            let mut direct = json!({"zoneId":"zone", "name":"Fixture", "model":"fixture/mechanical"});
+            let mut direct = json!({"dockId":"dock", "name":"Fixture", "model":"fixture/mechanical"});
             direct[field] = value;
             let response = post_json_over_tcp(server.addr(), CREATE, &direct.to_string()).await;
             assert_eq!(response.status, 422, "{field}: {}", response.body);
         }
         let legacy = post_json_over_tcp(server.addr(), "/api/tasks", &json!({
-            "name":"Existing Pi Task", "chatName":"Fixture", "agent":"pi", "skill":"teach", "suite":"pi-tools"
+            "name":"Existing Pi Task", "harness":"pi", "skill":"teach", "suite":"pi-tools"
         }).to_string()).await;
         assert_eq!(legacy.status, 200, "{}", legacy.body);
         let saved: Value = serde_json::from_str(&legacy.body).unwrap();
         let route = format!("/api/tasks/{}", saved["tasks"][0]["id"].as_str().unwrap());
-        for change in [original.clone(), json!({"name":"Fixture", "chatName":"Fixture", "agent":"pi-durable", "model":"gpt-6.2-sol", "suite":null})] {
+        for change in [original.clone(), json!({"name":"Fixture", "harness":"pi-durable", "model":"gpt-6.2-sol", "suite":null})] {
             let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", &route, Some(&change.to_string())).await;
             assert_eq!(response.status, 400, "omission cannot clear previous choices: {}", response.body);
         }
         let read = get_over_tcp(server.addr(), &route).await;
         let task: Value = serde_json::from_str(&read.body).unwrap();
-        assert_eq!(task["task"]["agent"], "pi");
+        assert_eq!(task["task"]["harness"], "pi");
         assert_eq!(task["task"]["suite"], "pi-tools");
         assert_eq!(task["task"]["skill"], "teach");
         let mut explicit = original.clone();
@@ -520,7 +568,7 @@ mod launch {
         stored["suite"] = json!("pi-tools");
         stored["skill"] = json!("teach");
         fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[stored]}).to_string()).unwrap();
-        let reply = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"incompatible","zoneId":"zone"}"#).await;
+        let reply = post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"incompatible","dockId":"dock"}"#).await;
         assert_eq!(reply.status, 400, "{}", reply.body);
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "durable-options-unsupported");
         assert!(!fixture.durable_root().exists());
@@ -541,7 +589,7 @@ mod launch {
         tui.entry = fixture.observe_worker(&tui.entry);
         fs::create_dir_all(fixture.path("meta-data")).unwrap();
         fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")).unwrap();
-        let task = |id, agent, role, model| json!({"id":id,"name":id,"chatName":"{chat.no}","agent":agent,
+        let task = |id, harness, role, model| json!({"id":id,"name":id,"harness":harness,
             "taskType":role,"model":model,"thinking":"default","skill":null,"prompt":""});
         fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
             task("chief-bot", "pi-durable", "chief", "gpt-6.2-sol"),
@@ -550,7 +598,7 @@ mod launch {
             task("durable-worker", "pi-durable", "normal", "gpt-6.2-sol")
         ]}).to_string()).unwrap();
         for relative in ["owned-omp/extensions/herdr-omp-agent-state.ts", "owned-toolkit/entrypoints/omp/model-cost.ts",
-            "owned-toolkit/entrypoints/omp-auto/manager-chat.ts", "owned-toolkit/entrypoints/omp-auto/connect-bot.ts"] {
+            "owned-toolkit/entrypoints/omp-auto/manager-agent.ts", "owned-toolkit/entrypoints/omp-auto/connect-bot.ts"] {
             let path = fixture.path(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "export default function() {};").unwrap();
@@ -560,20 +608,20 @@ mod launch {
             "when":"", "description":"", "input_rule":"", "output_rule":"", "task_id":"durable-worker"}).to_string()).unwrap();
         fs::create_dir_all(&config.scheduler.map_directory).unwrap();
         fs::write(config.scheduler.map_directory.join("owned.json"), json!({"title":"Owned", "description":"", "nodes":{
-            "A":{"title":"Worker", "bot_id":"worker", "input":"", "blocked_by":[], "zone":"selected"}
+            "A":{"title":"Worker", "bot_id":"worker", "input":"", "blocked_by":[], "dock":"selected"}
         }}).to_string()).unwrap();
         let server = TestServer::start(&config).await;
-        let response = post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"selected", "path":fixture.path("zone")}).to_string()).await;
+        let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":"selected", "path":fixture.path("dock")}).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
-        let chief = post_json_over_tcp(server.addr(), "/api/chats", r#"{"zone":"selected","taskId":"chief-bot","chatNo":"a7f3c2"}"#).await;
+        let chief = post_json_over_tcp(server.addr(), "/api/agents", r#"{"dock":"selected","taskId":"chief-bot","agentNo":"a7f3c2"}"#).await;
         assert_eq!(chief.status, 400, "{}", chief.body);
         assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "task-role-retired");
         let claim = get_over_tcp(server.addr(), "/api/chief").await;
         assert_eq!(serde_json::from_str::<Value>(&claim.body).unwrap(), json!({"current":null}));
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
-            "type":"call_bot", "bot_id":"worker", "zone_id":"selected", "input":"Do not run", "file_inputs":[],
-            "task_launch":{"agent":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
-                "prompt":"", "chatNameRule":"{chat.no}"}
+            "type":"call_bot", "bot_id":"worker", "dock_id":"selected", "input":"Do not run", "file_inputs":[],
+            "task_launch":{"harness":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
+                "prompt":""}
         }}).to_string()).await;
         assert_eq!(trigger.status, 400, "{}", trigger.body);
         assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
@@ -620,36 +668,36 @@ mod launch {
         let preset = get_over_tcp(server.addr(), "/api/tasks/pi-durable-test").await;
         assert_eq!(preset.status, 200, "{}", preset.body);
         let task: Value = serde_json::from_str(&preset.body).unwrap();
-        assert_eq!(task["task"]["agent"], "pi-durable");
-        for zone in ["north", "south"] {
-            fs::create_dir(fixture.path(zone)).unwrap();
-            let response = post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":zone, "path":fixture.path(zone)}).to_string()).await;
+        assert_eq!(task["task"]["harness"], "pi-durable");
+        for dock in ["north", "south"] {
+            fs::create_dir(fixture.path(dock)).unwrap();
+            let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":dock, "path":fixture.path(dock)}).to_string()).await;
             assert_eq!(response.status, 200, "{}", response.body);
         }
         let saved = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
-            "name":"pi-durable-test", "agent":"pi-durable", "taskType":"normal", "defaultZone":"north",
-            "chatName":"{zone.name} · {task.name} · {agent} · {chat.no}", "prompt":"Default directive",
+            "name":"pi-durable-test", "harness":"pi-durable", "taskType":"normal", "defaultDock":"north",
+            "prompt":"Default directive",
             "model":"gpt-6.2-sol", "thinking":"medium"
         }).to_string())).await;
         assert_eq!(saved.status, 200, "{}", saved.body);
         let mut owned = Vec::new();
-        for (input, name, zone, model, thinking, text) in [
-            (json!({"taskId":"pi-durable-test", "chatNo":"a7f3c2"}),
-                "north · pi-durable-test · pi-durable · a7f3c2", "north", "mechanical", "medium", "Default directive"),
-            (json!({"taskId":"pi-durable-test", "zoneId":"south", "chatNo":"00a1b2", "chatNameRule":"{zone.name} · overridden · {chat.no}",
+        for (input, name, dock, model, thinking, text) in [
+            (json!({"taskId":"pi-durable-test", "agentNo":"a7f3c2"}),
+                "[pi-durable-test] north · a7f3c2", "north", "mechanical", "medium", "Default directive"),
+            (json!({"taskId":"pi-durable-test", "dockId":"south", "agentNo":"00a1b2", "quickTitle":"  overridden {agent.no}  ",
                 "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.3-astra", "thinking":"max"}),
-                "south · overridden · 00a1b2", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
+                "[pi-durable-test] south · overridden {agent.no}", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
         ] {
             let response = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &input.to_string())).await.unwrap();
             assert_eq!(response.status, 201, "{}", response.body);
-            let chat: Value = serde_json::from_str(&response.body).unwrap();
-            let process = OwnedNode::open(&chat);
-            let id = chat["chatId"].as_str().unwrap().to_owned();
-            assert_eq!(chat["name"], name);
-            assert_eq!(chat["status"], "ready");
+            let agent: Value = serde_json::from_str(&response.body).unwrap();
+            let process = OwnedNode::open(&agent);
+            let id = agent["agentId"].as_str().unwrap().to_owned();
+            assert_eq!(agent["name"], name);
+            assert_eq!(agent["status"], "ready");
             let actual = view(&server, &id).await;
             assert_eq!(actual["sourceTaskId"], "pi-durable-test");
-            assert_eq!(actual["zoneId"], zone);
+            assert_eq!(actual["dockId"], dock);
             assert_eq!(actual["launchOptions"]["thinking"], thinking);
             let request = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
             assert_eq!(request["model"], model);
@@ -657,33 +705,33 @@ mod launch {
             let user_messages: Vec<_> = request["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").collect();
             assert_eq!(user_messages.len(), 1);
             assert_eq!(user_messages[0]["content"], text);
-            let storage = fixture.durable_root().join(&id);
-            let metadata: Value = serde_json::from_slice(&fs::read(storage.join("chat.json")).unwrap()).unwrap();
+            let metadata = fixture.history_record(&id).unwrap();
+            assert_eq!(metadata["name"], name);
             assert_eq!(metadata["launchOptions"], actual["launchOptions"]);
             assert_eq!(metadata["sourceTaskId"], "pi-durable-test");
-            assert_eq!(Path::new(metadata["cwd"].as_str().unwrap()).canonicalize().unwrap(), fixture.path(zone).canonicalize().unwrap());
-            assert_eq!(metadata["model"], if zone == "north" { "fixture/mechanical" } else { "fixture/other" });
-            if zone == "north" {
-                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
-                    "skill":null, "prompt":"Default directive", "chatNameRule":"{zone.name} · {task.name} · {agent} · {chat.no}", "input":null, "sendInitialMessage":true}));
+            assert_eq!(Path::new(metadata["cwd"].as_str().unwrap()).canonicalize().unwrap(), fixture.path(dock).canonicalize().unwrap());
+            assert_eq!(metadata["model"], if dock == "north" { "fixture/mechanical" } else { "fixture/other" });
+            if dock == "north" {
+                assert_eq!(actual["launchOptions"], json!({"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"medium",
+                    "skill":null, "prompt":"Default directive", "input":null, "sendInitialMessage":true}));
             } else {
-                assert_eq!(actual["launchOptions"], json!({"agent":"pi-durable", "model":"gpt-6.3-astra", "thinking":"max",
-                    "skill":null, "prompt":"New directive\nLine two", "chatNameRule":"{zone.name} · overridden · {chat.no}", "input":"  Typed input\t尾  ", "sendInitialMessage":true}));
+                assert_eq!(actual["launchOptions"], json!({"harness":"pi-durable", "model":"gpt-6.3-astra", "thinking":"max",
+                    "skill":null, "prompt":"New directive\nLine two", "quickTitle":"overridden {agent.no}", "input":"  Typed input\t尾  ", "sendInitialMessage":true}));
             }
             assert!(!owned.iter().any(|(previous, _)| previous == &id));
             owned.push((id, process));
         }
-        let history = get_over_tcp(server.addr(), "/api/chats/history").await;
+        let history = get_over_tcp(server.addr(), "/api/agents/history").await;
         assert_eq!(history.status, 200, "{}", history.body);
         for (id, _) in &owned { assert!(!history.body.contains(id)); }
-        // A Trigger must not acquire durable access by naming an active Chat.
+        // A Trigger must not acquire durable access by naming an active Agent.
         let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
-            "type":"send_message", "target":{"type":"chat", "chat_id":owned[0].0}, "input":"not authorized here"
+            "type":"send_message", "target":{"type":"agent", "agent_id":owned[0].0}, "input":"not authorized here"
         }}).to_string()).await;
         assert_eq!(trigger.status, 400, "{}", trigger.body);
         assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
         // A catalog-valid model that the native runtime cannot open must not
-        // produce an initialized Chat or actually send the proposed prompt.
+        // produce an initialized Agent or actually send the proposed prompt.
         let failed = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({
             "taskId":"pi-durable-test", "model":"gpt-6.1-sol", "thinking":"low", "input":"Must not reach provider"
         }).to_string())).await.unwrap();
@@ -692,7 +740,7 @@ mod launch {
         assert_eq!(failed["failure"]["code"], "model-configuration");
         assert!(failed.get("conversationId").is_none());
         assert!(failed.get("pid").is_none());
-        assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).join("chat.json").exists());
+        assert!(fixture.history_record(failed["agentId"].as_str().unwrap()).is_none());
         assert!(requests.try_recv().is_err());
         drop((server, provider));
         for (_, process) in owned { process.assert_exited().await; }
@@ -703,8 +751,8 @@ mod launch {
 struct OwnedNode(OwnedHandle);
 
 impl OwnedNode {
-    fn open(chat: &Value) -> Self {
-        let pid = u32::try_from(chat["pid"].as_u64().unwrap()).unwrap();
+    fn open(agent: &Value) -> Self {
+        let pid = u32::try_from(agent["pid"].as_u64().unwrap()).unwrap();
         let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
         assert!(!raw.is_null(), "open Node {pid}: {}", std::io::Error::last_os_error());
         let process = Self(unsafe { OwnedHandle::from_raw_handle(raw) });

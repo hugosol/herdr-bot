@@ -22,7 +22,7 @@
       "auto_approved": true,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "w2": {
       "title": "Revise and confirm Bot.when",
@@ -34,7 +34,7 @@
       "auto_approved": false,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "w3": {
       "title": "Revise and confirm Bot.description",
@@ -46,7 +46,7 @@
       "auto_approved": false,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "w4": {
       "title": "Revise and confirm Bot.input_rule",
@@ -58,7 +58,7 @@
       "auto_approved": false,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "w5": {
       "title": "Save the four confirmed revisions together",
@@ -80,7 +80,7 @@
       "auto_approved": true,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     },
     "w6": {
       "title": "Revise and confirm Bot.output_rule",
@@ -92,7 +92,7 @@
       "auto_approved": false,
       "auto_close": false,
       "end_node": false,
-      "zone": "node"
+      "dock": "node"
     }
   }
 }

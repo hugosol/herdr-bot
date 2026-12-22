@@ -1,6 +1,6 @@
 use std::{collections::{BTreeMap, BTreeSet}, num::NonZeroU32, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 
-use axum::{Json, extract::{Path as ChatPath, State}, http::StatusCode, response::{IntoResponse, Response}};
+use axum::{Json, extract::{Path as AgentPath, State}, http::StatusCode, response::{IntoResponse, Response}};
 use tokio::sync::watch;
 
 use super::{AppState, Binding, FileStore, NodeReply, OutputRule, Parent, Path, PathBuf, ResolvedFile, Value, WireError, check_input_file, identity, io, json, scheduler};
@@ -18,8 +18,8 @@ pub(super) struct Policy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Prepared {
     binding: String,
-    zone_id: String,
-    material_zone_id: String,
+    dock_id: String,
+    material_dock_id: String,
     files: Vec<Binding>,
     parameters: BTreeMap<String, Value>,
     text_parameters: BTreeSet<String>,
@@ -27,7 +27,7 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub(super) fn new(binding: String, zone_id: String, material_zone_id: String, files: Vec<Binding>, parameters: BTreeMap<String, Value>, policy: Policy) -> Result<Self, WireError> {
+    pub(super) fn new(binding: String, dock_id: String, material_dock_id: String, files: Vec<Binding>, parameters: BTreeMap<String, Value>, policy: Policy) -> Result<Self, WireError> {
         let Policy { formats, output_rule } = policy;
         if !formats.keys().eq(parameters.keys()) {
             return Err(WireError::invalid("Script parameters do not match the frozen node input rules"));
@@ -39,13 +39,13 @@ impl Prepared {
                 text_parameters.insert(id);
             }
         }
-        Ok(Self { binding, zone_id, material_zone_id, files, parameters, text_parameters, output_rule })
+        Ok(Self { binding, dock_id, material_dock_id, files, parameters, text_parameters, output_rule })
     }
 
     async fn start(self, state: &AppState, call_id: String, key: String, request: String) -> Result<scripts::DurableScript, String> {
-        let cwd = scheduler::registered_dispatch_root(state, &self.zone_id).await?;
-        let material_zone = if self.material_zone_id == self.zone_id { cwd.clone() }
-            else { scheduler::registered_dispatch_root(state, &self.material_zone_id).await? };
+        let cwd = scheduler::registered_dispatch_root(state, &self.dock_id).await?;
+        let material_dock = if self.material_dock_id == self.dock_id { cwd.clone() }
+            else { scheduler::registered_dispatch_root(state, &self.material_dock_id).await? };
         let mut inputs = Vec::with_capacity(self.files.len());
         for file in self.files {
             if !Path::new(&file.path).is_absolute() { return Err(format!("Script input {} requires an absolute path", file.id)); }
@@ -54,7 +54,7 @@ impl Prepared {
         }
         let prepared = scripts::prepare_script(state, &self.binding).map_err(|error| error.to_string())?;
         Ok(scripts::run_durable(state.clone(), scripts::DurableInvocation {
-            call_id: Some(call_id), attempt_id: key, cwd, material_zone, input: request, inputs,
+            call_id: Some(call_id), attempt_id: key, cwd, material_dock, input: request, inputs,
             parameters: self.parameters, text_parameters: self.text_parameters, output_rule: self.output_rule,
         }, prepared))
     }
@@ -256,7 +256,7 @@ impl PreviewWriter {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::pi_durable) struct PreviewQuery { attempt_ids: BTreeSet<String> }
 
-pub(in crate::pi_durable) async fn read_previews(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(query): Json<PreviewQuery>) -> Response {
+pub(in crate::pi_durable) async fn read_previews(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(query): Json<PreviewQuery>) -> Response {
     use super::super::{history, not_found};
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.clone().filter(|_| history::valid_id(&id)) else { return not_found(); };
@@ -270,8 +270,10 @@ pub(in crate::pi_durable) async fn read_previews(State(state): State<AppState>, 
                 if error.kind() == io::ErrorKind::NotFound { return not_found(); }
                 return rejected(StatusCode::BAD_GATEWAY, "script-preview-unavailable", "无法读取脚本输出预览。");
             }
-            if let Err(failure) = history::load_available(&runtime, &storage, &id) {
-                return (StatusCode::BAD_GATEWAY, Json(failure)).into_response();
+            match history::load_available(&runtime, &storage, &id) {
+                Ok(Some(_)) => {}
+                Ok(None) => return not_found(),
+                Err(failure) => return (StatusCode::BAD_GATEWAY, Json(failure)).into_response(),
             }
         }
         let stored;

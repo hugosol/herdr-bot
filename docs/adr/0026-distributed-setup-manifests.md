@@ -5,7 +5,7 @@
 - 术语：[依赖声明、本机配置需求、配置编译](../../GLOSSARY.md#主界面与外部系统)
 - 相关决定：[ADR 0017：本机配置与启动快照](0017-portable-zones-and-prompt-dictionary.md)、[ADR 0024：Suite 独立分享](0024-portable-suite-packages.md)、[ADR 0016：文件协调](0016-unified-file-persistence.md)、[ADR 0025：定义与运行数据](0025-sqlite-runtime-data.md)
 
-> 首版分布式配置以 [ADR 0027](0027-distributed-configuration.md) 为准。下文的必备清单、独立功能目录、带类型的声明语法、按摘要增量编译、交互式冲突处理及首次引导方案不再作为首版契约。Suite 作者按需手建配置声明；环境检测改按 [ADR 0028](0028-environment-checks.md) 实施，安装知识和 Agent 修复仍是独立议题。
+> 首版分布式配置以 [ADR 0027](0027-distributed-configuration.md) 为准。下文的必备清单、独立功能目录、带类型的声明语法、按摘要增量编译、交互式冲突处理及首次引导方案不再作为首版契约。Suite 作者按需手建配置声明；环境检测改按 [ADR 0028](0028-environment-checks.md) 实施，安装知识和 Agent 修复仍是独立议题。下文的 `core.node` 等键名是历史示例。能力分类和启动条件见 [ADR 0029](0029-capability-scope-and-startup-requirements.md)，现行声明和 Node.js 入口见 [ADR 0030](0030-unified-dependency-declarations.md)。
 
 **决定：由功能作者声明需要什么，由使用者决定在本机如何满足它。** herdr-bot 在运行时汇总各处的 `setup.toml`，按完整配置键生成本机配置需求。首次覆盖全部已发现的功能和 Suite，之后只对新增或变更的声明重新处理赋值与冲突。配置检测和环境检测独立于编译，缺口提前可见，是否阻塞某次操作由调用方决定。
 
@@ -288,7 +288,7 @@ contains = [".venv/Scripts/python.exe", ".build/skills/ok-use/SKILL.md"]
 - 配置检查处理缺键、类型、表达式和引用；环境检查处理路径、`contains`、命令查找和访问失败。使用同一份结构化报告，不解析警告文案。缺根时提示根和受影响的引用，避免把同一项误报为多次安装失败。
 - 沿用 [Suite 检查](../../backend/src/suites/assembly/check.rs) 的只读语义。资源检查与声明检查可以共用结果，但不替代宿主的装配、同名覆盖和禁用规则。静态通过不等于 MCP 已连接，更不等于目标工具已实际调用。真实宿主验收另行设计，不是首版编译的门槛。
 - 用户可完全手动处理。选择协助时，复用类似 Retro 的入口，预选可编辑的普通 `task-setup`，用 `pi-durable` 裸连 Chat，不新增 Task 类型，不依赖待修复的 Suite 或初始 Skill。固定指示只描述职责，本次输入携带选定缺口、说明位置和目标范围，不写死个人路径。复用[现有 Task 发起能力](../../backend/src/pi_durable.rs)，结果回到 Orchestrate。
-- `default/bot-playground` 是建议的初始 zone ID，不是所有 Task 的全局默认目录。复用有效绑定；不存在时由用户确认位置，通过[已有登记或创建能力](../../backend/src/zones/mod.rs)处理。遵守 [ADR 0007](0007-workspace-creation-explicit-parent-and-partial-failure.md)，不静默改绑。不要依赖需要 Bun 和已克隆仓库材料的 `register-zone` 脚本完成首次自举。
+- `default/bot-playground` 是建议的初始 zone ID，不是所有 Task 的全局默认目录。复用有效绑定；不存在时由用户确认位置，通过[已有登记或创建能力](../../backend/src/docks/mod.rs)处理。遵守 [ADR 0007](0007-workspace-creation-explicit-parent-and-partial-failure.md)，不静默改绑。不要依赖需要 Bun 和已克隆仓库材料的 `register-zone` 脚本完成首次自举。
 - Windows 发布版已打包 pi-durable，运行需要兼容 Node.js，不等于需要 npm；现有命令工具还需要可用 Bash，通常由 Git for Windows 提供。不要把 `bash` 不在 PATH 直接等同于执行环境不可用，宿主还有 Git Bash 查找规则。Bun、OMP、pi-pidgin 等按实际能力要求。源码构建依赖另计。
 - 凭据文件沿用 `core.chat.pi-durable.auth_file`，可复用 Pi 或使用独立路径。引导首批目标为 DeepSeek API Key 和 Codex 订阅，不在声明中管理密钥、供应商协议或自定义模型。凭据操作留给本机用户与认证入口，不经 Chat 收集。Agent 不读写凭据是操作约定，不是安全隔离：现有工具以服务账户权限执行，zone 不是沙箱。安装、执行第三方代码和覆盖配置前需要确认。
 
