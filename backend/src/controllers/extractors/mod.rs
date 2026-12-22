@@ -1,6 +1,6 @@
 //! HTTP request contracts. Domain validation remains in the domain modules.
 pub(crate) mod catalog;
-pub(crate) mod chats;
+pub(crate) mod agents;
 pub(crate) mod chief;
 pub(crate) mod system;
 pub(crate) mod zones;

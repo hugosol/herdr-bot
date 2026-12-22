@@ -37,14 +37,14 @@ export async function openNodeJson(scope: Page | Locator): Promise<Locator> {
 }
 
 /** 最近使用和原分组可同时包含同一 ID。 */
-export async function selectChatOption(field: Locator, value: string, touch = false) {
+export async function selectAgentOption(field: Locator, value: string, touch = false) {
   await activate(field, touch)
   const list = field.page().getByRole('listbox')
   await activate(list.locator(`[role="option"][data-value=${JSON.stringify(value)}]`).first(), touch)
   await expect(field).toHaveJSProperty('value', value)
 }
 
-export async function openChatOptions(dialog: Locator) {
+export async function openAgentOptions(dialog: Locator) {
   const summary = dialog.locator('summary[aria-label="发起选项"]')
   if (!(await summary.evaluate(node => node.parentElement!.hasAttribute('open')))) await summary.click()
 }

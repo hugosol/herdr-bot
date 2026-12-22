@@ -39,7 +39,7 @@ pub(crate) async fn update_task(
     task_list_response(&state, state.tasks.update(&id, input).await)
 }
 
-/// “删除 Task”：只移除 Task，不改变任何已经创建的 Chat。
+/// “删除 Task”：只移除 Task，不改变任何已经创建的 Agent。
 pub(crate) async fn delete_task(
     State(state): State<AppState>,
     UrlPath(id): UrlPath<String>,

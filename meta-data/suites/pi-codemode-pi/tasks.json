@@ -7,7 +7,7 @@
         "front": "lights"
       },
       "defaultZone": "default/bot-playground",
-      "agent": "pi",
+      "harness": "pi",
       "taskType": "normal",
       "model": "gpt-6.1-sol",
       "thinking": "medium",

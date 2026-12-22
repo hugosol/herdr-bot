@@ -17,8 +17,8 @@
 .session-card__dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .session-card__dot--online { background: var(--nier-positive); }
 .session-card__dot--offline { background: var(--nier-border); }
-.session-card__agent-type, .session-card__last-reported { color: var(--nier-muted); font-size: 13px; }
-.session-card__agent-type { font-family: var(--nier-code-font); }
+.session-card__harness, .session-card__last-reported { color: var(--nier-muted); font-size: 13px; }
+.session-card__harness { font-family: var(--nier-code-font); }
 .session-card__state, .session-card__offline {
   margin: 0;
   padding: 3px 10px;

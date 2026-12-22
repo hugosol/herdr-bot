@@ -15,7 +15,7 @@
 //! 动作一次」，不推断电脑已经断电。
 //!
 //! 逐项：
-//! - P35：监听组含一条离线成员与一条在线工作中的成员（自动触发条件不成立，且不需要任何 agent 状态
+//! - P35：监听组含一条离线成员与一条在线工作中的成员（自动触发条件不成立，且不需要任何 Session 状态
 //!   变化）时，合法手动开始仍立即建立安排。
 //! - P36：同一活动安排分别经历成员离线、登记被维护清除、明确注销与重新工作，安排标识与截止时间都
 //!   不变（不取消、不延长、不重算）；到期只经安全 adapter 执行一次。
@@ -184,23 +184,23 @@ impl CountdownServer {
         self.server.addr()
     }
 
-    async fn register_working(&self, session_id: &str) -> common::ChatCredentials {
-        let chat = common::ChatCredentials::register(
-            self.addr(), session_id, json!({"cwd": "C:\\work", "agentType": "pi"}),
+    async fn register_working(&self, session_id: &str) -> common::AgentCredentials {
+        let agent = common::AgentCredentials::register(
+            self.addr(), session_id, json!({"cwd": "C:\\work", "harness": "pi"}),
         ).await;
-        assert_accepted(&self.state(&chat, "working").await);
-        chat
+        assert_accepted(&self.state(&agent, "working").await);
+        agent
     }
 
-    async fn state(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
-        chat.event(self.addr(), "state", Some(json!({"value": value}))).await
+    async fn state(&self, agent: &common::AgentCredentials, value: &str) -> HttpResponse {
+        agent.event(self.addr(), "state", Some(json!({"value": value}))).await
     }
 
-    async fn monitor(&self, chat: &common::ChatCredentials, selected: bool) -> HttpResponse {
+    async fn monitor(&self, agent: &common::AgentCredentials, selected: bool) -> HttpResponse {
         post_json_over_tcp(
             self.addr(),
             MONITOR,
-            &json!({"chatId": chat.chat_id, "selected": selected}).to_string(),
+            &json!({"agentId": agent.agent_id, "selected": selected}).to_string(),
         )
         .await
     }
@@ -320,7 +320,7 @@ fn shutdown_payload(frame: &SseFrame) -> Value {
 
 /// 关机状态里的权威监听集合（顺序稳定：升序）。
 fn monitored_ids(view: &Value) -> Vec<String> {
-    view["monitoredChatIds"]
+    view["monitoredAgentIds"]
         .as_array()
         .unwrap_or_else(|| panic!("监听集合必须可读：{view}"))
         .iter()
@@ -334,17 +334,17 @@ fn response_body(response: &HttpResponse) -> Value {
         .unwrap_or_else(|error| panic!("响应体必须是 JSON（{error}）：{}", response.body))
 }
 
-/// 按登记回执的 Chat ID 读取当前会话视图。
-fn session_of(sessions: &[Value], chat_id: &str) -> Value {
+/// 按登记回执的 Agent ID 读取当前会话视图。
+fn session_of(sessions: &[Value], agent_id: &str) -> Value {
     sessions
         .iter()
-        .find(|session| session["chatId"] == chat_id)
+        .find(|session| session["agentId"] == agent_id)
         .cloned()
-        .unwrap_or_else(|| panic!("首帧里应有 Chat {chat_id}：{sessions:?}"))
+        .unwrap_or_else(|| panic!("首帧里应有 Agent {agent_id}：{sessions:?}"))
 }
 
-fn chat_ids<const N: usize>(chats: [&common::ChatCredentials; N]) -> [String; N] {
-    let mut ids = chats.map(|chat| chat.chat_id.clone());
+fn agent_ids<const N: usize>(agents: [&common::AgentCredentials; N]) -> [String; N] {
+    let mut ids = agents.map(|agent| agent.agent_id.clone());
     ids.sort_unstable();
     ids
 }
@@ -473,7 +473,7 @@ enum Entry {
 
 /// 验收 P35：监听组含离线与在线工作中的成员、自动触发条件不成立时，合法手动开始仍立即建立安排。
 ///
-/// 期望值取自启动期配置里的独立字面量（10 秒）与 P35 的规则：手动入口不看会话状态，也不等 agent
+/// 期望值取自启动期配置里的独立字面量（10 秒）与 P35 的规则：手动入口不看会话状态，也不等 harness
 /// 结束当前轮次。能抓住的违规：手动开始被改成要求「监听集合已满足自动触发条件」（例如复用自动
 /// 判定的 `all_ready`），于是集合里还有 working／离线成员时它仍然等待、不建立安排。
 #[tokio::test]
@@ -484,8 +484,8 @@ async fn a_manual_start_arranges_while_the_monitored_group_is_not_ready() {
     // 两个成员都在工作：自动条件不成立（还有成员在跑）。
     let a = server.register_working("a").await;
     let b = server.register_working("b").await;
-    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
-    assert_selected(&server.monitor(&b, true).await, &b.chat_id);
+    assert_selected(&server.monitor(&a, true).await, &a.agent_id);
+    assert_selected(&server.monitor(&b, true).await, &b.agent_id);
 
     // a 的上报过期（登记仍在保留期内，因此仍在监听集合里），b 在同一时刻重新上报——它保持在线而且
     // 仍然工作中。集合因此同时含一条离线成员与一条在线工作中成员。
@@ -494,17 +494,17 @@ async fn a_manual_start_arranges_while_the_monitored_group_is_not_ready() {
     assert_accepted(&b.event(server.addr(), "heartbeat", None).await);
     let sessions = server.observe().await.first_sessions();
     assert_eq!(
-        session_of(&sessions, &a.chat_id)["online"],
+        session_of(&sessions, &a.agent_id)["online"],
         json!(false),
         "a 的上报已过期：{sessions:?}"
     );
     assert_eq!(
-        session_of(&sessions, &b.chat_id)["online"],
+        session_of(&sessions, &b.agent_id)["online"],
         json!(true),
         "b 重新上报后仍在线：{sessions:?}"
     );
     assert_eq!(
-        session_of(&sessions, &b.chat_id)["state"],
+        session_of(&sessions, &b.agent_id)["state"],
         json!("working"),
         "b 仍在工作，没有任何轮次结束：{sessions:?}"
     );
@@ -514,7 +514,7 @@ async fn a_manual_start_arranges_while_the_monitored_group_is_not_ready() {
     assert_eq!(pending["phase"], json!("none"), "自动条件不成立：{pending}");
     assert_eq!(
         server.authoritative_set().await,
-        chat_ids([&a, &b])
+        agent_ids([&a, &b])
     );
     assert_eq!(server.double.calls(), 0);
 
@@ -549,12 +549,12 @@ async fn an_active_countdown_survives_member_offline_deletion_unregister_and_res
     let mut observer = server.observe().await;
 
     // 自动入口建立安排：三名监听成员全部在线等待用户输入。
-    let chats = [server.register_working("a").await, server.register_working("b").await, server.register_working("c").await];
-    for chat in &chats {
-        assert_selected(&server.monitor(chat, true).await, &chat.chat_id);
+    let agents = [server.register_working("a").await, server.register_working("b").await, server.register_working("c").await];
+    for agent in &agents {
+        assert_selected(&server.monitor(agent, true).await, &agent.agent_id);
     }
-    for chat in &chats {
-        assert_accepted(&server.state(chat, "awaiting-input").await);
+    for agent in &agents {
+        assert_accepted(&server.state(agent, "awaiting-input").await);
     }
     // 时刻与时长都取自安排**创建那一刻**下发的帧：截止时间在创建时定死，之后的快照只能如实复述它。
     let arranged = observer
@@ -587,7 +587,7 @@ async fn an_active_countdown_survives_member_offline_deletion_unregister_and_res
 
     // ④ 成员重新工作：回到在线工作中也不改变已经开始的安排。
     let new_c = server.register_working("c").await;
-    assert_eq!(new_c.chat_id, chats[2].chat_id);
+    assert_eq!(new_c.agent_id, agents[2].agent_id);
     assert_arrangement_unchanged(&server, &arrangement_id, &deadline, "成员重新工作").await;
 
     // 到期只经安全 adapter 观察执行：恰好一次，且结果仍属于同一安排。
@@ -619,11 +619,11 @@ async fn both_entries_consume_the_whole_group_and_a_cancel_never_restores_member
         let mut observer = server.observe().await;
         let a = server.register_working("a").await;
         let b = server.register_working("b").await;
-        assert_selected(&server.monitor(&a, true).await, &a.chat_id);
-        let before = assert_selected(&server.monitor(&b, true).await, &b.chat_id);
+        assert_selected(&server.monitor(&a, true).await, &a.agent_id);
+        let before = assert_selected(&server.monitor(&b, true).await, &b.agent_id);
         assert_eq!(
             monitored_ids(&before),
-            chat_ids([&a, &b])
+            agent_ids([&a, &b])
         );
 
         let started = match entry {
@@ -697,7 +697,7 @@ async fn both_entries_consume_the_whole_group_and_a_cancel_never_restores_member
 async fn adding_monitoring_during_an_active_countdown_is_refused_precisely() {
     let server = CountdownServer::start(10).await;
     let a = server.register_working("a").await;
-    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
+    assert_selected(&server.monitor(&a, true).await, &a.agent_id);
     let started = assert_started(&server.start_shutdown().await);
     assert_eq!(started["phase"], json!("counting-down"), "{started}");
 
@@ -732,11 +732,11 @@ async fn a_global_cancel_without_a_countdown_clears_the_whole_monitored_set() {
     let mut observer = server.observe().await;
     let a = server.register_working("a").await;
     let b = server.register_working("b").await;
-    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
-    assert_selected(&server.monitor(&b, true).await, &b.chat_id);
+    assert_selected(&server.monitor(&a, true).await, &a.agent_id);
+    assert_selected(&server.monitor(&b, true).await, &b.agent_id);
     assert_eq!(
         server.authoritative_set().await,
-        chat_ids([&a, &b])
+        agent_ids([&a, &b])
     );
 
     let receipt = assert_cancelled(&server.cancel_shutdown().await);
@@ -774,7 +774,7 @@ async fn a_cancellable_countdown_is_revoked_and_its_original_deadline_stays_sile
     let server = CountdownServer::start(3).await;
     let mut observer = server.observe().await;
     let a = server.register_working("a").await;
-    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
+    assert_selected(&server.monitor(&a, true).await, &a.agent_id);
     let started = assert_started(&server.start_shutdown().await);
     assert_eq!(arranged_millis(&started), 3_000, "{started}");
 
@@ -816,7 +816,7 @@ async fn a_cancellable_countdown_is_revoked_and_its_original_deadline_stays_sile
 async fn a_cancel_once_the_execution_started_is_refused_and_never_withdrawn() {
     let (server, mut entered) = CountdownServer::start_gated(1).await;
     let a = server.register_working("a").await;
-    assert_selected(&server.monitor(&a, true).await, &a.chat_id);
+    assert_selected(&server.monitor(&a, true).await, &a.agent_id);
     let started = assert_started(&server.start_shutdown().await);
 
     // 到期执行已经开始：安全 adapter 停在返回之前，阶段因此稳定地停在「执行已开始」。

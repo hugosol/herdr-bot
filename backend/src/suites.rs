@@ -12,7 +12,7 @@ use std::{collections::HashSet, path::PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{AppState, files::{FileAccess, FileStore}, tasks::{Agent, TaskError}};
+use crate::{AppState, files::{FileAccess, FileStore}, tasks::{Harness, TaskError}};
 pub use package::valid_id;
 pub(crate) use package::Edit;
 
@@ -85,23 +85,23 @@ impl SuiteError {
 }
 
 impl Definition {
-    fn harness(&self) -> Agent {
-        match self { Self::Omp { .. } => Agent::Omp, Self::Pi { .. } => Agent::Pi }
+    fn harness(&self) -> Harness {
+        match self { Self::Omp { .. } => Harness::Omp, Self::Pi { .. } => Harness::Pi }
     }
 }
 
 impl Suite {
     fn id(&self) -> &str { &self.id }
-    fn harness(&self) -> Agent { self.definition.harness() }
+    fn harness(&self) -> Harness { self.definition.harness() }
     fn skills(&self) -> &[String] {
         match &self.definition { Definition::Omp { skills, .. } | Definition::Pi { skills, .. } => skills }
     }
     fn extensions(&self) -> &[String] {
         match &self.definition { Definition::Omp { extensions, .. } | Definition::Pi { extensions, .. } => extensions }
     }
-    fn require_harness(&self, agent: Agent) -> Result<(), TaskError> {
-        if self.harness() != agent {
-            return Err(TaskError::InvalidSuite(format!("Suite「{}」不适用于 {}；请明确重选或取消选择。", self.id, agent.label())));
+    fn require_harness(&self, harness: Harness) -> Result<(), TaskError> {
+        if self.harness() != harness {
+            return Err(TaskError::InvalidSuite(format!("Suite「{}」不适用于 {}；请明确重选或取消选择。", self.id, harness.label())));
         }
         Ok(())
     }
@@ -139,10 +139,10 @@ impl Suites {
         Self { directory, generated_directory, files: FileStore::default() }
     }
 
-    pub(crate) fn resolve_selection(&self, access: &FileAccess, id: Option<&str>, agent: Agent) -> Result<Option<Suite>, TaskError> {
+    pub(crate) fn resolve_selection(&self, access: &FileAccess, id: Option<&str>, harness: Harness) -> Result<Option<Suite>, TaskError> {
         let Some(id) = id else { return Ok(None) };
         let suite = self.load(access, id).map_err(|error| TaskError::InvalidSuite(format!("Suite「{id}」：{}", error.message)))?;
-        suite.require_harness(agent)?;
+        suite.require_harness(harness)?;
         Ok(Some(suite))
     }
 

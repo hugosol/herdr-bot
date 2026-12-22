@@ -1,4 +1,4 @@
-//! Native publication through public Chat launches and Task environments.
+//! Native publication through public Agent launches and Task environments.
 #[path = "../common/mod.rs"]
 mod common;
 mod launch;
@@ -20,7 +20,7 @@ async fn starts(herdr: &common::HerdrFixture, count: usize) -> Vec<Value> {
 
 #[tokio::test]
 async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
-    for agent in ["pi", "omp"] {
+    for harness in ["pi", "omp"] {
         let root = TempDir::new("Suite member projects");
         let herdr = HerdrFixture::new("project skill launches");
         let mut config = config(&root, &herdr);
@@ -31,14 +31,14 @@ async fn cwd_skills_follow_each_launch_without_changing_the_shared_suite() {
         let shared = root.path().join("shared");
         fs::create_dir(&shared).unwrap();
         fs::create_dir_all(root.path().join(".omp/skills")).unwrap();
-        let mut definition = json!({"name":"Shared", "harness":agent, "skills":[absolute,
+        let mut definition = json!({"name":"Shared", "harness":harness, "skills":[absolute,
             "${cwd}/.omp/skills", "${cwd}/missing", "${core.roots.team}/tools", "${cwd}/../shared", "fixed-missing"]});
-        if agent == "pi" { definition["codemode"] = json!("on"); }
+        if harness == "pi" { definition["codemode"] = json!("on"); }
         let package = write_suite(&config.suites.directory, "shared", definition);
         let manifest = package.join("suite.json");
         let original = fs::read(&manifest).unwrap();
         let server = start(&config, &root).await;
-        let task = post(&server, "/api/tasks", json!({"name":"Project", "agent":agent, "suite":"shared",
+        let task = post(&server, "/api/tasks", json!({"name":"Project", "harness":harness, "suite":"shared",
             "model":"default", "thinking":"default", "prompt":""})).await;
         assert_eq!(task.status, 200, "{}", task.body);
         let saved: Value = serde_json::from_str(&task.body).unwrap();
@@ -90,7 +90,7 @@ async fn cwd_skills_skip_only_absent_entries_and_never_enable_default_discovery(
     let offset = herdr.calls().len();
     for invalid in ["${core.roots.unknown}/skills", "${cwd}bad", "${cwd}/${unknown}", "${cwd}/invalid\0entry"] {
         define(json!(["${cwd}/absent", invalid]));
-        let response = post(&server, "/api/chats", body.clone()).await;
+        let response = post(&server, "/api/agents", body.clone()).await;
         assert_eq!(response.status, 400, "{invalid}: {}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "task-suite-invalid");
     }
@@ -120,7 +120,7 @@ async fn cwd_skills_permission_denied_is_not_a_missing_source() {
     };
     acl(["/deny", "*S-1-1-0:(OI)(CI)(RD,RA,X)"]);
     let probe = entry.metadata();
-    let response = std::panic::AssertUnwindSafe(post(&server, "/api/chats", body)).catch_unwind().await;
+    let response = std::panic::AssertUnwindSafe(post(&server, "/api/agents", body)).catch_unwind().await;
     acl(["/remove:d", "*S-1-1-0"]);
     assert_eq!(probe.unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
     let response = response.unwrap();
@@ -168,7 +168,7 @@ async fn resource_check_failure(locked: bool) {
         Some(fs::OpenOptions::new().read(true).share_mode(0).open(&entry).unwrap())
     } else { None };
     if !locked { fs::write(&entry, "{broken").unwrap(); }
-    let response = post(&server, "/api/chats", body).await;
+    let response = post(&server, "/api/agents", body).await;
     #[cfg(windows)]
     drop(lock);
     assert_eq!(response.status, 400, "{}", response.body);
@@ -213,7 +213,7 @@ invalid = '/*unset*/'
         let expected = if command == "translate" { PathBuf::from(command) } else { machine.join("bin").join("translate") };
         assert_eq!(delivered["servers"]["translator"], json!({"command":expected,"args":["${features.translate.invalid}","${port}"]}));
         fs::write(lsp, r#"{"servers":{"translator":{"command":"${features.translate.invalid}"}}}"#).unwrap();
-        let response = post(&server, "/api/chats", body).await;
+        let response = post(&server, "/api/agents", body).await;
         assert_eq!(response.status, 400, "{}", response.body);
         assert!(response.body.contains("features.translate.invalid") && response.body.contains("未设置"), "{}", response.body);
     }
@@ -360,9 +360,9 @@ async fn windows_true_file_directory_and_cross_volume_links_preserve_targets_on_
     fs::write(&unowned, "UNOWNED-KEEP-417").unwrap();
     let body = launch_body(&server, &id).await;
     fs::write(package.join("lsp.json"), "{broken").unwrap();
-    let failed = post(&server, "/api/chats", body).await;
+    let failed = post(&server, "/api/agents", body).await;
     assert_eq!(failed.status, 400, "{}", failed.body);
-    assert_eq!(starts(&herdr, 1).await.len(), 1, "failed rebuild must not start another agent");
+    assert_eq!(starts(&herdr, 1).await.len(), 1, "failed rebuild must not start another harness");
     let remaining: Vec<_> = fs::read_dir(unowned.parent().unwrap()).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert_eq!(remaining.len(), 2, "only previous complete assembly and unowned file may remain: {remaining:?}");
     assert!(remaining.contains(&assembly.to_path_buf()) && remaining.contains(&unowned));
@@ -475,7 +475,7 @@ async fn publication_scenarios(resources: bool) {
         // Public completion follows reaping all owned adapter CLI commands.
         for id in accepted {
             if let Err(error) = std::panic::AssertUnwindSafe(wait_finished(&server, &id)).catch_unwind().await {
-                cleanup_errors.push(format!("owned creation {id}: {}", panic_message(&error)));
+                cleanup_errors.push(format!("owned launch {id}: {}", panic_message(&error)));
             }
         }
         assert!(cleanup_errors.is_empty(), "original observation={:?}; separate cleanup failures={cleanup_errors:?}", observation.as_ref().err().map(panic_message));
@@ -525,7 +525,7 @@ fn concurrent_cold_launches_publish_one_complete_cache_and_warm_launches_do_not_
     fs::write(package.join("mcp.json"), mcp.to_string()).unwrap();
     fs::write(package.join("lsp.json"), lsp.to_string()).unwrap();
     let task: Task = serde_json::from_value(json!({"id":"task-1","name":"Cache",
-        "agent":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"tools"})).unwrap();
+        "harness":"omp","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"tools"})).unwrap();
     let prepare = || {
         let tasks = Tasks::new(root.path().join("tasks.json"), common::test_metadata_file(), Default::default(),
             Arc::new(Suites::new(directory.clone(), output.clone())));

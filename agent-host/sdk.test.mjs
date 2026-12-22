@@ -13,7 +13,7 @@ test('native templates preserve argument boundaries and map the private target t
     const echo = 'console.log(JSON.stringify([process.env.TEST_OVERLAY,...process.argv.slice(1)]))';
     const host = defineAgentHost({
         launch: {
-            command: ({ agent, title }) => [process.execPath, '-e', echo, '--', title, agent.kind, '--', agent.args],
+            command: ({ harness, title }) => [process.execPath, '-e', echo, '--', title, harness.kind, '--', harness.args],
             map: ({ stdout }) => ({ target: JSON.parse(stdout) }),
         },
         focus: {
@@ -22,10 +22,10 @@ test('native templates preserve argument boundaries and map the private target t
         },
         close: { command: () => [process.execPath, '-e', 'process.exit(3)'] },
     });
-    for (const agent of ['pi', 'omp']) {
-        const launch = await host.launch({ agent, title: '选中', args, cwd: process.cwd(), env: { TEST_OVERLAY: 'value' } });
+    for (const harness of ['pi', 'omp']) {
+        const launch = await host.launch({ harness, title: '选中', args, cwd: process.cwd(), env: { TEST_OVERLAY: 'value' } });
         assert.equal(launch.effect, 'unknown');
-        assert.deepEqual(launch.target, ['value', '选中', agent, '--', ...args]);
+        assert.deepEqual(launch.target, ['value', '选中', harness, '--', ...args]);
         assert.equal(await host.focus(launch.target), true);
         assert.equal(await host.focus(['value', '其他']), false);
         await assert.rejects(host.close(launch.target), { code: 3 });
@@ -44,46 +44,46 @@ test('Direct hands the original request and native runtime to the system termina
     const selected = join(root, 'custom installation');
     mkdirSync(selected);
     writeFileSync(bun, '');
-    for (const [agent, scope, executable] of [['pi', '@earendil-works', process.execPath], ['omp', '@oh-my-pi', bun]]) {
+    for (const [harness, scope, executable] of [['pi', '@earendil-works', process.execPath], ['omp', '@oh-my-pi', bun]]) {
         const pkg = join(root, 'node_modules', scope, 'pi-coding-agent');
         mkdirSync(pkg, { recursive: true });
-        writeFileSync(join(pkg, 'package.json'), JSON.stringify({ bin: { [agent]: 'cli.js' } }));
+        writeFileSync(join(pkg, 'package.json'), JSON.stringify({ bin: { [harness]: 'cli.js' } }));
         const entry = join(pkg, 'cli.js');
         writeFileSync(entry, '');
-        const request = { agent, title: 'direct', cwd: root, args, env: { TEST_OVERLAY: 'value' } };
+        const request = { harness, title: 'direct', cwd: root, args, env: { TEST_OVERLAY: 'value' } };
         const result = await direct.launch(request, {});
         assert.equal(result.request, request);
         assert.deepEqual(result.terminal, { executable, prefixArgs: [entry] });
 
-        const agentPath = join(selected, `${agent}.cmd`);
+        const harnessPath = join(selected, `${harness}.cmd`);
         const bunPath = join(selected, 'bun.exe');
-        const custom = { ...request, agentPath, ...(agent === 'omp' && { bunPath }) };
-        writeFileSync(agentPath, '');
+        const custom = { ...request, harnessPath, ...(harness === 'omp' && { bunPath }) };
+        writeFileSync(harnessPath, '');
         const unavailable = { effect: 'not_started', reason: 'unavailable' };
         assert.deepEqual(await direct.launch(custom, {}), unavailable);
         const customPackage = join(selected, 'node_modules', scope, 'pi-coding-agent');
         mkdirSync(customPackage, { recursive: true });
-        writeFileSync(join(customPackage, 'package.json'), JSON.stringify({ bin: { [agent]: 'selected.js' } }));
+        writeFileSync(join(customPackage, 'package.json'), JSON.stringify({ bin: { [harness]: 'selected.js' } }));
         const cli = join(customPackage, 'selected.js');
         writeFileSync(cli, '');
-        if (agent === 'omp') {
+        if (harness === 'omp') {
             assert.deepEqual(await direct.launch(custom, {}), unavailable);
             writeFileSync(bunPath, '');
         }
         assert.deepEqual((await direct.launch(custom, {})).terminal, {
-            executable: agent === 'pi' ? process.execPath : bunPath, prefixArgs: [cli],
+            executable: harness === 'pi' ? process.execPath : bunPath, prefixArgs: [cli],
         });
-        rmSync(agentPath);
+        rmSync(harnessPath);
         assert.deepEqual(await direct.launch(custom, {}), unavailable);
-        const native = join(selected, `${agent}.exe`);
+        const native = join(selected, `${harness}.exe`);
         writeFileSync(native, '');
-        assert.deepEqual((await direct.launch({ ...request, agentPath: native }, {})).terminal, {
+        assert.deepEqual((await direct.launch({ ...request, harnessPath: native }, {})).terminal, {
             executable: native, prefixArgs: [],
         });
     }
 });
 
-test('a single portable launch-only file gets the agent PID, argv and environment without CLI output', async t => {
+test('a single portable launch-only file gets the harness PID, argv and environment without CLI output', async t => {
     const root = mkdtempSync(join(tmpdir(), 'custom host #'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     await buildAgentHost(root);
@@ -101,7 +101,7 @@ test('a single portable launch-only file gets the agent PID, argv and environmen
     writeFileSync(entry, `
         import { defineAgentHost } from '../lib/agent-host-sdk.mjs';
         export default defineAgentHost({
-            launch: { command: ({ agent }) => [process.execPath, 'terminal.cjs', agent.command] },
+            launch: { command: ({ harness }) => [process.execPath, 'terminal.cjs', harness.command] },
         });
     `);
     writeFileSync(join(root, 'terminal.cjs'), `
@@ -109,7 +109,7 @@ test('a single portable launch-only file gets the agent PID, argv and environmen
         require('node:child_process').execFileSync(exe, args);
     `);
     const { default: adapter } = await import(pathToFileURL(entry));
-    const result = await adapter.launch({ agent: 'pi', title: 'test', cwd: root, args, env: { TEST_OVERLAY: 'value' } });
+    const result = await adapter.launch({ harness: 'pi', title: 'test', cwd: root, args, env: { TEST_OVERLAY: 'value' } });
     const [pid, ...observed] = JSON.parse(readFileSync(join(root, 'observed'), 'utf8'));
     assert.equal(result.effect, 'started');
     assert.equal(result.pid, pid);
@@ -118,7 +118,7 @@ test('a single portable launch-only file gets the agent PID, argv and environmen
     assert.equal(adapter.close, undefined);
 });
 
-test('the same CLI runs locally or is handed off without consuming the agent arguments', async () => {
+test('the same CLI runs locally or is handed off without consuming the harness arguments', async () => {
     const prefix = ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', '--', '目录 "quoted" & %PATH%'];
     const host = defineAgentHost({
         launch: {
@@ -126,7 +126,7 @@ test('the same CLI runs locally or is handed off without consuming the agent arg
             map: ({ json }) => ({ target: json }),
         },
     });
-    const request = { agent: 'pi', title: '新会话', args, cwd: process.cwd(), env: {} };
+    const request = { harness: 'pi', title: '新会话', args, cwd: process.cwd(), env: {} };
     const local = await host.launch(request, { terminal: false });
     assert.deepEqual(local.target, [prefix.at(-1)]);
     const separate = await host.launch(request, { terminal: true });
@@ -143,7 +143,7 @@ test('a failed CLI launch is not replayed or mapped as a successful receipt', as
             map: () => assert.fail('failed CLI did not return a valid receipt'),
         },
     });
-    await assert.rejects(host.launch({ agent: 'pi', title: '', args, cwd, env: {} }), { code: 5 });
+    await assert.rejects(host.launch({ harness: 'pi', title: '', args, cwd, env: {} }), { code: 5 });
     assert.equal(readFileSync(join(cwd, 'attempts'), 'utf8'), 'x');
 });
 
@@ -163,7 +163,7 @@ test('overlapping launches keep their own prepared data and refuse an invalid ta
             command: () => assert.fail('refused control must not run'),
         },
     });
-    const start = title => host.launch({ agent: 'pi', title, cwd: process.cwd(), args: [], env: {} });
+    const start = title => host.launch({ harness: 'pi', title, cwd: process.cwd(), args: [], env: {} });
     const first = start('first');
     const second = await start('second');
     gate.resolve();

@@ -31,7 +31,7 @@ pub(super) fn intercept(args: &[String]) -> bool {
     if command == "tab.new" && reply.get("terminal").is_some() {
         let pane = reply.as_object_mut().and_then(|record| record.remove("fixture_pane"))
             .expect("fixture pane for a created terminal");
-        let request = super::chat_app::publish_binding(&data, &reply["terminal"]);
+        let request = super::agent_app::publish_binding(&data, &reply["terminal"]);
         observation["request"] = request;
         let created = json!({"space": reply["space"], "tab": {"id": reply["tab"],
             "terminals":[{"pane":pane, "terminal":reply["terminal"]}]}, "argv":data["argv"], "pid":observation["request"]["bootstrap"]});

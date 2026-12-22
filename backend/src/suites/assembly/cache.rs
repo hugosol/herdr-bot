@@ -2,7 +2,7 @@
 //! already handed to another process, even when its contents no longer match.
 use std::{io, path::{Path, PathBuf}};
 use sha2::{Digest, Sha256};
-use crate::{chats::new_creation_id, files::{FileAccess, FileStore}};
+use crate::{agents::new_launch_id, files::{FileAccess, FileStore}};
 use super::super::{Suites, mcp_paths::{MCP, uses_plugin_root}};
 
 type Output = (&'static str, String);
@@ -20,7 +20,7 @@ impl Assembly {
         // A server can use that directory for mutable per-launch state.
         let private = files.iter().any(|(name, text)| *name == MCP && uses_plugin_root(text));
         let key = if private {
-            new_creation_id()
+            new_launch_id()
         } else {
             let mut hash = Sha256::new();
             for (name, text) in &files {
@@ -47,7 +47,7 @@ impl Assembly {
                 return self.verify(access, mcp);
             }
             access.create_dir_all(directory)?;
-            let staging = directory.join(format!(".tmp-{}", new_creation_id()));
+            let staging = directory.join(format!(".tmp-{}", new_launch_id()));
             access.create_dir(&staging)?;
             let result = self.write(access, &staging, mcp);
             if let Err(error) = result {

@@ -7,7 +7,7 @@ type SessionTier = keyof typeof TIER_ORDER
 
 /**
  * 会话所属的展示 tier。只依赖 `online`/`state`：离线（含原等待者）一律沉底，
- * 不改写 agent 状态；`state` 缺省即「状态未知」，排在空闲之后。
+ * 不改写 会话状态；`state` 缺省即「状态未知」，排在空闲之后。
  */
 function tierOf(session: SessionView): SessionTier {
   if (!session.online) return 'offline'

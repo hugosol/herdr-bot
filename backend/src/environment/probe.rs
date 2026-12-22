@@ -208,7 +208,7 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn batch_entry_accepts_version_flag_but_rejects_command_expansion() {
-        let dir = std::env::temp_dir().join(format!("probe {}", crate::chats::new_creation_id()));
+        let dir = std::env::temp_dir().join(format!("probe {}", crate::agents::new_launch_id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("npm.CmD");
         std::fs::write(&path, "@echo %~1\r\n").unwrap();

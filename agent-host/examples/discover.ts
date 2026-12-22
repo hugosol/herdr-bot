@@ -7,7 +7,7 @@ const npm = join(dirname(node), 'node_modules/npm/bin/npm-cli.js');
 
 export default defineAgentHost({
     async launch(request) {
-        if (request.agent !== 'pi') return { effect: 'not_started' };
+        if (request.harness !== 'pi') return { effect: 'not_started' };
         const root: string = (await runCommand(node, [npm, 'root', '--global'])).trim();
         const dir = join(root, '@earendil-works/pi-coding-agent');
         const cli = await runJson(node, ['-p', 'JSON.stringify(require(process.argv[1]).bin.pi)', join(dir, 'package.json')]);

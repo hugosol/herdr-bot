@@ -71,7 +71,7 @@ test('P1.01 P2.01 P3.01 P4.01 Bot rejects malformed or legacy definitions withou
   const file = path.join(root, fs.readdirSync(root)[0])
   const bytes = fs.readFileSync(file, 'utf8')
   const invalid = [
-    ...['schema_version', 'use_when', 'description', 'inputs', 'outputs', 'implementation', 'chat_id', 'state', 'task'].map(key => ({ ...content, [key]: key === 'schema_version' ? 1 : {} })),
+    ...['schema_version', 'use_when', 'description', 'inputs', 'outputs', 'implementation', 'agent_id', 'state', 'task'].map(key => ({ ...content, [key]: key === 'schema_version' ? 1 : {} })),
     ...['name', 'when', 'description', 'input_rule', 'output_rule'].map(key => Object.fromEntries(Object.entries(content).filter(([field]) => field !== key))),
     ...['name', 'when', 'description', 'input_rule', 'output_rule', 'task_id'].map(key => ({ ...content, [key]: 7 })),
     { ...content, typo: true }, [],
@@ -98,7 +98,7 @@ test('P1.01 P3.01 P4.01 node input and zone save without external binding and in
   server = await startServer({ separateCwd: true, herdr: {} })
   const root = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(root, { recursive: true })
-  const original = { title: '独立合同图', description: '定义不复制 Task 或 Chat', nodes: {
+  const original = { title: '独立合同图', description: '定义不复制 Task 或 Agent', nodes: {
     A: { title: '准备', bot_id: 'not-created', input: '原文\n**并非 JSON 参数**', zone: 'test/not-registered', blocked_by: [] },
     B: { title: '核对', bot_id: 'not-created', input: '', zone: '', blocked_by: ['A'] },
   } }

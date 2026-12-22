@@ -7,12 +7,12 @@ const omp = {
 } satisfies Suite
 const pi = {
   id: 'plain_tools', name: '源入口工具', harness: 'pi', skills: ['../skills/review'],
-  extensions: ['../pi/entry.ts', '${core.chat.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only',
+  extensions: ['../pi/entry.ts', '${core.agent.toolkit}/pi/extra.ts'], prompts: ['../prompts/review.md'], codemode: 'only',
 } satisfies Suite
 const list = {
   suites: [omp, pi],
   errors: [{ id: 'broken', message: 'mcp.json 无效' }],
-  fixedExtensions: [{ id: 'pi-connect-bot', label: '连接 Bot', agent: 'pi', kind: 'fixed', entrypoint: '/fixed/connect.ts', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }],
+  fixedExtensions: [{ id: 'pi-connect-bot', label: '连接 Bot', harness: 'pi', kind: 'fixed', entrypoint: '/fixed/connect.ts', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }],
 }
 
 function respond(body: unknown, status = 200) {
@@ -34,7 +34,7 @@ describe('Suite package HTTP responses', () => {
     { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], roles: ['unknown'] }] },
     ...[
       { ...omp, skills: [{ kind: 'skill', path: '../legacy' }] }, { ...omp, skills: undefined },
-      { ...pi, skills: [false] }, { ...omp, extensions: { omp: [] } }, { ...omp, agents: ['omp'] },
+      { ...pi, skills: [false] }, { ...omp, extensions: { omp: [] } }, { ...omp, harnesses: ['omp'] },
       { ...omp, prompts: [] }, { ...omp, codemode: 'on' }, { ...omp, lsp: [] },
       { ...omp, dap: [] }, { ...pi, mcp: ['search'] }, { ...pi, prompts: undefined },
       { ...pi, codemode: undefined }, { ...pi, codemode: 'off' }, { ...pi, name: ' ' },

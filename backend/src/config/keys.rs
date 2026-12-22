@@ -9,15 +9,15 @@ use crate::paths::{self, Roots, Setting};
 const FIELDS: [(&str, &str); 5] = [
     ("listen_addr", "core.server.listen_addr"),
     ("agent_host", "core.agent_host"),
-    ("pi_durable", "core.chat.pi-durable"),
+    ("pi_durable", "core.agent.pi-durable"),
     ("values", "core.values"),
     ("proxy", PROXY),
 ];
-const PATH_GROUPS: [&str; 2] = ["core.roots", "core.chat.agents"];
-const TOOLKIT: &str = "core.chat.toolkit";
+const PATH_GROUPS: [&str; 2] = ["core.roots", "core.agent.harnesses"];
+const TOOLKIT: &str = "core.agent.toolkit";
 const STREAMING: &str = "core.operations.streaming";
-pub(crate) const AUTH_FILE: &str = "core.chat.pi-durable.auth_file";
-pub(crate) const NATIVE_MODULE: &str = "core.chat.pi-durable.native_workflow.module";
+pub(crate) const AUTH_FILE: &str = "core.agent.pi-durable.auth_file";
+pub(crate) const NATIVE_MODULE: &str = "core.agent.pi-durable.native_workflow.module";
 const PROXY: &str = "core.server.proxy";
 pub(crate) const UNSET: &str = "/*unset*/";
 pub(crate) const API_URL: &str = "core.values.api_url";
@@ -35,7 +35,7 @@ pub(crate) fn core_path(key: &str) -> bool {
 /// Check each source before merging so an override cannot hide a retired key.
 pub(crate) fn parse(raw: &str) -> Result<Table> {
     let table: Table = toml::from_str(raw).map_err(|_| anyhow::anyhow!("配置 TOML 语法无效"))?;
-    for key in ["core.node", "core.chat.pi-durable.node"] {
+    for key in ["core.node", "core.agent.pi-durable.node"] {
         let mut parts = key.split('.');
         if let Some(root) = table.get(parts.next().unwrap())
             && parts.try_fold(root, |value, name| value.get(name)).is_some()
@@ -43,7 +43,7 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
             bail!("配置键 {key} 已移除，指定 Node.js 时请使用 environment.core.node.executable");
         }
     }
-    for key in ["operations.streaming", "roots.zone_parent", "chat.pi-durable.native_workflow.module", "server.proxy"] {
+    for key in ["operations.streaming", "roots.zone_parent", "agent.pi-durable.native_workflow.module", "server.proxy"] {
         if table.get("features").and_then(|v| key.split('.').try_fold(v, |v, part| v.get(part))).is_some() {
             bail!("配置键 features.{key} 已迁移到 core.{key}，请先离线迁移配置和引用");
         }
@@ -55,7 +55,7 @@ pub(crate) fn parse(raw: &str) -> Result<Table> {
         "scheduler.run_directory",
         "core.roots.suite_resources",
         "suites.generated_directory",
-        "core.chat.pi-durable.data_directory",
+        "core.agent.pi-durable.data_directory",
     ] {
         let mut parts = key.split('.');
         if let Some(value) = table.get(parts.next().unwrap())
@@ -94,8 +94,8 @@ pub(crate) fn feature(key: &str) -> bool {
 }
 
 const GROUPS: &[&str] = &[
-    "core", "features", "core.chat", "core.roots", "core.chat.agents", "core.server",
-    "core.values", "core.agent_host", "core.chat.pi-durable", "core.operations",
+    "core", "features", "core.agent", "core.roots", "core.agent.harnesses", "core.server",
+    "core.values", "core.agent_host", "core.agent.pi-durable", "core.operations",
 ];
 
 pub(super) fn service_input(key: &str) -> bool {

@@ -16,7 +16,7 @@
 .workflow a:hover { text-decoration:underline; }
 .workflow small { color:var(--nier-description); font-size:12px; }
 .workflow .workflow-path { color:var(--nier-ink); }
-.workflow .workflow-reference, .workflow-saved-chat dd { color:var(--nier-ink); }
+.workflow .workflow-reference, .workflow-saved-agent dd { color:var(--nier-ink); }
 .workflow dt { color:var(--nier-detail-label); font-size:12px; }
 .workflow dd { margin:4px 0 12px; color:var(--nier-ink); font-size:14px; line-height:1.55; overflow-wrap:anywhere; }
 .workflow .workflow-muted { color:var(--nier-description); font-size:12px; }
@@ -87,12 +87,12 @@
 .workflow-run-table time { font-size:12px; font-variant-numeric:tabular-nums; color:var(--nier-description); }
 .workflow-run-table .workflow-status { padding:7px 11px; border:1px solid var(--nier-line); background:var(--nier-surface); border-radius: 2px; font-size:13px; font-weight:650; }
 .workflow-run-count { font-size:20px; font-weight:650; font-variant-numeric:tabular-nums; color:var(--nier-ink); white-space:nowrap; }
-.workflow-saved-chat { min-width:0; }
-.workflow-chat-link { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
-.workflow-chat-link > p { min-width:0; margin:8px 0; }
-.workflow-saved-chat > details { padding:8px 0; border-top:0; font-size:12px; }
-.workflow-saved-chat dl { display:flex; flex-wrap:wrap; gap:12px 24px; }
-.workflow-saved-chat dl > div { min-width:0; }
+.workflow-saved-agent { min-width:0; }
+.workflow-agent-link { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+.workflow-agent-link > p { min-width:0; margin:8px 0; }
+.workflow-saved-agent > details { padding:8px 0; border-top:0; font-size:12px; }
+.workflow-saved-agent dl { display:flex; flex-wrap:wrap; gap:12px 24px; }
+.workflow-saved-agent dl > div { min-width:0; }
 .workflow-current { min-width:0; }
 .workflow-node-workspace { display:grid; grid-template-columns:218px minmax(0,1fr); gap:24px; align-items:start; }
 .workflow-node-sidebar { position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto; padding:16px 10px 16px 0; border-right:1px solid var(--workflow-border); }

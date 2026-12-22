@@ -5,7 +5,7 @@ import type { E2EServer } from './support'
 
 type Session = {
   sessionId: string
-  agentType: 'omp' | 'pi' | 'unknown'
+  harness: 'omp' | 'pi' | 'unknown'
   firstRecordedAt: number
   sessionName?: string
   launchTitle?: string
@@ -15,11 +15,11 @@ type Session = {
   launchOptions?: object
 }
 
-type Chat = { chatId: string; title?: string; memo?: string; rootless?: boolean }
-export type HistoryFixture = Session & Chat
+type Agent = { agentId: string; title?: string; memo?: string; rootless?: boolean }
+export type HistoryFixture = Session & Agent
 
-export function historyChat(record: Session, chat: Partial<Chat> = {}): HistoryFixture {
-  return { ...record, ...chat, chatId: chat.chatId ?? `chat-${record.sessionId}` }
+export function historyAgent(record: Session, agent: Partial<Agent> = {}): HistoryFixture {
+  return { ...record, ...agent, agentId: agent.agentId ?? `agent-${record.sessionId}` }
 }
 
 function usingDatabase<T>(directory: string, run: (db: DatabaseSync) => T, readOnly = false): T {
@@ -45,35 +45,35 @@ export function seedHistory(server: E2EServer, records: HistoryFixture[]) {
 }
 
 export function seedOrchestrateHistory(server: E2EServer, records: {
-  chatId: string; name: string; zoneId: string; firstRecordedAt: number
+  agentId: string; name: string; zoneId: string; firstRecordedAt: number
 }[]) {
   usingDatabase(server.dataDirectory, db => {
-    const insert = db.prepare(`INSERT INTO inner_chats
-      (chat_id, conversation_id, runtime_kind, purpose, name, zone_id, cwd, model, thinking, first_recorded_at)
+    const insert = db.prepare(`INSERT INTO inner_agents
+      (agent_id, conversation_id, runtime_kind, purpose, name, zone_id, cwd, model, thinking, first_recorded_at)
       VALUES (?, 1, 'native', 'chief', ?, ?, ?, 'fixture/mechanical', 'off', ?)`)
     db.exec('BEGIN IMMEDIATE')
     for (const record of records) {
-      insert.run(record.chatId, record.name, record.zoneId, server.dataDirectory, record.firstRecordedAt)
+      insert.run(record.agentId, record.name, record.zoneId, server.dataDirectory, record.firstRecordedAt)
     }
     db.exec('COMMIT')
   })
 }
 
 function insertHistory(db: DatabaseSync, records: HistoryFixture[]) {
-  const chat = db.prepare(`INSERT INTO chats
-    (chat_id, title, memo, root_agent_type, root_session_id, first_recorded_at) VALUES (?, ?, ?, ?, ?, ?)`)
+  const agent = db.prepare(`INSERT INTO agents
+    (agent_id, title, memo, root_harness, root_session_id, first_recorded_at) VALUES (?, ?, ?, ?, ?, ?)`)
   const session = db.prepare(`INSERT INTO sessions
-    (agent_type, session_id, chat_id, cwd, session_name, launch_title, session_file, source_task_id, launch_options, first_recorded_at)
+    (harness, session_id, agent_id, cwd, session_name, launch_title, session_file, source_task_id, launch_options, first_recorded_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   const groups = new Set<string>()
   db.exec('BEGIN IMMEDIATE')
   for (const record of records) {
-    const { chatId, agentType, sessionId, firstRecordedAt, rootless, launchOptions } = record
-    if (!groups.has(chatId)) {
-      chat.run(chatId, record.title ?? null, record.memo ?? null, rootless ? null : agentType, rootless ? null : sessionId, firstRecordedAt)
-      groups.add(chatId)
+    const { agentId, harness, sessionId, firstRecordedAt, rootless, launchOptions } = record
+    if (!groups.has(agentId)) {
+      agent.run(agentId, record.title ?? null, record.memo ?? null, rootless ? null : harness, rootless ? null : sessionId, firstRecordedAt)
+      groups.add(agentId)
     }
-    session.run(agentType, sessionId, chatId, record.cwd ?? null, record.sessionName ?? null,
+    session.run(harness, sessionId, agentId, record.cwd ?? null, record.sessionName ?? null,
       record.launchTitle ?? null, record.sessionFile ?? null, record.sourceTaskId ?? null,
       launchOptions ? JSON.stringify(launchOptions) : null, firstRecordedAt)
   }
@@ -83,10 +83,10 @@ function insertHistory(db: DatabaseSync, records: HistoryFixture[]) {
 export function historySnapshot(server: E2EServer) {
   return usingDatabase(server.dataDirectory, db => {
     db.exec('BEGIN')
-    const chats = db.prepare('SELECT * FROM chats ORDER BY rowid').all()
+    const agents = db.prepare('SELECT * FROM agents ORDER BY rowid').all()
     const sessions = db.prepare('SELECT * FROM sessions ORDER BY rowid').all()
     db.exec('COMMIT')
-    return { chats, sessions }
+    return { agents, sessions }
   }, true)
 }
 
@@ -95,9 +95,9 @@ export function blockHistoryReads(server: E2EServer) {
   return () => usingDatabase(server.dataDirectory, db => db.exec('ALTER TABLE unavailable_sessions RENAME TO sessions'))
 }
 
-// Abort the session write after any new Chat has been inserted, so a missing rollback is observable.
+// Abort the session write after any new Agent has been inserted, so a missing rollback is observable.
 export function blockHistoryWrites(server: E2EServer) {
-  const targets = ['INSERT ON sessions', 'UPDATE ON sessions', 'UPDATE ON chats']
+  const targets = ['INSERT ON sessions', 'UPDATE ON sessions', 'UPDATE ON agents']
   usingDatabase(server.dataDirectory, db => {
     db.exec('BEGIN IMMEDIATE')
     targets.forEach((target, i) => db.exec(`CREATE TRIGGER deny_history_${i} BEFORE ${target}

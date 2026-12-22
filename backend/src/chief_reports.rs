@@ -36,7 +36,7 @@ pub(crate) struct Report {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Receipt {
     report_id: String,
-    pub(crate) chat_id: String,
+    pub(crate) agent_id: String,
     pub(crate) claim_id: String,
     at: u64,
 }
@@ -85,7 +85,7 @@ impl Reports {
                 access.create(file, b"")?;
             }
             let receipt = Receipt {
-                report_id: id.into(), chat_id: claim.chat_id.clone().expect("qualified chief"),
+                report_id: id.into(), agent_id: claim.agent_id.clone().expect("qualified chief"),
                 claim_id: claim.claim_id.clone(), at: now(),
             };
             access.append_jsonl::<Receipt>(file, &receipt).map_err(io::Error::other)?;
@@ -124,7 +124,7 @@ impl Reports {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Submission { chat_id: String, body: Content }
+pub(crate) struct Submission { agent_id: String, body: Content }
 
 fn check_output_file(file: &ResolvedFile) -> Result<(), Error> {
     if file.path.contains('\0') || !Path::new(&file.path).is_absolute() {
@@ -171,7 +171,7 @@ async fn map_outputs(
     let run = state.runs.read(state, run_id).await
         .map_err(|message| Error::Internal("map-run-read-failed", message))?;
     if !matches!(&run.origin, crate::runs::prelaunch::Origin::Chief { delegation_id } if delegation_id == run_id)
-        || !run.manager.as_ref().is_some_and(|manager| manager.chat_id == input.chat_id) {
+        || !run.manager.as_ref().is_some_and(|manager| manager.agent_id == input.agent_id) {
         return Err(Error::Internal("map-run-association-invalid", "委派记录与 Run 的真实管理者关联不一致。".into()));
     }
     if run.status != "completed" || run.finished.is_none() {
@@ -197,9 +197,9 @@ pub(crate) fn check_content(content: &Content) -> Result<(), Error> {
 }
 
 pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<serde_json::Value, Error> {
-    drop(state.authorize_agent(&input.chat_id).await.map_err(Error::Authentication)?);
+    drop(state.authorize_agent(&input.agent_id).await.map_err(Error::Authentication)?);
     check_content(&input.body)?;
-    let delegation_id = if let Some(delegation) = state.delegations.sender(&input.chat_id).map_err(Error::Storage)? {
+    let delegation_id = if let Some(delegation) = state.delegations.sender(&input.agent_id).map_err(Error::Storage)? {
         if let Some(run_id) = &delegation.run_id {
             input.body.outputs = map_outputs(&state, run_id, delegation.output_rule(), &input).await?;
         } else {
@@ -207,10 +207,10 @@ pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<ser
         }
         delegation.id
     } else {
-        return Err(Error::Forbidden("chief-report-unassociated", "只有 chief 实际委派的独立 Chat 或直接 Map manager 可以提交 chief 报告。".into()));
+        return Err(Error::Forbidden("chief-report-unassociated", "只有 chief 实际委派的独立 Agent 或直接 Map manager 可以提交 chief 报告。".into()));
     };
     let report = Report {
-        id: crate::chats::new_creation_id(), at: now(), delegation_id, from: input.chat_id, body: input.body,
+        id: crate::agents::new_launch_id(), at: now(), delegation_id, from: input.agent_id, body: input.body,
     };
     save_and_notify(state, report, false).await
 }
@@ -259,10 +259,10 @@ async fn notify(state: &AppState, report: &Report) -> Notification {
         }
         return Notification::not_attempted("当前 durable chief 不可用；未通知。");
     }
-    let chat_id = claim.chat_id.as_deref().expect("registered chief");
+    let agent_id = claim.agent_id.as_deref().expect("registered chief");
     let text = format!("Chief report\nReport: {}\n\n{}", report.id, serde_json::to_string_pretty(report).expect("report serialization"));
-    let result = state.sessions.send_input_if(Recipient::Business(chat_id), &text, || {
-        state.chief.authorize(chat_id, |current| {
+    let result = state.sessions.send_input_if(Recipient::Business(agent_id), &text, || {
+        state.chief.authorize(agent_id, |current| {
             if current.claim_id != claim.claim_id { return Ok(false); }
             Ok(state.chief_reports.receipt(&report.id)?.is_none())
         }).unwrap_or(false)
@@ -272,10 +272,10 @@ async fn notify(state: &AppState, report: &Report) -> Notification {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Filter { chat_id: Option<String> }
+pub(crate) struct Filter { agent_id: Option<String> }
 pub(crate) async fn list(state: &AppState, filter: Filter) -> Result<serde_json::Value, Error> {
     match state.chief_reports.read() {
-        Ok(reports) => Ok(json!({"reports":reports.into_iter().filter(|report| filter.chat_id.as_ref().is_none_or(|id| id == &report.from)).collect::<Vec<_>>()})),
+        Ok(reports) => Ok(json!({"reports":reports.into_iter().filter(|report| filter.agent_id.as_ref().is_none_or(|id| id == &report.from)).collect::<Vec<_>>()})),
         Err(error) => Err(Error::Storage(error)),
     }
 }
@@ -290,7 +290,7 @@ pub(crate) async fn get(state: &AppState, id: String) -> Result<serde_json::Valu
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Action { chat_id: String }
+pub(crate) struct Action { agent_id: String }
 
 pub(crate) fn find(state: &AppState, id: &str) -> Result<Report, Error> {
     state.chief_reports.read().map_err(Error::Storage)?.into_iter().find(|report| report.id == id)
@@ -298,19 +298,19 @@ pub(crate) fn find(state: &AppState, id: &str) -> Result<Report, Error> {
 }
 
 pub(crate) async fn agent_get(state: &AppState, id: &str) -> Result<serde_json::Value, Error> {
-    let chat_id = state.caller_chat();
-    let _membership = state.authorize_agent(chat_id).await.map_err(Error::Authentication)?;
+    let agent_id = state.caller_agent();
+    let _membership = state.authorize_agent(agent_id).await.map_err(Error::Authentication)?;
     let report = find(state, id)?;
-    check_sender(state, &report, chat_id)?;
+    check_sender(state, &report, agent_id)?;
     Ok(serde_json::to_value(report).expect("report serialization"))
 }
 
-fn check_sender(state: &AppState, report: &Report, chat_id: &str) -> Result<(), Error> {
-    if report.from == chat_id {
-        let delegation = state.delegations.sender(chat_id).map_err(Error::Storage)?;
+fn check_sender(state: &AppState, report: &Report, agent_id: &str) -> Result<(), Error> {
+    if report.from == agent_id {
+        let delegation = state.delegations.sender(agent_id).map_err(Error::Storage)?;
         if delegation.is_some_and(|delegation| report.delegation_id == delegation.id) { return Ok(()); }
     }
-    Err(Error::Forbidden("chief-report-unassociated", "只有原被委派 Chat 可以核实并重发原报告。".into()))
+    Err(Error::Forbidden("chief-report-unassociated", "只有原被委派 Agent 可以核实并重发原报告。".into()))
 }
 
 pub(crate) async fn receipt(state: &AppState, id: String) -> Result<serde_json::Value, Error> {
@@ -324,11 +324,11 @@ pub(crate) async fn receipt(state: &AppState, id: String) -> Result<serde_json::
 }
 
 pub(crate) async fn receive(state: AppState, id: String, input: Action) -> Result<serde_json::Value, Error> {
-    let _membership = state.authorize_agent(&input.chat_id).await.map_err(Error::Authentication)?;
+    let _membership = state.authorize_agent(&input.agent_id).await.map_err(Error::Authentication)?;
     let report = match find(&state, &id) { Ok(report) => report, Err(error) => return Err(error) };
     // Chief replacement and receipt commit share this linearization point. A
     // response lost after commit does not authorize processing a second time.
-    match state.chief.authorize(&input.chat_id, |claim| {
+    match state.chief.authorize(&input.agent_id, |claim| {
         if claim.durable { return Err(crate::chief::Error::NotCurrent); }
         state.chief_reports.receive(&id, claim).map_err(crate::chief::Error::from)
     }) {
@@ -341,8 +341,8 @@ pub(crate) async fn receive(state: AppState, id: String, input: Action) -> Resul
 /// Explicit user-requested recovery, never scheduled on start/resume. Reading
 /// is not another receive grant and cannot change an existing receipt.
 pub(crate) async fn view(state: AppState, id: String, input: Action) -> Result<serde_json::Value, Error> {
-    let _membership = state.authorize_agent(&input.chat_id).await.map_err(Error::Authentication)?;
-    if state.chief.qualify(&input.chat_id).map_err(Error::Chief)?.durable {
+    let _membership = state.authorize_agent(&input.agent_id).await.map_err(Error::Authentication)?;
+    if state.chief.qualify(&input.agent_id).map_err(Error::Chief)?.durable {
         return Err(Error::Chief(crate::chief::Error::NotCurrent));
     }
     explicit_view(&state, &id)
@@ -363,9 +363,9 @@ pub(crate) async fn resend(state: AppState, id: String, input: Action) -> Result
     // No body, recipient or new identity is accepted: approval refers to this
     // exact saved report. Revised content requires a separate approved submit.
     let report = {
-        let _membership = state.authorize_agent(&input.chat_id).await.map_err(Error::Authentication)?;
+        let _membership = state.authorize_agent(&input.agent_id).await.map_err(Error::Authentication)?;
         let report = find(&state, &id)?;
-        check_sender(&state, &report, &input.chat_id)?;
+        check_sender(&state, &report, &input.agent_id)?;
         report
     };
     save_and_notify(state, report, true).await

@@ -27,8 +27,8 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
         import { appendFileSync, writeFileSync } from 'node:fs';
         import { createInterface } from 'node:readline';
         const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-        const { chatId, runId, database, nativeWorkflow, conversationId = 1 } = JSON.parse((await lines.next()).value);
-        const send = frame => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n');
+        const { agentId, runId, database, nativeWorkflow, conversationId = 1 } = JSON.parse((await lines.next()).value);
+        const send = frame => process.stdout.write(JSON.stringify({ agentId, runId, ...frame }) + '\n');
         writeFileSync(database, 'owned pipe fixture');
         send({ type: 'ready', pid: process.pid, conversationId });
         if (nativeWorkflow) send({ type: 'nativeProjection', calls: [], confirmations: [
@@ -76,20 +76,20 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
         .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
     fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[
         {"id":"chief-bot","name":"Chief",
-            "agent":"pi-durable","taskType":"chief","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":""},
+            "harness":"pi-durable","taskType":"chief","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":""},
         {"id":"manager","name":"Manager",
-            "agent":"pi-durable","taskType":"manager","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":"Controlled workflow test"}]}).to_string()).unwrap();
+            "harness":"pi-durable","taskType":"manager","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":"Controlled workflow test"}]}).to_string()).unwrap();
     let server = Backend::start(&fixture, &source).await;
     body(post_json_over_tcp(server.addr(), "/api/zones", &json!({"id":"runtime-zone","path":fixture.path("zone")}).to_string()).await, 200);
     let direct = body(post_json_over_tcp(server.addr(), CREATE, r#"{"zoneId":"runtime-zone","name":"Direct","model":"fixture/mechanical"}"#).await, 201);
-    let direct_id = direct["chatId"].as_str().unwrap();
+    let direct_id = direct["agentId"].as_str().unwrap();
     let direct_process = OwnedNode::open(&direct);
     assert!(body(get_over_tcp(server.addr(), &format!("{CREATE}/{direct_id}")).await, 200).get("confirmations").is_none());
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{direct_id}/release"), &json!({"runId":direct["runId"]}).to_string()).await, 200);
     direct_process.assert_exited().await;
 
     let chief = body(post_json_over_tcp(server.addr(), CREATE, r#"{"taskId":"chief-bot","zoneId":"runtime-zone","purpose":"chief"}"#).await, 201);
-    let id = chief["chatId"].as_str().unwrap();
+    let id = chief["agentId"].as_str().unwrap();
     let process = OwnedNode::open(&chief);
     assert_eq!(pending(&server, id, "approval:17").await, json!({"confirmationId":"approval:17","title":"Fixture approval",
         "message":"Map and request","expiresAt":null,"replaySafe":true}));
@@ -127,9 +127,9 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, json!({"invalid":true}))).await, 400)["code"], "orchestrate-parameter-invalid");
     let parameters = json!({"clone":{"github_url":"https://github.com/example/repo"}});
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer_with(&chief["runId"], true, parameters)).await, 200),
-        json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
+        json!({"agentId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], true)).await, 200),
-        json!({"chatId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
+        json!({"agentId":id,"runId":chief["runId"],"confirmationId":"approval:17","approved":true}));
     assert_eq!(body(post_json_over_tcp(server.addr(), &url, &answer(&chief["runId"], false)).await, 409)["code"], "orchestrate-approval-unavailable");
     let lines = fs::read_to_string(answers).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
     assert_eq!(lines, vec![
@@ -147,7 +147,7 @@ async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     let legacy = Backend::start(&fixture, &source).await;
     let rejected = body(post_json_over_tcp(legacy.addr(), &format!("{CREATE}/{id}/resume"), "{}").await, 409);
     assert_eq!(rejected["code"], "workflow-incompatible");
-    assert!(rejected["message"].as_str().unwrap().contains("core.chat.pi-durable.native_workflow.module"));
+    assert!(rejected["message"].as_str().unwrap().contains("core.agent.pi-durable.native_workflow.module"));
     drop(legacy);
     fixture.close().await;
 }

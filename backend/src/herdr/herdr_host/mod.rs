@@ -10,7 +10,7 @@ use super::NativeSession;
 
 pub use error::HerdrError;
 pub(crate) use error::{LaunchVerificationError, StartError};
-pub use types::AgentLaunchEffect;
+pub use types::HarnessStartOutcome;
 pub(crate) use types::{LaunchRequest, LaunchResult, OwnerEvidence};
 
 pub(crate) trait AgentHost: Send + Sync {

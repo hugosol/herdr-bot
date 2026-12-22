@@ -368,7 +368,7 @@ describe('zone 只读文件浏览', () => {
       (url) => url.pathname === '/api/zones/git-status',
     ).length
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await user.click(screen.getByTestId('tab-files'))
 
     await waitFor(() =>
@@ -495,7 +495,7 @@ describe('zone 只读文件浏览', () => {
     tree.scrollTop = 123
     fireEvent.scroll(tree)
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByTestId('panel-files')).not.toBeVisible()
 
     await user.click(screen.getByTestId('tab-files'))

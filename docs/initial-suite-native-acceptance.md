@@ -6,7 +6,7 @@ Set `$TESTER` and `$BOT` and follow the isolation and evidence rules in the [tes
 exploration Pi explicit-skill and implementation OMP directory-set scenarios, P42's actual
 `hyper-auto-coding` command, and P44's complete two-repository delivery manifest
 and public-entrypoint consistency. The approved interfaces are isolated
-startup/deployment (S3), existing Task/Suite/Chat HTTP (S2), and installed native
+startup/deployment (S3), existing Task/Suite/Agent HTTP (S2), and installed native
 hosts launched by real Herdr (S4). No product test-only endpoint is added.
 
 ## Dependencies and preparation

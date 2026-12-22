@@ -305,7 +305,7 @@ async fn suite_rejects_wrong_harness_fields_and_legacy_wire_shape() {
         ("omp", "prompts", json!([])), ("omp", "codemode", json!("on")),
         ("pi", "codemode", json!(null)), ("pi", "codemode", json!("off")), ("pi", "codemode", json!(false)),
         ("pi", "prompts", json!([{}])), ("pi", "lsp", json!([])), ("omp", "dap", json!([])),
-        ("omp", "mcp", json!(["central"])), ("omp", "agents", json!(["omp"])),
+        ("omp", "mcp", json!(["central"])), ("omp", "harnesses", json!(["omp"])),
     ] {
         let mut draft = if id == "omp" { omp.clone() } else { pi.clone() };
         draft[key] = value;
@@ -483,10 +483,10 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     let listing = get(&server, "/api/suites").await;
     let fixed = listing["fixedExtensions"].as_array().unwrap();
     for host in ["omp", "pi"] {
-        for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-chat", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
+        for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
             let id = format!("{host}-{suffix}");
             let option = fixed.iter().find(|option| option["id"] == id).unwrap();
-            assert_eq!(option["agent"], host);
+            assert_eq!(option["harness"], host);
             assert_eq!(option["kind"], "fixed");
             assert_eq!(option["roles"], roles);
         }

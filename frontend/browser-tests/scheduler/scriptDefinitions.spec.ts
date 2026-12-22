@@ -81,7 +81,7 @@ for (const capability of ['create-blank-bot.ts', 'save-bot-guides.ts', 'custom/d
 test(`P30 ${capability} is maintained and reloaded without copying Task or Map configuration`, async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
-  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' } })
+  const taskResponse = await page.request.post(`${server.baseURL}/api/tasks`, { data: { name: '页面普通 Task', taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt: '' } })
   expect(taskResponse.status()).toBe(200)
   const tasksBefore = await taskResponse.json()
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')
@@ -107,7 +107,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   const first = await readBot(page)
   expect(first.content).toEqual({ ...guides, script: capability })
   await evidence(page, info, 'created-empty-guides', first)
-  await page.getByTestId('tab-sessions').click()
+  await page.getByTestId('tab-agent').click()
   await reopenBot(page)
   expect(JSON.parse(await json.inputValue())).toEqual(first.content)
 
@@ -152,10 +152,10 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
 
 // P30/P32 definition partition. A script node has no ordinary Task/manager
 // binding, consumes named materials rather than input, and cannot be configured
-// to await manual approval or close a nonexistent Chat. A UI-only restriction
+// to await manual approval or close a nonexistent Agent. A UI-only restriction
 // is insufficient: submit each illegal policy through real HTTP and compare
 // the public definition plus original file bytes after every refusal.
-test('P30 P32 scheduler saves empty-input script nodes and refuses Chat-only policy through HTTP', async ({ page }, info) => {
+test('P30 P32 scheduler saves empty-input script nodes and refuses Agent-only policy through HTTP', async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
   const bots = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')

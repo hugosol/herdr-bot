@@ -6,7 +6,7 @@
  * 只是这个契约的另一个实现，不必改动组件。
  *
  * 字段与 wire 视图一致：`state`/`sessionName`/`model` 缺省即「未知」或「隐藏」，
- * 不用哨兵值；`online` 是 keepAlive（在线/离线），与 agent 状态正交。
+ * 不用哨兵值；`online` 是 keepAlive（在线/离线），与 会话状态正交。
  *
  * 后端权威的关机状态（`shutdown`）走同一条观察流，因此也在这一份快照里：页面用它展示提醒与结果，
  * 不自己计时、也不自己决定到期执行。
@@ -14,23 +14,23 @@
 
 import { NO_SHUTDOWN, type ShutdownView } from '../server/shutdown/shutdownView'
 
-/** keepAlive：会话是否仍在线；由服务端按心跳过期判定，与 agent 是否在跑是两回事。 */
+/** keepAlive：会话是否仍在线；由服务端按心跳过期判定，与 会话是否在工作是两回事。 */
 export type KeepAlive = 'online' | 'offline'
 
-/** agent 状态三值；缺省（首个 state 尚未到达）不在这个联合里，由 `state?` 表达未知。 */
-export type AgentState = 'idle' | 'working' | 'awaiting-input'
+/** 会话状态三值；缺省（首个 state 尚未到达）不在这个联合里，由 `state?` 表达未知。 */
+export type SessionState = 'idle' | 'working' | 'awaiting-input'
 
 /** 服务端下发的单个会话视图。 */
 export type SessionView = {
-  chatId: string
+  agentId: string
   sessionId: string
-  /** This registration carries business tools; ordinary presence does not grant Chat roles. */
+  /** This registration carries business tools; ordinary presence does not grant Agent roles. */
   business?: boolean
   /** 服务端已解析的会话显示名称，与对应历史记录一致。 */
   displayName: string
   sessionName?: string | null
   /** 原生 harness；缺省或未知 wire 类型显示「未知」，不从模型或名字猜测。 */
-  agentType?: 'pi' | 'omp'
+  harness?: 'pi' | 'omp'
   cwd: string
   /** 模型展示名；缺省时界面隐藏该字段。 */
   model?: string
@@ -42,8 +42,8 @@ export type SessionView = {
   hostControlWarning?: string
   /** 此接入观察到的原生轮次，不由页面推算。 */
   roundSequence?: number
-  /** agent 状态；缺省 = 尚未同步到状态，界面显示中性占位。 */
-  state?: AgentState
+  /** 会话状态；缺省 = 尚未同步到状态，界面显示中性占位。 */
+  state?: SessionState
 }
 
 /**

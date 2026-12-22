@@ -8,7 +8,7 @@ use crate::herdr::{NativeSession, launch::{Bootstrap, reported_native_session}};
 /// The agent process effect, separate from placement or readiness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AgentLaunchEffect {
+pub enum HarnessStartOutcome {
     NotStarted,
     Started,
     Unknown,
@@ -23,7 +23,7 @@ pub(crate) struct LaunchRequest<'a> {
     pub on_bound: Box<dyn FnOnce(Arc<dyn LaunchProof>) -> BoxFuture<'a, ()> + Send + 'a>,
 }
 
-pub(crate) type LaunchResult = Result<AgentLaunchEffect, (StartError, AgentLaunchEffect)>;
+pub(crate) type LaunchResult = Result<HarnessStartOutcome, (StartError, HarnessStartOutcome)>;
 
 /// Facts reported by the session, not proof that it owns the terminal.
 #[derive(Clone, Copy)]

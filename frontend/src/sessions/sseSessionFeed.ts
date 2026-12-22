@@ -15,7 +15,7 @@
  */
 
 import { toShutdownView, type ShutdownView } from '../server/shutdown/shutdownView'
-import { EMPTY_SESSION_FEED, type AgentState, type SessionFeed, type SessionFeedSnapshot, type SessionView } from './sessionFeed'
+import { EMPTY_SESSION_FEED, type SessionState, type SessionFeed, type SessionFeedSnapshot, type SessionView } from './sessionFeed'
 
 /** 一帧命名事件的载荷：SSE 的 `data:` 字段。 */
 export type SessionFrameEvent = { data: string }
@@ -44,40 +44,40 @@ export const SESSION_EVENTS_URL = '/api/sessions/events'
 
 const defaultEventSourceFactory: SessionEventSourceFactory = (url) => new EventSource(url)
 
-/** agent 状态的封闭取值：未知取值都当作「尚未同步到状态」。 */
+/** 会话状态的封闭取值：未知取值都当作「尚未同步到状态」。 */
 const STATE_VALUES: Record<string, true> = {
   idle: true,
   working: true,
   'awaiting-input': true,
 }
 
-/** 把 wire 上的 agent 状态收进视图的封闭三值；缺省或未知取值都当作「尚未同步到状态」。 */
-function toAgentState(value: unknown): AgentState | undefined {
-  return typeof value === 'string' && STATE_VALUES[value] === true ? (value as AgentState) : undefined
+/** 把 wire 上的 会话状态收进视图的封闭三值；缺省或未知取值都当作「尚未同步到状态」。 */
+function toSessionState(value: unknown): SessionState | undefined {
+  return typeof value === 'string' && STATE_VALUES[value] === true ? (value as SessionState) : undefined
 }
 
 /**
  * 把 wire 上的一个会话视图映射成界面用的视图。
  *
- * `chatId`/`sessionId`/`cwd`/`displayName` 是必需字段，缺任一个就整帧丢弃（返回 `null`）——渲染半张卡比保留上一份快照更糟。
+ * `agentId`/`sessionId`/`cwd`/`displayName` 是必需字段，缺任一个就整帧丢弃（返回 `null`）——渲染半张卡比保留上一份快照更糟。
  * `state` 缺省即未知（界面显示中性占位），不发明 `unknown` 哨兵；`online` 只认 `true`。
  */
 function toSessionView(value: unknown): SessionView | null {
   if (typeof value !== 'object' || value === null) return null
   const record = value as Record<string, unknown>
-  const chatId = record.chatId
+  const agentId = record.agentId
   const sessionId = record.sessionId
   const cwd = record.cwd
   const displayName = record.displayName
-  if (typeof chatId !== 'string' || chatId === '' || typeof sessionId !== 'string' || sessionId === '' ||
+  if (typeof agentId !== 'string' || agentId === '' || typeof sessionId !== 'string' || sessionId === '' ||
       typeof cwd !== 'string' || typeof displayName !== 'string' || displayName === '') return null
 
   const sessionName = typeof record.sessionName === 'string' || record.sessionName === null ? record.sessionName : undefined
   const model = typeof record.model === 'string' ? record.model : undefined
-  const state = toAgentState(record.state)
+  const state = toSessionState(record.state)
 
   return {
-    chatId,
+    agentId,
     sessionId,
     displayName,
     cwd,
@@ -90,7 +90,7 @@ function toSessionView(value: unknown): SessionView | null {
     ...(typeof record.business === 'boolean' ? { business: record.business } : {}),
     ...(sessionName === undefined ? {} : { sessionName }),
     ...(model === undefined ? {} : { model }),
-    ...(record.agentType === 'pi' || record.agentType === 'omp' ? { agentType: record.agentType } : {}),
+    ...(record.harness === 'pi' || record.harness === 'omp' ? { harness: record.harness } : {}),
     ...(state === undefined ? {} : { state }),
   }
 }
@@ -113,7 +113,7 @@ function toSessionViews(raw: unknown): SessionView[] | null {
 }
 
 function sameHistoryEntry(previous: SessionView | undefined, next: SessionView) {
-  return previous?.chatId === next.chatId && previous.agentType === next.agentType &&
+  return previous?.agentId === next.agentId && previous.harness === next.harness &&
     previous.sessionId === next.sessionId && previous.displayName === next.displayName &&
     (previous.sessionName ?? null) === (next.sessionName ?? null)
 }
@@ -197,7 +197,7 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     if (name === 'upsert') {
       const session = toSessionView(payload.session)
       if (session === null) return
-      const at = snapshot.sessions.findIndex((known) => known.agentType === session.agentType && known.sessionId === session.sessionId)
+      const at = snapshot.sessions.findIndex((known) => known.harness === session.harness && known.sessionId === session.sessionId)
       // 已存在的行就地在原位更新（增量不该挪位），未知的行追加到末位——新注册的正是最后一行。
       const sessions =
         at === -1
@@ -209,10 +209,10 @@ export function createSseSessionFeed(options: SseSessionFeedOptions = {}): Sessi
     }
 
     if (name === 'remove') {
-      const { chatId, agentType, sessionId } = payload
-      if (typeof chatId !== 'string' || typeof agentType !== 'string' || typeof sessionId !== 'string') return
-      const kind = agentType === 'pi' || agentType === 'omp' ? agentType : undefined
-      const sessions = snapshot.sessions.filter((known) => !(known.chatId === chatId && known.agentType === kind && known.sessionId === sessionId))
+      const { agentId, harness, sessionId } = payload
+      if (typeof agentId !== 'string' || typeof harness !== 'string' || typeof sessionId !== 'string') return
+      const kind = harness === 'pi' || harness === 'omp' ? harness : undefined
+      const sessions = snapshot.sessions.filter((known) => !(known.agentId === agentId && known.harness === kind && known.sessionId === sessionId))
       if (sessions.length === snapshot.sessions.length) return
       publish({ ...snapshot, sessions, historyRevision: snapshot.historyRevision + 1 })
       return

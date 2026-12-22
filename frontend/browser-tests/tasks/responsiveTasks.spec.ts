@@ -17,7 +17,7 @@ for (const profile of [
     await page.setViewportSize({ width: profile.width, height: profile.height })
     const server = await startServer()
     // Shipped options with isolated real entry files and a test-owned roots snapshot.
-    // Creation is rejected before Herdr; no local toolkit installation is required.
+    // Launch is rejected before Herdr; no local toolkit installation is required.
     const metadata = fs.readFileSync(server.metadataFile, 'utf8')
     const actions: string[] = []
     const responses: unknown[] = []
@@ -43,7 +43,7 @@ for (const profile of [
     }
     const draft = {
       name: 'P49 发布巡检',
-      agent: 'omp', taskType: 'normal', model: 'gpt-6.1-sol', thinking: 'high', skill: 'code-review',
+      harness: 'omp', taskType: 'normal', model: 'gpt-6.1-sol', thinking: 'high', skill: 'code-review',
       prompt: '第一行：检查发布\n第二行：保留中文、"引号" 与 C:\\alpha',
     }
     try {
@@ -63,12 +63,12 @@ for (const profile of [
       await expect(page.getByTestId('task-suite')).toHaveValue('')
       await capture('extensions')
       await action('task-back')
-      for (const [id, expected] of [['name', draft.name], ['agent', 'omp'], ['model', 'gpt-6.1-sol'], ['thinking', 'high'], ['skill', 'code-review'], ['prompt', draft.prompt]]) {
+      for (const [id, expected] of [['name', draft.name], ['harness', 'omp'], ['model', 'gpt-6.1-sol'], ['thinking', 'high'], ['skill', 'code-review'], ['prompt', draft.prompt]]) {
         await expect(page.getByTestId(`task-${id}`)).toHaveValue(expected)
       }
       await action('task-next')
       await action('task-next')
-      for (const [id, expected] of Object.entries({ name: draft.name, agent: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', prompt: draft.prompt, discovery: '关闭' })) {
+      for (const [id, expected] of Object.entries({ name: draft.name, harness: 'oh-my-pi', model: 'GPT-6.1-Sol', thinking: 'high', skill: '/code-review', prompt: draft.prompt, discovery: '关闭' })) {
         await expect(page.getByTestId(`summary-${id}`)).toHaveText(expected)
       }
       expect((await server.getTasks()).tasks).toEqual([])
@@ -85,7 +85,7 @@ for (const profile of [
       actions.push('click 切换到列表视图')
       await action('task-edit')
       await page.getByTestId('task-name').fill('P49 编辑后巡检')
-      await page.getByTestId('task-agent').selectOption('pi')
+      await page.getByTestId('task-harness').selectOption('pi')
       await expect(page.getByTestId('task-model')).toHaveValue('default')
       await expect(page.getByTestId('task-thinking')).toHaveValue('default')
       await page.getByTestId('task-model').selectOption('deepseek-flash')
@@ -98,7 +98,7 @@ for (const profile of [
       await expect(page.getByTestId('task-thinking')).toHaveValue('off')
       await action('task-next')
       await action('task-next')
-      const edited = { ...saved, name: 'P49 编辑后巡检', agent: 'pi', model: 'deepseek-flash', thinking: 'off', skill: 'teach', prompt: '编辑第一行\n编辑第二行' }
+      const edited = { ...saved, name: 'P49 编辑后巡检', harness: 'pi', model: 'deepseek-flash', thinking: 'off', skill: 'teach', prompt: '编辑第一行\n编辑第二行' }
       const originalMode = fs.statSync(server.storageFile).mode
       fs.chmodSync(server.storageFile, 0o444)
       try {
@@ -144,7 +144,7 @@ for (const profile of [
       expect((await server.getTasks()).tasks).toEqual([edited])
       actions.push('missing Suite reference shown; explicit correction persists; no old extension selector')
 
-      // Real missing-file dependency, not a mocked error response. No real agent
+      // Real missing-file dependency, not a mocked error response. No real harness
       // or fixture is launched: the service must reject during dependency checks.
       const missing = path.join(path.dirname(server.metadataFile), 'missing-model-cost.ts')
       const broken = metadata.replace(/(id = 'pi-model-cost'[\s\S]*?entrypoint = )'[^']+'/, `$1'${missing}'`)
@@ -155,30 +155,30 @@ for (const profile of [
       const zone = (await jsonPost(server.baseURL, '/api/zones', { id: 'test/zone', path: zonePath })).zones[0].id
       if (profile.name === 'mobile-viewport') await page.getByRole('button', { name: '展开导航' }).click()
       await action('tab-files')
-      await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
-      await expect(page.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
-      await page.getByTestId('chat-input').fill('P49 依赖失败后修正\n保留本次输入')
-      await action('chat-create-submit')
-      await expect(page.getByTestId('chat-request-error')).toContainText(missing)
-      await expect(page.getByTestId('chat-request-error')).toContainText('不存在')
-      await expect(page.getByTestId('chat-request-error')).toContainText('未创建 Herdr Tab、未启动 agent、未提交输入')
-      await expect(page.getByTestId('chat-create-success')).toHaveCount(0)
-      await page.getByTestId('chat-request-error').scrollIntoViewIfNeeded()
-      await capture('dependency-error', 'chat-creation-dialog')
-      await scrollToDialogAction(page.getByTestId('chat-creation-dialog'), page.getByTestId('chat-create-close'))
-      await capture('dependency-actions', 'chat-creation-dialog')
-      await expect(page.getByTestId('chat-input')).toHaveValue('P49 依赖失败后修正\n保留本次输入')
+      await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+      await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
+      await page.getByTestId('agent-input').fill('P49 依赖失败后修正\n保留本次输入')
+      await action('agent-launch-submit')
+      await expect(page.getByTestId('agent-request-error')).toContainText(missing)
+      await expect(page.getByTestId('agent-request-error')).toContainText('不存在')
+      await expect(page.getByTestId('agent-request-error')).toContainText('未创建 Herdr Tab、未启动 harness、未提交输入')
+      await expect(page.getByTestId('agent-launch-success')).toHaveCount(0)
+      await page.getByTestId('agent-request-error').scrollIntoViewIfNeeded()
+      await capture('dependency-error', 'agent-launch-dialog')
+      await scrollToDialogAction(page.getByTestId('agent-launch-dialog'), page.getByTestId('agent-launch-close'))
+      await capture('dependency-actions', 'agent-launch-dialog')
+      await expect(page.getByTestId('agent-input')).toHaveValue('P49 依赖失败后修正\n保留本次输入')
       fs.writeFileSync(server.metadataFile, metadata)
-      await action('chat-create-close')
-      await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
-      await expect(page.getByTestId('chat-name-preview')).toHaveAttribute('data-state', 'ready')
-      await action('chat-create-close')
-      actions.push('missing real dependency rejected before side effects; input retained; restored metadata; reopened creation; no successful real agent launch claimed')
+      await action('agent-launch-close')
+      await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+      await expect(page.getByTestId('agent-name-preview')).toHaveAttribute('data-state', 'ready')
+      await action('agent-launch-close')
+      actions.push('missing real dependency rejected before side effects; input retained; restored metadata; reopened launch; no successful real harness launch claimed')
       await server.restart()
       expect((await server.getTasks()).tasks).toEqual([{ ...edited }])
       actions.push('real process restart retains corrected edited task')
     } finally {
-      const record = { profile, browser: browser.version(), service: 'built Axum executable + Vite production assets', metadata: 'shipped meta-data/task-options.toml options, isolated roots and real sentinel entry files; isolated copy modified for faults', baseURL: server.baseURL, actions, responses, limitation: 'P49 viewport only; not real phone touch, keyboard, input or P50/H2; no successful Herdr/agent launch tested' }
+      const record = { profile, browser: browser.version(), service: 'built Axum executable + Vite production assets', metadata: 'shipped meta-data/task-options.toml options, isolated roots and real sentinel entry files; isolated copy modified for faults', baseURL: server.baseURL, actions, responses, limitation: 'P49 viewport only; not real phone touch, keyboard, input or P50/H2; no successful Herdr/harness launch tested' }
       fs.writeFileSync(info.outputPath(`${profile.name}-operations.json`), JSON.stringify(record, null, 2))
       await server.cleanup()
     }

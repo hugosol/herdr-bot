@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
-use super::{Chat, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as RuntimePurpose, RuntimeKind, Status, external_task::{self, PreparedTask, Purpose}};
+use super::{Agent, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as RuntimePurpose, RuntimeKind, Status, external_task::{self, PreparedTask, Purpose}};
 use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
     runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
     scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeZone, OutputRule, ResolvedFile, WorkflowMap}},
-    tasks::{Agent, TaskType},
+    tasks::{Harness, TaskType},
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -81,13 +81,13 @@ enum Operation {
     // The workflow repeats the launch payload at its submit checkpoint. Only
     // the launch receipt can supply the work; never re-resolve or replace it.
     NativeSubmitNode {
-        parent: Parent, chat_id: String,
+        parent: Parent, agent_id: String,
         #[serde(rename = "input")] _input: serde::de::IgnoredAny,
         #[serde(rename = "request")] _request: serde::de::IgnoredAny,
         #[serde(rename = "expectedOutputs")] _outputs: serde::de::IgnoredAny,
         #[serde(default, rename = "end")] _end: bool,
     },
-    NativeCloseNode { parent: Parent, chat_id: String },
+    NativeCloseNode { parent: Parent, agent_id: String },
     NativeLaunchScript { parent: Parent, input: script::Prepared, request: String, expected_outputs: Vec<String> },
     NativeAwaitScript { parent: Parent },
     NativeChiefDefinitions { args: DefinitionSelection },
@@ -182,10 +182,10 @@ fn same_dispatch(owner: Option<(String, Parent)>, root_id: &str, parent: &Parent
     }
 }
 
-async fn close_node(state: &AppState, root: &Chat, parent: Parent, chat_id: &str) -> NodeReply {
+async fn close_node(state: &AppState, root: &Agent, parent: Parent, agent_id: &str) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().ok_or_else(unavailable)?;
-    same_dispatch(launches.owner(chat_id)?, &root.id, &parent)?;
-    crate::runs::completion::close_chat_sessions(state, chat_id).await
+    same_dispatch(launches.owner(agent_id)?, &root.id, &parent)?;
+    crate::runs::completion::close_agent_sessions(state, agent_id).await
         .map_err(|(code, message)| WireError::new(code, message))?;
     Ok(json!({"closed":true}))
 }
@@ -251,7 +251,7 @@ fn bound_root<'a>(bindings: &'a BTreeMap<String, String>, zone: &str) -> Result<
     bindings.get(zone).map(String::as_str).ok_or_else(|| WireError::invalid(format!("zone {zone} 没有固定目录")))
 }
 
-async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>, bindings: &BTreeMap<String, String>, rules: Vec<InputRule>, dependencies: &[Dependency], invocation_files: &[Binding]) -> Result<Vec<Binding>, WireError> {
+async fn node_files(state: &AppState, root: &Agent, invocation_zone: Option<&str>, bindings: &BTreeMap<String, String>, rules: Vec<InputRule>, dependencies: &[Dependency], invocation_files: &[Binding]) -> Result<Vec<Binding>, WireError> {
     let mut invocation_cwd = None;
     let mut files = Vec::with_capacity(rules.len());
     for rule in rules {
@@ -289,7 +289,7 @@ async fn node_files(state: &AppState, root: &Chat, invocation_zone: Option<&str>
     Ok(files)
 }
 
-async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
+async fn resolve_node(state: &AppState, root: &Agent, invocation_zone: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
     let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
     if bot.script.is_none() && bot.map_file.is_none() && !parameters.is_empty() {
         return Err(WireError::new("native-node-parameters-unsupported", "Task Bot nodes do not accept named parameters"));
@@ -321,7 +321,7 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
             .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
         let task = state.tasks.get(manager_id).await
             .map_err(|error| WireError::new("native-manager-missing", format!("manager Task {manager_id} 不可用：{}", error.message())))?;
-        if task.task_type != TaskType::Manager || task.agent != Agent::PiDurable {
+        if task.task_type != TaskType::Manager || task.harness != Harness::PiDurable {
             return Err(WireError::new("native-manager-incompatible", format!("Task {manager_id} 必须是 pi-durable manager。")));
         }
         let (zone, cwd) = dispatch_root().await?;
@@ -359,12 +359,12 @@ async fn resolve_node(state: &AppState, root: &Chat, invocation_zone: Option<&st
     Ok(json!({"kind":"external","input":PreparedNode { task, zone_id, cwd, files }}))
 }
 
-// Only the native root can associate a dispatch with an admitted Chat. This receipt locates the root and prevents repeating an external launch.
+// Only the native root can associate a dispatch with an admitted Agent. This receipt locates the root and prevents repeating an external launch.
 #[derive(Deserialize, Serialize)]
 struct LaunchReceipt {
     root: String,
     parent: Parent,
-    chat_id: Option<String>,
+    agent_id: Option<String>,
     outcome: Option<Result<(), String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<external_task::Work>,
@@ -399,48 +399,48 @@ impl Launches {
         self.access(|receipts| {
             if let Some(receipt) = receipts.get(key) {
                 if receipt.parent != parent { return Err(WireError::invalid("Launch attempt belongs to a different node")); }
-                if receipt.pending.is_some() { return Ok((receipt.chat_id.clone(), false)); }
+                if receipt.pending.is_some() { return Ok((receipt.agent_id.clone(), false)); }
                 return match &receipt.outcome {
-                    Some(Ok(())) => receipt.chat_id.clone().map(|id| (Some(id), false))
-                        .ok_or_else(|| WireError::storage("Successful launch receipt has no Chat identity")),
+                    Some(Ok(())) => receipt.agent_id.clone().map(|id| (Some(id), false))
+                        .ok_or_else(|| WireError::storage("Successful launch receipt has no Agent identity")),
                     Some(Err(message)) => Err(WireError::launch(message)),
                     None => Err(WireError::launch("Previous launch has no confirmed outcome; it was not repeated")),
                 };
             }
-            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, chat_id: None, outcome: None, pending: None, report_attempts: Vec::new() });
+            receipts.insert(key.to_owned(), LaunchReceipt { root: root.to_owned(), parent, agent_id: None, outcome: None, pending: None, report_attempts: Vec::new() });
             Ok((None, true))
         })
     }
 
-    fn admit(&self, key: &str, chat_id: &str, work: external_task::Work) -> Result<(), WireError> {
+    fn admit(&self, key: &str, agent_id: &str, work: external_task::Work) -> Result<(), WireError> {
         self.access(|receipts| {
             let receipt = receipts.get_mut(key).expect("launch attempt reserved");
-            receipt.chat_id = Some(chat_id.to_owned());
+            receipt.agent_id = Some(agent_id.to_owned());
             receipt.pending = Some(work);
             Ok(((), true))
         })
     }
 
-    fn update(&self, key: &str, chat_id: Option<&str>, outcome: Result<(), String>) -> Result<(), WireError> {
+    fn update(&self, key: &str, agent_id: Option<&str>, outcome: Result<(), String>) -> Result<(), WireError> {
         self.access(|receipts| {
             let receipt = receipts.get_mut(key).expect("launch attempt reserved");
-            if let Some(chat_id) = chat_id { receipt.chat_id = Some(chat_id.to_owned()); }
+            if let Some(agent_id) = agent_id { receipt.agent_id = Some(agent_id.to_owned()); }
             receipt.outcome = Some(outcome);
             Ok(((), true))
         })
     }
 
-    fn owner(&self, chat_id: &str) -> Result<Option<(String, Parent)>, WireError> {
-        self.access(|receipts| Ok((receipts.values().find(|receipt| receipt.chat_id.as_deref() == Some(chat_id))
+    fn owner(&self, agent_id: &str) -> Result<Option<(String, Parent)>, WireError> {
+        self.access(|receipts| Ok((receipts.values().find(|receipt| receipt.agent_id.as_deref() == Some(agent_id))
             .map(|receipt| (receipt.root.clone(), receipt.parent.clone())), false)))
     }
 
     // The workflow can return the same saved report on a later tool call.
     // Commit the single notification attempt before writing to the runtime pipe.
-    fn reserve_notification(&self, root: &str, parent: &Parent, chat_id: &str, report_id: &str) -> Result<bool, WireError> {
+    fn reserve_notification(&self, root: &str, parent: &Parent, agent_id: &str, report_id: &str) -> Result<bool, WireError> {
         self.access(|receipts| {
             let receipt = receipts.values_mut().find(|receipt| receipt.root == root && &receipt.parent == parent
-                && receipt.chat_id.as_deref() == Some(chat_id)).ok_or_else(unassociated)?;
+                && receipt.agent_id.as_deref() == Some(agent_id)).ok_or_else(unassociated)?;
             if receipt.report_attempts.iter().any(|id| id == report_id) { return Ok((false, false)); }
             receipt.report_attempts.push(report_id.to_owned());
             Ok((true, true))
@@ -449,17 +449,17 @@ impl Launches {
 
     /// Consume the pending input durably before contacting the receiver. A
     /// crash, a concurrent checkpoint or a lost acknowledgement cannot resend it.
-    fn take_work(&self, key: &str, parent: &Parent, chat_id: &str) -> Result<Option<external_task::Work>, WireError> {
+    fn take_work(&self, key: &str, parent: &Parent, agent_id: &str) -> Result<Option<external_task::Work>, WireError> {
         self.access(|receipts| {
             let receipt = receipts.get_mut(key).ok_or_else(|| WireError::invalid("No node start is recorded for this attempt"))?;
-            if receipt.parent != *parent || receipt.chat_id.as_deref() != Some(chat_id) {
-                return Err(WireError::invalid("Chat does not belong to this node attempt"));
+            if receipt.parent != *parent || receipt.agent_id.as_deref() != Some(agent_id) {
+                return Err(WireError::invalid("Agent does not belong to this node attempt"));
             }
             match &receipt.outcome {
                 Some(Ok(())) => Ok((None, false)),
                 Some(Err(message)) => Err(WireError::launch(message)),
                 None => {
-                    let work = receipt.pending.take().ok_or_else(|| WireError::launch("Node Chat started; work input outcome unknown, not repeated"))?;
+                    let work = receipt.pending.take().ok_or_else(|| WireError::launch("Node Agent started; work input outcome unknown, not repeated"))?;
                     Ok((Some(work), true))
                 }
             }
@@ -471,10 +471,10 @@ fn identity(value: &impl Serialize) -> String {
     format!("{:x}", Sha256::digest(serde_json::to_vec(value).expect("serializable identity")))
 }
 
-async fn start_node(state: &AppState, root: &Chat, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool) -> NodeReply {
+async fn start_node(state: &AppState, root: &Agent, parent: Parent, input: PreparedNode, request: String, expected_outputs: Vec<String>, end: bool) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
     let key = identity(&(&root.id, &parent.attempt_id));
-    if let Some(id) = launches.reserve(&key, &root.id, parent)? { return Ok(json!({"chatId":id})); }
+    if let Some(id) = launches.reserve(&key, &root.id, parent)? { return Ok(json!({"agentId":id})); }
     let PreparedNode { task, zone_id, cwd, files } = input;
     let request = DurableInput { input: request, files, ..DurableInput::default() };
     let output_rule = expected_outputs.into_iter().map(|id| OutputRule { id }).collect::<Vec<_>>();
@@ -484,7 +484,7 @@ async fn start_node(state: &AppState, root: &Chat, parent: Parent, input: Prepar
     }).await {
         Ok(launch) => launch,
         Err(error) => {
-            launches.update(&key, error.chat_id.as_deref(), Err(error.message.clone()))?;
+            launches.update(&key, error.agent_id.as_deref(), Err(error.message.clone()))?;
             return Err(WireError::launch(error.message));
         }
     };
@@ -492,25 +492,25 @@ async fn start_node(state: &AppState, root: &Chat, parent: Parent, input: Prepar
         let _membership = state.chief.membership.lock().await;
         if let Err(error) = started.require_admission().await {
             let message = error.message();
-            launches.update(&key, Some(started.chat_id()), Err(message.clone()))?;
+            launches.update(&key, Some(started.agent_id()), Err(message.clone()))?;
             return Err(WireError::launch(message));
         }
-        // The Chat identity is recorded before any work input: the node's role readiness
+        // The Agent identity is recorded before any work input: the node's role readiness
         // resolves its own dispatch from it.
-        launches.admit(&key, started.chat_id(), work)?;
+        launches.admit(&key, started.agent_id(), work)?;
     }
-    Ok(json!({"chatId": started.chat_id()}))
+    Ok(json!({"agentId": started.agent_id()}))
 }
 
-async fn submit_node(state: &AppState, root: &Chat, parent: Parent, chat_id: String) -> NodeReply {
+async fn submit_node(state: &AppState, root: &Agent, parent: Parent, agent_id: String) -> NodeReply {
     let launches = state.pi_durable.native_launches.as_ref().expect("native host configured");
     let key = identity(&(&root.id, &parent.attempt_id));
-    if let Some(work) = launches.take_work(&key, &parent, &chat_id)? {
-        let outcome = work.submit(state, &chat_id).await;
+    if let Some(work) = launches.take_work(&key, &parent, &agent_id)? {
+        let outcome = work.submit(state, &agent_id).await;
         launches.update(&key, None, outcome.clone())?;
         outcome.map_err(WireError::launch)?;
     }
-    Ok(json!({"chatId": chat_id}))
+    Ok(json!({"agentId": agent_id}))
 }
 
 fn chief_error(error: chief::Error) -> WireError {
@@ -520,7 +520,7 @@ fn chief_error(error: chief::Error) -> WireError {
     }
 }
 
-fn qualify_chief(state: &AppState, root: &Chat) -> Result<chief::Claim, WireError> {
+fn qualify_chief(state: &AppState, root: &Agent) -> Result<chief::Claim, WireError> {
     if root.purpose != Some(RuntimePurpose::Chief) || !root.ready()
         || !state.pi_durable.get(&root.id).is_some_and(|active| std::ptr::eq(active.as_ref(), root)) {
         return Err(chief_error(chief::Error::NotCurrent));
@@ -532,7 +532,7 @@ fn qualify_chief(state: &AppState, root: &Chat) -> Result<chief::Claim, WireErro
     Ok(claim)
 }
 
-fn same_claim(state: &AppState, root: &Chat, claim: &chief::Claim) -> Result<(), WireError> {
+fn same_claim(state: &AppState, root: &Agent, claim: &chief::Claim) -> Result<(), WireError> {
     if qualify_chief(state, root)?.claim_id != claim.claim_id { return Err(chief_error(chief::Error::NotCurrent)); }
     Ok(())
 }
@@ -540,12 +540,12 @@ fn same_claim(state: &AppState, root: &Chat, claim: &chief::Claim) -> Result<(),
 fn delegation_error(error: chief_delegation::Error) -> WireError {
     use chief_delegation::Error;
     match error {
-        Error::Conflict(code, message) | Error::Chat(crate::chats::Error::Invalid(code, message)) => WireError::new(code, message),
+        Error::Conflict(code, message) | Error::Agent(crate::agents::Error::Invalid(code, message)) => WireError::new(code, message),
         Error::Storage(error) => WireError::new("delegation-storage-failed", error),
         Error::Chief(error) => chief_error(error),
-        Error::Chat(crate::chats::Error::Zone(error)) => WireError::new(error.code(), error.message()),
-        Error::Chat(crate::chats::Error::Browse(error)) => WireError::new(error.code(), error.message()),
-        Error::Chat(error) => WireError::invalid(format!("{error:?}")),
+        Error::Agent(crate::agents::Error::Zone(error)) => WireError::new(error.code(), error.message()),
+        Error::Agent(crate::agents::Error::Browse(error)) => WireError::new(error.code(), error.message()),
+        Error::Agent(error) => WireError::invalid(format!("{error:?}")),
         Error::Task(error) => WireError::new(error.code(), error.message()),
         Error::Directory(error) => WireError::new(error.code, error.message),
         Error::Preflight(error) => WireError::new(
@@ -581,7 +581,7 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
     }
 }
 
-async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request: Value) -> NodeReply {
+async fn operation(state: &AppState, root: &Agent, conversation_id: u64, request: Value) -> NodeReply {
     if root.anchor() != Some(conversation_id) {
         return Err(WireError::new("orchestrate-operation-forbidden", "Native operations require the runtime's root Conversation"));
     }
@@ -592,8 +592,8 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
             resolve_node(state, root, zone_id.as_deref(), target, dependencies, parameters, files).await
         }
         Operation::NativeStartNode { parent, input, request, expected_outputs, end } => start_node(state, root, parent, input, request, expected_outputs, end).await,
-        Operation::NativeSubmitNode { parent, chat_id, .. } => submit_node(state, root, parent, chat_id).await,
-        Operation::NativeCloseNode { parent, chat_id } => close_node(state, root, parent, &chat_id).await,
+        Operation::NativeSubmitNode { parent, agent_id, .. } => submit_node(state, root, parent, agent_id).await,
+        Operation::NativeCloseNode { parent, agent_id } => close_node(state, root, parent, &agent_id).await,
         Operation::NativeLaunchScript { parent, input, request, expected_outputs } => {
             script::launch(state, &root.id, parent, input, request, expected_outputs).await
         }
@@ -635,7 +635,7 @@ async fn operation(state: &AppState, root: &Chat, conversation_id: u64, request:
     }
 }
 
-pub(super) async fn handle(state: Arc<AppState>, root: Arc<Chat>, operation_id: String, conversation_id: u64, request: Value) {
+pub(super) async fn handle(state: Arc<AppState>, root: Arc<Agent>, operation_id: String, conversation_id: u64, request: Value) {
     let result = operation(&state, &root, conversation_id, request).await;
     let frame = match result {
         Ok(value) => json!({"type":"operationResult","operationId":operation_id,"ok":true,"value":value}),
@@ -645,10 +645,10 @@ pub(super) async fn handle(state: Arc<AppState>, root: Arc<Chat>, operation_id: 
 }
 
 
-fn unassociated() -> WireError { WireError::new("node-unassociated", "This Chat has no active native node dispatch") }
+fn unassociated() -> WireError { WireError::new("node-unassociated", "This Agent has no active native node dispatch") }
 fn unavailable() -> WireError { WireError::new("orchestrate-native-node-unavailable", "The native node's owning runtime is unavailable") }
 
-async fn command(root: &Chat, replies: &super::PendingReplies<NodeReply>, mut frame: Value) -> Option<NodeReply> {
+async fn command(root: &Agent, replies: &super::PendingReplies<NodeReply>, mut frame: Value) -> Option<NodeReply> {
     let (sender, receiver) = oneshot::channel();
     let id = root.next_command.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     replies.lock().unwrap().insert(id, sender);
@@ -666,8 +666,8 @@ async fn command(root: &Chat, replies: &super::PendingReplies<NodeReply>, mut fr
 struct ChiefReportAck { received: bool, process: bool }
 
 pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Report, claim: &chief::Claim) -> Option<Notification> {
-    let chat_id = claim.chat_id.as_deref()?;
-    let root = state.pi_durable.get(chat_id).filter(|chat| chat.runtime_kind == RuntimeKind::Native)?;
+    let agent_id = claim.agent_id.as_deref()?;
+    let root = state.pi_durable.get(agent_id).filter(|agent| agent.runtime_kind == RuntimeKind::Native)?;
     // Order local delivery and journal publication against explicit claim replacement.
     let _membership = state.chief.membership.lock().await;
     if same_claim(state, &root, claim).is_err() {
@@ -684,7 +684,7 @@ pub(crate) async fn deliver_chief(state: &AppState, report: &chief_reports::Repo
         None => None,
     };
     let Some(ack) = ack else { return Some(Notification::native_uncertain()); };
-    let saved = state.chief.authorize(chat_id, |current| {
+    let saved = state.chief.authorize(agent_id, |current| {
         if current.claim_id != claim.claim_id { return Err(chief::Error::NotCurrent); }
         state.chief_reports.receive(&report.id, current).map_err(chief::Error::from)
     });
@@ -706,9 +706,9 @@ fn node_error(error: WireError) -> RunError {
         _ => RunError::Invalid(value),
     }
 }
-async fn ask_node(root: &Chat, chat_id: &str, mut frame: Value) -> NodeReply {
+async fn ask_node(root: &Agent, agent_id: &str, mut frame: Value) -> NodeReply {
     frame["type"] = json!("nativeNode");
-    frame["chatId"] = json!(chat_id);
+    frame["agentId"] = json!(agent_id);
     let reply = command(root, &root.native_node_replies, frame).await.ok_or_else(unavailable)??;
     if reply.is_null() { return Err(unassociated()); }
     Ok(reply)
@@ -720,14 +720,14 @@ fn call_conversation(view: &super::View, call_id: &str) -> Option<u64> {
         .find(|call| call.get("callId").and_then(Value::as_str) == Some(call_id))
         .and_then(|call| call.get("conversationId").and_then(Value::as_u64))
 }
-async fn dispatch_report_notification(chat: &Chat, conversation_id: Option<u64>, report_id: &str, text: &str) -> Notification {
+async fn dispatch_report_notification(agent: &Agent, conversation_id: Option<u64>, report_id: &str, text: &str) -> Notification {
     // An omitted target is an instruction to use the visible conversation,
     // which may be a different manager or the chief.
     let Some(id) = conversation_id.filter(|id| *id != 0) else {
         return Notification::not_attempted("未确认本次 Map 调用的管理会话；报告已保存，未通知其他会话。");
     };
     let request_id = format!("workflow-report:{report_id}");
-    let (_, result) = chat.dispatch_input(&request_id, text, Some(id)).await;
+    let (_, result) = agent.dispatch_input(&request_id, text, Some(id)).await;
     match result {
         super::InputResult::Admitted { .. } => Notification::durable_manager_submitted(),
         super::InputResult::Failed { code, message }
@@ -742,13 +742,13 @@ enum NodeAction<'a> {
     Report { body: &'a str, can_complete: bool, outputs: &'a [ResolvedFile] },
 }
 
-async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -> Option<RunResult> {
+async fn node_request(state: &AppState, agent_id: &str, action: NodeAction<'_>) -> Option<RunResult> {
     let launches = state.pi_durable.native_launches.as_ref()?;
-    let (id, parent) = match launches.owner(chat_id) {
+    let (id, parent) = match launches.owner(agent_id) {
         Ok(found) => found?,
         Err(error) => return Some(Err(node_error(error))),
     };
-    let _membership = match state.authorize_agent(chat_id).await {
+    let _membership = match state.authorize_agent(agent_id).await {
         Ok(token) => token,
         Err(error) => return Some(Err(RunError::Authentication(error))),
     };
@@ -756,21 +756,21 @@ async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -
         let root = state.pi_durable.get(&id).filter(|root| root.runtime_kind == RuntimeKind::Native
             && matches!(root.status.borrow().status, Status::Ready | Status::Aborting)).ok_or_else(unavailable)?;
         match action {
-            NodeAction::Context => ask_node(&root, chat_id, json!({"action":"context"})).await,
+            NodeAction::Context => ask_node(&root, agent_id, json!({"action":"context"})).await,
             NodeAction::Approve { execution_id, source } => {
-                ask_node(&root, chat_id, json!({"action":"approve","executionId":execution_id,"source":source})).await
+                ask_node(&root, agent_id, json!({"action":"approve","executionId":execution_id,"source":source})).await
             }
             NodeAction::Report { body, can_complete, outputs } => {
                 for file in outputs {
                     if !Path::new(&file.path).is_absolute() { return Err(WireError::invalid("Output requires an absolute path")); }
                     check_input_file(&file.path).map_err(WireError::invalid)?;
                 }
-                let report_id = identity(&(chat_id, body, can_complete, outputs));
-                let receipt = ask_node(&root, chat_id, json!({"action":"report","report":{
+                let report_id = identity(&(agent_id, body, can_complete, outputs));
+                let receipt = ask_node(&root, agent_id, json!({"action":"report","report":{
                     "reportId":report_id,"body":body,"canComplete":can_complete,"outputs":outputs,
                 }})).await?;
                 if receipt["saved"] != true || receipt["reportId"] != report_id { return Err(unavailable()); }
-                let notification = match launches.reserve_notification(&id, &parent, chat_id, &report_id) {
+                let notification = match launches.reserve_notification(&id, &parent, agent_id, &report_id) {
                     Ok(true) => {
                         let conversation_id = call_conversation(&root.status.borrow(), &parent.call_id);
                         let text = format!("Workflow report\nRun: {}\nnode: {}\nReport: {}\n\n{}",
@@ -782,7 +782,7 @@ async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -
                 };
                 Ok(json!({"saved":true,"report":{
                     "id":report_id,"type":"report","runId":parent.call_id,"nodeId":parent.node_id,"executionId":parent.attempt_id,
-                    "from":{"chatId":chat_id},"body":body,"canComplete":can_complete,"outputs":outputs,
+                    "from":{"agentId":agent_id},"body":body,"canComplete":can_complete,"outputs":outputs,
                 },"notification":notification,"guidance":"Report saved; the manager must still collect and complete it."}))
             }
         }
@@ -790,16 +790,16 @@ async fn node_request(state: &AppState, chat_id: &str, action: NodeAction<'_>) -
     Some(result.map(RunOutcome::Value).map_err(node_error))
 }
 
-pub(crate) async fn node_context(state: &AppState, chat_id: &str) -> Option<RunResult> {
-    node_request(state, chat_id, NodeAction::Context).await
+pub(crate) async fn node_context(state: &AppState, agent_id: &str) -> Option<RunResult> {
+    node_request(state, agent_id, NodeAction::Context).await
 }
 
-pub(crate) async fn node_approve(state: &AppState, chat_id: &str, execution_id: &str, source: ApprovalSource) -> Option<RunResult> {
-    node_request(state, chat_id, NodeAction::Approve { execution_id, source }).await
+pub(crate) async fn node_approve(state: &AppState, agent_id: &str, execution_id: &str, source: ApprovalSource) -> Option<RunResult> {
+    node_request(state, agent_id, NodeAction::Approve { execution_id, source }).await
 }
 
-pub(crate) async fn node_report(state: &AppState, chat_id: &str, body: &str, can_complete: bool, outputs: &[ResolvedFile]) -> Option<RunResult> {
-    node_request(state, chat_id, NodeAction::Report { body, can_complete, outputs }).await
+pub(crate) async fn node_report(state: &AppState, agent_id: &str, body: &str, can_complete: bool, outputs: &[ResolvedFile]) -> Option<RunResult> {
+    node_request(state, agent_id, NodeAction::Report { body, can_complete, outputs }).await
 }
 
 #[cfg(test)]
@@ -834,8 +834,8 @@ mod tests {
     async fn report_notification_admits_one_manager_input() {
         use std::io::{BufRead, BufReader};
         let (reader, writer) = std::io::pipe().unwrap();
-        let metadata = super::super::history::StoredChat {
-            chat_id: "manager".into(), conversation_id: 9, anchor_conversation_id: Some(1),
+        let metadata = super::super::history::StoredAgent {
+            agent_id: "manager".into(), conversation_id: 9, anchor_conversation_id: Some(1),
             launch_run_id: Some("run".into()), runtime_kind: super::super::RuntimeKind::Native,
             cwd: "C:/tmp".into(),
             launch: super::super::Launch {
@@ -845,16 +845,16 @@ mod tests {
             source_task_id: None, launch_options: None, purpose: Some(super::super::Purpose::Manager),
             instructions: None,
         };
-        let chat = super::super::Chat::new(
+        let agent = super::super::Agent::new(
             metadata, None, Arc::new(crate::chief::Authority::new(PathBuf::from("unused")))).unwrap();
-        *chat.stdin.lock().unwrap() = Some(writer);
-        chat.status.send_modify(|view| {
+        *agent.stdin.lock().unwrap() = Some(writer);
+        agent.status.send_modify(|view| {
             view.status = super::super::Status::Ready;
             view.workflow = Some(serde_json::json!({"calls":[{"callId":"dispatch:62","conversationId":64}]}));
         });
-        assert_eq!(super::call_conversation(&chat.status.borrow(), "dispatch:62"), Some(64));
+        assert_eq!(super::call_conversation(&agent.status.borrow(), "dispatch:62"), Some(64));
         let peer = {
-            let chat = Arc::clone(&chat);
+            let agent = Arc::clone(&agent);
             std::thread::spawn(move || {
                 let mut line = String::new();
                 BufReader::new(reader).read_line(&mut line).unwrap();
@@ -863,8 +863,8 @@ mod tests {
                 assert_eq!(frame["requestId"], "workflow-report:r1");
                 assert_eq!(frame["conversationId"], 64);
                 assert!(frame["text"].as_str().unwrap().contains("Workflow report"));
-                assert!(chat.event(super::super::Frame {
-                    chat_id: chat.id.clone(), run_id: chat.run_id.clone(),
+                assert!(agent.event(super::super::Frame {
+                    agent_id: agent.id.clone(), run_id: agent.run_id.clone(),
                     event: super::super::RuntimeEvent::InputAccepted {
                         command_id: frame["commandId"].as_u64().unwrap(), submission_id: 7,
                     },
@@ -872,7 +872,7 @@ mod tests {
             })
         };
         let notification = serde_json::to_value(
-            dispatch_report_notification(&chat, Some(64), "r1", "Workflow report\nbody").await).unwrap();
+            dispatch_report_notification(&agent, Some(64), "r1", "Workflow report\nbody").await).unwrap();
         peer.join().unwrap();
         assert_eq!(notification["status"], "submitted");
     }

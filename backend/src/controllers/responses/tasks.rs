@@ -22,8 +22,8 @@ impl IntoResponse for TaskErrorContext<'_> {
             | TaskError::WriteFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
             TaskError::InvalidGroup
             | TaskError::NameRequired
-            | TaskError::AgentRequired
-            | TaskError::UnknownAgent(_)
+            | TaskError::HarnessRequired
+            | TaskError::UnknownHarness(_)
             | TaskError::InvalidTaskType
             | TaskError::UnknownModel(_)
             | TaskError::UnknownThinking(_)

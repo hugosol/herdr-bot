@@ -130,7 +130,7 @@ describe('zone 返回刷新与读取失败', () => {
     // 外部改变文件与分支后从会话列表返回：只更新 Git 状态，目录树保持进入时的快照。
     state.entries = [{ name: 'NEXT', path: 'NEXT', kind: 'file', size: 4 }]
     state.branch = 'feature'
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await user.click(screen.getByTestId('tab-files'))
     await waitFor(() =>
       expect(screen.getByTestId('browser-branch')).toHaveTextContent('分支：feature'),

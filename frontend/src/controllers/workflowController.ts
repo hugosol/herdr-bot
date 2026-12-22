@@ -1,4 +1,4 @@
-import type { OrchestrateChat } from './chatController'
+import type { OrchestrateAgent } from './agentController'
 
 export type RunFileInput = { id: string; path: string }
 export type RunPreflightInput = {
@@ -39,7 +39,7 @@ export function preflightRun(file: string, input: RunPreflightInput): Promise<Ru
 }
 
 export type MapLaunchPreview = { previewId: string; title: string; message: string; expiresAt: number }
-export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'orchestrate'; chat: OrchestrateChat }
+export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'orchestrate'; agent: OrchestrateAgent }
 export type MapLaunchReceipt = { kind: 'accepted'; result: MapLaunchResult } | { kind: 'rejected' | 'uncertain'; message: string }
 
 async function launchPreview(url: string, command: RequestInit): Promise<MapLaunchPreview | LaunchRejection> {
@@ -59,11 +59,11 @@ export function previewMapLaunch(file: string, input: RunPreflightInput): Promis
 function isMapLaunchResult(value: unknown): value is MapLaunchResult {
   if (!value || typeof value !== 'object') return false
   if ('kind' in value && value.kind === 'native') return 'runId' in value && typeof value.runId === 'string' && value.runId.length > 0
-  if (!('kind' in value) || value.kind !== 'orchestrate' || !('chat' in value) || !value.chat || typeof value.chat !== 'object') return false
-  const chat = value.chat as Record<string, unknown>
-  return ['chatId', 'runId', 'name', 'model', 'thinking'].every(key => typeof chat[key] === 'string') &&
-    Number.isSafeInteger(chat.conversationId) && (chat.conversationId as number) > 0 &&
-    ['ready', 'aborting', 'releasing', 'release-unconfirmed', 'failed'].includes(String(chat.status))
+  if (!('kind' in value) || value.kind !== 'orchestrate' || !('agent' in value) || !value.agent || typeof value.agent !== 'object') return false
+  const agent = value.agent as Record<string, unknown>
+  return ['agentId', 'runId', 'name', 'model', 'thinking'].every(key => typeof agent[key] === 'string') &&
+    Number.isSafeInteger(agent.conversationId) && (agent.conversationId as number) > 0 &&
+    ['ready', 'aborting', 'releasing', 'release-unconfirmed', 'failed'].includes(String(agent.status))
 }
 
 async function mapLaunchReceipt(previewId: string, command?: RequestInit): Promise<MapLaunchReceipt> {

@@ -1,4 +1,4 @@
-//! S2/S3: the real manager's run tool and public Chat/context readback must
+//! S2/S3: the real manager's run tool and public Agent/context readback must
 //! agree with the authenticated peer. A successful terminal write is not input.
 use super::*;
 use crate::common::{HerdrFixture, read_json_lines, test_metadata_file};
@@ -13,11 +13,11 @@ const SPLIT: &str = r#"
 import { existsSync, watch, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-const { chatId, runId, database, nativeMap, commandId } = JSON.parse((await lines.next()).value);
-const send = frame => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n');
-const receipt = { launchId:chatId, callId:`scheduler:${chatId}`, conversationId:17, anchorConversationId:11 };
+const { agentId, runId, database, nativeMap, commandId } = JSON.parse((await lines.next()).value);
+const send = frame => process.stdout.write(JSON.stringify({ agentId, runId, ...frame }) + '\n');
+const receipt = { launchId:agentId, callId:`scheduler:${agentId}`, conversationId:17, anchorConversationId:11 };
 if (process.argv.includes('--map-launch')) {
-  send({ type:'mapLaunchResult', commandId, launchId:chatId, receipt });
+  send({ type:'mapLaunchResult', commandId, launchId:agentId, receipt });
 } else {
   writeFileSync(database, JSON.stringify({receipt}), {flag:'wx'});
   send({ type:'ready', pid:process.pid, conversationId:11, managerConversationId:17 });
@@ -39,7 +39,7 @@ if (process.argv.includes('--map-launch')) {
     check();
   });
   await waitFor('submit');
-  const submit = {type:'nativeSubmitNode', ...launch, chatId:started.value.chatId};
+  const submit = {type:'nativeSubmitNode', ...launch, agentId:started.value.agentId};
   const wrong = await call('wrong', {...submit, parent:{...parent, nodeId:'other'}});
   const first = await call('submit', {...submit, request:'replacement', expectedOutputs:['replacement'],
     input:{...launch.input, files:[]}});
@@ -48,7 +48,7 @@ if (process.argv.includes('--map-launch')) {
   if (existsSync('control')) {
     for (let index = 0; ; index++) {
       await waitFor('close-' + index);
-      const reply = await call('close-' + index, {type:'nativeCloseNode', parent, chatId:started.value.chatId});
+      const reply = await call('close-' + index, {type:'nativeCloseNode', parent, agentId:started.value.agentId});
       writeFileSync('result-' + index, JSON.stringify(reply));
     }
   }
@@ -102,7 +102,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
         import {writeFileSync, watch} from 'node:fs';
         watch('.', (_, file) => { if (file === 'exit') process.exit(0); });
         writeFileSync('agent', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
-            agentType:'omp', cwd:process.cwd()}));
+            harness:'omp', cwd:process.cwd()}));
         setTimeout(() => process.exit(1), 30000);
     "#).unwrap();
     fs::write(path("meta-data/task-options.toml"), fs::read_to_string(test_metadata_file()).unwrap()
@@ -114,19 +114,19 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     let server = setup.start().await;
     let addr = server.addr();
     let preview = post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await;
-    let chat = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
-    let manager = OwnedNode::open(&chat);
+    let agent = approve(&server, &launch_commit_path(&preview)).await["agent"].clone();
+    let manager = OwnedNode::open(&agent);
     let report = script_evidence(&setup, "agent").await;
-    let agent = OwnedNode::open(&report);
+    let node_process = OwnedNode::open(&report);
     let mut receiver = input_receiver::Receiver::start().await;
     let id = "owned-omp";
     let identity = json!({"sessionId":id,"kind":"launch_identity","data":report});
     body(post_json_over_tcp(addr, "/api/sessions/events", &identity.to_string()).await, 200);
-    let registration = ChatCredentials::register(addr, id, json!({"agentType":"omp","cwd":report["cwd"],
+    let registration = AgentCredentials::register(addr, id, json!({"harness":"omp","cwd":report["cwd"],
         "pid":report["pid"],"launch":{"launchId":report["launchId"]},"business":true,"inputPort":receiver.port()})).await;
     assert_eq!(registration.event(addr, "heartbeat", None).await.status, 200);
     let started = script_evidence(&setup, "started.json").await;
-    assert_eq!(started["value"]["chatId"], registration.chat_id, "{started}");
+    assert_eq!(started["value"]["agentId"], registration.agent_id, "{started}");
     let slot: Value = serde_json::from_slice(&fs::read(path("slot")).unwrap()).unwrap();
     let worker = OwnedNode::open(&json!({"pid":slot["generation"]}));
     assert_ne!(unsafe { TerminateProcess(worker.0.as_raw_handle(), 1) }, 0);
@@ -138,11 +138,11 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     // A same-process fork needs a new registration and proof of possession;
     // a stale heartbeat cannot make even the same host target actionable.
     assert_eq!(registration.event(addr, "unregister", None).await.status, 200);
-    let switched = ChatCredentials::register(addr, "fork", json!({
-        "agentType":"omp", "cwd":report["cwd"], "pid":report["pid"], "business":true,
+    let switched = AgentCredentials::register(addr, "fork", json!({
+        "harness":"omp", "cwd":report["cwd"], "pid":report["pid"], "business":true,
         "forkSources":[{"kind":"fork","sessionId":"fork","parentSessionId":id}]
     })).await;
-    assert_eq!(registration.chat_id, switched.chat_id);
+    assert_eq!(registration.agent_id, switched.agent_id);
     assert!(registration.token != switched.token);
     assert_eq!(registration.event(addr, "heartbeat", None).await.status, 401);
     fs::write(path("zone/close-0"), "").unwrap();
@@ -156,8 +156,8 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     fs::write(path("zone/close-1"), "").unwrap();
     assert!(crate::common::wait_until(WAIT, || path("held").exists()).await);
     assert_eq!(switched.event(addr, "unregister", None).await.status, 200);
-    let back = ChatCredentials::register(addr, id, json!({
-        "agentType":"omp", "cwd":report["cwd"], "pid":report["pid"], "business":true
+    let back = AgentCredentials::register(addr, id, json!({
+        "harness":"omp", "cwd":report["cwd"], "pid":report["pid"], "business":true
     })).await;
     assert_eq!(back.event(addr, "heartbeat", None).await.status, 200);
     fs::remove_file(path("hold")).unwrap();
@@ -187,7 +187,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
         }
         let receipt = script_evidence(&setup, &format!("result-{index}")).await;
         assert_eq!(receipt["ok"], index == 6, "{index}: {receipt}");
-        if index == 6 { agent.assert_exited().await; }
+        if index == 6 { node_process.assert_exited().await; }
         let effects = fs::read_to_string(path("effects")).unwrap_or_default();
         assert_eq!(effects, format!("{}\n", report["pid"]).repeat([0, 0, 1, 2, 3, 3][index - 2]));
     }
@@ -195,7 +195,7 @@ async fn p56_worker_loss_preserves_http_and_never_replays_node_close() {
     assert_eq!(fs::read_to_string(path("loads")).unwrap().lines().count(), 3);
     receiver.assert_empty();
     let last = current_worker();
-    release(server, chat, manager).await;
+    release(server, agent, manager).await;
     last.assert_exited().await;
 }
 
@@ -205,26 +205,26 @@ async fn split_dispatch_uses_the_started_attempt_and_current_receiver() {
         let setup = SchedulerFixture::with_driver(SPLIT);
         let host = HerdrFixture::new("split-dispatch");
         prepare(&setup, &host, end, !end);
-        let (server, chat, owner) = launch(&setup, &host).await;
+        let (server, agent, owner) = launch(&setup, &host).await;
         let started = script_evidence(&setup, "started.json").await;
         assert_eq!(started["ok"], true, "{started}");
-        let registration = &read_json_lines(&host.path().join("chat-registrations.jsonl"))[0];
+        let registration = &read_json_lines(&host.path().join("agent-registrations.jsonl"))[0];
         let session = registration["sessionId"].as_str().unwrap();
-        let old = host.chat_registration(session);
-        assert_eq!(started["value"]["chatId"], old.chat_id);
+        let old = host.agent_registration(session);
+        assert_eq!(started["value"]["agentId"], old.agent_id);
         assert_eq!(old.event(server.addr(), "unregister", None).await.status, 200);
         let mut receiver = input_receiver::Receiver::start().await;
-        let current = ChatCredentials::register(server.addr(), session, json!({
-            "agentType":if end {"pi"} else {"omp"}, "cwd":setup.fixture.path("zone"),
+        let current = AgentCredentials::register(server.addr(), session, json!({
+            "harness":if end {"pi"} else {"omp"}, "cwd":setup.fixture.path("zone"),
             "inputPort":receiver.port(), "business":!end,
         })).await;
-        assert_eq!(current.chat_id, old.chat_id);
+        assert_eq!(current.agent_id, old.agent_id);
         fs::write(setup.fixture.path("zone/submit"), "").unwrap();
         let request = receiver.next().await.accept(&current);
         let result = script_evidence(&setup, "outcomes.json").await;
         for stage in ["first", "replay"] {
             assert_eq!(result[stage]["ok"], true, "{result}");
-            assert_eq!(result[stage]["value"]["chatId"], current.chat_id);
+            assert_eq!(result[stage]["value"]["agentId"], current.agent_id);
         }
         assert_eq!(request["sessionId"], session);
         let input = &request["input"];
@@ -241,7 +241,7 @@ async fn split_dispatch_uses_the_started_attempt_and_current_receiver() {
         assert_eq!(payload["outputRule"], json!([]));
         receiver.assert_empty();
         assert!(!host.calls().iter().any(|call| matches!(call["kind"].as_str(), Some("connect_input" | "agent_prompt"))));
-        release(server, chat, owner).await;
+        release(server, agent, owner).await;
     }
 }
 
@@ -257,7 +257,7 @@ async fn split_dispatch_keeps_rejected_and_unknown_results_without_replay() {
         let host = HerdrFixture::new("node-receipt");
         host.set_behavior(behavior);
         prepare(&setup, &host, end, end);
-        let (server, chat, owner) = launch(&setup, &host).await;
+        let (server, agent, owner) = launch(&setup, &host).await;
         let started = script_evidence(&setup, "started.json").await;
         assert_eq!(started["ok"], true, "{started}");
         assert!(read_json_lines(&host.path().join("submitted.jsonl")).is_empty());
@@ -266,17 +266,17 @@ async fn split_dispatch_keeps_rejected_and_unknown_results_without_replay() {
         assert_eq!(result["wrong"]["error"]["code"], "orchestrate-operation-invalid");
         assert_eq!(result["first"]["ok"], false);
         let message = result["first"]["error"]["message"].as_str().unwrap();
-        assert!(message.contains("Chat started") && message.contains(reason), "{message}");
+        assert!(message.contains("Agent started") && message.contains(reason), "{message}");
         assert_eq!(result["replay"]["error"], result["first"]["error"]);
         let calls = host.calls();
         assert!(!calls.iter().any(|call| call["kind"] == "agent_prompt"));
         let inputs: Vec<_> = calls.iter().filter(|call| call["kind"] == "connect_input").collect();
         assert_eq!(inputs.len(), 1);
-        assert_eq!(inputs[0]["chatId"], started["value"]["chatId"]);
+        assert_eq!(inputs[0]["agentId"], started["value"]["agentId"]);
         assert_eq!(read_json_lines(&host.path().join("submitted.jsonl")).len(), submissions);
-        let history = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
-        assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["chatId"] == inputs[0]["chatId"]));
-        release(server, chat, owner).await;
+        let history = body(get_over_tcp(server.addr(), "/api/agents/history").await, 200);
+        assert!(history["sessions"].as_array().unwrap().iter().any(|row| row["agentId"] == inputs[0]["agentId"]));
+        release(server, agent, owner).await;
     }
 }
 
@@ -296,7 +296,7 @@ fn prepare(setup: &SchedulerFixture, host: &HerdrFixture, end: bool, skill: bool
     let tasks = setup.fixture.path("meta-data/tasks.json");
     let mut catalog: Value = serde_json::from_slice(&fs::read(&tasks).unwrap()).unwrap();
     catalog["tasks"][1]["prompt"] = json!(PROMPT);
-    if end { catalog["tasks"][1]["agent"] = json!("pi"); }
+    if end { catalog["tasks"][1]["harness"] = json!("pi"); }
     if skill { catalog["tasks"][1]["skill"] = json!("teach"); }
     fs::write(tasks, catalog.to_string()).unwrap();
     fs::write(setup.fixture.path("zone/brief.txt"), "owned material").unwrap();
@@ -312,14 +312,14 @@ async fn launch(setup: &SchedulerFixture, host: &HerdrFixture) -> (Backend, Valu
     fs::write(host.path().join("launch_endpoint.txt"), server.addr().to_string()).unwrap();
     let preview = post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
-    let chat = approve(&server, &launch_commit_path(&preview)).await["chat"].clone();
-    let owner = OwnedNode::open(&chat);
-    (server, chat, owner)
+    let agent = approve(&server, &launch_commit_path(&preview)).await["agent"].clone();
+    let owner = OwnedNode::open(&agent);
+    (server, agent, owner)
 }
 
-async fn release(server: Backend, chat: Value, owner: OwnedNode) {
-    let id = chat["chatId"].as_str().unwrap();
-    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":chat["runId"]}).to_string()).await, 200);
+async fn release(server: Backend, agent: Value, owner: OwnedNode) {
+    let id = agent["agentId"].as_str().unwrap();
+    body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":agent["runId"]}).to_string()).await, 200);
     owner.assert_exited().await;
 }
 
@@ -356,13 +356,13 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     let host = HerdrFixture::new("durable-external");
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    fixture.append_local(&format!("core.chat.pi-durable.native_workflow.module = '{workflow}'"));
+    fixture.append_local(&format!("core.agent.pi-durable.native_workflow.module = '{workflow}'"));
     let setup = SchedulerFixture::configured(fixture, source);
     prepare(&setup, &host, end, skill);
     host.set_behavior(behavior);
     let _provider = provider(&setup.fixture).await;
-    let (server, chat, owner) = launch(&setup, &host).await;
-    let ready = wait_for_view(&server, chat["chatId"].as_str().unwrap(), |view| message_texts(view).contains(&"dispatch returned")).await;
+    let (server, agent, owner) = launch(&setup, &host).await;
+    let ready = wait_for_view(&server, agent["agentId"].as_str().unwrap(), |view| message_texts(view).contains(&"dispatch returned")).await;
     let call = &ready["workflow"]["calls"][0];
     let node = &call["nodes"][0];
     assert_eq!(node["execution"]["kind"], if end { "end" } else { "external" }, "{}", ready["tools"]);
@@ -371,11 +371,11 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     assert_eq!(tool["isError"], failure.is_some(), "{tool}");
     if let Some(reason) = failure {
         let error = tool["errorText"].as_str().unwrap();
-        assert!(error.contains("Chat started") && error.contains(reason), "{error}");
+        assert!(error.contains("Agent started") && error.contains(reason), "{error}");
     } else {
         let receipt: Value = serde_json::from_str(tool["resultText"].as_str().unwrap()).unwrap();
         assert_eq!(receipt["attemptId"], node["attemptId"]);
-        assert_eq!(receipt["chatId"], node["execution"]["chatId"]);
+        assert_eq!(receipt["agentId"], node["execution"]["agentId"]);
     }
     let submitted = read_json_lines(&host.path().join("submitted.jsonl"));
     assert_eq!(submitted.len(), if failure == Some("rejected: controlled refusal") { 0 } else { 1 });
@@ -383,8 +383,8 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     let inputs: Vec<_> = calls.iter().filter(|c| c["kind"] == "connect_input").collect();
     assert_eq!(inputs.len(), 1, "{}", ready["tools"]);
     assert!(!calls.iter().any(|c| c["kind"] == "agent_prompt"));
-    assert_eq!(inputs[0]["chatId"], node["execution"]["chatId"]);
-    assert_eq!(inputs[0]["agentType"], if end { "pi" } else { "omp" });
+    assert_eq!(inputs[0]["agentId"], node["execution"]["agentId"]);
+    assert_eq!(inputs[0]["harness"], if end { "pi" } else { "omp" });
     let input = &inputs[0]["input"];
     let text = if skill {
         assert_eq!(input["name"], "teach");
@@ -400,26 +400,26 @@ async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>
     assert_eq!(payload["input"], format!("{WORK}\n\nParent Map request:\n{REQUEST}"));
     assert_eq!(payload["files"][0]["id"], "evidence");
     assert_eq!(fs::read_to_string(payload["files"][0]["path"].as_str().unwrap()).unwrap(), "owned material");
-    let registration = &read_json_lines(&host.path().join("chat-registrations.jsonl"))[0];
-    let auth = ChatCredentials { chat_id: registration["chatId"].as_str().unwrap().into(), token: registration["token"].as_str().unwrap().into() };
-    let history = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
-    let saved = history["sessions"].as_array().unwrap().iter().find(|row| row["chatId"] == auth.chat_id).unwrap();
+    let registration = &read_json_lines(&host.path().join("agent-registrations.jsonl"))[0];
+    let auth = AgentCredentials { agent_id: registration["agentId"].as_str().unwrap().into(), token: registration["token"].as_str().unwrap().into() };
+    let history = body(get_over_tcp(server.addr(), "/api/agents/history").await, 200);
+    let saved = history["sessions"].as_array().unwrap().iter().find(|row| row["agentId"] == auth.agent_id).unwrap();
     let options = &saved["records"][0]["launchOptions"];
     assert_eq!(options["role"], if end { "standalone" } else { "node" });
     if skill { assert_eq!(options["skillArgs"], ARGS); }
     if end {
         for (action, request) in [
-            ("approve", json!({"chatId":auth.chat_id,"executionId":node["attemptId"],"source":"auto"})),
-            ("report", json!({"chatId":auth.chat_id,"body":"not node work","canComplete":true,"outputs":[]})),
+            ("approve", json!({"agentId":auth.agent_id,"executionId":node["attemptId"],"source":"auto"})),
+            ("report", json!({"agentId":auth.agent_id,"body":"not node work","canComplete":true,"outputs":[]})),
         ] {
             let response = auth.request(server.addr(), "POST", &format!("/api/workflow/node/{action}"), Some(&request.to_string())).await;
             assert_eq!(response.status, 401, "{action}: {}", response.body);
         }
     } else {
-        let context = body(auth.request(server.addr(), "POST", "/api/workflow/node/context", Some(&json!({"chatId":auth.chat_id}).to_string())).await, 200);
+        let context = body(auth.request(server.addr(), "POST", "/api/workflow/node/context", Some(&json!({"agentId":auth.agent_id}).to_string())).await, 200);
         assert_eq!(context["executionId"], node["attemptId"]);
         assert_eq!(context["runId"], call["callId"]);
         assert_eq!(context["nodeId"], "work");
     }
-    release(server, chat, owner).await;
+    release(server, agent, owner).await;
 }

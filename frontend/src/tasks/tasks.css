@@ -72,7 +72,7 @@
 .task-item__overview > * { min-width: 0; }
 .tasks .task-item__name { color: var(--nier-ink); font-size: 18px; line-height: 1.35; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
 .task-item__meta { display: flex; gap: 12px; margin: 7px 0 0; color: var(--task-muted); }
-.task-item__agent { color: var(--task-ink); font-weight: 600; }
+.task-item__harness { color: var(--task-ink); font-weight: 600; }
 .task-item__label, .task-item__model small { color: var(--nier-detail-label); font-size: 12px; }
 .task-item__model p, .task-item__suite p { margin: 3px 0; overflow-wrap: anywhere; }
 .task-item__model p { color: var(--task-ink); }

@@ -12,7 +12,7 @@ pub(crate) mod launch;
 pub(crate) mod native_status;
 
 pub(crate) use client::HerdrClient;
-pub use herdr_host::{AgentLaunchEffect, HerdrError};
+pub use herdr_host::{HarnessStartOutcome, HerdrError};
 pub(crate) use herdr_host::{AgentTarget, LaunchVerificationError, OwnerEvidence};
 pub use identity::NativeSession;
 pub(crate) use identity::read_existing_native;

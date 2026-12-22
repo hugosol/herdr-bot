@@ -56,10 +56,10 @@ it('shows read-only key/value pairs under their file paths, including when anoth
 it('keeps array members and nested lists together and distinguishes literal keys from paths', async () => {
   const quoted = 'quote"[0]\\name'
   const entries = [
-    { key: 'agents[0].id', value: 'omp' },
-    { key: 'agents[0].label', value: 'oh-my-pi' },
-    { key: 'agents[1].id', value: 'pi' },
-    { key: 'agents[1].label', value: 'Pi' },
+    { key: 'harnesses[0].id', value: 'omp' },
+    { key: 'harnesses[0].label', value: 'oh-my-pi' },
+    { key: 'harnesses[1].id', value: 'pi' },
+    { key: 'harnesses[1].label', value: 'Pi' },
     { key: 'models[0].thinking.omp[0]', value: 'low' },
     { key: 'models[0].thinking.omp[1]', value: 'high' },
     { key: 'core.values["group.label"]', value: 'literal dot' },
@@ -75,10 +75,10 @@ it('keeps array members and nested lists together and distinguishes literal keys
   render(<ConfigPanel />)
   await openFiles()
   const file = within(await screen.findByRole('region', { name: 'task-options.toml' }))
-  const agentsSummary = file.getByText('agents', { exact: true })
-  const agents = within(agentsSummary.closest('details')!)
+  const harnessesSummary = file.getByText('harnesses', { exact: true })
+  const harnesses = within(harnessesSummary.closest('details')!)
   for (const [index, id, label] of [['[0]', 'omp', 'oh-my-pi'], ['[1]', 'pi', 'Pi']]) {
-    const member = within(agents.getByText(index, { exact: true }).closest('details')!)
+    const member = within(harnesses.getByText(index, { exact: true }).closest('details')!)
     expect(member.getAllByRole('term').map(item => item.textContent)).toEqual(['id', 'label'])
     expect(member.getAllByRole('definition').map(item => item.textContent)).toEqual([id, label])
   }
@@ -93,11 +93,11 @@ it('keeps array members and nested lists together and distinguishes literal keys
     expect(file.getByText(key, { exact: true }).nextElementSibling?.textContent).toBe(value)
   }
   const user = userEvent.setup()
-  await user.click(agentsSummary)
-  expect(agents.getByText('oh-my-pi')).not.toBeVisible()
+  await user.click(harnessesSummary)
+  expect(harnesses.getByText('oh-my-pi')).not.toBeVisible()
   expect(thinking.getByText('high')).toBeVisible()
-  await user.click(agentsSummary)
-  expect(agents.getByText('oh-my-pi')).toBeVisible()
+  await user.click(harnessesSummary)
+  expect(harnesses.getByText('oh-my-pi')).toBeVisible()
 })
 
 it('places root values before groups without reordering mixed array members', async () => {
@@ -193,9 +193,9 @@ async function openSources(diagnostics: unknown[], configOnly = false) {
 
 it('marks both filled and unset startup requirements without adding blockers', async () => {
   const diagnostics = [
-    { ...source, key: 'core.chat.toolkit', sources: [['/bot/setup.toml', '"/*unset*/"']],
+    { ...source, key: 'core.agent.toolkit', sources: [['/bot/setup.toml', '"/*unset*/"']],
       comparison: { ...comparison, required: true, overridden: false, local: '"/*unset*/"', state: 'unset', effective: null } },
-    { ...source, key: 'core.chat.agents.pi', sources: [['/bot/setup.toml', '"/*unset*/"']],
+    { ...source, key: 'core.agent.harnesses.pi', sources: [['/bot/setup.toml', '"/*unset*/"']],
       comparison: { ...comparison, required: true, local: '"pi"', effective: '"pi"' } },
     { ...source, comparison },
   ]
@@ -204,7 +204,7 @@ it('marks both filled and unset startup requirements without adding blockers', a
   render(<ConfigPanel />)
   const group = within(await screen.findByRole('group', { name: '声明来源' }))
   expect(group.getByText('启动必需')).toBeVisible()
-  for (const key of ['core.chat.toolkit', 'core.chat.agents.pi']) {
+  for (const key of ['core.agent.toolkit', 'core.agent.harnesses.pi']) {
     const row = within(group.getByRole('group', { name: key }))
     expect(row.getByRole('img', { name: '启动必需' })).toHaveTextContent('*')
     expect(row.getByText('/bot/setup.toml')).not.toBeVisible()
@@ -213,7 +213,7 @@ it('marks both filled and unset startup requirements without adding blockers', a
   expect(optional.queryByRole('img', { name: '启动必需' })).not.toBeInTheDocument()
   expect(screen.queryByRole('group', { name: '阻止正常启动' })).not.toBeInTheDocument()
   await user.click(group.getByText('toolkit'))
-  const toolkit = within(group.getByRole('group', { name: 'core.chat.toolkit' }))
+  const toolkit = within(group.getByRole('group', { name: 'core.agent.toolkit' }))
   expect(toolkit.getByText('/bot/setup.toml')).toBeVisible()
   expect(toolkit.getByRole('img', { name: '启动必需' })).toBeVisible()
 })

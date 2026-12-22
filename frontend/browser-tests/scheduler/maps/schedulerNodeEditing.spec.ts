@@ -321,7 +321,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
     { raw: '  { "title": ', diagnostic: 'JSON' },
     { raw: JSON.stringify({ ...audit, id: 'do-not-override' }), diagnostic: '移除' },
     { raw: JSON.stringify({ ...audit, typo: true }), diagnostic: 'typo' },
-    { raw: JSON.stringify({ ...audit, implementation: { type: 'chat' } }), diagnostic: 'implementation' },
+    { raw: JSON.stringify({ ...audit, implementation: { type: 'agent' } }), diagnostic: 'implementation' },
     { raw: '[]', diagnostic: '对象' },
     { raw: 'null', diagnostic: '对象' },
   ]

@@ -80,13 +80,13 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let launch = fixture.launch(&server).await;
     assert_eq!(launch.status, 201, "{}", launch.body);
-    let chat: Value = serde_json::from_str(&launch.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&launch.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let event_path = format!("{CREATE}/{id}/events");
     let mut events = SseConnection::open(server.addr(), &event_path, &[]).await;
     let receipt = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId":chat["runId"], "requestId":"do-tools", "text":"Perform the prearranged operations."
+        "runId":agent["runId"], "requestId":"do-tools", "text":"Perform the prearranged operations."
     }).to_string()).await;
     assert_eq!(receipt.status, 202, "{}", receipt.body);
     let first = timeout(WAIT, captured.recv()).await.unwrap().unwrap();
@@ -145,7 +145,7 @@ async fn tools_execute_in_zone_and_reconnect_to_the_same_native_calls() {
     assert_eq!(tools[4]["path"], "missing.txt");
     assert_eq!(tools[4]["callId"], tools[0]["callId"]);
     assert_ne!(tools[4]["entryId"], tools[0]["entryId"]);
-    assert!(tools.iter().all(|tool| tool["conversationId"] == chat["conversationId"]));
+    assert!(tools.iter().all(|tool| tool["conversationId"] == agent["conversationId"]));
     assert_eq!(view(&server, id).await["tools"], final_view["tools"]);
     drop(events);
     let mut fresh = SseConnection::open(server.addr(), &event_path, &[]).await;

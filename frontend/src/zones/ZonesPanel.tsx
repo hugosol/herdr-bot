@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 
-import { ChatCreationDialog } from '../chats/ChatCreationDialog'
-import type { OrchestrateChat } from '../controllers/chatController'
+import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
+import type { OrchestrateAgent } from '../controllers/agentController'
 import { InspectorHeading } from '../app/InspectorHeading'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
@@ -58,7 +58,7 @@ export function ZonesPanel({
   watchFeed,
   onOrchestrateLaunched,
 }: {
-  onOrchestrateLaunched?: (chat: OrchestrateChat) => void
+  onOrchestrateLaunched?: (agent: OrchestrateAgent) => void
   active: boolean
   watchFeed?: ZoneWatchFeed
 }) {
@@ -90,8 +90,8 @@ export function ZonesPanel({
     element.showModal()
     return () => { element.close(); if (trigger?.isConnected) trigger.focus({ preventScroll: true }) }
   }, [removeTarget])
-  // 从这一行的 zone 打开发起 Chat 弹窗；弹窗自身负责 Task、名称预览与创建阶段。
-  const [chatZone, setChatZone] = useState<string | null>(null)
+  // 从这一行的 zone 打开发起 Agent 弹窗；弹窗自身负责 Task、名称预览与发起阶段。
+  const [agentZone, setAgentZone] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [creation, setCreation] = useState<ZoneCreation>({ available: false })
   const [pending, setPending] = useState<
@@ -381,7 +381,7 @@ export function ZonesPanel({
       <header className="nier-toolbar">
         <div>
           <h1 id="zone-title"><NierTitleText>Zone</NierTitleText></h1>
-          <p className="zones__intro">服务器上的工作目录，连接文件、Git 与 Chat。</p>
+          <p className="zones__intro">服务器上的工作目录，连接文件、Git 与 Agent。</p>
         </div>
         <div className="nier-toolbar-actions">
           <NierButton
@@ -497,13 +497,13 @@ export function ZonesPanel({
                   </button>
                   <div className="zone-item__actions">
                     <NierButton
-                      data-testid="zone-create-chat"
-                      aria-label={`从 ${registration.path} 发起 Chat`}
-                      title={`从 ${registration.path} 发起 Chat`}
+                      data-testid="zone-launch-agent"
+                      aria-label={`从 ${registration.path} 发起 Agent`}
+                      title={`从 ${registration.path} 发起 Agent`}
                       disabled={pending !== null}
-                      onClick={() => setChatZone(registration.id)}
+                      onClick={() => setAgentZone(registration.id)}
                     >
-                      发起 Chat
+                      发起 Agent
                     </NierButton>
                     <NierButton
                       variant="danger"
@@ -535,7 +535,7 @@ export function ZonesPanel({
             </p>
             <label className="zone-form__label" htmlFor="zone-id">zone ID</label>
             <input id="zone-id" data-testid="zone-id" className="zone-form__input" value={zoneId} onChange={event => setZoneId(event.target.value)} disabled={pending !== null} placeholder="namespace/name" aria-describedby="zone-id-help" />
-            <p id="zone-id-help">填写唯一稳定 ID，建议 namespace/name；Map 与 Chat/Run 引用 ID，不引用本机路径。</p>
+            <p id="zone-id-help">填写唯一稳定 ID，建议 namespace/name；Map 与 Agent/Run 引用 ID，不引用本机路径。</p>
             <label className="zone-form__label" htmlFor="zone-path">
               服务器目录路径
             </label>
@@ -660,8 +660,8 @@ export function ZonesPanel({
         </dialog>
       )}
 
-      {chatZone !== null && (
-        <ChatCreationDialog zone={chatZone} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setChatZone(null)} />
+      {agentZone !== null && (
+        <AgentLaunchDialog zone={agentZone} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setAgentZone(null)} />
       )}
     </section>
   )

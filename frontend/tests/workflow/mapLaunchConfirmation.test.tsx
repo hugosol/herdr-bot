@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MapLaunchConfirmation } from '../../src/workflow/launch/MapLaunchConfirmation'
 
 const preview = () => ({ previewId: 'owned-preview', title: '确认 Map 发起', message: '仅在隔离目录执行\n输入：original', expiresAt: Date.now() + 60_000 })
-const orchestrate = { kind: 'orchestrate', chat: { chatId: 'owned-chat', runId: 'owned-process', conversationId: 7, name: 'Manager', model: 'fixture/model', thinking: 'off', status: 'ready' } }
+const orchestrate = { kind: 'orchestrate', agent: { agentId: 'owned-agent', runId: 'owned-process', conversationId: 7, name: 'Manager', model: 'fixture/model', thinking: 'off', status: 'ready' } }
 afterEach(() => { vi.unstubAllGlobals() })
 
 it('submits the approved preview once and opens the manager in orchestrate', async () => {

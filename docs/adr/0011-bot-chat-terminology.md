@@ -1,9 +1,9 @@
 # Bot 表示预设，Chat 表示实际对话
 
-- 状态：accepted；预设命名及其契约名称已被替代
+- 状态：accepted；预设和对话的命名及相关契约名称已被替代
 - 日期：2026-10-23
 
-> [ADR 0012](0012-rename-bot-preset-to-task.md) 将发起 Chat 的预设改称 Task，并替代相关接口、配置和占位符命名。[ADR 0013](0013-rename-node-template-to-bot.md) 将 Bot 用于跨 Map 共享的业务能力。Chat 仍指实际对话。现行术语见[术语表](../../GLOSSARY.md)；下文保留原决策。
+> [ADR 0012](0012-rename-bot-preset-to-task.md) 将发起 Chat 的预设改称 Task，并替代相关接口、配置和占位符命名。[ADR 0013](0013-rename-node-template-to-bot.md) 将 Bot 用于跨 Map 共享的业务能力。[ADR 0032](0032-rename-chat-to-agent.md) 将 Chat 更名为 Agent，运行宿主称为 Harness。现行术语见[术语表](../../GLOSSARY.md)；下文保留原决策。
 
 ## 决策
 

@@ -5,7 +5,7 @@
 //!
 //! 会话事件接口（见 [`sessions`]）的写入侧是 `POST /api/sessions/events`：扩展上报会话的
 //! register / heartbeat / state / session / unregister。登记和 token 只存在进程内；后续 agent 请求必须
-//! 来自本机并携带有效 Chat 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
+//! 来自本机并携带有效 Agent 凭据。浏览器通过同一路径的只读长连接订阅公开状态，不读取 token。
 //! 在线与否只由服务端按**两个窗口**判定
 //! （缺省在线有效期 10 秒、离线保留期 30 秒，见 [`sessions::SessionPolicy`]）：后台维护把超过在线
 //! 有效期的会话翻为离线、把超过两个窗口之和的登记清除，两者都作为可见变化推给浏览器；离线登记在
@@ -39,7 +39,7 @@
 #[cfg(test)]
 extern crate self as herdr_bot;
 
-pub mod chats;
+pub mod agents;
 pub(crate) mod controllers;
 pub mod herdr;
 mod chief;
@@ -71,7 +71,7 @@ mod node;
 #[cfg(windows)]
 mod pi_durable;
 #[cfg(windows)]
-pub use pi_durable::history::InnerChatImport;
+pub use pi_durable::history::InnerAgentImport;
 pub mod zones;
 
 use std::io;
@@ -89,7 +89,7 @@ pub use config::{
     MdnsConfig, OperationBinding, Operations, SessionWindowSeconds, SessionsConfig, ShutdownConfig,
     StatusCacheTtlSeconds, ZonesConfig, SchedulerConfig, CollectWaitSeconds,
 };
-use chats::{history, resume};
+use agents::{history, resume};
 use zones::watch;
 use zones::git::{scheduler::GitScheduler, sync};
 
@@ -121,7 +121,7 @@ pub struct AppState {
     /// Default native history roots for Retro reference text (Pi, OMP).
     pub(crate) chief: Arc<chief::Authority>,
     pub(crate) delegations: Arc<chief_delegation::Delegations>,
-    /// Chief-rooted Chat topology projection; independent of resume records.
+    /// Chief-rooted Agent topology projection; independent of resume records.
     pub(crate) topology: Arc<chief_topology::Topology>,
     pub(crate) chief_reports: Arc<chief_reports::Reports>,
     /// 后端权威的关机倒计时：手动开始意图建立安排，到期由后端自己调用 [`PowerOff`]。
@@ -136,7 +136,7 @@ pub struct AppState {
     /// Task：由后端以文件持久保存，电脑与手机共享同一份。
     ///
     /// 与固定操作、关机路径完全解耦：Task 管理只读取与写入 Task 存储文件，不执行任何脚本、
-    /// 不创建也不关闭 Chat。
+    /// 不创建也不关闭 Agent。
     pub tasks: Arc<tasks::Tasks>,
     pub suites: Arc<suites::Suites>,
     /// Service-owned Map root, never derived from zone or request data.
@@ -152,12 +152,12 @@ pub struct AppState {
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
     pub(crate) herdr: Arc<herdr::HerdrClient>,
-    /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次创建，不是 Chat 列表。
-    pub chat_creations: Arc<chats::ChatCreations>,
+    /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次发起，不是 Agent 列表。
+    pub agent_launches: Arc<agents::AgentLaunches>,
     #[cfg(windows)]
     pi_durable: Arc<pi_durable::Runtime>,
     pub(crate) launches: Arc<herdr::launch::Launches>,
-    /// 同一历史 Chat 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
+    /// 同一历史 Agent 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
     pub(crate) resume_default: Option<config::ResumeDefault>,
     /// 父目录未配置或引用无效时只禁用新建，不影响登记与浏览。
@@ -187,11 +187,11 @@ impl AppState {
         self
     }
 
-    async fn authorize_agent(&self, chat_id: &str) -> Result<tokio::sync::MutexGuard<'_, ()>, sessions::SessionEventError> {
-        let auth = self.agent.as_ref().filter(|auth| auth.chat_id == chat_id)
+    async fn authorize_agent(&self, agent_id: &str) -> Result<tokio::sync::MutexGuard<'_, ()>, sessions::SessionEventError> {
+        let auth = self.agent.as_ref().filter(|auth| auth.agent_id == agent_id)
             .ok_or(sessions::SessionEventError::InvalidCredentials)?;
         let membership = self.chief.membership.lock().await;
-        self.sessions.recheck(chat_id, auth.stamp).await?;
+        self.sessions.recheck(agent_id, auth.stamp).await?;
         Ok(membership)
     }
 
@@ -199,7 +199,7 @@ impl AppState {
         self.agent.as_deref().expect("agent-only caller")
     }
 
-    fn caller_chat(&self) -> &str { &self.caller().chat_id }
+    fn caller_agent(&self) -> &str { &self.caller().agent_id }
     /// Attach the bound HTTP listener before launching workflow scripts or templated prompts.
     /// All router/state clones share one origin; a second attachment is rejected.
     pub fn attach_listener(&self, listener: &tokio::net::TcpListener) -> io::Result<()> {
@@ -372,7 +372,7 @@ pub fn try_prepared_app(
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
         herdr,
-        chat_creations: Arc::new(chats::ChatCreations::new()),
+        agent_launches: Arc::new(agents::AgentLaunches::new()),
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config, database)),
         resume_executions: Arc::new(resume::ResumeExecutions::default()),
@@ -418,8 +418,8 @@ pub fn try_prepared_app(
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
         // 历史与备忘沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
-        .route("/api/chats/history", get(controllers::chats_controller::get_history))
-        .route("/api/chats/history/memo", axum::routing::put(controllers::chats_controller::put_memo))
+        .route("/api/agents/history", get(controllers::agents_controller::get_history))
+        .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
         // zone 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/zones", get(controllers::zones_controller::list_zones).post(controllers::zones_controller::register_zone).put(controllers::zones_controller::rebind_zone).delete(controllers::zones_controller::unregister_zone))
@@ -463,7 +463,7 @@ pub fn try_prepared_app(
         // 新 zone 只使用配置的父目录与一个直接子目录名，客户端不能提交路径。
         .route("/api/zones/create", post(controllers::zones_controller::create_zone))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。
-        // Task 只写入后端存储文件，不执行脚本、不创建 Chat。
+        // Task 只写入后端存储文件，不执行脚本、不发起 Agent。
         .route(
             "/api/tasks",
             get(controllers::tasks_controller::list_tasks).post(controllers::tasks_controller::create_task),
@@ -474,12 +474,12 @@ pub fn try_prepared_app(
                 .put(controllers::tasks_controller::update_task)
                 .delete(controllers::tasks_controller::delete_task),
         )
-        // 从已登记 zone 创建 Chat：预览只生成名称与实例标识；创建请求返回后端拥有的生命周期，
-        // 之后由页面轮询同一次创建。请求只选择默认目标或按 zone 目录名匹配，不能指定任意名称。
+        // 从已登记 zone 发起 Agent：预览只生成名称与实例标识；创建请求返回后端拥有的生命周期，
+        // 之后由页面轮询同一次发起。请求只选择默认目标或按 zone 目录名匹配，不能指定任意名称。
         .route("/api/chief", get(controllers::chief_controller::get_current))
         .route("/api/chief/qualify", post(controllers::chief_controller::qualify))
         .route("/api/chief/locate", post(controllers::chief_controller::locate))
-        .route("/api/agent/chief/reports/{id}", get(controllers::chief_reports_controller::agent_get))
+        .route("/api/tools/chief/reports/{id}", get(controllers::chief_reports_controller::agent_get))
         .merge(controllers::chief_controller::definition_routes(state.clone()))
         .route("/api/chief/release", post(controllers::chief_controller::release))
         .route("/api/chief/delegations/preview", post(controllers::chief_delegation_controller::preview))
@@ -492,10 +492,10 @@ pub fn try_prepared_app(
         .route("/api/chief/reports/{id}/receive", post(controllers::chief_reports_controller::receive))
         .route("/api/chief/reports/{id}/resend", post(controllers::chief_reports_controller::resend))
         .route("/api/chief/reports/{id}/view", post(controllers::chief_reports_controller::view))
-        .route("/api/chats/resume", post(controllers::chats_controller::post_resume))
-        .route("/api/chats/preview", post(controllers::chats_controller::preview_chat))
-        .route("/api/chats", post(controllers::chats_controller::create_chat))
-        .route("/api/chats/{id}", get(controllers::chats_controller::get_chat_creation))
+        .route("/api/agents/resume", post(controllers::agents_controller::post_resume))
+        .route("/api/agents/preview", post(controllers::agents_controller::preview_agent))
+        .route("/api/agents", post(controllers::agents_controller::launch_agent))
+        .route("/api/agents/{launchId}", get(controllers::agents_controller::get_agent_launch))
         // 只读浏览：整树一次读取、单目录读取、单文件读取。三者都从登记根重新核对边界。
         // 整树读取对 Git zone 应用 Git 原生忽略规则；单目录入口保留给直接调用者。
         .route("/api/zones/tree", get(controllers::zone_browser_controller::read_zone_tree))

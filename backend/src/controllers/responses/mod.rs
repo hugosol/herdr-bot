@@ -1,5 +1,5 @@
 //! Domain-specific HTTP conversions, separate from domain implementations.
-pub(crate) mod chats;
+pub(crate) mod agents;
 pub(crate) mod chief;
 pub(crate) mod chief_delegation;
 pub(crate) mod chief_reports;

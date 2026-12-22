@@ -12,7 +12,7 @@ import './sessions/sessions.css'
 import './tasks/tasks.css'
 import './app/nier.css'
 import './app/workbench.css'
-import './chats/chat-creation.css'
+import './agents/agent-launch.css'
 
 const root = document.getElementById('root')
 if (!root) {

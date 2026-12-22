@@ -48,11 +48,11 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let response = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId": chat["runId"], "requestId":"proxy-input", "text":"proxy input"
+        "runId": agent["runId"], "requestId":"proxy-input", "text":"proxy input"
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     timeout(WAIT, tunnels.recv()).await.unwrap().expect("proxy received model tunnel");
@@ -87,9 +87,9 @@ async fn portable_durable_needs_global_proxy_support_only_for_configured_proxies
     let server = TestServer::start(&config).await;
     let response = fixture.launch(&server).await;
     assert_eq!(response.status, 201, "{}", response.body);
-    let chat: Value = serde_json::from_str(&response.body).unwrap();
-    assert_eq!(chat["status"], "ready");
-    let process = OwnedNode::open(&chat);
+    let agent: Value = serde_json::from_str(&response.body).unwrap();
+    assert_eq!(agent["status"], "ready");
+    let process = OwnedNode::open(&agent);
     drop(server);
     process.assert_exited().await;
 
@@ -110,7 +110,7 @@ async fn malformed_proxy_is_not_treated_as_disabled() {
     let failed = expect_launch_failure(&fixture, &server, "proxy-configuration").await;
     assert!(failed["failure"]["message"].as_str().unwrap().contains("core.server.proxy"));
     assert!(!failed.to_string().contains("private-value"));
-    assert!(!fixture.durable_root().join(failed["chatId"].as_str().unwrap()).exists());
+    assert!(!fixture.durable_root().join(failed["agentId"].as_str().unwrap()).exists());
     drop(server);
     fixture.close().await;
 }

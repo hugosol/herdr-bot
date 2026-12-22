@@ -18,10 +18,10 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy)]
 pub enum Recipient<'a> {
-    Chat(&'a str),
+    Agent(&'a str),
     /// Business admission only. Callers remain responsible for role authorization.
     Business(&'a str),
-    Session { agent_type: &'a str, session_id: &'a str },
+    Session { harness: &'a str, session_id: &'a str },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,8 +63,8 @@ pub(crate) enum Input<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Message<'a> {
-    chat_id: &'a str,
-    agent_type: &'a str,
+    agent_id: &'a str,
+    harness: &'a str,
     session_id: &'a str,
     input: Input<'a>,
 }
@@ -84,9 +84,9 @@ impl SessionsState {
         let row = match destination {
             Destination::Launch(stamp) => inner.rows.get(&stamp.generation).filter(|row| row.stamp == stamp),
             Destination::Current(recipient) => match recipient {
-                Recipient::Chat(id) => inner.target_row(id),
+                Recipient::Agent(id) => inner.target_row(id),
                 Recipient::Business(id) => inner.business_row(id),
-                Recipient::Session { agent_type, session_id } => inner.rows.values().find(|row| row.is_native(agent_type, session_id)),
+                Recipient::Session { harness, session_id } => inner.rows.values().find(|row| row.is_native(harness, session_id)),
             },
         }?;
         self.policy.is_online(row.last_seen, self.now()).then_some(row)
@@ -121,18 +121,18 @@ impl SessionsState {
 
     async fn deliver(&self, destination: Destination<'_>, input: Input<'_>, authorize: impl FnOnce() -> bool) -> Result<Receipt, InputError> {
         use InputError::*;
-        let (address, stamp, key, chat_id, agent_type, session_id) = {
+        let (address, stamp, key, agent_id, harness, session_id) = {
             let inner = self.inner.lock().await;
             let row = self.recipient(&inner, destination).ok_or(Unavailable)?;
             let port = row.input_port.ok_or(Unavailable)?;
             (SocketAddrV4::new(Ipv4Addr::LOCALHOST, port.get()), row.stamp, Sha256::digest(&row.token),
-                row.chat_id.clone(), row.agent_type.clone(), row.session_id.clone())
+                row.agent_id.clone(), row.harness.clone(), row.session_id.clone())
         };
         let cipher = Aes256Gcm::new(&key);
         let mut nonce = [0; 12];
         OsRng.try_fill_bytes(&mut nonce).map_err(|_| Rejected)?;
         let mut envelope = Envelope(nonce.to_vec());
-        serde_json::to_writer(&mut envelope, &Message { chat_id: &chat_id, agent_type: &agent_type, session_id: &session_id, input })
+        serde_json::to_writer(&mut envelope, &Message { agent_id: &agent_id, harness: &harness, session_id: &session_id, input })
             .map_err(|_| Rejected)?;
         let Envelope(mut body) = envelope;
         let tag = cipher.encrypt_in_place_detached((&nonce).into(), b"connect-bot/input/v1", &mut body[12..])

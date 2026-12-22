@@ -25,7 +25,7 @@ function fixture(t) {
     });
     writeFileSync('ls', `console.log(require('node:fs').readFileSync('layout', 'utf8'))`);
     writeFileSync('do', `require('node:fs').appendFileSync('actions', process.argv[2] + '\\n')`);
-    return { agent: 'pi', cwd: join(dir, 'work'), args: [], env: {}, title: 'Test' };
+    return { harness: 'pi', cwd: join(dir, 'work'), args: [], env: {}, title: 'Test' };
 }
 
 function installAgent(t) {
@@ -91,7 +91,7 @@ async function withTerminal(t, mode, check, adapter = host) {
     }
 }
 
-test('portable App proves the agent PID separately from the PTY bootstrap', async t => {
+test('portable App proves the harness PID separately from the PTY bootstrap', async t => {
     const root = mkdtempSync(join(tmpdir(), 'portable host #'));
     t.after(() => rmSync(root, { recursive: true }));
     await buildAgentHost(root);

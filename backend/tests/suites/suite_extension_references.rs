@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, sync::Arc};
 
 fn task() -> Task {
-    serde_json::from_value(json!({"id":"task-1","name":"Web","agent":"pi","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"web-pi"})).unwrap()
+    serde_json::from_value(json!({"id":"task-1","name":"Web","harness":"pi","taskType":"normal","model":"default","thinking":"default","skill":null,"prompt":"","suite":"web-pi"})).unwrap()
 }
 
 fn runtime(root: &TempDir) -> Tasks {
@@ -93,7 +93,7 @@ fn pi_native_sources_and_mcp_use_the_package_base_without_touching_user_configur
 
 #[test]
 fn no_selection_does_not_need_package_storage_or_output_directories() {
-    use herdr_bot::tasks::Agent;
+    use herdr_bot::tasks::Harness;
     let root = TempDir::new("no Suite selection");
     fs::write(root.path().join("packages"), "not a directory").unwrap();
     fs::write(root.path().join("generated"), "not a directory").unwrap();
@@ -103,7 +103,7 @@ fn no_selection_does_not_need_package_storage_or_output_directories() {
     let pi = tasks.prepare_environment(&selected, root.path()).unwrap();
     assert_eq!(values(&pi, "--extension").collect::<Vec<_>>(), ["builtin:mcp", "builtin:tool-search", "builtin:codemode"]);
     assert!(!pi.iter().any(|arg| arg == "--pi-suite-config" || arg == "--no-skills"));
-    selected.agent = Agent::Omp;
+    selected.harness = Harness::Omp;
     assert!(tasks.prepare_environment(&selected, root.path()).unwrap().is_empty());
     selected.env.suite = Some("selected".to_owned());
     assert!(tasks.prepare_environment(&selected, root.path()).is_err());
@@ -111,29 +111,29 @@ fn no_selection_does_not_need_package_storage_or_output_directories() {
 
 #[test]
 fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role() {
-    use herdr_bot::tasks::{Agent, catalog::ExecutionRole};
+    use herdr_bot::tasks::{Harness, catalog::ExecutionRole};
     let root = TempDir::new("fixed connect launch boundary");
     let directory = root.path().join("packages");
     write_suite(&directory, "web-omp", json!({"name":"Selected", "harness":"omp"}));
     write_suite(&directory, "web-pi", json!({"name":"Selected", "harness":"pi", "codemode":"on"}));
     let runtime = runtime(&root);
-    for (agent, compatible) in [(Agent::Omp, "web-omp"), (Agent::Pi, "web-pi")] {
+    for (harness, compatible) in [(Harness::Omp, "web-omp"), (Harness::Pi, "web-pi")] {
         for suite in [None, Some(compatible)] {
             let mut selected = task();
-            selected.agent = agent;
+            selected.harness = harness;
             selected.env.suite = suite.map(str::to_owned);
             for role in [ExecutionRole::Standalone, ExecutionRole::Manager, ExecutionRole::Node] {
                 let mut preset = runtime.catalog().unwrap().resolve_for_role(&selected, role).unwrap();
                 preset.env.suite_args = runtime.prepare_environment(&selected, root.path()).unwrap();
-                let connect = preset.env.extensions.iter().find(|extension| extension.id == format!("{}-connect-bot", agent.label())).unwrap();
+                let connect = preset.env.extensions.iter().find(|extension| extension.id == format!("{}-connect-bot", harness.label())).unwrap();
                 let expected = connect.entrypoint.to_string_lossy().into_owned();
-                let args = herdr_bot::chats::agent_launch_args(&preset.env, None);
+                let args = herdr_bot::agents::agent_launch_args(&preset.env, None);
                 assert_eq!(args.windows(2).filter(|pair| pair[0] == "--extension" && pair[1] == expected).count(), 1,
-                    "{agent:?} {suite:?} {role:?}: {args:?}");
-                assert!(preset.env.extensions.iter().all(|extension| extension.agent == agent));
+                    "{harness:?} {suite:?} {role:?}: {args:?}");
+                assert!(preset.env.extensions.iter().all(|extension| extension.harness == harness));
                 for extension in &preset.env.extensions {
-                    if extension.id.ends_with("-node-chat") { assert_eq!(role, ExecutionRole::Node); }
-                    assert!(!extension.id.ends_with("-manager-chat"), "retired manager role must not be loaded");
+                    if extension.id.ends_with("-node-agent") { assert_eq!(role, ExecutionRole::Node); }
+                    assert!(!extension.id.ends_with("-manager-agent"), "retired manager role must not be loaded");
                 }
             }
         }

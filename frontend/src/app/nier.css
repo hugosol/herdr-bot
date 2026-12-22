@@ -14,7 +14,7 @@ body {
   text-shadow: 4px 3px rgb(63 61 54 / 14%);
 }
 .layout-content .nier-page-title { margin: 0 0 24px; }
-.panel:has(> :is(#panel-sessions, #panel-trigger):not([hidden])),
+.panel:has(> :is(#panel-agent, #panel-trigger):not([hidden])),
 .panel:has(> #panel-files:not([hidden]) .zones--register) {
   width: min(100%, 72rem);
   margin-block: 0;

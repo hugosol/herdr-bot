@@ -1,6 +1,6 @@
 //! Hand-maintained option metadata. Each operation loads one complete, validated snapshot.
 //! No generated defaults, watcher, or stale-cache fallback.
-use crate::tasks::{Agent, Task, TaskError, TaskType};
+use crate::tasks::{Harness, Task, TaskError, TaskType};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,15 +11,15 @@ use std::{
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
-    pub agents: Vec<AgentOption>,
+    pub harnesses: Vec<HarnessOption>,
     pub models: Vec<ModelOption>,
     pub skills: Vec<SkillOption>,
     pub extensions: Vec<ExtensionOption>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct AgentOption {
-    pub id: Agent,
+pub struct HarnessOption {
+    pub id: Harness,
     pub label: String,
 }
 #[derive(Debug, Deserialize, Serialize)]
@@ -43,7 +43,7 @@ pub struct SkillOption {
 pub struct ExtensionOption {
     pub id: String,
     pub label: String,
-    pub agent: Agent,
+    pub harness: Harness,
     pub kind: ExtensionKind,
     #[serde(default)]
     pub entrypoint: PathBuf,
@@ -59,7 +59,7 @@ pub enum ExtensionKind {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskOptions {
-    agents: Vec<String>,
+    harnesses: Vec<String>,
     models: Vec<String>,
     thinking: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     skills: Vec<String>,
@@ -106,13 +106,13 @@ impl From<ExecutionRole> for ExtensionScope {
 impl ExtensionScope {
     pub(crate) fn with_chief_report(self) -> Self { Self { chief_report: true, ..self } }
 
-    pub(crate) fn required_ids(self, agent: Agent) -> impl Iterator<Item = &'static str> {
+    pub(crate) fn required_ids(self, harness: Harness) -> impl Iterator<Item = &'static str> {
         FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
             if !capability.enabled(self) { return None; }
-            match agent {
-                Agent::Omp => Some(omp),
-                Agent::Pi => Some(pi),
-                Agent::PiDurable => None,
+            match harness {
+                Harness::Omp => Some(omp),
+                Harness::Pi => Some(pi),
+                Harness::PiDurable => None,
             }
         })
     }
@@ -124,9 +124,9 @@ enum FixedCapability { Manager, Node, Chief, ChiefReport }
 // Manager and Chief remain mapped only so older metadata entries cannot fall
 // through as generic fixed extensions. They never apply to a scope.
 const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
-    (FixedCapability::Manager, "omp-manager-chat", "pi-manager-chat"),
-    (FixedCapability::Node, "omp-node-chat", "pi-node-chat"),
-    (FixedCapability::Chief, "omp-chief-chat", "pi-chief-chat"),
+    (FixedCapability::Manager, "omp-manager-agent", "pi-manager-agent"),
+    (FixedCapability::Node, "omp-node-agent", "pi-node-agent"),
+    (FixedCapability::Chief, "omp-chief-agent", "pi-chief-agent"),
     (FixedCapability::ChiefReport, "omp-chief-report", "pi-chief-report"),
 ];
 
@@ -157,7 +157,7 @@ impl Catalog {
                 (ExecutionRole::Standalone.into(), "standalone"),
                 (ExecutionRole::Node.into(), "node"),
                 (ExtensionScope::from(ExecutionRole::Standalone).with_chief_report(), "chief-delegated"),
-            ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.agent, scope).then_some(name)).collect();
+            ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.harness, scope).then_some(name)).collect();
             if roles.is_empty() { continue; }
             options.push(FixedExtensionOption { extension, roles });
         }
@@ -216,8 +216,8 @@ impl Catalog {
             Ok(())
         }
         identifiers(
-            self.agents.iter().map(|v| (v.id.label(), v.label.as_str())),
-            "agent",
+            self.harnesses.iter().map(|v| (v.id.label(), v.label.as_str())),
+            "harness",
         )?;
         identifiers(
             self.models
@@ -237,8 +237,8 @@ impl Catalog {
                 .map(|v| (v.id.as_str(), v.label.as_str())),
             "extension",
         )?;
-        if self.agents.is_empty() {
-            return Err("agents 不能为空".into());
+        if self.harnesses.is_empty() {
+            return Err("harnesses 不能为空".into());
         }
         if !self.models.iter().any(|v| v.id == "default") {
             return Err("models 缺少 default".into());
@@ -258,11 +258,11 @@ impl Catalog {
                 return Err(format!("model {} 需要完整 provider/model 映射", model.id));
             }
             if model.thinking.is_empty() {
-                return Err(format!("model {} 缺少 agent 适用关系", model.id));
+                return Err(format!("model {} 缺少 harness 适用关系", model.id));
             }
-            for (agent, levels) in &model.thinking {
-                if !self.agents.iter().any(|v| v.id.label() == agent) {
-                    return Err(format!("model {} 引用未知 agent {agent}", model.id));
+            for (harness, levels) in &model.thinking {
+                if !self.harnesses.iter().any(|v| v.id.label() == harness) {
+                    return Err(format!("model {} 引用未知 harness {harness}", model.id));
                 }
                 let mut seen = BTreeSet::new();
                 for level in levels {
@@ -272,7 +272,7 @@ impl Catalog {
                         || !seen.insert(level)
                     {
                         return Err(format!(
-                            "model {} / {agent} thinking 非法或重复：{level:?}",
+                            "model {} / {harness} thinking 非法或重复：{level:?}",
                             model.id
                         ));
                     }
@@ -287,61 +287,61 @@ impl Catalog {
             }
         }
         for extension in &self.extensions {
-            if extension.agent == Agent::PiDurable {
+            if extension.harness == Harness::PiDurable {
                 return Err(format!("pi-durable 不支持扩展 {}", extension.id));
             }
-            if let Some((agent, _)) = extension.capability() {
-                if extension.agent != agent || extension.kind != ExtensionKind::Fixed {
-                    return Err(format!("角色扩展 {} 必须属于对应 agent 且为固定扩展", extension.id));
+            if let Some((harness, _)) = extension.capability() {
+                if extension.harness != harness || extension.kind != ExtensionKind::Fixed {
+                    return Err(format!("角色扩展 {} 必须属于对应 harness 且为固定扩展", extension.id));
                 }
             }
-            if !self.agents.iter().any(|v| v.id == extension.agent) {
+            if !self.harnesses.iter().any(|v| v.id == extension.harness) {
                 return Err(format!(
-                    "extension {} 引用未知 agent {}",
+                    "extension {} 引用未知 harness {}",
                     extension.id,
-                    extension.agent.label()
+                    extension.harness.label()
                 ));
             }
             // A missing entrypoint is an item-local availability failure. Strict
             // launch rejects it below; Resume can skip it without losing peers.
         }
-        for agent in &self.agents {
-            if agent.id == Agent::PiDurable { continue; }
+        for harness in &self.harnesses {
+            if harness.id == Harness::PiDurable { continue; }
             if !self
                 .extensions
                 .iter()
-                .any(|v| v.agent == agent.id && v.kind == ExtensionKind::Fixed)
+                .any(|v| v.harness == harness.id && v.kind == ExtensionKind::Fixed)
             {
-                return Err(format!("agent {} 缺少固定扩展", agent.id.label()));
+                return Err(format!("harness {} 缺少固定扩展", harness.id.label()));
             }
         }
         Ok(())
     }
 
-    pub fn supported_thinking(&self, agent: Agent, model: &str) -> &[String] {
+    pub fn supported_thinking(&self, harness: Harness, model: &str) -> &[String] {
         self.models
             .iter()
             .find(|v| v.id == model)
-            .and_then(|v| v.thinking.get(agent.label()))
+            .and_then(|v| v.thinking.get(harness.label()))
             .map(Vec::as_slice)
             .unwrap_or(&[])
     }
 
     pub fn validate_selection(
         &self,
-        agent: Agent,
+        harness: Harness,
         model: &str,
         thinking: &str,
         skill: Option<&str>,
     ) -> Result<(), TaskError> {
-        if !self.agents.iter().any(|v| v.id == agent) {
-            return Err(TaskError::UnknownAgent(agent.label().into()));
+        if !self.harnesses.iter().any(|v| v.id == harness) {
+            return Err(TaskError::UnknownHarness(harness.label().into()));
         }
         let selected = self
             .models
             .iter()
             .find(|v| v.id == model)
-            .filter(|v| v.id == "default" || v.thinking.contains_key(agent.label()))
+            .filter(|v| v.id == "default" || v.thinking.contains_key(harness.label()))
             .ok_or_else(|| TaskError::UnknownModel(model.into()))?;
         if selected.id == "default" && thinking != "default" {
             return Err(TaskError::ThinkingRequiresDefaultModel);
@@ -355,20 +355,20 @@ impl Catalog {
                 return Err(TaskError::UnknownThinking(thinking.into()));
             }
             if !self
-                .supported_thinking(agent, model)
+                .supported_thinking(harness, model)
                 .iter()
                 .any(|v| v == thinking)
             {
                 return Err(TaskError::ThinkingUnsupported {
-                    agent,
+                    harness,
                     model: model.into(),
                     thinking: thinking.into(),
-                    supported: self.supported_thinking(agent, model).to_vec(),
+                    supported: self.supported_thinking(harness, model).to_vec(),
                 });
             }
         }
         if let Some(skill) = skill {
-            if agent == Agent::PiDurable { return Err(TaskError::DurableOptionsUnsupported); }
+            if harness == Harness::PiDurable { return Err(TaskError::DurableOptionsUnsupported); }
             if !self.skills.iter().any(|v| v.id == skill) {
                 return Err(TaskError::UnknownSkill(skill.into()));
             }
@@ -378,22 +378,22 @@ impl Catalog {
 
     pub fn options(&self) -> TaskOptions {
         let mut thinking = BTreeMap::new();
-        for agent in &self.agents {
+        for harness in &self.harnesses {
             let mut models = BTreeMap::new();
             for model in &self.models {
-                if model.id == "default" || model.thinking.contains_key(agent.id.label()) {
+                if model.id == "default" || model.thinking.contains_key(harness.id.label()) {
                     models.insert(
                         model.id.clone(),
-                        self.supported_thinking(agent.id, &model.id).to_vec(),
+                        self.supported_thinking(harness.id, &model.id).to_vec(),
                     );
                 }
             }
-            thinking.insert(agent.id.label().into(), models);
+            thinking.insert(harness.id.label().into(), models);
         }
         let labels = BTreeMap::from([
             (
-                "agents".into(),
-                self.agents
+                "harnesses".into(),
+                self.harnesses
                     .iter()
                     .map(|v| (v.id.label().into(), v.label.clone()))
                     .collect(),
@@ -414,7 +414,7 @@ impl Catalog {
             ),
         ]);
         TaskOptions {
-            agents: self.agents.iter().map(|v| v.id.label().into()).collect(),
+            harnesses: self.harnesses.iter().map(|v| v.id.label().into()).collect(),
             models: self.models.iter().map(|v| v.id.clone()).collect(),
             skills: self.skills.iter().map(|v| v.id.clone()).collect(),
             thinking,
@@ -437,14 +437,14 @@ impl Catalog {
     }
 
     fn resolve_preset(&self, task: &Task, scope: ExtensionScope, send_initial_message: bool) -> Result<ResolvedPreset, TaskError> {
-        task.agent.require_herdr()?;
+        task.harness.require_herdr()?;
         let trigger = self.resolve_trigger_for_launch(task, send_initial_message)?;
-        Ok(ResolvedPreset { role: scope.role, env: self.resolve_env(task.agent, scope)?, trigger })
+        Ok(ResolvedPreset { role: scope.role, env: self.resolve_env(task.harness, scope)?, trigger })
     }
 
     pub(crate) fn resolve_trigger_for_launch(&self, task: &Task, send_initial_message: bool) -> Result<ResolvedTriggerConfig, TaskError> {
         let skill = task.trigger.skill.as_deref().filter(|_| send_initial_message);
-        self.validate_selection(task.agent, &task.trigger.model, &task.trigger.thinking, skill)?;
+        self.validate_selection(task.harness, &task.trigger.model, &task.trigger.thinking, skill)?;
         Ok(ResolvedTriggerConfig {
             provider_model: self.models.iter()
                 .find(|v| v.id == task.trigger.model)
@@ -455,16 +455,16 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn connect_bot(&self, agent: Agent) -> Result<&ExtensionOption, TaskError> {
-        self.extensions.iter().find(|extension| extension.agent == agent && extension.is_connect_bot())
-            .ok_or_else(|| TaskError::Metadata(format!("缺少 {} 的必需 connect-bot 固定扩展。", agent.label())))
+    pub(crate) fn connect_bot(&self, harness: Harness) -> Result<&ExtensionOption, TaskError> {
+        self.extensions.iter().find(|extension| extension.harness == harness && extension.is_connect_bot())
+            .ok_or_else(|| TaskError::Metadata(format!("缺少 {} 的必需 connect-bot 固定扩展。", harness.label())))
     }
 
     /// Resolve only the current session environment. Trigger choices may have
     /// become invalid since the Task was saved and are deliberately not consulted.
-    fn resolve_env(&self, agent: Agent, scope: ExtensionScope) -> Result<ResolvedEnvConfig, TaskError> {
-        self.connect_bot(agent)?;
-        for id in scope.required_ids(agent) {
+    fn resolve_env(&self, harness: Harness, scope: ExtensionScope) -> Result<ResolvedEnvConfig, TaskError> {
+        self.connect_bot(harness)?;
+        for id in scope.required_ids(harness) {
             if !self.extensions.iter().any(|extension| extension.id == id) {
                 return Err(TaskError::Metadata(format!("当前目录缺少必需的固定扩展「{id}」。")));
             }
@@ -472,7 +472,7 @@ impl Catalog {
         Ok(ResolvedEnvConfig {
             suite_args: Vec::new(),
             extensions: self.extensions.iter().filter(|extension| {
-                extension.applies_to(agent, scope) && extension.kind == ExtensionKind::Fixed
+                extension.applies_to(harness, scope) && extension.kind == ExtensionKind::Fixed
             }).cloned().collect(),
         })
     }
@@ -506,9 +506,9 @@ impl ResolvedEnvConfig {
     }
 
     /// Inspect this creation's extension files or directory roots for readability.
-    /// Directory discovery and package interpretation remain owned by the target agent.
+    /// Directory discovery and package interpretation remain owned by the target harness.
     /// Never import, execute, or probe extension services.
-    /// A successful check is not a promise that files cannot change before the agent loads them.
+    /// A successful check is not a promise that files cannot change before the harness loads them.
     pub fn check_entrypoints(&self) -> Result<(), String> {
         for extension in &self.extensions {
             extension.check_entrypoint()?;
@@ -519,22 +519,22 @@ impl ResolvedEnvConfig {
 
 impl ExtensionOption {
     pub(crate) fn is_connect_bot(&self) -> bool {
-        matches!((self.agent, self.id.as_str()), (Agent::Omp, "omp-connect-bot") | (Agent::Pi, "pi-connect-bot"))
+        matches!((self.harness, self.id.as_str()), (Harness::Omp, "omp-connect-bot") | (Harness::Pi, "pi-connect-bot"))
     }
 
-    fn capability(&self) -> Option<(Agent, FixedCapability)> {
+    fn capability(&self) -> Option<(Harness, FixedCapability)> {
         FIXED_CAPABILITIES.into_iter().find_map(|(capability, omp, pi)| {
-            if self.id == omp { Some((Agent::Omp, capability)) }
-            else if self.id == pi { Some((Agent::Pi, capability)) }
+            if self.id == omp { Some((Harness::Omp, capability)) }
+            else if self.id == pi { Some((Harness::Pi, capability)) }
             else { None }
         })
     }
 
-    pub(crate) fn applies_to(&self, agent: Agent, scope: ExtensionScope) -> bool {
-        self.agent == agent && self.capability().is_none_or(|(_, capability)| capability.enabled(scope))
+    pub(crate) fn applies_to(&self, harness: Harness, scope: ExtensionScope) -> bool {
+        self.harness == harness && self.capability().is_none_or(|(_, capability)| capability.enabled(scope))
     }
 
-    /// Check availability only; the agent remains responsible for loading.
+    /// Check availability only; the harness remains responsible for loading.
     pub fn check_entrypoint(&self) -> Result<(), String> {
         use std::io::Read;
         let extension = self;

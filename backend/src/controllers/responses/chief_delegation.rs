@@ -10,7 +10,7 @@ pub(crate) async fn error_response(error: Error) -> Response {
         Error::Conflict(code, message) => rejected_owned(StatusCode::CONFLICT, code, message),
         Error::Storage(error) => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR,"delegation-storage-failed",format!("委派记录无法可靠保存或读取：{error}")),
         Error::Chief(error) => HttpError(error).into_response(),
-        Error::Chat(error) => HttpError(error).into_response(),
+        Error::Agent(error) => HttpError(error).into_response(),
         Error::Task(error) => HttpError(error).into_response(),
         Error::Directory(error) => HttpError(error).into_response(),
         Error::Preflight(error) => HttpError(error).into_response(),

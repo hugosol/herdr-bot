@@ -1,9 +1,9 @@
 import type { AgentHostSeams, Launch, Control } from './seams.mjs';
 
 export interface LaunchRequest {
-    readonly agent: 'pi' | 'omp';
-    /** Explicit entry for this agent. Omitted for default package discovery. */
-    readonly agentPath?: string;
+    readonly harness: 'pi' | 'omp';
+    /** Explicit entry for this harness. Omitted for default package discovery. */
+    readonly harnessPath?: string;
     readonly bunPath?: string;
     readonly nodePath?: string;
     readonly args: readonly string[];
@@ -17,12 +17,12 @@ declare const terminal: unique symbol;
 export interface TerminalLaunch { readonly [terminal]: true }
 export interface StartedProcess { readonly effect: 'started'; readonly pid: number }
 export interface ProcessEvidence {
-    /** Fresh foreground process from the host, never from an agent self-report. */
+    /** Fresh foreground process from the host, never from an harness self-report. */
     readonly pid: number;
     readonly allowDescendants?: boolean;
 }
 export type Binding<Target> = { target: Target } | (ProcessEvidence & { target?: Target });
-/** A failed lookup before any Tab or agent command was issued. */
+/** A failed lookup before any Tab or harness command was issued. */
 export interface WorkspaceFailure {
     container: 'Space' | 'Workspace';
     name: string;
@@ -49,15 +49,15 @@ export interface CommandReply {
     /** Parsed on demand. Invalid JSON is a failed mapping, never a retry. */
     readonly json: unknown;
 }
-interface AgentCommand {
+interface HarnessCommand {
     /** Complete command, usable as an argv element or inside a JSON payload. */
     readonly command: readonly string[];
-    readonly kind: LaunchRequest['agent'];
+    readonly kind: LaunchRequest['harness'];
     readonly executable: readonly string[];
     readonly args: readonly string[];
 }
-export interface CommandRequest<Config> extends Omit<LaunchRequest, 'agent' | 'args'> {
-    readonly agent: AgentCommand;
+export interface CommandRequest<Config> extends Omit<LaunchRequest, 'harness' | 'args'> {
+    readonly harness: HarnessCommand;
     readonly config: Config;
 }
 export interface ProcessBinding {
@@ -78,7 +78,7 @@ export function defineAgentHost<C = Record<string, unknown>, T = never, P = unde
 export function defineAgentHost<Config = Record<string, unknown>, Target = never>(host: AgentHost<Config, Target>): AgentHost<Config, Target>;
 /** Return directly from launch. The backend appends request.args and creates the console. */
 export function launchInTerminal(request: LaunchRequest, executable: string, prefixArgs?: readonly string[]): TerminalLaunch;
-/** Only for the fresh local agent PID obtained from a trusted launch client. */
+/** Only for the fresh local harness PID obtained from a trusted launch client. */
 export function startedProcess(pid: number): StartedProcess;
 
 export interface CommandOptions {

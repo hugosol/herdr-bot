@@ -3,7 +3,7 @@
 //! remains; generic pi/omp chief entries are retired.
 #[path = "../common/mod.rs"]
 mod common;
-use common::{ChatCredentials, HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp};
+use common::{AgentCredentials, HerdrFixture, HttpResponse, TempDir, get_over_tcp, post_json_over_tcp};
 #[path = "chief_delegation/process.rs"]
 mod process;
 #[cfg(windows)]
@@ -20,16 +20,16 @@ fn body(response: HttpResponse, status: u16) -> Value {
 async fn post(server: &TestServer, path: &str, input: Value) -> Value {
     body(post_json_over_tcp(server.addr(), path, &input.to_string()).await, 200)
 }
-async fn agent_post(addr: std::net::SocketAddr, credentials: &ChatCredentials, path: &str, mut input: Value) -> HttpResponse {
-    input["chatId"] = json!(credentials.chat_id);
+async fn agent_post(addr: std::net::SocketAddr, credentials: &AgentCredentials, path: &str, mut input: Value) -> HttpResponse {
+    input["agentId"] = json!(credentials.agent_id);
     credentials.request(addr, "POST", path, Some(&input.to_string())).await
 }
 async fn terminal(server: &TestServer, id: &str) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let view = body(get_over_tcp(server.addr(), &format!("/api/chats/{id}")).await, 200);
+        let view = body(get_over_tcp(server.addr(), &format!("/api/agents/{id}")).await, 200);
         if matches!(view["stage"].as_str(), Some("succeeded" | "failed")) { return view; }
-        assert!(tokio::time::Instant::now() < deadline, "creation did not finish: {view}");
+        assert!(tokio::time::Instant::now() < deadline, "launch did not finish: {view}");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
@@ -58,7 +58,7 @@ impl Fixture {
             post(&server, "/api/zones", json!({"id":id,"path":root.path().join(dir)})).await;
         }
         let worker = post(&server, "/api/tasks", json!({"name":"worker","taskType":"normal",
-            "agent":"pi","model":"default","prompt":"Worker preset"})).await;
+            "harness":"pi","model":"default","prompt":"Worker preset"})).await;
         let worker = worker["tasks"].as_array().unwrap().iter().find(|task| task["name"] == "worker").unwrap().clone();
         fs::write(root.path().join("bots/worker.json"), json!({"id":"brief-bot","name":"Brief analyst","when":"Summarize a brief",
             "description":"Use supplied material","input_rule":"Do not invent findings","output_rule":"","task_id":worker["id"]}).to_string()).unwrap();
@@ -71,14 +71,14 @@ impl Fixture {
         let file = self.root.path().join(format!("{id}.jsonl"));
         fs::write(&file, json!({"type":"session","version":3,"id":id,"timestamp":"2026-11-12T00:00:00.000Z",
             "cwd":self.root.path().join("work")}).to_string()+"\n").unwrap();
-        self.herdr.set_behavior(json!({"native_session":{"source":format!("herdr:{}", self.worker["agent"].as_str().unwrap()),
-            "agent":self.worker["agent"],"kind":"path","value":file}}));
+        self.herdr.set_behavior(json!({"native_session":{"source":format!("herdr:{}", self.worker["harness"].as_str().unwrap()),
+            "agent":self.worker["harness"],"kind":"path","value":file}}));
     }
-    fn chat(&self, native_id: &str) -> ChatCredentials {
-        self.herdr.chat_registration(native_id)
+    fn agent(&self, native_id: &str) -> AgentCredentials {
+        self.herdr.agent_registration(native_id)
     }
-    async fn admit(&self, native_id: &str) -> ChatCredentials {
-        ChatCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),
-            "agentType":self.worker["agent"],"business":true})).await
+    async fn admit(&self, native_id: &str) -> AgentCredentials {
+        AgentCredentials::register(self.server.addr(), native_id, json!({"cwd":self.root.path().join("work"),
+            "harness":self.worker["harness"],"business":true})).await
     }
 }

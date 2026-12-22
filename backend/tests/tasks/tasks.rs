@@ -1,7 +1,7 @@
 //! Task 的公开 HTTP interface（S2）。
 //!
 //! 这些用例只经真实 HTTP 请求观察行为：Task 的保存、读取、编辑与删除。期望值来自独立预写的
-//! 字面样例与目标 agent 的固定能力事实，不调用实现的计算路径生成。
+//! 字面样例与目标 harness 的固定能力事实，不调用实现的计算路径生成。
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -39,7 +39,7 @@ async fn task_groups_save_preserve_clear_and_validate_without_changing_identity(
     let dir = TempDir::new("task groups HTTP");
     let storage = dir.path().join("tasks.json");
     let server = TestServer::start(&config_with_tasks(&storage)).await;
-    let mut input = json!({"name":"Grouped", "agent":"pi"});
+    let mut input = json!({"name":"Grouped", "harness":"pi"});
     let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
     assert!(created[0].get("group").is_none());
     let id = created[0]["id"].as_str().unwrap();
@@ -84,7 +84,7 @@ async fn task_card_style_round_trips_independent_faces_and_opaque_ids() {
     let config = config_with_tasks(&storage);
     let server = TestServer::start(&config).await;
     let mut input = json!({
-        "name":"Review", "agent":"pi",
+        "name":"Review", "harness":"pi",
         "cardStyle":{"back":"future-pack/Aurora"}
     });
     let created = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await);
@@ -109,7 +109,7 @@ async fn task_default_zone_survives_reload_and_can_be_updated_and_cleared() {
     let dir = TempDir::new("task default zone HTTP");
     let config = config_with_tasks(&dir.path().join("tasks.json"));
     let mut input = json!({
-        "name": "Review", "agent": "pi",
+        "name": "Review", "harness": "pi",
         "defaultZone": "unregistered/review"
     });
     let first = TestServer::start(&config).await;
@@ -226,13 +226,13 @@ async fn task_types_are_enforced_through_direct_http() {
     let dir = TempDir::new("task types HTTP");
     let server = TestServer::start(&config_with_tasks(&dir.path().join("tasks.json"))).await;
     let mut input = json!({"name":"manager in name is not a role", 
-        "agent":"pi", "model":"default", "thinking":"", "skill":null, "prompt":"node"});
+        "harness":"pi", "model":"default", "thinking":"", "skill":null, "prompt":"node"});
     let created = post_json_over_tcp(server.addr(), "/api/tasks", &input.to_string()).await;
     let initial = tasks_of(&created);
     assert_eq!(initial[0]["taskType"], "normal");
     let id = initial[0]["id"].as_str().unwrap();
-    for agent in ["pi", "omp"] {
-        input["agent"] = json!(agent);
+    for harness in ["pi", "omp"] {
+        input["harness"] = json!(harness);
         for role in ["manager", "chief"] {
             input["taskType"] = json!(role);
             for response in [
@@ -246,9 +246,9 @@ async fn task_types_are_enforced_through_direct_http() {
         input["taskType"] = json!("normal");
         let changed = tasks_of(&common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await);
         assert_eq!(changed[0]["taskType"], "normal");
-        assert_eq!(changed[0]["agent"], agent);
+        assert_eq!(changed[0]["harness"], harness);
         assert_eq!(changed[0]["id"], id);
-        for extensions in [json!(["omp-manager-chat"]), json!(["omp-node-chat"]), json!(["omp-manager-chat", "omp-node-chat"]), json!(["pi-manager-chat"]), json!(["pi-node-chat"]), json!(["pi-manager-chat", "pi-node-chat"])] {
+        for extensions in [json!(["omp-manager-agent"]), json!(["omp-node-agent"]), json!(["omp-manager-agent", "omp-node-agent"]), json!(["pi-manager-agent"]), json!(["pi-node-agent"]), json!(["pi-manager-agent", "pi-node-agent"])] {
             input["extensions"] = extensions;
             let rejected = common::request_json_over_tcp(server.addr(), "PUT", &format!("/api/tasks/{id}"), Some(&input.to_string())).await;
             assert_eq!(rejected.status, 400, "{}", rejected.body);
@@ -261,8 +261,8 @@ async fn task_types_are_enforced_through_direct_http() {
         assert_eq!(rejected.status, 400, "{}", rejected.body);
         assert_eq!(tasks_of(&get_over_tcp(server.addr(), "/api/tasks").await), changed);
     }
-    for agent in ["omp", "pi"] {
-        input["agent"] = json!(agent);
+    for harness in ["omp", "pi"] {
+        input["harness"] = json!(harness);
         for invalid in ["node", "administrator"] {
             input["taskType"] = json!(invalid);
             for response in [
@@ -295,7 +295,7 @@ async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
     let literal = json!({
         "name": "发布检查",
 
-        "agent": "pi",
+        "harness": "pi",
         "model": "deepseek-flash",
         "thinking": "max",
         "skill": "code-review",
@@ -317,8 +317,8 @@ async fn saves_a_complete_literal_task_and_independent_clients_read_it() {
         saved["id"].as_str().is_some_and(|id| !id.is_empty()),
         "Task必须有非空标识：{saved}"
     );
-    assert!(saved.get("chatName").is_none());
-    for field in ["name", "agent", "model", "thinking", "skill", "prompt"] {
+    assert!(saved.get("agentName").is_none());
+    for field in ["name", "harness", "model", "thinking", "skill", "prompt"] {
         assert_eq!(
             saved[field], literal[field],
             "新增Task必须完整保存字段 {field}：{saved}"
@@ -343,7 +343,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     let old = json!({
         "name": "旧Task",
 
-        "agent": "omp",
+        "harness": "omp",
         "model": "default",
         "thinking": "default",
         "skill": null,
@@ -361,7 +361,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     let new = json!({
         "name": "新Task",
 
-        "agent": "omp",
+        "harness": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "xhigh",
         "skill": "teach",
@@ -383,7 +383,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     );
     assert_eq!(updated_tasks[0]["id"], json!(id));
     for field in [
-        "name", "agent", "model", "thinking", "skill", "prompt",
+        "name", "harness", "model", "thinking", "skill", "prompt",
     ] {
         assert_eq!(
             updated_tasks[0][field], new[field],
@@ -401,7 +401,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
     let keep = json!({
         "name": "保留Task",
 
-        "agent": "pi",
+        "harness": "pi",
         "model": "deepseek-flash",
         "thinking": "low",
         "skill": "code-review",
@@ -466,7 +466,7 @@ async fn edits_in_place_and_deletes_only_the_target_task() {
 /// 一份可覆盖任意字段的请求样例；默认字段均合法。
 fn sample(
     name: &str,
-    agent: &str,
+    harness: &str,
     model: &str,
     thinking: &str,
     skill: Value,
@@ -474,7 +474,7 @@ fn sample(
 ) -> Value {
     json!({
         "name": name,
-        "agent": agent,
+        "harness": harness,
         "model": model,
         "thinking": thinking,
         "skill": skill,
@@ -549,7 +549,7 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
                 "",
             ),
             400,
-            "task-agent-invalid",
+            "task-harness-invalid",
         ),
         (
             sample(
@@ -667,9 +667,9 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         assert_rejected(&response, status, code);
     }
 
-    // agent 缺失是必需的固定选择，不是默认值。
-    let missing_agent = json!({
-        "name": "缺少 agent",
+    // harness 缺失是必需的固定选择，不是默认值。
+    let missing_harness = json!({
+        "name": "缺少 harness",
 
         "model": "default",
         "thinking": "default",
@@ -680,11 +680,11 @@ async fn rejects_invalid_fixed_fields_and_capability_violations() {
         &post_json_over_tcp(
             server.addr(),
             "/api/tasks",
-            &missing_agent.to_string(),
+            &missing_harness.to_string(),
         )
         .await,
         400,
-        "task-agent-required",
+        "task-harness-required",
     );
 
     // 所有拒绝都没有改变 Task 列表（仍是空列表）。
@@ -700,7 +700,7 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
     let storage = dir.path().join("tasks.json");
     let server = TestServer::start(&config_with_tasks(&storage)).await;
 
-    // 独立预写的固定能力事实：每个 agent / model 只接受这些显式级别。
+    // 独立预写的固定能力事实：每个 harness / model 只接受这些显式级别。
     let combinations: [(&str, &str, &[&str]); 4] = [
         (
             "omp",
@@ -717,13 +717,13 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
     ];
 
     let mut index = 0;
-    for (agent, model, levels) in combinations {
+    for (harness, model, levels) in combinations {
         for thinking in levels {
             index += 1;
             let name = format!("组合 {index}");
             let payload = sample(
                 &name,
-                agent,
+                harness,
                 model,
                 thinking,
                 Value::Null,
@@ -733,7 +733,7 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
                 post_json_over_tcp(server.addr(), "/api/tasks", &payload.to_string()).await;
             assert_eq!(
                 response.status, 200,
-                "合法组合 {agent}/{model}/{thinking} 应保存成功：{}",
+                "合法组合 {harness}/{model}/{thinking} 应保存成功：{}",
                 response.body
             );
             let tasks = tasks_of(&response);
@@ -741,7 +741,7 @@ async fn accepts_every_supported_combination_and_empty_or_multiline_prompt() {
                 .iter()
                 .find(|task| task["name"] == json!(name))
                 .expect("新增Task必须出现在列表中");
-            assert_eq!(saved["agent"], json!(agent));
+            assert_eq!(saved["harness"], json!(harness));
             assert_eq!(saved["model"], json!(model));
             assert_eq!(saved["thinking"], json!(thinking));
             assert_eq!(saved["prompt"], json!(""));
@@ -908,7 +908,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
         let mut input = chief.clone();
         input.as_object_mut().unwrap().remove("id");
         input["name"] = json!("Renamed reusable preset");
-        input["agent"] = json!("pi-durable");
+        input["harness"] = json!("pi-durable");
         let updated = tasks_of(&common::request_json_over_tcp(panel.addr(), "PUT", "/api/tasks/durable-chief-bot", Some(&input.to_string())).await);
         assert_eq!(updated.len(), tasks.len());
         for original in tasks.iter().filter(|task| task["id"] != "durable-chief-bot") {
@@ -924,7 +924,7 @@ async fn delivered_chief_preset_keeps_identity_when_edited_and_restarted() {
     assert_eq!(chief["id"], "durable-chief-bot");
     assert_eq!(chief["taskType"], "chief");
     assert_eq!(chief["name"], "Renamed reusable preset");
-    assert_eq!(chief["agent"], "pi-durable");
+    assert_eq!(chief["harness"], "pi-durable");
 }
 
 /// 改一个文件的只读属性；用来构造「读取仍成功、写入失败」的真实存储条件。
@@ -944,7 +944,7 @@ async fn predetermined_tasks_survive_a_real_process_restart() {
     let old = json!({
         "name": "重启前Task",
 
-        "agent": "omp",
+        "harness": "omp",
         "model": "gpt-6.1-sol",
         "thinking": "high",
         "skill": "teach",
@@ -995,7 +995,7 @@ async fn write_failure_is_reported_and_keeps_previously_saved_tasks() {
     let first = json!({
         "name": "已保存Task",
 
-        "agent": "pi",
+        "harness": "pi",
         "model": "deepseek-flash",
         "thinking": "high",
         "skill": null,
@@ -1009,7 +1009,7 @@ async fn write_failure_is_reported_and_keeps_previously_saved_tasks() {
     let second = json!({
         "name": "写入失败Task",
 
-        "agent": "omp",
+        "harness": "omp",
         "model": "default",
         "thinking": "default",
         "skill": null,
@@ -1050,7 +1050,7 @@ async fn corrupt_storage_is_reported_and_never_overwritten() {
         let payload = json!({
             "name": "候选Task",
 
-            "agent": "omp",
+            "harness": "omp",
             "model": "default",
             "thinking": "default",
             "skill": null,

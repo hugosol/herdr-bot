@@ -2,30 +2,30 @@ import { suiteOption } from '../controllers/suiteController'
 import type { TaskOptions, TaskSelection } from '../controllers/taskController'
 import { TaskModelControls, changeTaskModel } from './TaskModelControls'
 
-function changeTaskAgent(agent: TaskSelection['agent'], options: TaskOptions): Pick<TaskSelection, 'agent' | 'model' | 'thinking'> {
-  const model = agent === 'pi-durable'
-    ? options.models.find(model => model !== 'default' && model in (options.thinking[agent] ?? {})) ?? 'default'
+function changeTaskHarness(harness: TaskSelection['harness'], options: TaskOptions): Pick<TaskSelection, 'harness' | 'model' | 'thinking'> {
+  const model = harness === 'pi-durable'
+    ? options.models.find(model => model !== 'default' && model in (options.thinking[harness] ?? {})) ?? 'default'
     : 'default'
-  return { agent, model, thinking: 'default' }
+  return { harness, model, thinking: 'default' }
 }
 
-export function suiteCompatibility(value: Pick<TaskSelection, 'suite' | 'agent'>, options: TaskOptions) {
+export function suiteCompatibility(value: Pick<TaskSelection, 'suite' | 'harness'>, options: TaskOptions) {
   const suite = options.suites?.find(suite => suite.id === value.suite)
-  const agentMismatch = suite !== undefined && suite.harness !== value.agent
+  const harnessMismatch = suite !== undefined && suite.harness !== value.harness
   let issue: string | null = null
   if (value.suite != null) {
-    if (value.agent === 'pi-durable') issue = `pi-durable 不支持 Suite「${value.suite}」；请显式移除该选择。`
+    if (value.harness === 'pi-durable') issue = `pi-durable 不支持 Suite「${value.suite}」；请显式移除该选择。`
     else if (!suite) issue = `Suite「${value.suite}」不存在或配置有误；请修复 Suite 或显式修正引用。`
-    else if (agentMismatch) issue = `Suite「${value.suite}」不适用于 ${value.agent}；请选择匹配的 Suite 或不选 Suite。`
+    else if (harnessMismatch) issue = `Suite「${value.suite}」不适用于 ${value.harness}；请选择匹配的 Suite 或不选 Suite。`
   }
-  return { suite, agentMismatch, issue }
+  return { suite, harnessMismatch, issue }
 }
 
-export function skillUnavailable(value: Pick<TaskSelection, 'agent' | 'skill'>, options: TaskOptions): boolean {
-  return value.skill !== null && (value.agent === 'pi-durable' || !options.skills.includes(value.skill))
+export function skillUnavailable(value: Pick<TaskSelection, 'harness' | 'skill'>, options: TaskOptions): boolean {
+  return value.skill !== null && (value.harness === 'pi-durable' || !options.skills.includes(value.skill))
 }
 
-type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'chat' | 'trigger' }
+type ControlProps = { options: TaskOptions; disabled: boolean; prefix: 'task' | 'agent' | 'trigger' }
 
 export function TaskSelectionControls({ value, options, disabled, prefix, notice, onNotice, onChange, showSkill = true }: ControlProps & {
   value: TaskSelection
@@ -34,17 +34,17 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
   onNotice: (notice: string | null) => void
   onChange: (patch: Partial<TaskSelection>) => void
 }) {
-  const durable = value.agent === 'pi-durable'
+  const durable = value.harness === 'pi-durable'
   return <>
-    <label className="zone-form__label" htmlFor={`${prefix}-agent`}>agent</label>
-    <select id={`${prefix}-agent`} className="zone-form__input zone-form__select" data-testid={`${prefix}-agent`}
-      value={value.agent} disabled={disabled} onChange={event => {
-        onChange(changeTaskAgent(event.target.value as TaskSelection['agent'], options))
+    <label className="zone-form__label" htmlFor={`${prefix}-harness`}>harness</label>
+    <select id={`${prefix}-harness`} className="zone-form__input zone-form__select" data-testid={`${prefix}-harness`}
+      value={value.harness} disabled={disabled} onChange={event => {
+        onChange(changeTaskHarness(event.target.value as TaskSelection['harness'], options))
         onNotice(null)
       }}>
-      {!options.agents.includes(value.agent) && <option value={value.agent} disabled>{value.agent}（不可用）</option>}
-      {options.agents.map(agent => (
-        <option key={agent} value={agent}>{options.labels?.agents?.[agent] ?? agent}</option>
+      {!options.harnesses.includes(value.harness) && <option value={value.harness} disabled>{value.harness}（不可用）</option>}
+      {options.harnesses.map(harness => (
+        <option key={harness} value={harness}>{options.labels?.harnesses?.[harness] ?? harness}</option>
       ))}
     </select>
 
@@ -75,22 +75,22 @@ export function TaskSelectionControls({ value, options, disabled, prefix, notice
 }
 
 export function TaskSuiteControl({ value, options, disabled, prefix, prefilled, onChange }: ControlProps & {
-  value: Pick<TaskSelection, 'suite' | 'agent'>
+  value: Pick<TaskSelection, 'suite' | 'harness'>
   prefilled?: boolean
   onChange: (suite: string | null) => void
 }) {
-  const { suite, agentMismatch, issue } = suiteCompatibility(value, options)
-  const durable = value.agent === 'pi-durable'
+  const { suite, harnessMismatch, issue } = suiteCompatibility(value, options)
+  const durable = value.harness === 'pi-durable'
   const id = `${prefix}-suite`
   const issueId = `${id}-issue`
   return <>
-    <label className="zone-form__label" htmlFor={id}>{prefix === 'chat' ? 'Suite' : 'Suite（至多一个）'}</label>
+    <label className="zone-form__label" htmlFor={id}>{prefix === 'agent' ? 'Suite' : 'Suite（至多一个）'}</label>
     <select id={id} data-testid={id} className="zone-form__input zone-form__select" data-prefilled={prefilled || undefined}
       value={value.suite ?? ''} disabled={disabled || durable} aria-invalid={issue !== null} aria-describedby={issue ? issueId : undefined}
       onChange={event => onChange(event.target.value || null)}>
       <option value="">不选 Suite</option>
-      {value.suite != null && (!suite || agentMismatch || durable) && <option value={value.suite} disabled>{suite ? suiteOption(suite) : value.suite}（不可用，保留引用）</option>}
-      {!durable && options.suites?.filter(suite => suite.harness === value.agent).map(suite => (
+      {value.suite != null && (!suite || harnessMismatch || durable) && <option value={value.suite} disabled>{suite ? suiteOption(suite) : value.suite}（不可用，保留引用）</option>}
+      {!durable && options.suites?.filter(suite => suite.harness === value.harness).map(suite => (
         <option key={suite.id} value={suite.id}>{suiteOption(suite)}</option>
       ))}
     </select>

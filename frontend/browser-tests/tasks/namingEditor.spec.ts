@@ -45,7 +45,7 @@ test('顶层标签、Task 预设选择和下拉文字对比度', async ({ page }
 
   // 选中项文本与控件值一致；实际渲染颜色对深色背景保持可读对比度。
   const model = page.getByTestId('task-model')
-  const initialModel = await model.evaluate((select) => {
+  const initialModel = await model.evaluate((select: HTMLSelectElement) => {
     const control = getComputedStyle(select)
     const option = select.selectedOptions[0]
     const optionStyle = getComputedStyle(option)
@@ -61,7 +61,7 @@ test('顶层标签、Task 预设选择和下拉文字对比度', async ({ page }
   expect(contrastRatio(initialModel.optionColor, initialModel.backgroundColor)).toBeGreaterThan(4.5)
 
   await model.selectOption('deepseek-flash')
-  const selectedModel = await model.evaluate((select) => ({
+  const selectedModel = await model.evaluate((select: HTMLSelectElement) => ({
     value: select.value,
     selectedText: select.selectedOptions[0]?.textContent ?? '',
     color: getComputedStyle(select).color,
@@ -76,9 +76,9 @@ test('顶层标签、Task 预设选择和下拉文字对比度', async ({ page }
   await expect(thinking).toHaveValue('default')
   await expect(skill).toHaveValue('')
   expect(
-    await thinking.evaluate((select) => select.selectedOptions[0]?.textContent),
-  ).toBe('沿用 Agent 默认值')
-  expect(await skill.evaluate((select) => select.selectedOptions[0]?.textContent)).toBe('无')
+    await thinking.evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent),
+  ).toBe('沿用 Harness 默认值')
+  expect(await skill.evaluate((select: HTMLSelectElement) => select.selectedOptions[0]?.textContent)).toBe('无')
 
 })
 

@@ -11,8 +11,8 @@
 ## 2. 对外保留三个扩展点
 
 * 位置（slot）：公开稳定的语义 ID，而不是像素坐标或 CSS 选择器。宿主控制区域边界与视觉样式；用户通过 order 控制区域内顺序。建议按 order 升序，再按按钮 ID 打破并列。第一版不开放分组、任意 DOM 插入或自定义组件。  
-* 上下文（context）：每个插槽只公开该位置能可靠提供的属性。历史会话行提供这条原生记录的 {chatId, sessionId, agentType}；文件行提供 {zoneId, relativePath}；全局操作区不默认有当前文件或 Zone。宿主在点击时从被点击的那一行获取值，不信任清单伪造的记录身份。  
-* 预设（taskId）：引用已登记的 Task 稳定 ID，不复制 Task 内容。Task 决定发起时使用的预设；按钮不改 Task，也不把一个普通 Chat 变成 Chief。
+* 上下文（context）：每个插槽只公开该位置能可靠提供的属性。历史会话行提供这条原生记录的 {agentId, sessionId, harness}；文件行提供 {zoneId, relativePath}；全局操作区不默认有当前文件或 Zone。宿主在点击时从被点击的那一行获取值，不信任清单伪造的记录身份。  
+* 预设（taskId）：引用已登记的 Task 稳定 ID，不复制 Task 内容。Task 决定发起时使用的预设；按钮不改 Task，也不把一个普通 Agent 变成 Chief。
 
 动作（action）由宿主解释。它说明如何把上下文和预设交给现有流程，而不是一个可指定任意 URL、命令或 JS 回调的第四个扩展系统。第一版以「打开现有入口」为准，保留原来的选择和确认，不增加点击即提交。
 
@@ -34,7 +34,7 @@
 }
 ```
 
-nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹窗，预选 task-retro，保留后端对 Chat 归属和原生会话身份的核验，不自动提交，也不猜测最新会话。普通 Chat 工具栏不能凭 Chat ID 复用这个动作；以后若要支持，先明确选哪条原生记录。参见[现有 Retro 契约](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L664-L674)。
+nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹窗，预选 task-retro，保留后端对 Agent 归属和原生会话身份的核验，不自动提交，也不猜测最新会话。普通 Agent 工具栏不能凭 Agent ID 复用这个动作；以后若要支持，先明确选哪条原生记录。参见[现有 Retro 契约](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L664-L674)。
 
 ### Chief：复用当前 Chief 入口
 
@@ -50,7 +50,7 @@ nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹�
 }
 ```
 
-已有当前 Chief 就定位；正在发起、结果不明或查询失败就显示状态，不再新建。只有确认没有当前 Chief，才打开现有配置窗口；taskId 只在这时用于预选，且必须是兼容的 Chief Task。仍由服务端处理并发占位，不经普通 Chat 创建入口。参见[现有 Chief 入口](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L579-L603)。
+已有当前 Chief 就定位；正在发起、结果不明或查询失败就显示状态，不再新建。只有确认没有当前 Chief，才打开现有配置窗口；taskId 只在这时用于预选，且必须是兼容的 Chief Task。仍由服务端处理并发占位，不经普通 Agent 发起入口。参见[现有 Chief 入口](https://github.com/hugosol/herdr-bot/blob/996b446c352a83f460047f3e9d17ef8048237c54/meta-data/docs/usage.md#L579-L603)。
 
 ### 下一条验证：针对当前文件发起 Task
 
@@ -65,7 +65,7 @@ nativeSession 是该插槽公开的整条会话引用。复用现有 Retro 弹�
 ## 5. 第一版验收
 
 * 同一个二进制和同一份前端产物下，分别新增、改顺序、删除按钮。验证不会影响内置动作或修改 Task 定义；无效清单不会拖垮其他按钮。  
-* 同一个 Chat 有两条原生记录，点 B 行，弹窗只引用 B，且不自动发起。缺少有效记录时不换用 A，也不从普通 Chat ID 猜测。  
+* 同一个 Agent 有两条原生记录，点 B 行，弹窗只引用 B，且不自动发起。缺少有效记录时不换用 A，也不从普通 Agent ID 猜测。  
 * 存在当前 Chief 时只定位；两个页面同时尝试配置或发起时，沿用现有并发约束，自定义入口不会另起第二个 Chief；启动结果不明时不自动重试。
 
 发布门槛：扩展作者只看文档与示例，就能用清单把另一个已配置的 Task 放进兼容的插槽；调整宿主页面结构后，只要插槽和上下文语义不变，原清单无需修改。本稿没有修改或部署代码。

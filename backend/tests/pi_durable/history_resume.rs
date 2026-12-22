@@ -1,10 +1,10 @@
-//! S1: public Chat HTTP; S2: real Windows Node/SQLite and process handles;
+//! S1: public Agent HTTP; S2: real Windows Node/SQLite and process handles;
 //! S3: owned loopback provider. A read must reconstruct committed bytes,
 //! not start another runtime or serve the departed run's cached watch.
 use super::*;
 use axum::{Json, Router, routing::post};
 
-const HISTORY: &str = "/api/chats/orchestrate/history";
+const HISTORY: &str = "/api/agents/orchestrate/history";
 const QUESTION: &str = "Original stored question";
 const ANSWER: &str = "A committed answer.";
 
@@ -13,16 +13,16 @@ fn body(response: super::super::common::HttpResponse, status: u16) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
-async fn send(server: &TestServer, chat: &Value, request_id: &str, text: &str) -> Value {
-    let id = chat["chatId"].as_str().unwrap();
+async fn send(server: &TestServer, agent: &Value, request_id: &str, text: &str) -> Value {
+    let id = agent["agentId"].as_str().unwrap();
     body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId":chat["runId"], "requestId":request_id, "text":text,
+        "runId":agent["runId"], "requestId":request_id, "text":text,
     }).to_string()).await, 202)
 }
 
-async fn operate(server: &TestServer, chat: &Value, operation: &str) -> super::super::common::HttpResponse {
-    let id = chat["chatId"].as_str().unwrap();
-    post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/{operation}"), &json!({"runId":chat["runId"]}).to_string()).await
+async fn operate(server: &TestServer, agent: &Value, operation: &str) -> super::super::common::HttpResponse {
+    let id = agent["agentId"].as_str().unwrap();
+    post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/{operation}"), &json!({"runId":agent["runId"]}).to_string()).await
 }
 
 async fn answer_provider() -> (TestServer, tokio::sync::mpsc::UnboundedReceiver<Value>) {
@@ -40,8 +40,8 @@ async fn answer_provider() -> (TestServer, tokio::sync::mpsc::UnboundedReceiver<
     (provider, rx)
 }
 
-fn transcript(chat: &Value) -> Vec<(&str, &str)> {
-    chat["messages"].as_array().unwrap().iter().map(|entry| (
+fn transcript(agent: &Value) -> Vec<(&str, &str)> {
+    agent["messages"].as_array().unwrap().iter().map(|entry| (
         entry["role"].as_str().unwrap(), entry["text"].as_str().unwrap(),
     )).collect()
 }
@@ -57,7 +57,7 @@ async fn committed(server: &TestServer, id: &str, request_id: &str) -> Value {
 }
 
 #[tokio::test]
-async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_chat_id() {
+async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_agent_id() {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
@@ -75,7 +75,7 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_cha
                 _ => ("Review 100%_ done", 1),
             };
             tx.execute(
-                "INSERT INTO inner_chats (chat_id, conversation_id, runtime_kind, name, zone_id,
+                "INSERT INTO inner_agents (agent_id, conversation_id, runtime_kind, name, zone_id,
                     cwd, model, thinking, first_recorded_at)
                  VALUES (?1, 1, 'legacy', ?2, 'needle-zone', ?3, 'fixture/mechanical', 'off', ?4)",
                 rusqlite::params![id(n), name, zone.to_str().unwrap(), 946684800000_i64 + time],
@@ -83,8 +83,8 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_cha
         }
         tx.commit().unwrap();
     }
-    let ids = |page: &Value| page["chats"].as_array().unwrap().iter()
-        .map(|chat| chat["chatId"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    let ids = |page: &Value| page["agents"].as_array().unwrap().iter()
+        .map(|agent| agent["agentId"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
     let all = body(get_over_tcp(server.addr(), HISTORY).await, 200);
     assert_eq!(all["total"], 54);
     assert_eq!(ids(&all), [0, 53, 52].into_iter().chain(1..=47).map(id).collect::<Vec<_>>());
@@ -103,7 +103,7 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_cha
     assert_eq!(body(get_over_tcp(server.addr(), &format!("{search}&page=999")).await, 200), last);
     for query in ["needle-zone".to_owned(), id(52)] {
         let empty = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q={query}&page=999")).await, 200);
-        assert_eq!(empty, json!({"chats":[], "page":1, "pageSize":50, "total":0, "totalPages":1}));
+        assert_eq!(empty, json!({"agents":[], "page":1, "pageSize":50, "total":0, "totalPages":1}));
     }
     drop(server);
     fixture.close().await;
@@ -122,15 +122,15 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
-    let chat = body(fixture.launch(&server).await, 201);
-    let id = chat["chatId"].as_str().unwrap();
-    let process = OwnedNode::open(&chat);
-    send(&server, &chat, "first", QUESTION).await;
+    let agent = body(fixture.launch(&server).await, 201);
+    let id = agent["agentId"].as_str().unwrap();
+    let process = OwnedNode::open(&agent);
+    send(&server, &agent, "first", QUESTION).await;
     timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     let before = committed(&server, id, "first").await;
     let expected = vec![("user", QUESTION), ("assistant", ANSWER)];
     assert_eq!(transcript(&before), expected);
-    assert_eq!(body(operate(&server, &chat, "release").await, 200)["outcome"], "released");
+    assert_eq!(body(operate(&server, &agent, "release").await, 200)["outcome"], "released");
     process.assert_exited().await;
 
     fs::remove_file(fixture.path("auth.json")).unwrap();
@@ -141,10 +141,10 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     fs::rename(&source_cli, &bundle).unwrap();
     for backend in [server, TestServer::start(&config).await] {
         let list = body(get_over_tcp(backend.addr(), HISTORY).await, 200);
-        assert_eq!(list["chats"][0]["chatId"], id);
+        assert_eq!(list["agents"][0]["agentId"], id);
         let history = body(get_over_tcp(backend.addr(), &format!("{HISTORY}/{id}")).await, 200);
-        assert_eq!(history["chatId"], id);
-        assert_eq!(history["conversationId"], chat["conversationId"]);
+        assert_eq!(history["agentId"], id);
+        assert_eq!(history["conversationId"], agent["conversationId"]);
         assert_eq!(history["status"], "released");
         assert_eq!(history["working"], false);
         assert!(history.get("pid").is_none());
@@ -168,13 +168,13 @@ async fn session_identity_fork_groups_ordinary_history_keeps_the_real_durable_co
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let config = Config::load(&source).unwrap();
     let server = TestServer::start(&config).await;
-    let chat = body(fixture.launch(&server).await, 201);
-    let id = chat["chatId"].as_str().unwrap();
-    let process = OwnedNode::open(&chat);
-    send(&server, &chat, "before-restart", QUESTION).await;
+    let agent = body(fixture.launch(&server).await, 201);
+    let id = agent["agentId"].as_str().unwrap();
+    let process = OwnedNode::open(&agent);
+    send(&server, &agent, "before-restart", QUESTION).await;
     timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     committed(&server, id, "before-restart").await;
-    body(operate(&server, &chat, "release").await, 200);
+    body(operate(&server, &agent, "release").await, 200);
     process.assert_exited().await;
     drop(server);
 
@@ -192,25 +192,25 @@ async fn session_identity_fork_groups_ordinary_history_keeps_the_real_durable_co
     let recorded = fixture.history_record(id).unwrap();
     super::super::common::seed_history(&config.data_directory, json!({
         "version": 1,
-        "chats": [{"chatId":"ordinary-group","firstRecordedAt":1}],
-        "sessions": [{"chatId":"ordinary-group","agentType":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]
+        "agents": [{"agentId":"ordinary-group","firstRecordedAt":1}],
+        "sessions": [{"agentId":"ordinary-group","harness":"omp","sessionId":"ordinary-session","firstRecordedAt":2}]
     }));
     assert_eq!(snapshot(), before, "ordinary history changed the durable directory");
     assert_eq!(fixture.history_record(id).unwrap(), recorded, "ordinary history changed the durable record");
 
     let server = TestServer::start(&config).await;
-    let ordinary = body(get_over_tcp(server.addr(), "/api/chats/history").await, 200);
+    let ordinary = body(get_over_tcp(server.addr(), "/api/agents/history").await, 200);
     assert_eq!(ordinary["total"], 1);
-    assert_eq!(ordinary["sessions"][0]["chatId"], "ordinary-group");
+    assert_eq!(ordinary["sessions"][0]["agentId"], "ordinary-group");
     let list = body(get_over_tcp(server.addr(), HISTORY).await, 200);
-    assert_eq!(list["chats"].as_array().unwrap().len(), 1);
-    assert_eq!(list["chats"][0]["chatId"], id);
+    assert_eq!(list["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(list["agents"][0]["agentId"], id);
     let reopened = body(resume(&server, id).await, 201);
     let reopened_process = OwnedNode::open(&reopened);
-    assert_eq!(reopened["conversationId"], chat["conversationId"]);
+    assert_eq!(reopened["conversationId"], agent["conversationId"]);
     assert_eq!(fixture.history_record(id).unwrap(), recorded, "Resume changed the first recording");
     assert_eq!(transcript(&reopened), [("user", QUESTION), ("assistant", ANSWER)]);
-    assert_ne!(reopened["runId"], chat["runId"]);
+    assert_ne!(reopened["runId"], agent["runId"]);
     assert!(requests.try_recv().is_err(), "Resume replayed the original input");
     body(operate(&server, &reopened, "release").await, 200);
     reopened_process.assert_exited().await;
@@ -229,7 +229,7 @@ fn users(request: &Value) -> Vec<&str> {
 
 async fn save_task(server: &TestServer, model: &str, thinking: &str, prompt: &str) {
     let response = super::super::common::request_json_over_tcp(server.addr(), "PUT", "/api/tasks/pi-durable-test", Some(&json!({
-        "name":"pi-durable-test", "agent":"pi-durable", "taskType":"normal", "defaultZone":"runtime-zone",
+        "name":"pi-durable-test", "harness":"pi-durable", "taskType":"normal", "defaultZone":"runtime-zone",
         "model":model, "thinking":thinking, "prompt":prompt,
     }).to_string())).await;
     assert_eq!(response.status, 200, "{}", response.body);
@@ -251,28 +251,28 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     }).to_string()).await, 200);
     save_task(&server, "gpt-6.2-sol", "default", "Saved directive").await;
     let mut request = json!({
-        "taskId":"pi-durable-test", "quickTitle":"  Review {chat.no}  ", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
+        "taskId":"pi-durable-test", "quickTitle":"  Review {agent.no}  ", "prompt":"Launch directive", "input":"x".repeat(64 * 1024 + 1),
     });
     let rejected = post_json_over_tcp(server.addr(), CREATE, &request.to_string()).await;
     assert_eq!(body(rejected, 400)["code"], "invalid-orchestrate-input");
 
     request["sendInitialMessage"] = json!(false);
     let opened = timeout(LAUNCH_WAIT, post_json_over_tcp(server.addr(), CREATE, &request.to_string())).await.unwrap();
-    let chat = body(opened, 201);
-    let process = OwnedNode::open(&chat);
-    assert_eq!(chat["status"], "ready");
-    assert!(transcript(&chat).is_empty());
-    send(&server, &chat, "first", "First manual message").await;
+    let agent = body(opened, 201);
+    let process = OwnedNode::open(&agent);
+    assert_eq!(agent["status"], "ready");
+    assert!(transcript(&agent).is_empty());
+    send(&server, &agent, "first", "First manual message").await;
     let first = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert_eq!(users(&first), ["First manual message"]);
-    let id = chat["chatId"].as_str().unwrap();
+    let id = agent["agentId"].as_str().unwrap();
     committed(&server, id, "first").await;
-    body(operate(&server, &chat, "release").await, 200);
+    body(operate(&server, &agent, "release").await, 200);
     process.assert_exited().await;
 
     let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
-    assert_eq!(history["name"], "[pi-durable-test] runtime-zone · Review {chat.no}");
-    assert_eq!(history["launchOptions"]["quickTitle"], "Review {chat.no}");
+    assert_eq!(history["name"], "[pi-durable-test] runtime-zone · Review {agent.no}");
+    assert_eq!(history["launchOptions"]["quickTitle"], "Review {agent.no}");
     assert_eq!(history["launchOptions"]["sendInitialMessage"], false);
     assert_eq!(history["launchOptions"]["prompt"], "Launch directive");
     assert!(history["launchOptions"]["input"].is_null());
@@ -308,7 +308,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
         "taskId":"pi-durable-test", "input":"Typed once", "prompt":"Actual directive",
         "thinking":"high", "model":"gpt-6.2-sol",
     }).to_string()).await, 201);
-    let id = old["chatId"].as_str().unwrap();
+    let id = old["agentId"].as_str().unwrap();
     let process = OwnedNode::open(&old);
     let initial = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert_eq!(users(&initial), ["Actual directive\n\nTyped once"]);
@@ -322,7 +322,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
 
     let reopened = body(resume(&server, id).await, 201);
     let reopened_process = OwnedNode::open(&reopened);
-    for field in ["chatId", "conversationId", "name", "sourceTaskId", "launchOptions"] {
+    for field in ["agentId", "conversationId", "name", "sourceTaskId", "launchOptions"] {
         assert_eq!(reopened[field], old[field], "{field} changed on Resume");
     }
     assert_ne!(reopened["runId"], old["runId"]);
@@ -343,10 +343,10 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     committed(&server, id, "next").await;
     assert!(requests.try_recv().is_err(), "Resume replayed initial input");
     let history = body(get_over_tcp(server.addr(), HISTORY).await, 200);
-    assert_eq!(history["chats"].as_array().unwrap().len(), 1);
-    let previous_history = get_over_tcp(server.addr(), "/api/chats/history").await;
+    assert_eq!(history["agents"].as_array().unwrap().len(), 1);
+    let previous_history = get_over_tcp(server.addr(), "/api/agents/history").await;
     assert_eq!(previous_history.status, 200);
-    assert!(!previous_history.body.contains(id), "orchestrate Chat leaked into Herdr history");
+    assert!(!previous_history.body.contains(id), "orchestrate Agent leaked into Herdr history");
     body(operate(&server, &reopened, "release").await, 200);
     reopened_process.assert_exited().await;
     drop((server, provider));
@@ -430,9 +430,9 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     "#, json!(gate), json!(observation), json!(retired), json!(project.join(CLI)))).unwrap();
     let first = TestServer::start(&Config::load(&source).unwrap()).await;
     let original = body(fixture.launch(&first).await, 201);
-    let id = original["chatId"].as_str().unwrap();
+    let id = original["agentId"].as_str().unwrap();
     let old = OwnedNode::open(&original);
-    fs::write(retired, json!({"chatId":id, "runId":original["runId"]}).to_string()).unwrap();
+    fs::write(retired, json!({"agentId":id, "runId":original["runId"]}).to_string()).unwrap();
     body(operate(&first, &original, "release").await, 200);
     old.assert_exited().await;
     let second = Backend::start(&fixture, &source).await;
@@ -454,15 +454,15 @@ async fn refuses_concurrent_writers_while_starting_and_across_backends() {
     let contender = timeout(Duration::from_secs(2), post_json_over_tcp(second.addr, &route, "{}")).await;
     fs::remove_file(gate).unwrap();
     let winner = body(timeout(WAIT, starting).await.unwrap().unwrap(), 201);
-    assert_eq!(body(local, 409)["code"], "orchestrate-chat-occupied");
-    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "orchestrate-chat-occupied");
+    assert_eq!(body(local, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(contender.expect("a second backend must reject before it starts Node"), 409)["code"], "orchestrate-agent-occupied");
     assert_eq!(winner["pid"], held_pid);
     assert!(transcript(&winner).is_empty());
     assert_eq!(winner["working"], false);
     assert!(winner.get("streamingText").is_none());
-    assert_eq!(body(get_over_tcp(second.addr, HISTORY).await, 200)["chats"][0]["status"], "occupied");
+    assert_eq!(body(get_over_tcp(second.addr, HISTORY).await, 200)["agents"][0]["status"], "occupied");
     assert_eq!(fs::read_to_string(&observation).unwrap().lines().count(), 1);
-    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "orchestrate-chat-occupied");
+    assert_eq!(body(post_json_over_tcp(second.addr, &route, "{}").await, 409)["code"], "orchestrate-agent-occupied");
     body(operate(&first, &winner, "release").await, 200);
     held.assert_exited().await;
     let transferred = body(post_json_over_tcp(second.addr, &route, "{}").await, 201);
@@ -485,39 +485,39 @@ async fn refuses_resume_during_release_and_keeps_the_writer_until_exit_is_confir
     let (provider, mut requests) = answer_provider().await;
     fixture.configure_model(&format!("http://{}/v1", provider.addr()));
     let first = TestServer::start(&Config::load(&source).unwrap()).await;
-    let chat = body(fixture.launch(&first).await, 201);
-    let id = chat["chatId"].as_str().unwrap();
-    let old = OwnedNode::open(&chat);
+    let agent = body(fixture.launch(&first).await, 201);
+    let id = agent["agentId"].as_str().unwrap();
+    let old = OwnedNode::open(&agent);
     let other = Backend::start(&fixture, &source).await;
     let (attached, ready) = tokio::sync::oneshot::channel();
     let (exiting, exit_held) = tokio::sync::oneshot::channel();
     let (continue_exit, gate) = std::sync::mpsc::channel();
-    let pid = chat["pid"].as_u64().unwrap() as u32;
+    let pid = agent["pid"].as_u64().unwrap() as u32;
     let debug = std::thread::spawn(move || super::windows_exit::hold_windows_exit(pid, attached, exiting, gate));
     timeout(WAIT, ready).await.unwrap().unwrap();
     let addr = first.addr();
     let release_path = format!("{CREATE}/{id}/release");
-    let run = json!({"runId":chat["runId"]}).to_string();
+    let run = json!({"runId":agent["runId"]}).to_string();
     let releasing = tokio::spawn(async move { post_json_over_tcp(addr, &release_path, &run).await });
     timeout(WAIT, exit_held).await.unwrap().unwrap();
     assert_eq!(view(&first, id).await["status"], "releasing");
     let path = format!("{CREATE}/{id}/resume");
-    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-chat-occupied");
-    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-chat-occupied");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-agent-occupied");
     let failure = body(timeout(WAIT, releasing).await.unwrap().unwrap(), 502);
     assert_eq!(failure["code"], "orchestrate-release-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(old.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
     assert_eq!(view(&first, id).await["status"], "release-unconfirmed");
-    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-chat-occupied");
+    assert_eq!(body(resume(&first, id).await, 409)["code"], "orchestrate-agent-occupied");
     continue_exit.send(()).unwrap();
     debug.join().unwrap();
     old.assert_exited().await;
-    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-chat-occupied");
-    assert_eq!(body(operate(&first, &chat, "release").await, 200)["outcome"], "released");
+    assert_eq!(body(post_json_over_tcp(other.addr, &path, "{}").await, 409)["code"], "orchestrate-agent-occupied");
+    assert_eq!(body(operate(&first, &agent, "release").await, 200)["outcome"], "released");
     let reopened = body(post_json_over_tcp(other.addr, &path, "{}").await, 201);
     let new = OwnedNode::open(&reopened);
-    assert_eq!(reopened["chatId"], id);
-    assert_ne!(reopened["runId"], chat["runId"]);
+    assert_eq!(reopened["agentId"], id);
+    assert_ne!(reopened["runId"], agent["runId"]);
     assert!(requests.try_recv().is_err());
     drop(other);
     new.assert_exited().await;
@@ -568,10 +568,10 @@ async fn actual_launch(addr: std::net::SocketAddr, fixture: &Fixture) -> Value {
     }).to_string()).await, 201)
 }
 
-async fn actual_input(addr: std::net::SocketAddr, chat: &Value, key: &str, text: &str) {
-    let id = chat["chatId"].as_str().unwrap();
+async fn actual_input(addr: std::net::SocketAddr, agent: &Value, key: &str, text: &str) {
+    let id = agent["agentId"].as_str().unwrap();
     body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/input"), &json!({
-        "runId":chat["runId"], "requestId":key, "text":text,
+        "runId":agent["runId"], "requestId":key, "text":text,
     }).to_string()).await, 202);
 }
 
@@ -608,9 +608,9 @@ async fn writer_stays_occupied_after_root_exit_until_the_last_tool_signals() {
     let source = fixture.config_source(&node());
     let (_provider, mut requests) = waiting_tool(&fixture).await;
     let owner = Backend::start(&fixture, &source).await;
-    let chat = actual_launch(owner.addr, &fixture).await;
-    let root = OwnedNode::open(&chat);
-    actual_input(owner.addr, &chat, "hold", WORK).await;
+    let agent = actual_launch(owner.addr, &fixture).await;
+    let root = OwnedNode::open(&agent);
+    actual_input(owner.addr, &agent, "hold", WORK).await;
     assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [WORK]);
     let (effect, tool) = wait_for_tool(&fixture).await;
     let other = Backend::start(&fixture, &source).await;
@@ -620,9 +620,9 @@ async fn writer_stays_occupied_after_root_exit_until_the_last_tool_signals() {
     let pid = effect.trim().parse().unwrap();
     let debug = std::thread::spawn(move || super::windows_exit::hold_windows_exit(pid, attached, exiting, gate));
     timeout(WAIT, ready).await.unwrap().unwrap();
-    let path = format!("{CREATE}/{}", chat["chatId"].as_str().unwrap());
+    let path = format!("{CREATE}/{}", agent["agentId"].as_str().unwrap());
     let release = format!("{path}/release");
-    let run = json!({"runId": chat["runId"]}).to_string();
+    let run = json!({"runId": agent["runId"]}).to_string();
     let pending = post_json_over_tcp(owner.addr, &release, &run);
     let (response, ()) = tokio::join!(pending, async {
         timeout(WAIT, held).await.unwrap().unwrap();
@@ -631,11 +631,11 @@ async fn writer_stays_occupied_after_root_exit_until_the_last_tool_signals() {
     assert_eq!(body(response, 502)["code"], "orchestrate-release-unconfirmed");
     assert_eq!(unsafe { WaitForSingleObject(tool.0.as_raw_handle(), 0) }, WAIT_TIMEOUT);
     assert_eq!(body(post_json_over_tcp(other.addr, &format!("{path}/resume"), "{}").await, 409)["code"],
-               "orchestrate-chat-occupied");
+               "orchestrate-agent-occupied");
     // A subsequent explicit release must still wait on the original handle,
     // even though a new Job snapshot can no longer find the terminating tool.
     let (response, ()) = tokio::join!(post_json_over_tcp(owner.addr, &release, &run), async {
-        actual_view(owner.addr, chat["chatId"].as_str().unwrap(), |view| view["status"] == "releasing").await;
+        actual_view(owner.addr, agent["agentId"].as_str().unwrap(), |view| view["status"] == "releasing").await;
         proceed.send(()).unwrap();
         debug.join().unwrap();
         tool.assert_exited().await;
@@ -651,15 +651,15 @@ async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pendin
     let source = fixture.config_source(&node());
     let (provider, mut requests) = waiting_tool(&fixture).await;
     let mut first = Backend::start(&fixture, &source).await;
-    let chat = actual_launch(first.addr, &fixture).await;
-    let id = chat["chatId"].as_str().unwrap();
-    let node = OwnedNode::open(&chat);
-    actual_input(first.addr, &chat, "committed", QUESTION).await;
+    let agent = actual_launch(first.addr, &fixture).await;
+    let id = agent["agentId"].as_str().unwrap();
+    let node = OwnedNode::open(&agent);
+    actual_input(first.addr, &agent, "committed", QUESTION).await;
     assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [QUESTION]);
     let saved = actual_view(first.addr, id, |view| view["inputCompleted"] == "committed").await;
     let expected = [("user", QUESTION), ("assistant", ANSWER)];
     assert_eq!(transcript(&saved), expected);
-    actual_input(first.addr, &chat, "waiting", WORK).await;
+    actual_input(first.addr, &agent, "waiting", WORK).await;
     assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [QUESTION, WORK]);
     let (effects, tool) = wait_for_tool(&fixture).await;
     first.terminate();
@@ -669,7 +669,7 @@ async fn crash_commits_remain_readable_and_only_explicit_resume_continues_pendin
 
     let restarted = Backend::start(&fixture, &source).await;
     let list = body(get_over_tcp(restarted.addr, HISTORY).await, 200);
-    assert_eq!(list["chats"][0]["chatId"], id);
+    assert_eq!(list["agents"][0]["agentId"], id);
     let history = body(get_over_tcp(restarted.addr, &format!("{HISTORY}/{id}")).await, 200);
     assert_eq!(&transcript(&history)[..2], expected);
     assert_eq!(transcript(&history).last(), Some(&("user", WORK)));
@@ -703,12 +703,12 @@ async fn confirmed_abort_does_not_rerun_requests_or_tools_after_resume() {
     let source = fixture.config_source(&node());
     let (provider, mut requests) = waiting_tool(&fixture).await;
     let server = Backend::start(&fixture, &source).await;
-    let chat = actual_launch(server.addr, &fixture).await;
-    let old = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent = actual_launch(server.addr, &fixture).await;
+    let old = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let path = format!("{CREATE}/{id}");
-    let run = json!({"runId":chat["runId"]}).to_string();
-    actual_input(server.addr, &chat, "abort-me", WORK).await;
+    let run = json!({"runId":agent["runId"]}).to_string();
+    actual_input(server.addr, &agent, "abort-me", WORK).await;
     assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [WORK]);
     let (effects, tool) = wait_for_tool(&fixture).await;
     assert_eq!(body(post_json_over_tcp(server.addr, &format!("{path}/abort"), &run).await, 200)["outcome"], "aborted");
@@ -742,13 +742,13 @@ async fn rejects_missing_original_working_directory_but_keeps_committed_history(
     let source = fixture.config_source(&node());
     let (provider, mut requests) = waiting_tool(&fixture).await;
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    let chat = body(fixture.launch(&server).await, 201);
-    let id = chat["chatId"].as_str().unwrap();
-    let node = OwnedNode::open(&chat);
-    send(&server, &chat, "work", WORK).await;
+    let agent = body(fixture.launch(&server).await, 201);
+    let id = agent["agentId"].as_str().unwrap();
+    let node = OwnedNode::open(&agent);
+    send(&server, &agent, "work", WORK).await;
     assert_eq!(users(&timeout(WAIT, requests.recv()).await.unwrap().unwrap()), [WORK]);
     let (effects, tool) = wait_for_tool(&fixture).await;
-    body(operate(&server, &chat, "release").await, 200);
+    body(operate(&server, &agent, "release").await, 200);
     node.assert_exited().await;
     tool.assert_exited().await;
     fs::rename(fixture.path("zone"), fixture.path("moved-zone")).unwrap();
@@ -767,7 +767,7 @@ async fn rejects_missing_original_working_directory_but_keeps_committed_history(
 
 #[tokio::test]
 async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records() {
-    // P48: all three inputs began as separate real Chats. Invalid SQLite must
+    // P48: all three inputs began as separate real Agents. Invalid SQLite must
     // not be recreated, migrated, or silently replaced by a fresh conversation.
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
@@ -778,12 +778,12 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
         "id":"runtime-zone", "path": fixture.path("zone"),
     }).to_string()).await, 200);
     for defect in ["missing", "corrupt", "incomplete"] {
-        let chat = body(post_json_over_tcp(server.addr(), CREATE, &json!({
+        let agent = body(post_json_over_tcp(server.addr(), CREATE, &json!({
             "zoneId":"runtime-zone", "name":defect, "model":"fixture/mechanical",
         }).to_string()).await, 201);
-        let id = chat["chatId"].as_str().unwrap();
-        let process = OwnedNode::open(&chat);
-        body(operate(&server, &chat, "release").await, 200);
+        let id = agent["agentId"].as_str().unwrap();
+        let process = OwnedNode::open(&agent);
+        body(operate(&server, &agent, "release").await, 200);
         process.assert_exited().await;
         let storage = fixture.durable_root().join(id);
         let database = storage.join("conversation.sqlite");
@@ -825,15 +825,15 @@ async fn rejects_missing_corrupt_or_incomplete_sqlite_without_replacing_records(
         assert_eq!(history_error["code"], format!("storage-{defect}"));
         let list = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q={defect}")).await, 200);
         assert_eq!(list["total"], 1);
-        assert_eq!(list["chats"][0]["chatId"], id);
-        assert_eq!(list["chats"][0]["conversationId"], chat["conversationId"]);
+        assert_eq!(list["agents"][0]["agentId"], id);
+        assert_eq!(list["agents"][0]["conversationId"], agent["conversationId"]);
         assert_eq!(fixture.history_record(id).unwrap(), before_metadata);
         assert_eq!(fs::read(&database).ok(), before_database);
     }
     let history = body(get_over_tcp(server.addr(), HISTORY).await, 200);
-    let items = history["chats"].as_array().unwrap();
+    let items = history["agents"].as_array().unwrap();
     assert_eq!(items.len(), 3);
-    for name in ["missing", "corrupt", "incomplete"] { assert!(items.iter().any(|chat| chat["name"] == name)); }
+    for name in ["missing", "corrupt", "incomplete"] { assert!(items.iter().any(|agent| agent["name"] == name)); }
     assert_eq!(fs::read_dir(fixture.durable_root()).unwrap().count(), 3);
     assert!(requests.try_recv().is_err());
     drop((server, provider));

@@ -1,15 +1,15 @@
 use super::*;
 use std::path::PathBuf;
 
-const CREATE: &str = "/api/chats/orchestrate";
+const CREATE: &str = "/api/agents/orchestrate";
 const REPORTS: &str = "/api/chief/reports";
 
 const PEER: &str = r#"
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-const { chatId, runId, database, conversationId = 1 } = JSON.parse((await lines.next()).value);
-const send = frame => process.stdout.write(JSON.stringify({ chatId, runId, ...frame }) + '\n');
+const { agentId, runId, database, conversationId = 1 } = JSON.parse((await lines.next()).value);
+const send = frame => process.stdout.write(JSON.stringify({ agentId, runId, ...frame }) + '\n');
 writeFileSync(database, 'owned native chief peer');
 send({ type: 'ready', conversationId, pid: process.pid });
 let pending;
@@ -52,7 +52,7 @@ for await (const line of lines) {
 }
 "#;
 
-struct Chief { fixture: Fixture, chat: Value }
+struct Chief { fixture: Fixture, agent: Value }
 
 impl Chief {
     async fn start() -> Self {
@@ -70,30 +70,30 @@ impl Chief {
         fs::write(&local, format!(r#"
             core.roots.project = {}
             environment.core.node.executable = {{ type = 'file', entry = {} }}
-            core.chat.pi-durable.auth_file = {}
-            core.chat.pi-durable.native_workflow.module = {}
+            core.agent.pi-durable.auth_file = {}
+            core.agent.pi-durable.native_workflow.module = {}
         "#, quote(root.to_owned()), quote(node), quote(root.join("auth.json")), quote(cli))).unwrap();
         fixture.config.local_file = Some(local);
         drop(fixture.server);
         fixture.server = TestServer::start(&fixture.config).await;
         let entry = Self::task(&fixture, "Durable chief", "chief", "").await;
-        let chat = body(post_json_over_tcp(fixture.server.addr(), CREATE,
+        let agent = body(post_json_over_tcp(fixture.server.addr(), CREATE,
             &json!({"taskId":entry["id"],"zoneId":"work-zone","purpose":"chief"}).to_string()).await, 201);
-        Self { fixture, chat }
+        Self { fixture, agent }
     }
 
     async fn task(f: &Fixture, name: &str, role: &str, prompt: &str) -> Value {
         let tasks = post(&f.server, "/api/tasks", json!({"name":name,"taskType":role,
-            "agent":"pi-durable","model":"gpt-6.2-sol","thinking":"high","prompt":prompt})).await;
+            "harness":"pi-durable","model":"gpt-6.2-sol","thinking":"high","prompt":prompt})).await;
         tasks["tasks"].as_array().unwrap().iter().find(|task| task["name"] == name).unwrap().clone()
     }
 
     fn addr(&self) -> std::net::SocketAddr { self.fixture.server.addr() }
-    fn url(&self) -> String { format!("{CREATE}/{}", self.chat["chatId"].as_str().unwrap()) }
+    fn url(&self) -> String { format!("{CREATE}/{}", self.agent["agentId"].as_str().unwrap()) }
 
     async fn input(&self, id: &str, text: &str) {
         body(post_json_over_tcp(self.addr(), &format!("{}/input", self.url()), &json!({
-            "runId":self.chat["runId"],"requestId":id,"text":text,
+            "runId":self.agent["runId"],"requestId":id,"text":text,
         }).to_string()).await, 202);
     }
 
@@ -113,7 +113,7 @@ impl Chief {
     }
 
     async fn close(self) {
-        body(post_json_over_tcp(self.addr(), &format!("{}/release", self.url()), &json!({"runId":self.chat["runId"]}).to_string()).await, 200);
+        body(post_json_over_tcp(self.addr(), &format!("{}/release", self.url()), &json!({"runId":self.agent["runId"]}).to_string()).await, 200);
     }
 }
 
@@ -142,8 +142,8 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
     let started = chief.op("start", json!({"type":"nativeStartNode","parent":parent,
         "input":resolved["value"]["input"],"request":"Analyze","expectedOutputs":[]})).await;
     assert_eq!(started["ok"], true, "{started}");
-    let node = f.chat("worker-a");
-    assert_eq!(started["value"]["chatId"], node.chat_id);
+    let node = f.agent("worker-a");
+    assert_eq!(started["value"]["agentId"], node.agent_id);
     for (marker, status) in [("no-manager-731", "not-attempted"), ("manager-only-492", "submitted")] {
         let sent = body(agent_post(chief.addr(), &node, "/api/workflow/node/report",
             json!({"body":marker,"canComplete":false,"outputs":[]})).await, 200);
@@ -206,11 +206,11 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     task["prompt"] = "Read and preserve the revised Task instruction.".into();
     body(common::request_json_over_tcp(chief.addr(), "PUT", &format!("/api/tasks/{}", task_id.as_str().unwrap()), Some(&task.to_string())).await, 200);
     let started = chief.op("task-start", launch("chief:9", args())).await;
-    let id = started["value"]["id"].as_str().expect("startup receipt ID");
+    let id = started["value"]["launchId"].as_str().expect("startup receipt ID");
     assert!(plan["value"].get("workspaceTarget").is_none());
     assert_eq!(started["value"]["stage"], "starting");
     let finished = terminal(&f.server, id).await;
-    let history = body(get_over_tcp(chief.addr(), "/api/chats/history").await, 200);
+    let history = body(get_over_tcp(chief.addr(), "/api/agents/history").await, 200);
     let record = &history["sessions"][0]["records"][0];
     assert_eq!(record["launchOptions"]["zoneId"], "work-zone");
     assert!(record["launchTitle"].as_str().unwrap().starts_with("[worker] work-zone · "));
@@ -223,7 +223,7 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert!(submitted.contains("Read and preserve the revised Task instruction."));
     assert!(submitted.contains("Summarize only the supplied brief."));
     assert!(submitted.contains("brief.txt"));
-    assert_eq!(chief.op("task-replay", launch("chief:9", args())).await["value"]["id"], id);
+    assert_eq!(chief.op("task-replay", launch("chief:9", args())).await["value"]["launchId"], id);
     let mut changed = args();
     changed["input"] = "a different request".into();
     assert_eq!(chief.op("task-id-conflict", launch("chief:9", changed)).await["error"]["code"], "delegation-identity-conflict");
@@ -239,8 +239,8 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     };
     let outsider = f.admit("not-delegated").await;
     assert_eq!(body(agent_post(chief.addr(), &outsider, REPORTS, submit("not eligible")).await, 403)["code"], "chief-report-unassociated");
-    let sender = f.chat("worker-a");
-    assert_eq!(finished["chatId"], sender.chat_id);
+    let sender = f.agent("worker-a");
+    assert_eq!(finished["agentId"], sender.agent_id);
     let sending = agent_post(chief.addr(), &sender, REPORTS, submit("hold receipt"));
     let inspect = async {
         let report = chief.checkpoint("report-awaiting-ack").await;
@@ -257,17 +257,17 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert_eq!(sent["report"], delivered);
     let bytes = fs::read(f.config.data_directory.join("session-history.delegations.json")).unwrap();
     let ledger: Value = serde_json::from_slice(&bytes).unwrap();
-    let creation = &ledger["records"][0]["creation"];
-    assert_eq!(creation["chatId"], sender.chat_id);
-    assert_eq!(creation["stage"], "succeeded");
+    let saved_launch = &ledger["records"][0]["launch"];
+    assert_eq!(saved_launch["agentId"], sender.agent_id);
+    assert_eq!(saved_launch["stage"], "succeeded");
     for field in ["workspace", "tabId", "paneId"] {
-        assert!(creation.get(field).is_none(), "saved host location: {field}");
+        assert!(saved_launch.get(field).is_none(), "saved host location: {field}");
     }
     let report_id = delivered["id"].as_str().unwrap();
     let path = format!("{REPORTS}/{report_id}/receipt");
     let receipt = body(get_over_tcp(chief.addr(), &path).await, 200);
     assert_eq!(receipt["received"], true);
-    assert_eq!(receipt["receipt"]["chatId"], chief.chat["chatId"]);
+    assert_eq!(receipt["receipt"]["agentId"], chief.agent["agentId"]);
     let read = |id: &str| json!({"type":"nativeReadChiefReport","id":id});
     let read_back = chief.op("read-delivered", read(report_id)).await;
     assert_eq!(read_back["value"]["report"], delivered);
@@ -309,17 +309,17 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
         "taskId":replacement["id"],"zoneId":"work-zone","purpose":"chief"
     }).to_string()).await, 201);
     let claim = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
-    assert_eq!(claim["current"]["chatId"], active["chatId"]);
-    assert_ne!(active["chatId"], chief.chat["chatId"]);
+    assert_eq!(claim["current"]["agentId"], active["agentId"]);
+    assert_ne!(active["agentId"], chief.agent["agentId"]);
     let calls = f.herdr.calls().len();
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     let notices = common::read_json_lines(&deliveries);
     assert_eq!(chief.op("retired-read", read(report_id)).await["error"]["code"], "chief-not-current");
     assert_eq!(chief.op("retired-launch", launch("chief:11", args())).await["error"]["code"], "chief-not-current");
-    assert_eq!(f.herdr.calls().len(), calls, "revoked chief must not start another Chat");
+    assert_eq!(f.herdr.calls().len(), calls, "revoked chief must not start another Agent");
     assert_eq!(common::read_json_lines(&deliveries), notices);
     assert!(!f.config.scheduler.run_directory.exists());
-    let active_id = active["chatId"].as_str().unwrap();
+    let active_id = active["agentId"].as_str().unwrap();
     post(&f.server, &format!("{CREATE}/{active_id}/release"), json!({"runId":active["runId"]})).await;
     chief.close().await;
 }
@@ -331,9 +331,9 @@ async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let start = chief.op("delegate", launch("offline-check", args())).await;
-    let finished = terminal(&f.server, start["value"]["id"].as_str().unwrap()).await;
-    let sender = f.chat("worker-a");
-    assert_eq!(finished["chatId"], sender.chat_id);
+    let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
+    let sender = f.agent("worker-a");
+    assert_eq!(finished["agentId"], sender.agent_id);
     let mut events = common::sse::SseConnection::open(chief.addr(), "/api/sessions/events", &[]).await;
     let snapshot = events.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"][0]["online"], true);
@@ -348,7 +348,7 @@ async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
     let report = |marker: &str| json!({"body":{"background":marker,"execution":"assigned worker",
         "result":"blocked","summary":"refuse receipt","deliverables":[],"pendingDecisions":[]}});
     let offline = agent_post(chief.addr(), &sender, REPORTS, report("offline")).await;
-    assert_eq!(body(offline, 409)["code"], "chat-offline");
+    assert_eq!(body(offline, 409)["code"], "agent-offline");
     assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     assert!(!deliveries.exists());
@@ -366,21 +366,21 @@ async fn chief_report_requires_current_business_credentials_and_a_successful_sav
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let start = chief.op("delegate", launch("report-check", args())).await;
-    let finished = terminal(&f.server, start["value"]["id"].as_str().unwrap()).await;
-    let original = f.chat("worker-a");
-    assert_eq!(finished["chatId"], original.chat_id);
-    let sibling = ChatCredentials::register(chief.addr(), "reader", json!({
-        "cwd":f.root.path().join("work"),"agentType":"pi",
+    let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
+    let original = f.agent("worker-a");
+    assert_eq!(finished["agentId"], original.agent_id);
+    let sibling = AgentCredentials::register(chief.addr(), "reader", json!({
+        "cwd":f.root.path().join("work"),"harness":"pi",
         "forkSources":[{"kind":"fork","sessionId":"reader","parentSessionId":"worker-a"}]
     })).await;
-    assert_eq!(sibling.chat_id, original.chat_id);
+    assert_eq!(sibling.agent_id, original.agent_id);
     let report = json!({"body":{"background":"private-notification-7531","execution":"assigned worker",
         "result":"blocked","summary":"refuse receipt","deliverables":[],"pendingDecisions":[]}});
     let calls = f.herdr.calls().len();
     assert_eq!(agent_post(chief.addr(), &sibling, REPORTS, report.clone()).await.status, 401);
     assert_eq!(original.event(chief.addr(), "unregister", None).await.status, 200);
     let current = f.admit("worker-a").await;
-    assert_eq!(current.chat_id, original.chat_id);
+    assert_eq!(current.agent_id, original.agent_id);
     assert_eq!(agent_post(chief.addr(), &original, REPORTS, report.clone()).await.status, 401);
     assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
 
@@ -423,11 +423,11 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     f.herdr.set_behavior(behavior);
     let started = chief.op("uncertain-start", launch("chief:11", args())).await;
     assert_eq!(started["value"]["stage"], "starting");
-    let id = started["value"]["id"].as_str().unwrap();
+    let id = started["value"]["launchId"].as_str().unwrap();
     let finished = terminal(&f.server, id).await;
     assert_eq!(finished["stage"], "failed");
     assert_eq!(finished["inputOutcome"], "unknown");
-    assert_eq!(finished["chatId"], f.chat("worker-a").chat_id);
+    assert_eq!(finished["agentId"], f.agent("worker-a").agent_id);
     let attempts = f.herdr.path().join("started.jsonl");
     let before = common::read_json_lines(&attempts);
     let submissions = f.herdr.path().join("submitted.jsonl");

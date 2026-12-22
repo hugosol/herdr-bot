@@ -10,11 +10,11 @@ async function showFile(page: Page, name: string) {
   await browser.getByRole('button', { name, exact: true }).click()
 }
 
-const chatSetup = `
+const agentSetup = `
 [core.toolkit]
 required = true
 [core.toolkit.config]
-core.chat.toolkit = '/*unset*/'
+core.agent.toolkit = '/*unset*/'
 
 [core.pi]
 required = true
@@ -24,18 +24,18 @@ type = 'command'
 command = 'pi'
 check_params = ['--version']
 [core.pi.config]
-core.chat.agents.pi = '/*unset*/'
+core.agent.harnesses.pi = '/*unset*/'
 
 [core.omp.executable]
 type = 'command'
 command = 'omp'
 check_params = ['--version']
 [core.omp.config]
-core.chat.agents.omp = '/*unset*/'
+core.agent.harnesses.omp = '/*unset*/'
 
 [core.pi-durable.config]
-core.chat.pi-durable.auth_file = '\${core.chat.agents.pi}/auth.json'
-core.chat.pi-durable.native_workflow.module = '/*unset*/'
+core.agent.pi-durable.auth_file = '\${core.agent.harnesses.pi}/auth.json'
+core.agent.pi-durable.native_workflow.module = '/*unset*/'
 `
 
 for (const mode of ['normal', 'config-only']) {
@@ -43,7 +43,7 @@ for (const mode of ['normal', 'config-only']) {
     const configOnly = mode === 'config-only'
     const server = await startServer({
       separateCwd: true, nodePath: configOnly ? './missing/node.exe' : process.execPath,
-      firstRunSetup: `${chatSetup}[features.diagnostics.config]\nfeatures.diagnostics.workspace_note = 'startup-note'\n`,
+      firstRunSetup: `${agentSetup}[features.diagnostics.config]\nfeatures.diagnostics.workspace_note = 'startup-note'\n`,
     })
     try {
       const sourceRequests: string[] = []
@@ -97,7 +97,7 @@ for (const mode of ['normal', 'config-only']) {
       const beta = packageFile('beta')
       const broken = packageFile('broken')
       const task = {
-        id: 'shared-id', name: 'Alpha task', agent: 'omp', taskType: 'normal',
+        id: 'shared-id', name: 'Alpha task', harness: 'omp', taskType: 'normal',
         model: 'default', thinking: 'default', skill: null, prompt: 'PRIVATE-PROMPT',
       }
       const sibling = { ...task, id: 'sibling', name: 'Sibling' }
@@ -203,9 +203,9 @@ api_token = 'PRIVATE-LOCAL'
   }
 })
 
-test('first launch stays in Config until Node is repaired, then starts with unset chat directories', async ({ page }, testInfo) => {
+test('first launch stays in Config until Node is repaired, then starts with unset agent directories', async ({ page }, testInfo) => {
   const server = await startServer({
-    separateCwd: true, nodePath: '${core.roots.unconfigured}/node.exe', firstRunSetup: chatSetup,
+    separateCwd: true, nodePath: '${core.roots.unconfigured}/node.exe', firstRunSetup: agentSetup,
   })
   try {
     const generated = fs.readFileSync(server.localConfigPath, 'utf8')
@@ -258,8 +258,8 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     await expect(pending.getByText('features.translate.root', { exact: true })).toBeVisible()
     await expect(blockers).toHaveCount(0)
     for (const [key, required] of [
-      ['core.chat.toolkit', true], ['core.chat.agents.pi', true], ['core.chat.agents.omp', false],
-      ['core.chat.pi-durable.native_workflow.module', false],
+      ['core.agent.toolkit', true], ['core.agent.harnesses.pi', true], ['core.agent.harnesses.omp', false],
+      ['core.agent.pi-durable.native_workflow.module', false],
     ] as const) {
       await expect(pending.getByText(key, { exact: true })).toBeVisible()
       const row = sources.getByRole('group', { name: key, exact: true })
@@ -270,7 +270,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     }
     await expect(sources.getByText('启动必需')).toBeVisible()
     await expect(data.getByRole('img', { name: '启动必需' })).toHaveCount(0)
-    const auth = sources.getByRole('group', { name: 'core.chat.pi-durable.auth_file' })
+    const auth = sources.getByRole('group', { name: 'core.agent.pi-durable.auth_file' })
     await expect(auth).toContainText('引用失败')
     await expect(auth.getByRole('img', { name: '启动必需' })).toHaveCount(0)
     const dependencies = page.getByRole('group', { name: '依赖清单' })
@@ -285,7 +285,7 @@ test('first launch stays in Config until Node is repaired, then starts with unse
     await sources.screenshot({ path: testInfo.outputPath('config-startup-marks.png'), animations: 'disabled' })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await page.setViewportSize({ width: 1280, height: 900 })
-    const toolkitRow = sources.getByRole('group', { name: 'core.chat.toolkit' })
+    const toolkitRow = sources.getByRole('group', { name: 'core.agent.toolkit' })
     await toolkitRow.locator('summary').click()
     await expect(toolkitRow.getByText(/[\\/]setup\.toml$/)).toBeVisible()
     await showFile(page, path.basename(server.localConfigPath))
@@ -382,22 +382,22 @@ test('Config follows Scheduler and displays original per-file configuration read
     await expect(value(localGroup, 'browser_note')).toHaveText(longNote)
     await selectFile(server.metadataFile)
     await expect(taskOptions.getByText('${core.roots.browser_extensions}/omp-herdr-agent-state.ts', { exact: true })).toBeVisible()
-    const agentsSummary = taskOptions.getByText('agents', { exact: true })
-    const agents = agentsSummary.locator('..')
-    const firstAgent = agents.getByText('[0]', { exact: true }).locator('..')
-    const firstAgentLabel = value(firstAgent, 'label')
-    await expect(value(firstAgent, 'id')).toHaveText('omp')
-    await expect(firstAgentLabel).toHaveText('oh-my-pi')
-    const secondAgent = agents.getByText('[1]', { exact: true }).locator('..')
-    await expect(value(secondAgent, 'id')).toHaveText('pi')
-    expect(await agentsSummary.evaluate(node => node.getBoundingClientRect().height)).toBeLessThan(44)
-    await agentsSummary.focus()
+    const harnessesSummary = taskOptions.getByText('harnesses', { exact: true })
+    const harnesses = harnessesSummary.locator('..')
+    const firstHarness = harnesses.getByText('[0]', { exact: true }).locator('..')
+    const firstHarnessLabel = value(firstHarness, 'label')
+    await expect(value(firstHarness, 'id')).toHaveText('omp')
+    await expect(firstHarnessLabel).toHaveText('oh-my-pi')
+    const secondHarness = harnesses.getByText('[1]', { exact: true }).locator('..')
+    await expect(value(secondHarness, 'id')).toHaveText('pi')
+    expect(await harnessesSummary.evaluate(node => node.getBoundingClientRect().height)).toBeLessThan(44)
+    await harnessesSummary.focus()
     await page.keyboard.press('Enter')
-    await expect(firstAgent).not.toBeVisible()
+    await expect(firstHarness).not.toBeVisible()
     await expect(localGroup).toBeHidden()
     await page.keyboard.press('Enter')
-    await expect(firstAgent).toBeVisible()
-    await agents.screenshot({ path: testInfo.outputPath('config-agents.png'), animations: 'disabled' })
+    await expect(firstHarness).toBeVisible()
+    await harnesses.screenshot({ path: testInfo.outputPath('config-harnesses.png'), animations: 'disabled' })
     await page.evaluate(() => window.scrollTo(0, 0))
     await expect(panel.getByRole('textbox')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('config-desktop.png'), animations: 'disabled' })
@@ -407,7 +407,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     await page.reload()
     await config.click()
     await selectFile(server.metadataFile)
-    await expect(firstAgentLabel).toHaveText('config-browser-omp')
+    await expect(firstHarnessLabel).toHaveText('config-browser-omp')
     await selectFile(server.configPath)
     await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await selectFile(server.localConfigPath)
@@ -428,7 +428,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     await selectFile(server.metadataFile)
     const shortcuts = panel.getByRole('navigation', { name: '定位配置文件' }).getByRole('button')
     await expect(shortcuts).toHaveCount(files.length)
-    for (const target of [...await shortcuts.all(), agentsSummary]) {
+    for (const target of [...await shortcuts.all(), harnessesSummary]) {
       const bounds = await target.boundingBox()
       expect(bounds?.height).toBeGreaterThanOrEqual(44)
       expect(bounds?.width).toBeGreaterThanOrEqual(44)

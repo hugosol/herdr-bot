@@ -8,12 +8,12 @@ import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
 /** wire 形状的会话视图。 */
-function wireSession(chatId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
+function wireSession(agentId: string, sessionName: string, overrides: Record<string, unknown> = {}) {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
+    agentId,
+    sessionId: `native-${agentId}`,
     displayName: sessionName,
-    cwd: `E:\\Developer\\myhub\\${chatId}`,
+    cwd: `E:\\Developer\\myhub\\${agentId}`,
     model: 'claude-sonnet-4-5',
     online: true,
     state: 'working',
@@ -35,12 +35,12 @@ describe('会话观察流中的自动关机', () => {
     // 契约：自动安排使用全局提醒。可能的违规是提醒位于隐藏 tab 内：DOM 存在却不可见。
     // 保留 App、真实 SSE 映射及关机命令客户端，只替换外部事件和 HTTP 传输。
     const serverTime = Date.now()
-    const selected = { phase: 'none', monitoredChatIds: ['a'], serverTime }
-    const cancelled = { phase: 'cancelled', monitoredChatIds: [], arrangementId: 'automatic-a', serverTime }
+    const selected = { phase: 'none', monitoredAgentIds: ['a'], serverTime }
+    const cancelled = { phase: 'cancelled', monitoredAgentIds: [], arrangementId: 'automatic-a', serverTime }
     const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
-        return Response.json({ chats: [] })
+      if (url === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+        return Response.json({ agents: [] })
       }
       if (url === '/api/shutdown/monitor') {
         return new Response(JSON.stringify({ outcome: 'selected', shutdown: selected }))
@@ -54,22 +54,22 @@ describe('会话观察流中的自动关机', () => {
     const feed = createSseSessionFeed({ eventSourceFactory: (url) => new FakeSessionEventSource(url) })
     render(<App sessionFeed={feed} />)
     const user = userEvent.setup()
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     const source = FakeSessionEventSource.instances.at(-1)!
     act(() => source.emit('snapshot', {
       sessions: [wireSession('a', '会话甲')],
-      shutdown: { phase: 'none', monitoredChatIds: [], serverTime },
+      shutdown: { phase: 'none', monitoredAgentIds: [], serverTime },
     }))
     await user.click(screen.getByTestId('monitor-button'))
     act(() => {
       source.emit('upsert', { session: wireSession('a', '会话甲', { state: 'awaiting-input' }) })
       source.emit('shutdown', { shutdown: {
-        phase: 'counting-down', monitoredChatIds: [], arrangementId: 'automatic-a',
+        phase: 'counting-down', monitoredAgentIds: [], arrangementId: 'automatic-a',
         deadline: serverTime + 30_000, serverTime,
       } })
     })
 
-    expect(screen.getByTestId('tab-sessions')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByRole('dialog', { name: '关机' })).toBeVisible()
     expect(screen.getByRole('button', { name: '取消关机' })).toBeVisible()
@@ -85,9 +85,9 @@ describe('会话观察流中的自动关机', () => {
     expect(screen.getByTestId('shutdown-result')).toHaveTextContent('取消成功')
     await user.click(screen.getByTestId('shutdown-result-back'))
     expect(screen.queryByRole('dialog', { name: '关机' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('panel-sessions')).toBeVisible()
+    expect(screen.getByTestId('panel-agent')).toBeVisible()
     expect(fetchDouble.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
-      ['/api/chats/orchestrate', 'GET'],
+      ['/api/agents/orchestrate', 'GET'],
       ['/api/shutdown/monitor', 'POST'],
       ['/api/shutdown/cancel', 'POST'],
     ])

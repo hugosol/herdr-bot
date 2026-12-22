@@ -120,15 +120,15 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let map = preparation.map.clone();
         let zone = preparation.launch_options.zone.clone();
         let task = checked.task;
-        let chat_id = crate::herdr::secure_id()
+        let agent_id = crate::herdr::secure_id()
             .map_err(|cause| super::error(FailureKind::Failed, "orchestrate-trigger-id", &cause.to_string()))?;
         let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.zone_bindings), input };
         drop(operation);
-        let receipt = crate::pi_durable::start_map(&state, &chat_id, &title, &task, &zone, start).await;
+        let receipt = crate::pi_durable::start_map(&state, &agent_id, &title, &task, &zone, start).await;
         let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
-            effect: crate::herdr::AgentLaunchEffect::NotStarted,
+            effect: crate::herdr::HarnessStartOutcome::NotStarted,
         });
-        Ok(RootLaunch { id: chat_id, outcome })
+        Ok(RootLaunch { id: agent_id, outcome })
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?
 }
 

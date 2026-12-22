@@ -2,15 +2,15 @@ import { listBots, type Bot } from '../controllers/botController'
 import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
-import type { ChatLaunchOptions } from '../chats/ChatLaunchFields'
+import type { AgentLaunchOptions } from '../agents/AgentLaunchFields'
 import { fetchZones, type ZoneRegistration } from '../controllers/zoneController'
 
 export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string } | { type: 'cron'; expression: string; time_zone: string }
 export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
 export type TriggerFile = { id: string; zone_id: string; path: string }
-export type TaskLaunchSnapshot = (ChatLaunchOptions & { agent: 'omp' | 'pi' }) |
-  (Pick<ChatLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { agent: 'pi-durable' })
-export type MessageTarget = { type: 'current_chief' } | { type: 'chat'; chat_id: string }
+export type TaskLaunchSnapshot = (AgentLaunchOptions & { harness: 'omp' | 'pi' }) |
+  (Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { harness: 'pi-durable' })
+export type MessageTarget = { type: 'current_chief' } | { type: 'agent'; agent_id: string }
 export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
 export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; zone?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>> }
 export type TriggerAction = BotAction | { kind: 'message'; target?: MessageTarget; input?: string }
@@ -23,7 +23,7 @@ export type CallBot = {
 }
 
 export type Trigger = {
-  latestChatLaunches?: TriggerItem['latestChatLaunches']
+  latestAgentLaunches?: TriggerItem['latestAgentLaunches']
   index: number
   title: string
   status: 'enabled' | 'disabled' | 'invalid'
@@ -60,14 +60,14 @@ export function conditionDetails(condition: TriggerCondition | null): [name: str
 function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
   const launch = object(value)
   if (!launch) return
-  const { agent, suite, model, thinking, skill, prompt, sendInitialMessage } = launch
+  const { harness, suite, model, thinking, skill, prompt, sendInitialMessage } = launch
   if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' ||
     (sendInitialMessage !== undefined && typeof sendInitialMessage !== 'boolean')) return
   const fields = { model, thinking, prompt, ...(sendInitialMessage === false && { sendInitialMessage }) }
-  if (agent === 'pi-durable') return { ...fields, agent }
-  if ((agent === 'omp' || agent === 'pi') && (suite === null || typeof suite === 'string') &&
+  if (harness === 'pi-durable') return { ...fields, harness }
+  if ((harness === 'omp' || harness === 'pi') && (suite === null || typeof suite === 'string') &&
     (skill === null || typeof skill === 'string')) {
-    return { ...fields, agent, suite, skill }
+    return { ...fields, harness, suite, skill }
   }
 }
 
@@ -94,19 +94,19 @@ export function readAction(value: unknown): TriggerAction | null {
   }
   if (action?.type === 'send_message') {
     const raw = object(action.target)
-    const chatId = string(raw?.chat_id)
+    const agentId = string(raw?.agent_id)
     const target: MessageTarget | undefined = raw?.type === 'current_chief' ? { type: 'current_chief' }
-      : raw?.type === 'chat' && chatId !== undefined ? { type: 'chat', chat_id: chatId } : undefined
+      : raw?.type === 'agent' && agentId !== undefined ? { type: 'agent', agent_id: agentId } : undefined
     return { kind: 'message', target, input: string(action.input) }
   }
   return null
 }
 
-export function readTrigger({ index, definition, error, latestChatLaunches }: TriggerItem): Trigger {
+export function readTrigger({ index, definition, error, latestAgentLaunches }: TriggerItem): Trigger {
   const raw = object(definition)
   const id = string(raw?.id)
   return {
-    index, latestChatLaunches,
+    index, latestAgentLaunches,
     title: id?.trim() ? id : `配置项 ${index + 1}`,
     status: error !== null ? 'invalid' : raw?.enabled === true ? 'enabled' : 'disabled',
     condition: readCondition(raw?.condition),
@@ -186,7 +186,7 @@ export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind):
   switch (kind) {
     case 'task': {
       const task = metadata.tasks.get(bot.task_id ?? '')
-      return task?.agent === 'pi-durable' ? task.taskType === 'chief' : task?.taskType === 'normal'
+      return task?.harness === 'pi-durable' ? task.taskType === 'chief' : task?.taskType === 'normal'
     }
     case 'map': return metadata.maps?.files.includes(bot.map_file ?? '') ?? false
     case 'script': return true
@@ -203,7 +203,7 @@ export function taskName(id: string, metadata: TriggerMetadata | null): string {
 
 export function messageDestination(target?: MessageTarget): string {
   if (target?.type === 'current_chief') return '当前 chief'
-  return target?.chat_id ? `Chat：${target.chat_id}` : '消息目标不可用'
+  return target?.agent_id ? `Agent：${target.agent_id}` : '消息目标不可用'
 }
 
 export function actionLabels(action: TriggerAction | null, metadata: TriggerMetadata | null): string[] {

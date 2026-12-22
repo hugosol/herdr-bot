@@ -1032,13 +1032,13 @@ working_directory = 'C:\work'
 "#;
 
     #[test]
-    fn native_workflow_resolves_optional_module_without_blocking_other_chats() {
+    fn native_workflow_resolves_optional_module_without_blocking_other_agents() {
         let source = std::env::current_dir().unwrap().join("owned/bot.toml");
-        let raw = format!("{LEGACY_CONFIG}\n[core.chat.pi-durable]\nauth_file = 'auth.json'\n");
+        let raw = format!("{LEGACY_CONFIG}\n[core.agent.pi-durable]\nauth_file = 'auth.json'\n");
         let config = Config::from_toml_at(&raw, &source).unwrap().pi_durable.unwrap();
         assert!(config.native_workflow.is_none());
 
-        let candidate = format!("{raw}\n[core.chat.pi-durable.native_workflow]\nmodule = 'bundle.mjs'\n");
+        let candidate = format!("{raw}\n[core.agent.pi-durable.native_workflow]\nmodule = 'bundle.mjs'\n");
         let config = Config::from_toml_at(&candidate, &source).unwrap().pi_durable.unwrap();
         let native = config.native_workflow.unwrap();
         let root = source.parent().unwrap();
@@ -1052,7 +1052,7 @@ working_directory = 'C:\work'
         let inline = format!("{raw}native_workflow = {{ module = 'bundle.mjs' }}\n");
         let config = Config::from_toml_at(&inline, &source).unwrap();
         let document = config.to_document().unwrap();
-        let durable = &document["core"]["chat"]["pi-durable"];
+        let durable = &document["core"]["agent"]["pi-durable"];
         assert_eq!(durable["native_workflow"]["module"].as_str(), root.join("bundle.mjs").to_str());
         assert_eq!(durable["auth_file"].as_str(), root.join("auth.json").to_str());
     }

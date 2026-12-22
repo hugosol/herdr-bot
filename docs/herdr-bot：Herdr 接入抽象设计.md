@@ -2,7 +2,7 @@
 
 ## 1. 当前范围
 
-**agent 托管方式**决定如何启动和管理一次 Chat 运行实例。Herdr App 和 Herdr TUI 都能运行 Pi 或 OMP。托管方式不决定 agent 类型、原生会话身份或 Chat 接入资格。
+**AgentHost（托管方式）**决定如何启动和管理一次 Agent 运行实例。Herdr App 和 Herdr TUI 都能运行 Pi 或 OMP。托管方式不决定 Harness 类型、原生会话身份或 Agent 接入资格。
 
 本次重构只覆盖两个现有宿主。配置、HTTP 回执、历史格式和 pi-durable 自身的运行方式不变。不新增直接 CLI、外部脚本或 PTY 托管。
 
@@ -27,7 +27,7 @@ TUI 先创建 Tab，绑定目标后再启动 agent。App 的 `tab.new` 同时请
 
 1. 实现宿主和目标，在 [HerdrClient](../backend/src/herdr/client.rs) 的配置选择处接入。操作不支持时返回 `HerdrError::Unsupported`，不模拟成功。
 2. 核对工作位置、状态扩展和展示字段。工作目录与终端位置分开，恢复时可以由宿主选择实际目录。现有 [放置策略](../backend/src/herdr/placement.rs) 和 [状态扩展选择](../backend/src/herdr/native_status/mod.rs) 仍面向 Herdr。无 Workspace 的宿主还需调整发起前的放置和历史展示，不能只注册一个实现就宣称可用。
-3. 复用 [Chat 发起和恢复](../backend/src/chats/startup.rs)、[启动关联及输入重试](../backend/src/herdr/launch.rs) 和会话登记。不要在宿主里复制 Task 配置、角色授权、历史保存或重试策略。
+3. 复用 [Agent 发起和恢复](../backend/src/agents/startup.rs)、[启动关联及输入重试](../backend/src/herdr/launch.rs) 和会话登记。不要在宿主里复制 Task 配置、角色授权、历史保存或重试策略。
 4. 按第 5 节验证。新增宿主不应要求消息投递、会话登记或节点完成逻辑按宿主类型分支。
 
 ## 3. 后续方案：外部脚本与内部 trait
@@ -45,7 +45,7 @@ TypeScript 脚本实现进程间协议，不直接实现 Rust trait。多个脚�
 
 ## 5. 验收
 
-现有 App 和 TUI 先用 `chat_creation`、`chat_resume` 及各宿主恢复测试核对启动阶段、登记、输入重试和定位。特别检查 TUI 已建 Tab 但启动被拒绝、App 已启动但后续观察失败、目标替换后停止重试、回执丢失后不重复创建或提交。用受控 CLI 验证协议，不把夹具结果当作已安装宿主的验收。真实双端发起和跨端恢复见[测试指引](agents/testing.md)。
+现有 App 和 TUI 先用 `agent_launch`、`agent_resume` 及各宿主恢复测试核对启动阶段、登记、输入重试和定位。特别检查 TUI 已建 Tab 但启动被拒绝、App 已启动但后续观察失败、目标替换后停止重试、回执丢失后不重复创建或提交。用受控 CLI 验证协议，不把夹具结果当作已安装宿主的验收。真实双端发起和跨端恢复见[测试指引](agents/testing.md)。
 
 后续增加脚本时，验证计划超时或 JSON 无效不会启动 agent，同一二进制可以按配置选择实现。对真正发起的宿主，另验已启动但回执丢失不会重复发起。逐项说明终端接管、浏览器重连、后端重启恢复和关机联动的支持范围。
 

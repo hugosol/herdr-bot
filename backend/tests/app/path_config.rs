@@ -34,7 +34,7 @@ fn config(extra: &str) -> String {
     format!(r#"core.server.listen_addr = '127.0.0.1:0'
 {extra}
 [operations.start]
-script = '${{core.chat.toolkit}}/start.cmd'
+script = '${{core.agent.toolkit}}/start.cmd'
 working_directory = 'work'
 [operations.stop]
 script = 'stop.cmd'
@@ -112,7 +112,7 @@ choice = 'my choice'
 #[test]
 fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
     let fixture = Fixture::new();
-    let roots_path = fixture.write("machine/paths.toml", "[core.roots]\ncheckout = '../source'\n[core.chat]\ntoolkit = '${core.roots.checkout}/tools'\n");
+    let roots_path = fixture.write("machine/paths.toml", "[core.roots]\ncheckout = '../source'\n[core.agent]\ntoolkit = '${core.roots.checkout}/tools'\n");
     let file = fixture.write("deployment/config.toml", &config("local_file = '../machine/paths.toml'\nstatic_directory = '${core.roots.checkout}/public'\ncore.roots.data = 'state'"));
     let loaded = Config::load(&file).unwrap();
     assert_eq!(loaded.operations.start.script, fixture.0.join("source/tools/start.cmd"));
@@ -130,8 +130,8 @@ fn config_load_resolves_each_source_and_keeps_a_root_snapshot() {
         &loaded.scheduler.map_directory, &loaded.scheduler.bot_directory, &loaded.scheduler.run_instructions] {
         assert!(path.starts_with(&loaded.base_directory), "{}", path.display());
     }
-    std::fs::write(&roots_path, "[core.roots]\ncheckout = '../replacement'\n[core.chat]\ntoolkit = '${core.roots.checkout}/new-tools'\n").unwrap();
-    assert_eq!(loaded.roots.resolve(Path::new("${core.chat.toolkit}/later.cmd"), &loaded.base_directory).unwrap(), fixture.0.join("source/tools/later.cmd"));
+    std::fs::write(&roots_path, "[core.roots]\ncheckout = '../replacement'\n[core.agent]\ntoolkit = '${core.roots.checkout}/new-tools'\n").unwrap();
+    assert_eq!(loaded.roots.resolve(Path::new("${core.agent.toolkit}/later.cmd"), &loaded.base_directory).unwrap(), fixture.0.join("source/tools/later.cmd"));
     assert_eq!(Config::load(&file).unwrap().operations.start.script, fixture.0.join("replacement/new-tools/start.cmd"));
 }
 
@@ -155,7 +155,7 @@ core.server.listen_addr = '127.0.0.1:4321'
 core.roots.data = 'local-state'
 [operations.start]
 working_directory = 'local-work'
-[core.chat]
+[core.agent]
 toolkit = '${core.roots.checkout}/tools'
 [core.values]
 replace = []
@@ -202,7 +202,7 @@ fn feature_aliases_keep_their_literal_source_and_consumer_type() {
     let fixture = Fixture::new();
     let file = fixture.write("deployment/main.toml", &config(r#"local_file = '../machine/local.toml'
 core.roots.checkout = '.'
-core.chat.toolkit = 'tools'
+core.agent.toolkit = 'tools'
 core.values.enabled = false
 mdns.enabled = '${core.values.enabled}'
 features.translate.skills = '${features.translate.alias}/skills'
@@ -248,7 +248,7 @@ fn missing_feature_entrypoint_only_disables_the_affected_fixed_extension() {
     let settings = fixture.write("machine/paths.toml", "features.translate.root = '/*unset*/'");
     let roots = herdr_bot::paths::Roots::load(&settings).unwrap();
     let catalog = fixture.write("options.toml", r#"skills = []
-[[agents]]
+[[harnesses]]
 id = 'omp'
 label = 'OMP'
 [[models]]
@@ -257,13 +257,13 @@ label = 'Default'
 [[extensions]]
 id = 'available'
 label = 'Installed'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
 entrypoint = 'installed.ts'
 [[extensions]]
 id = 'unavailable'
 label = 'Translate'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
 entrypoint = '${features.translate.root}/extension.ts'
 "#);
@@ -281,7 +281,7 @@ entrypoint = '${features.translate.root}/extension.ts'
 fn custom_host_settings_are_opaque_and_invalid_optional_proxy_stays_unavailable() {
     let fixture = Fixture::new();
     let raw = config(r#"core.roots.checkout = '.'
-core.chat.toolkit = 'tools'
+core.agent.toolkit = 'tools'
 core.agent_host.active = 'custom'
 core.agent_host.implementations.custom.entry = 'custom.mjs'
 core.agent_host.implementations.custom.config.executable = 'host/${PRIVATE}'
@@ -303,12 +303,12 @@ features.translate.public = '${core.agent_host.implementations.custom.config.exe
 fn unavailable_feature_chains_are_local_and_core_cannot_depend_on_them() {
     let fixture = Fixture::new();
     let file = fixture.write("main.toml", &config(r#"core.roots.checkout = '.'
-core.chat.toolkit = 'tools'
+core.agent.toolkit = 'tools'
 features.translate.root = '/*unset*/'
 features.translate.alias = '${features.translate.root}'
 features.translate.skills = '${features.translate.alias}/skills'
 features.translate.bad = 'before/${features.translate.root}'
-features.translate.pair = '${core.chat.toolkit}/${core.chat.toolkit}'
+features.translate.pair = '${core.agent.toolkit}/${core.agent.toolkit}'
 features.translate.a = '${features.translate.b}'
 features.translate.b = '${features.translate.a}'
 features.translate.missing = '${features.absent}'
@@ -322,17 +322,17 @@ features.translate.healthy = 'ok'"#));
     }
     assert_eq!(loaded.roots.resolve(Path::new("${features.translate.healthy}"), &fixture.0).unwrap(), fixture.0.join("ok"));
     for target in ["${features.translate.healthy}", "${static_directory}", "/*unset*/"] {
-        let raw = config(&format!("core.roots.checkout = '.'\ncore.chat.toolkit = '{target}'\nstatic_directory = '${{features.translate.healthy}}'\nfeatures.translate.healthy = 'ok'"));
+        let raw = config(&format!("core.roots.checkout = '.'\ncore.agent.toolkit = '{target}'\nstatic_directory = '${{features.translate.healthy}}'\nfeatures.translate.healthy = 'ok'"));
         let config = Config::from_toml_at(&raw, &file).unwrap();
         let message = config.feature_error("operations.start.script").unwrap();
-        assert!(message.contains("core.chat.toolkit"), "{message}");
+        assert!(message.contains("core.agent.toolkit"), "{message}");
     }
 }
 
 #[test]
 fn runtime_root_survives_document_reload_without_individual_path_settings() {
     let fixture = Fixture::new();
-    let raw = config("core.roots.checkout = '.'\ncore.chat.toolkit = '${core.roots.data}/tools'\ncore.chat.pi-durable.auth_file = 'auth.json'");
+    let raw = config("core.roots.checkout = '.'\ncore.agent.toolkit = '${core.roots.data}/tools'\ncore.agent.pi-durable.auth_file = 'auth.json'");
     let mut loaded = Config::load(&fixture.write("deployment/main.toml", &raw)).unwrap();
     assert_eq!(loaded.data_directory, fixture.0.join("deployment/.data"));
     assert_eq!(loaded.operations.start.script, fixture.0.join("deployment/.data/tools/start.cmd"));
@@ -354,7 +354,7 @@ fn startup_names_retired_runtime_keys_in_both_configuration_layers() {
     let fixture = Fixture::new();
     for key in [
         "data_directory", "sessions.history_file", "zones.registry_file", "scheduler.run_directory",
-        "core.roots.suite_resources", "suites.generated_directory", "core.chat.pi-durable.data_directory",
+        "core.roots.suite_resources", "suites.generated_directory", "core.agent.pi-durable.data_directory",
     ] {
         let retired = format!("{key} = 'old'");
         for (main, local) in [(config(&retired), ""), (config("local_file = 'local.toml'"), retired.as_str())] {
@@ -369,7 +369,7 @@ fn startup_names_retired_runtime_keys_in_both_configuration_layers() {
 #[test]
 fn retired_node_keys_require_an_environment_entry_in_either_layer() {
     let fixture = Fixture::new();
-    for key in ["core.node", "core.chat.pi-durable.node"] {
+    for key in ["core.node", "core.agent.pi-durable.node"] {
         let retired = format!("{key} = 'node'");
         for (main, local) in [(config(&retired), ""), (config("local_file = 'local.toml'"), retired.as_str())] {
             let file = fixture.write("main.toml", &main);
@@ -387,7 +387,7 @@ fn isolated_node_override_replaces_the_whole_executable_without_falling_back() {
     let fixture = Fixture::new();
     let main = fixture.write("main.toml", &config(r#"local_file = 'local.toml'
 core.roots.checkout = '.'
-core.chat.toolkit = 'tools'
+core.agent.toolkit = 'tools'
 environment.core.node.executable = { type = 'command', command = 'node' }"#));
     fixture.write("local.toml", r#"[environment.core.node.executable]
 type = 'file'
@@ -556,10 +556,10 @@ apiToken = 'hide-overridden-secret'
     let local = fixture.write("machine/local.toml", r#"
 [core.roots]
 checkout = '../source'
-[core.chat]
+[core.agent]
 toolkit = '${core.roots.checkout}/tools'
 [features.suite.mcp]
-codebase_memory_mcp = '${core.chat.toolkit}/mcp'
+codebase_memory_mcp = '${core.agent.toolkit}/mcp'
 [tasks]
 metadata_file = 'catalog.toml'
 storage_file = 'entries.json'
@@ -580,7 +580,7 @@ root = '/*unset*/'
 skills = '${features.translate.root}/skills'
 "#);
     let original = r#"skills = []
-[[agents]]
+[[harnesses]]
 id = 'omp'
 label = 'Original agent'
 [[models]]
@@ -589,9 +589,9 @@ label = 'Default'
 [[extensions]]
 id = 'fixed'
 label = 'https://user:hide-catalog-secret@example.test/'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.chat.toolkit}/fixed.ts'
+entrypoint = '${core.agent.toolkit}/fixed.ts'
 "#;
     let catalog = fixture.write("machine/catalog.toml", original);
     let loaded = Config::load(&main).unwrap();
@@ -618,7 +618,7 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
         assert_eq!(value(&files[1], "core.values.group.label"), "nested");
         assert_eq!(value(&files[1], "core.values.group.apiToken"), "[redacted]");
         assert_eq!(value(&files[2], "skills"), &serde_json::json!([]));
-        assert_eq!(value(&files[2], "agents[0].id"), "omp");
+        assert_eq!(value(&files[2], "harnesses[0].id"), "omp");
         assert_eq!(value(&files[2], "extensions[0].label"), "[redacted]");
         assert!(!readback.to_string().contains("hide-"));
     }
@@ -637,7 +637,7 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
     assert_eq!(Path::new(value(&files[2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("source/tools/fixed.ts"));
 
     assert_eq!(value(&source_files[0], "local_file"), "../machine/local.toml");
-    assert_eq!(value(&source_files[0], "operations.start.script"), "${core.chat.toolkit}/start.cmd");
+    assert_eq!(value(&source_files[0], "operations.start.script"), "${core.agent.toolkit}/start.cmd");
     assert_eq!(value(&source_files[0], "operations.start.working_directory"), "work");
     assert_eq!(value(&source_files[0], "core.roots.checkout"), "main-source");
     assert_eq!(value(&source_files[0], "core.values.label"), "main label");
@@ -645,16 +645,16 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
     assert!(find(&source_files[0], "shutdown.countdown_seconds").is_none());
     assert!(find(&source_files[0], "tasks.metadata_file").is_none());
     assert_eq!(value(&source_files[1], "core.roots.checkout"), "../source");
-    assert_eq!(value(&source_files[1], "core.chat.toolkit"), "${core.roots.checkout}/tools");
-    assert_eq!(value(&source_files[1], "features.suite.mcp.codebase_memory_mcp"), "${core.chat.toolkit}/mcp");
+    assert_eq!(value(&source_files[1], "core.agent.toolkit"), "${core.roots.checkout}/tools");
+    assert_eq!(value(&source_files[1], "features.suite.mcp.codebase_memory_mcp"), "${core.agent.toolkit}/mcp");
     assert_eq!(Path::new(value(&files[1], "features.suite.mcp.codebase_memory_mcp").as_str().unwrap()), fixture.0.join("source/tools/mcp"));
     assert_eq!(value(&source_files[1], "core.values.label"), "local label");
     assert_eq!(value(&source_files[1], "tasks.metadata_file"), "catalog.toml");
     assert!(find(&source_files[1], "operations.start.script").is_none());
-    assert_eq!(value(&source_files[2], "extensions[0].entrypoint"), "${core.chat.toolkit}/fixed.ts");
+    assert_eq!(value(&source_files[2], "extensions[0].entrypoint"), "${core.agent.toolkit}/fixed.ts");
     assert!(find(&source_files[2], "models[0].thinking").is_none());
 
-    let updated = original.replace("Original agent", "Updated agent").replace("${core.chat.toolkit}/fixed.ts", "changed.ts");
+    let updated = original.replace("Original agent", "Updated agent").replace("${core.agent.toolkit}/fixed.ts", "changed.ts");
     std::fs::write(&catalog, updated).unwrap();
     std::fs::write(&definitions, r#"{"tasks":[]}"#).unwrap();
     let after = read(&app, EFFECTIVE).await;
@@ -664,14 +664,14 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
     assert_eq!(source_after["diagnostics"], source["diagnostics"]);
     assert_eq!(&after["files"].as_array().unwrap()[..2], &files[..2]);
     assert_eq!(&source_after["files"].as_array().unwrap()[..2], &source_files[..2]);
-    assert_eq!(value(&after["files"][2], "agents[0].label"), "Updated agent");
-    assert_eq!(value(&source_after["files"][2], "agents[0].label"), "Updated agent");
+    assert_eq!(value(&after["files"][2], "harnesses[0].label"), "Updated agent");
+    assert_eq!(value(&source_after["files"][2], "harnesses[0].label"), "Updated agent");
     assert_eq!(value(&source_after["files"][2], "extensions[0].entrypoint"), "changed.ts");
     assert_eq!(Path::new(value(&after["files"][2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("machine/changed.ts"));
 
     for invalid in [
         "api_key = 'hide-invalid-secret'".to_owned(),
-        original.replace("${core.chat.toolkit}/fixed.ts", "prefix/${core.roots.hide-invalid-root}/fixed.ts"),
+        original.replace("${core.agent.toolkit}/fixed.ts", "prefix/${core.roots.hide-invalid-root}/fixed.ts"),
     ] {
         std::fs::write(&catalog, invalid).unwrap();
         let broken = read(&app, EFFECTIVE).await;
@@ -694,12 +694,12 @@ entrypoint = '${core.chat.toolkit}/fixed.ts'
 #[test]
 fn config_load_reports_invalid_roots_instead_of_falling_back() {
     for (roots, diagnostic) in [
-        ("[core.chat]\ntoolkit = '${core.roots.checkout}'\n[core.roots]\ncheckout = '${core.chat.toolkit}'\n", "循环"),
-        ("[core.chat]\ntoolkit = '${core.roots.missing}'\n", "missing"),
-        ("[core.chat]\ntoolkit = ''\n", "不能为空"),
-        ("[core.chat]\ntoolkit = 'before/${core.roots.checkout}'\n[core.roots]\ncheckout = '.'\n", "前缀"),
-        ("[core.chat]\ntoolkit = '${core.roots.checkout}/x/${core.roots.checkout}'\n[core.roots]\ncheckout = '.'\n", "前缀"),
-        ("[core.chat]\ntoolkit = '${}'\n", "名称"),
+        ("[core.agent]\ntoolkit = '${core.roots.checkout}'\n[core.roots]\ncheckout = '${core.agent.toolkit}'\n", "循环"),
+        ("[core.agent]\ntoolkit = '${core.roots.missing}'\n", "missing"),
+        ("[core.agent]\ntoolkit = ''\n", "不能为空"),
+        ("[core.agent]\ntoolkit = 'before/${core.roots.checkout}'\n[core.roots]\ncheckout = '.'\n", "前缀"),
+        ("[core.agent]\ntoolkit = '${core.roots.checkout}/x/${core.roots.checkout}'\n[core.roots]\ncheckout = '.'\n", "前缀"),
+        ("[core.agent]\ntoolkit = '${}'\n", "名称"),
     ] {
         let fixture = Fixture::new();
         fixture.write("paths.toml", roots);
@@ -718,7 +718,7 @@ fn config_load_rejects_missing_local_files_and_defers_unconfigured_operations() 
     assert!(error.contains("missing.toml"), "{error}");
     fixture.write("config.toml", &config(""));
     let loaded = Config::load(&file).unwrap();
-    assert!(loaded.feature_error("operations.start.script").unwrap().contains("core.chat.toolkit"));
+    assert!(loaded.feature_error("operations.start.script").unwrap().contains("core.agent.toolkit"));
 }
 
 #[cfg(windows)]
@@ -726,7 +726,7 @@ fn config_load_rejects_missing_local_files_and_defers_unconfigured_operations() 
 fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
     let fixture = Fixture::new();
     let plain = config("")
-        .replace("${core.chat.toolkit}/start.cmd", "start.cmd")
+        .replace("${core.agent.toolkit}/start.cmd", "start.cmd")
         .replace("${core.roots.checkout}", "work");
     for raw in [
         plain.replace("script = 'start.cmd'", "script = 'C:relative.cmd'"),
@@ -737,7 +737,7 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
         let error = format!("{:#}", Config::load(&file).unwrap_err());
         assert!(error.contains("驱动器相对路径"), "{error}");
     }
-    fixture.write("paths.toml", "[core.roots]\ncheckout = 'C:relative'\n[core.chat]\ntoolkit = '${core.roots.checkout}/tools'\n");
+    fixture.write("paths.toml", "[core.roots]\ncheckout = 'C:relative'\n[core.agent]\ntoolkit = '${core.roots.checkout}/tools'\n");
     let file = fixture.write("config.toml", &config("local_file = 'paths.toml'"));
     let loaded = Config::load(&file).unwrap();
     let error = loaded.feature_error("operations.start.script").unwrap();
@@ -755,7 +755,7 @@ fn config_load_rejects_drive_relative_paths_but_keeps_absolute_windows_paths() {
 fn isolated_config_needs_no_local_file_and_resolves_file_not_command_names() {
     let fixture = Fixture::new();
     let raw = config("[zones]\ncreate_parent_directory = 'new-zones'")
-        .replace("${core.chat.toolkit}/start.cmd", "start.cmd")
+        .replace("${core.agent.toolkit}/start.cmd", "start.cmd")
         .replace("${core.roots.checkout}", "work")
         .replace("workspace_name = 'isolated'", "workspace_name = 'isolated'\nexecutable = './bin/herdr'");
     let file = fixture.write("config.toml", &raw);
@@ -763,7 +763,7 @@ fn isolated_config_needs_no_local_file_and_resolves_file_not_command_names() {
     assert_eq!(loaded.operations.start.script, fixture.0.join("start.cmd"));
     assert_eq!(Path::new(loaded.agent_host.implementations["tui"].config["executable"].as_str().unwrap()), fixture.0.join("bin/herdr"));
     assert_eq!(loaded.zones.create_parent_directory, Some(fixture.0.join("new-zones")));
-    let invalid = raw.replace("script = 'start.cmd'", "script = 'prefix/${core.chat.toolkit}'");
+    let invalid = raw.replace("script = 'start.cmd'", "script = 'prefix/${core.agent.toolkit}'");
     fixture.write("config.toml", &invalid);
     assert!(Config::load(&file).is_err());
 }

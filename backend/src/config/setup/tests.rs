@@ -6,7 +6,7 @@ struct Deployment(PathBuf);
 
 impl Deployment {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("setup-{}", crate::chats::new_creation_id()));
+        let path = std::env::temp_dir().join(format!("setup-{}", crate::agents::new_launch_id()));
         fs::create_dir(&path).unwrap();
         fs::create_dir(path.join("suites")).unwrap();
         Self(path)
@@ -66,22 +66,22 @@ fn setup_never_creates_or_fills_the_listener_url() {
 fn shipped_setup_marks_pi_and_toolkit_config_and_keeps_local_choices() {
     let d = Deployment::new();
     d.write("setup.toml", include_str!("../../../../setup.toml"));
-    d.write("local.toml", "core.chat.toolkit = 'tools'\ncore.chat.agents.pi = 'pi'\n");
+    d.write("local.toml", "core.agent.toolkit = 'tools'\ncore.agent.harnesses.pi = 'pi'\n");
     let (raw, report) = d.run();
     let local: toml::Table = toml::from_str(&raw).unwrap();
-    let chat = &local["core"]["chat"];
-    assert_eq!(chat["toolkit"].as_str(), Some("tools"));
-    assert_eq!(chat["agents"]["pi"].as_str(), Some("pi"));
-    assert_eq!(chat["agents"]["omp"].as_str(), Some("/*unset*/"));
-    assert_eq!(chat["pi-durable"]["auth_file"].as_str(), Some("${core.chat.agents.pi}/auth.json"));
+    let agent = &local["core"]["agent"];
+    assert_eq!(agent["toolkit"].as_str(), Some("tools"));
+    assert_eq!(agent["harnesses"]["pi"].as_str(), Some("pi"));
+    assert_eq!(agent["harnesses"]["omp"].as_str(), Some("/*unset*/"));
+    assert_eq!(agent["pi-durable"]["auth_file"].as_str(), Some("${core.agent.harnesses.pi}/auth.json"));
     let sources = keys(&report, "source");
-    for key in ["core.chat.pi-durable.native_workflow.module", "core.operations.streaming", "core.roots.zone_parent", "core.server.proxy"] {
+    for key in ["core.agent.pi-durable.native_workflow.module", "core.operations.streaming", "core.roots.zone_parent", "core.server.proxy"] {
         assert!(sources.contains(&key), "{key}");
     }
     let marked: Vec<_> = report.iter().filter(|item| item.kind == "source")
         .filter(|item| serde_json::to_value(item).unwrap()["comparison"]["required"].as_bool().unwrap())
         .map(|item| item.key.as_str()).collect();
-    assert_eq!(marked, ["core.chat.agents.pi", "core.chat.toolkit"]);
+    assert_eq!(marked, ["core.agent.harnesses.pi", "core.agent.toolkit"]);
     assert!(!raw.contains("required") && !raw.contains("dependencies") && !raw.contains("environment"));
 }
 
@@ -90,7 +90,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
     use crate::{
         paths::Roots,
         suites::{Definition, Suites},
-        tasks::Agent,
+        tasks::Harness,
     };
     use std::collections::BTreeSet;
 
@@ -158,7 +158,7 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
         single.write("setup.toml", include_str!("../../../../setup.toml"));
         single.write(
             "filled.toml",
-            &format!("core.chat.toolkit = 'toolkit'\ncore.server.proxy = 'http://127.0.0.1:8080'\n{}", toml::to_string(&local).unwrap()),
+            &format!("core.agent.toolkit = 'toolkit'\ncore.server.proxy = 'http://127.0.0.1:8080'\n{}", toml::to_string(&local).unwrap()),
         );
         let directory = single.0.join("suites");
         for file in ["suite.json", "mcp.json", "lsp.json", "dap.json"] {
@@ -170,11 +170,11 @@ fn shipped_suites_resolve_from_their_own_declarations_and_share_local_choices() 
         let suites = Suites::new(directory, single.0.join("generated"));
         let list = suites.list().unwrap();
         let [suite] = list.as_slice() else { panic!("无法加载 {id}") };
-        let agent = match suite.definition {
-            Definition::Omp { .. } => Agent::Omp,
-            Definition::Pi { .. } => Agent::Pi,
+        let harness = match suite.definition {
+            Definition::Omp { .. } => Harness::Omp,
+            Definition::Pi { .. } => Harness::Pi,
         };
-        suites.validate_environment(Some(suite), agent, &roots).unwrap();
+        suites.validate_environment(Some(suite), harness, &roots).unwrap();
     }
 
     let (raw, report) = combined.run();
@@ -199,7 +199,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
         [core.toolkit]
         required = true
         [core.toolkit.config]
-        core.chat.toolkit = "/*unset*/"
+        core.agent.toolkit = "/*unset*/"
         [features.defaults.config]
         features.missing = 0
         features.unknown = "/*unset*/"
@@ -210,7 +210,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
         features.no = true
         features.list = [1]
         features.near = "default"
-        features.derived = "${core.chat.toolkit}/index.js"
+        features.derived = "${core.agent.toolkit}/index.js"
     "#,
     );
     d.write(
@@ -238,15 +238,15 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     );
     let (raw, report) = d.run();
     let result: toml::Table = toml::from_str(&raw).unwrap();
-    assert_eq!(result["core"]["chat"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(result["core"]["agent"]["toolkit"].as_str(), Some("/*unset*/"));
     let features = &result["features"];
     assert_eq!(features["missing"].as_integer(), Some(0));
-    assert_eq!(features["derived"].as_str(), Some("${core.chat.toolkit}/index.js"));
+    assert_eq!(features["derived"].as_str(), Some("${core.agent.toolkit}/index.js"));
     assert_eq!(features["keep"].as_integer(), Some(18));
     assert!(raw.contains("fill = false # fill here"));
     assert!(raw.contains("empty = ''\n        zero = 0\n        no = false\n        list = []"));
     assert!(raw.contains("near = ' /*unset*/'\n        unrelated = 0xC0FFEE"));
-    assert_eq!(keys(&report, "added"), ["core.chat.toolkit", "features.derived", "features.missing"]);
+    assert_eq!(keys(&report, "added"), ["core.agent.toolkit", "features.derived", "features.missing"]);
     assert_eq!(keys(&report, "filled"), ["features.fill"]);
     assert_eq!(
         keys(&report, "override"),
@@ -254,7 +254,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     );
     let mut unset = keys(&report, "unset");
     unset.sort();
-    assert_eq!(unset, ["core.chat.toolkit", "features.unknown"]);
+    assert_eq!(unset, ["core.agent.toolkit", "features.unknown"]);
     let source = report.iter().find(|d| d.kind == "source" && d.key == "features.missing").unwrap();
     assert_eq!(source.sources.len(), 2);
     assert!(source.sources.iter().all(|(file, value)| file.ends_with("setup.toml") && value == "0"));
@@ -268,7 +268,7 @@ fn fills_only_missing_and_exact_placeholders_and_never_replaces_a_clean_file() {
     assert!(keys(&report, "added").is_empty() && keys(&report, "filled").is_empty());
     for item in report.iter().filter(|item| item.kind == "source") {
         let json = serde_json::to_value(item).unwrap();
-        assert_eq!(json["comparison"]["required"], item.key == "core.chat.toolkit", "{}", item.key);
+        assert_eq!(json["comparison"]["required"], item.key == "core.agent.toolkit", "{}", item.key);
     }
 }
 
@@ -389,7 +389,7 @@ fn required_marks_all_owned_settings_but_not_dependencies_or_references() {
         command = "client-cli"
         [core.client.config]
         core.paths.client = "/*unset*/"
-        core.chat.module = "${core.paths.runtime}/module"
+        core.agent.module = "${core.paths.runtime}/module"
         [core.runtime.executable]
         type = "command"
         command = "runtime"
@@ -402,15 +402,15 @@ fn required_marks_all_owned_settings_but_not_dependencies_or_references() {
     assert!(keys(&report, "error").is_empty(), "{report:?}");
     assert_eq!(
         keys(&report, "source"),
-        ["core.chat.module", "core.options.required", "core.options.value", "core.paths.client", "core.paths.runtime"]
+        ["core.agent.module", "core.options.required", "core.options.value", "core.paths.client", "core.paths.runtime"]
     );
     for item in report.iter().filter(|item| item.kind == "source") {
-        let required = matches!(item.key.as_str(), "core.paths.client" | "core.chat.module");
+        let required = matches!(item.key.as_str(), "core.paths.client" | "core.agent.module");
         assert_eq!(serde_json::to_value(item).unwrap()["comparison"]["required"], required, "{}", item.key);
     }
     let local: toml::Table = toml::from_str(&raw).unwrap();
     assert_eq!(local["core"]["paths"]["client"].as_str(), Some("/*unset*/"));
-    assert_eq!(local["core"]["chat"]["module"].as_str(), Some("${core.paths.runtime}/module"));
+    assert_eq!(local["core"]["agent"]["module"].as_str(), Some("${core.paths.runtime}/module"));
     assert_eq!(local["core"]["options"]["value"].as_integer(), Some(42));
     assert_eq!(local["core"]["options"]["required"].as_bool(), Some(true));
 }

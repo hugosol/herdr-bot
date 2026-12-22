@@ -6,7 +6,7 @@ struct Data(PathBuf);
 
 impl Data {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("orchestrate-history-{}", herdr_bot::chats::new_creation_id()));
+        let path = std::env::temp_dir().join(format!("orchestrate-history-{}", herdr_bot::agents::new_launch_id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -14,7 +14,7 @@ impl Data {
     fn database(&self) -> Connection { Connection::open(self.0.join("herdr-bot.db")).unwrap() }
 
     fn version_one(&self) {
-        self.database().execute_batch(include_str!("../../../database/schema.sql")).unwrap();
+        self.database().execute_batch(include_str!("schema-v2.sql")).unwrap();
         self.database().execute_batch("DROP TABLE inner_chats; PRAGMA user_version=1;
             INSERT INTO chats(chat_id, memo, first_recorded_at) VALUES ('existing','preserve',1);
             INSERT INTO sessions(agent_type, session_id, chat_id, first_recorded_at) VALUES ('omp','session','existing',2);").unwrap();

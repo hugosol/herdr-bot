@@ -4,7 +4,7 @@ mod check;
 
 use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
-use crate::{paths::Roots, tasks::{Agent, TaskError}};
+use crate::{paths::Roots, tasks::{Harness, TaskError}};
 use super::{Definition, Suite, Suites, pi};
 use cache::Assembly;
 
@@ -38,9 +38,9 @@ impl Suite {
 }
 
 impl Suites {
-    pub(crate) fn validate_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots) -> Result<(), TaskError> {
+    pub(crate) fn validate_environment(&self, suite: Option<&Suite>, harness: Harness, roots: &Roots) -> Result<(), TaskError> {
         let Some(suite) = suite else { return Ok(()); };
-        suite.require_harness(agent)?;
+        suite.require_harness(harness)?;
         let base = self.directory.join(suite.id());
         for (source, entries) in suite.sources() {
             for entry in entries {
@@ -55,11 +55,11 @@ impl Suites {
         Ok(())
     }
 
-    pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, agent: Agent, roots: &Roots, cwd: &Path) -> Result<Vec<String>, TaskError> {
+    pub(crate) fn prepare_environment(&self, suite: Option<&Suite>, harness: Harness, roots: &Roots, cwd: &Path) -> Result<Vec<String>, TaskError> {
         let Some(suite) = suite else {
-            return Ok(if agent == Agent::Pi { pi::default_args() } else { Vec::new() });
+            return Ok(if harness == Harness::Pi { pi::default_args() } else { Vec::new() });
         };
-        suite.require_harness(agent)?;
+        suite.require_harness(harness)?;
         self.assemble(suite, roots, cwd).map_err(|error| suite.assembly_error(error))
     }
 
@@ -112,7 +112,7 @@ impl Suites {
         }
         if let Some(output) = assembly {
             output.publish(&self.files).with_context(|| output.path.display().to_string())?;
-            if suite.harness() == Agent::Pi {
+            if suite.harness() == Harness::Pi {
                 args.extend(["--pi-suite-config".into(), output.path.join("pi-suite.json").to_string_lossy().into_owned()]);
             } else if suite.native.mcp.is_some() {
                 args.extend(["--extension".into(), output.path.join("mcp").to_string_lossy().into_owned()]);

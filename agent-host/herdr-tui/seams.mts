@@ -17,9 +17,9 @@ export const seams = {
     },
 
     launch: {
-        async prepare({ agent, config, cwd, title, env, bind, agentPath, bunPath, nodePath }) {
+        async prepare({ harness, config, cwd, title, env, bind, harnessPath, bunPath, nodePath }) {
             // Herdr starts an agent by kind inside the new Tab, not by executable.
-            const entries = [agentPath, agent.kind === 'omp' ? bunPath : nodePath].filter((path): path is string => !!path);
+            const entries = [harnessPath, harness.kind === 'omp' ? bunPath : nodePath].filter((path): path is string => !!path);
             if (entries.some(path => path.includes(delimiter) || !statSync(path, { throwIfNoEntry: false })?.isFile())) {
                 return { effect: 'not_started', reason: 'unavailable' };
             }
@@ -27,8 +27,8 @@ export const seams = {
             if (directories.length === 2) {
                 const hasCommand = (dir: string, name: string) => ['', '.exe', '.com', '.cmd', '.bat', '.ps1']
                     .some(ext => statSync(join(dir, name + ext), { throwIfNoEntry: false })?.isFile());
-                if (hasCommand(directories[0], agent.kind === 'omp' ? 'bun' : 'node')) {
-                    if (hasCommand(directories[1], agent.kind)) return { effect: 'not_started', reason: 'unavailable' };
+                if (hasCommand(directories[0], harness.kind === 'omp' ? 'bun' : 'node')) {
+                    if (hasCommand(directories[1], harness.kind)) return { effect: 'not_started', reason: 'unavailable' };
                     directories.reverse();
                 }
             }
@@ -48,14 +48,14 @@ export const seams = {
                 !text(tab.tab_id) || pane.tab_id !== tab.tab_id || !text(pane.pane_id) || !text(pane.terminal_id) ||
                 !sameDirectory(pane.cwd, cwd)) return { effect: 'not_started', reason: 'placement' };
             const name = `bot_${randomBytes(12).toString('hex')}`;
-            const target = { name, agent: agent.kind, cwd, workspace_id: workspace.workspace_id, tab_id: tab.tab_id,
+            const target = { name, agent: harness.kind, cwd, workspace_id: workspace.workspace_id, tab_id: tab.tab_id,
                 pane_id: pane.pane_id, terminal_id: pane.terminal_id };
             bind?.({ target });
-            let nativeArgs = agent.args;
-            if (agent.args.some(needsQuoting)) {
+            let nativeArgs = harness.args;
+            if (harness.args.some(needsQuoting)) {
                 const shell = await shellName(config, target).catch(() => undefined);
                 if (!shell) return { effect: 'not_started', reason: 'unavailable', target };
-                if (shell === 'powershell.exe' || shell === 'cmd.exe') nativeArgs = agent.args.map(legacyArg);
+                if (shell === 'powershell.exe' || shell === 'cmd.exe') nativeArgs = harness.args.map(legacyArg);
             }
             return { prepared: { target, args: nativeArgs } };
         },

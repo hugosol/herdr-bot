@@ -78,10 +78,10 @@ async fn live_edit_script_validation_reads_bound_source_without_running_it() {
     assert!(!wait_until(std::time::Duration::from_millis(350), || zone.join(".trigger").exists() || zone.join("script-effect.txt").exists()).await);
 }
 
-// P11/P14/P19: a fake Chat, wrong cwd, or omitted/normalized input cannot
+// P11/P14/P19: a fake Agent, wrong cwd, or omitted/normalized input cannot
 // reproduce these bytes written by the user-bound script into its actual cwd.
 #[tokio::test]
-async fn startup_runs_the_bound_typescript_with_its_own_input_and_no_chat_or_run() {
+async fn startup_runs_the_bound_typescript_with_its_own_input_and_no_agent_or_run() {
     let fixture = fixture().await;
     bind(&fixture, "export", "write-report.ts");
     fs::create_dir(fixture.path().join("meta-data/scripts/lib")).unwrap();
@@ -106,7 +106,7 @@ export default async function(context) {
     let expected = "BOUND-BUN\n  原文\r\n\tinput  \nnote:owned-by-other-zone\r\n".as_bytes();
     assert!(wait_until(DEADLINE, || fs::read(&report).is_ok_and(|bytes| bytes == expected)).await, "{}", log(&fixture));
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-succeeded")).await, "{}", log(&fixture));
-    assert_eq!(ok(get_over_tcp(backend.addr, "/api/chats/history").await)["total"], 0);
+    assert_eq!(ok(get_over_tcp(backend.addr, "/api/agents/history").await)["total"], 0);
     let mut feed = crate::common::sse::SseConnection::open(backend.addr, "/api/sessions/events", &[]).await;
     assert_eq!(feed.status, 200);
     assert_eq!(feed.next_event("snapshot").await.json()["sessions"], json!([]));

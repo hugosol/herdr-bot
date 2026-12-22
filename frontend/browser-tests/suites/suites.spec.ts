@@ -26,9 +26,9 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
     expect.objectContaining({ id: 'omp-connect-bot', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
     expect.objectContaining({ id: 'pi-connect-bot', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
   ]) })
-  const roles = { standalone: '普通独立Chat', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Chat' }
-  for (const extension of catalog.fixedExtensions as { id: string; label: string; agent: string; entrypoint: string; roles: (keyof typeof roles)[] }[]) {
-    const group = fixed.getByRole('region', { name: `${extension.agent.toUpperCase()} 固定 extension`, exact: true })
+  const roles = { standalone: '普通独立Agent', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Agent' }
+  for (const extension of catalog.fixedExtensions as { id: string; label: string; harness: string; entrypoint: string; roles: (keyof typeof roles)[] }[]) {
+    const group = fixed.getByRole('region', { name: `${extension.harness.toUpperCase()} 固定 extension`, exact: true })
     const row = group.getByRole('listitem').filter({ hasText: extension.id })
     await expect(row).toContainText(extension.label)
     await expect(row).toContainText(extension.entrypoint)

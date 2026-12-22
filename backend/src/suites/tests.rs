@@ -1,13 +1,13 @@
 use std::{fs, path::{Path, PathBuf}};
 use serde_json::{Value, json};
 use super::{Suites, environment_suites};
-use crate::{paths::Roots, tasks::{Agent, TaskError}};
+use crate::{paths::Roots, tasks::{Harness, TaskError}};
 
 struct Deployment(PathBuf);
 
 impl Deployment {
     fn new() -> Self {
-        let directory = std::env::temp_dir().join(format!("suite-check-{}", crate::chats::new_creation_id()));
+        let directory = std::env::temp_dir().join(format!("suite-check-{}", crate::agents::new_launch_id()));
         fs::create_dir(&directory).unwrap();
         Self(directory)
     }
@@ -43,8 +43,8 @@ entry = '${features.tools.root}/custom-adapter'
     let owner = list.iter().find(|s| s.id == "owner").unwrap();
     let other = list.iter().find(|s| s.id == "other").unwrap();
     for result in [
-        suites.prepare_environment(Some(other), Agent::Pi, &roots, &d.0).map(drop),
-        suites.validate_environment(Some(other), Agent::Pi, &roots),
+        suites.prepare_environment(Some(other), Harness::Pi, &roots, &d.0).map(drop),
+        suites.validate_environment(Some(other), Harness::Pi, &roots),
     ] {
         assert!(matches!(result, Err(TaskError::InvalidSuite(message)) if message.contains("features.adapter")));
     }
@@ -61,7 +61,7 @@ entry = '${features.tools.root}/custom-adapter'
     assert!(status.issues.iter().any(|issue| issue.contains("missing-skill")));
     assert!(!status.issues.iter().any(|issue| issue.contains("optional")));
 
-    let args = suites.prepare_environment(Some(owner), Agent::Omp, &roots, &d.0).unwrap();
+    let args = suites.prepare_environment(Some(owner), Harness::Omp, &roots, &d.0).unwrap();
     let plugin = Path::new(&args.windows(2).find(|pair| pair[0] == "--plugin-dir").unwrap()[1]);
     let document = |name: &str| serde_json::from_slice::<Value>(&fs::read(plugin.join(name)).unwrap()).unwrap();
     assert_eq!(document("dap.json")["adapters"]["debug"]["command"], json!(d.0.join("tools").join("custom-adapter")));

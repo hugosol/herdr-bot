@@ -8,10 +8,10 @@ import type { SessionFeed, SessionFeedSnapshot, SessionView } from '../../src/se
 import { NO_SHUTDOWN } from '../../src/server/shutdown/shutdownView'
 
 /** 造一个会话；只写这条用例关心的字段，其余走缺省值。 */
-function session(chatId: string, sessionName: string, rest: Partial<SessionView> = {}): SessionView {
+function session(agentId: string, sessionName: string, rest: Partial<SessionView> = {}): SessionView {
   return {
-    chatId,
-    sessionId: `native-${chatId}`,
+    agentId,
+    sessionId: `native-${agentId}`,
     displayName: sessionName,
     cwd: 'E:\\Developer\\myhub\\herdr-bot',
     online: true,
@@ -50,7 +50,7 @@ function liveFeed(sessions: SessionView[]) {
 async function showSessions(sessions: SessionView[]) {
   const user = userEvent.setup()
   render(<App sessionFeed={staticFeed(sessions)} />)
-  await user.click(screen.getByTestId('tab-sessions'))
+  await user.click(screen.getByTestId('tab-agent'))
 }
 
 describe('等待组与 tier 排序', () => {
@@ -134,7 +134,7 @@ describe('等待组与 tier 排序', () => {
     ])
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByTestId('waiting-group')).toBeVisible()
 
     await push([
@@ -149,7 +149,7 @@ describe('等待组与 tier 排序', () => {
     const offline = screen.getAllByTestId('session-card')[1]
     expect(offline).toHaveAttribute('data-keepalive', 'offline')
     expect(within(offline).getByTestId('offline-tag')).toHaveTextContent('已离线')
-    // 离线只改 keepAlive 与排序 tier，不改写 agent 状态。
+    // 离线只改 keepAlive 与排序 tier，不改写 会话状态。
     expect(within(offline).getByTestId('session-state')).toHaveTextContent('等待用户输入')
     expect(offline).not.toHaveAttribute('data-waiting', 'true')
   })
@@ -163,7 +163,7 @@ describe('轮次结束不产生强调', () => {
     ])
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
 
     await push([
       session('ends', '转为等待的会话', { state: 'awaiting-input' }),
@@ -206,8 +206,8 @@ describe('会话列表 tab 不显示等待提示', () => {
     render(<App sessionFeed={feed} />)
 
     // 基线：只有离线等待者，tab 没有任何提示。
-    const sessionsTab = screen.getByTestId('tab-sessions')
-    expect(sessionsTab.textContent).toBe('chat')
+    const sessionsTab = screen.getByTestId('tab-agent')
+    expect(sessionsTab.textContent).toBe('agent')
 
     // 等待者转为在线等待输入：旧行为会在这里点亮 tab 黄点。
     await push([
@@ -216,10 +216,10 @@ describe('会话列表 tab 不显示等待提示', () => {
     ])
 
     // tab 仍然只有标签文字：没有黄点、没有计数，也没有任何挂在 tab 上的提示元素。
-    expect(sessionsTab.textContent).toBe('chat')
-    expect(screen.queryByTestId('tab-sessions-indicator')).toBeNull()
+    expect(sessionsTab.textContent).toBe('agent')
+    expect(screen.queryByTestId('tab-agent-indicator')).toBeNull()
     // 装饰图标不改变无障碍名；等待状态不附加黄点、计数或提示。
-    expect(screen.getByRole('tab', { name: 'chat' })).toBe(sessionsTab)
+    expect(screen.getByRole('tab', { name: 'agent' })).toBe(sessionsTab)
     expect(sessionsTab).toHaveAttribute('aria-selected', 'false')
 
     // 场景确实到达了条件：会话列表里的等待组非空，等待者就在里面。

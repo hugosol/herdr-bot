@@ -73,7 +73,7 @@ fn local_nic_ipv4() -> Option<Ipv4Addr> {
 
 /// 一条 `register` 事件；展示字段只需一个必填的 `cwd`。
 fn register(session_id: &str, cwd: &str) -> String {
-    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"agentType":"omp",
+    json!({"sessionId":session_id,"kind":"register","data":{"cwd":cwd,"harness":"omp",
         "forkSources":[{"kind":"root","sessionId":session_id}]}}).to_string()
 }
 
@@ -159,7 +159,7 @@ async fn first_sse_frame(app: Router, uri: &str) -> (StatusCode, String) {
 }
 
 // S1 / P21, P47: only the admission response may contain the token. Old
-// mutations name the new registration's Chat but must not update or remove it.
+// mutations name the new registration's Agent but must not update or remove it.
 #[tokio::test]
 async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() {
     let storage = common::TempDir::new("stale credential history");
@@ -169,18 +169,18 @@ async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() 
     let addr = server.addr();
     let event = "/api/sessions/events";
     let admission = |id| json!({"kind":"register","sessionId":id,"data":{
-        "agentType":"omp","cwd":"C:/work","forkSources":[{"kind":"root","sessionId":id}]
+        "harness":"omp","cwd":"C:/work","forkSources":[{"kind":"root","sessionId":id}]
     }}).to_string();
     let first = post_json_over_tcp(addr, event, &admission("initial")).await;
-    let old = common::ChatCredentials::from_registration(&first);
+    let old = common::AgentCredentials::from_registration(&first);
     assert!(first.headers.iter().any(|(name, value)| name == "cache-control" && value == "no-store"));
     assert_eq!(old.event(addr, "unregister", None).await.status, 200);
     let mut stream = common::sse::SseConnection::open(addr, event, &[]).await;
     let _ = stream.next_event("snapshot").await;
-    let fresh = common::ChatCredentials::register(addr, "fork", json!({"agentType":"omp","cwd":"C:/work",
+    let fresh = common::AgentCredentials::register(addr, "fork", json!({"harness":"omp","cwd":"C:/work",
         "forkSources":[{"kind":"fork","sessionId":"fork","parentSessionId":"initial"}]
     })).await;
-    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(fresh.agent_id, old.agent_id);
     assert!(fresh.token != old.token, "a new admission must get a fresh token");
     let upsert = stream.next_event("upsert").await.json();
     assert_eq!(upsert["session"]["sessionId"], "fork");
@@ -196,17 +196,17 @@ async fn session_identity_fork_groups_stale_credentials_do_not_mutate_or_leak() 
     let rejected = [
         old.event(addr, "heartbeat", Some(json!({"value":"working"}))).await,
         old.event(addr, "unregister", None).await,
-        post_json_over_tcp(addr, event, &json!({"kind":"unregister","chatId":fresh.chat_id}).to_string()).await,
+        post_json_over_tcp(addr, event, &json!({"kind":"unregister","agentId":fresh.agent_id}).to_string()).await,
     ];
     for response in rejected {
         assert_eq!(response.status, 401);
-        assert_eq!(body_of(response.status, &response.body)["code"], "invalid-chat-credentials");
+        assert_eq!(body_of(response.status, &response.body)["code"], "invalid-agent-credentials");
         assert!(!response.body.contains(&old.token) && !response.body.contains(&fresh.token));
         assert!(response.headers.iter().all(|(_, value)| !value.contains(&old.token) && !value.contains(&fresh.token)));
     }
     let (status, frame) = first_sse_frame(from_source(&app, LAN_SOURCE), event).await;
     assert_eq!(status, StatusCode::OK);
-    let history = common::get_over_tcp(addr, "/api/chats/history").await;
+    let history = common::get_over_tcp(addr, "/api/agents/history").await;
     assert_eq!(history.status, 200);
     let mut observer = common::sse::SseConnection::open(addr, event, &[]).await;
     let snapshot = observer.next_event("snapshot").await.json();
@@ -330,7 +330,7 @@ async fn reads_are_open_to_lan_sources() {
         written.status, written.body
     );
 
-    let chat = common::ChatCredentials::from_registration(&written);
+    let agent = common::AgentCredentials::from_registration(&written);
     let lan = from_source(&app, LAN_SOURCE);
 
     let (status, page) = send(lan.clone(), "GET", "/", String::new()).await;
@@ -346,6 +346,6 @@ async fn reads_are_open_to_lan_sources() {
         frame.contains("event: snapshot"),
         "首帧必须是快照：{frame:?}"
     );
-    assert!(frame.contains("lan-read-1") && frame.contains(&chat.chat_id));
-    assert!(!frame.contains(&chat.token));
+    assert!(frame.contains("lan-read-1") && frame.contains(&agent.agent_id));
+    assert!(!frame.contains(&agent.token));
 }

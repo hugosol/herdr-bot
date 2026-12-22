@@ -17,7 +17,7 @@ function countingDown(seconds: number, receivedAt: number): ShutdownView {
     arrangementId: 'shutdown-1',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredChatIds: [],
+    monitoredAgentIds: [],
     receivedAt,
   }
 }
@@ -28,7 +28,7 @@ function cancelled(receivedAt: number): ShutdownView {
     phase: 'cancelled',
     arrangementId: 'shutdown-1',
     serverTime: SERVER_TIME,
-    monitoredChatIds: [],
+    monitoredAgentIds: [],
     receivedAt,
   }
 }
@@ -58,8 +58,8 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
-      return jsonResponse(200, { chats: [] })
+    if (url === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+      return jsonResponse(200, { agents: [] })
     }
     calls.push(url)
     return reply(url)
@@ -99,7 +99,7 @@ describe('手动关机走后端权威倒计时', () => {
       jsonResponse(200, {
         outcome: 'counting-down',
         shutdown: {
-          monitoredChatIds: [],
+          monitoredAgentIds: [],
           arrangementId: 'shutdown-1',
           phase: 'counting-down',
           deadline: SERVER_TIME + 10_000,
@@ -292,7 +292,7 @@ describe('手动关机走后端权威倒计时', () => {
       phase: 'issued',
       arrangementId: 'shutdown-9',
       serverTime: SERVER_TIME,
-      monitoredChatIds: [],
+      monitoredAgentIds: [],
       receivedAt: Date.now(),
     }
     const { feed } = shutdownFeed(issued)

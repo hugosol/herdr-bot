@@ -12,7 +12,7 @@ import {
   jsonPost,
   saveTask,
   scrollToDialogAction,
-  selectChatOption,
+  selectAgentOption,
   switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
@@ -32,13 +32,13 @@ import {
 const HOST = lanIPv4()
 
 const TASK = { name: '局域网 Bot',
-agent: 'pi',
+harness: 'pi',
 model: 'deepseek-flash',
 thinking: 'high',
 skill: 'code-review', prompt: '局域网第一行\n局域网第二行' }
 
 const EDITED = { name: '局域网 Bot（改）',
-agent: 'omp',
+harness: 'omp',
 model: 'gpt-6.1-sol',
 thinking: 'max',
 skill: 'teach', prompt: '局域网编辑后的第一行\n局域网编辑后的第二行' }
@@ -64,7 +64,7 @@ function taskFields(view: TaskView) {
   return fields
 }
 
-test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要求账号或令牌', async ({ page }) => {
+test('局域网地址可管理共享 Task 并从 zone 发起 Agent，不额外要求账号或令牌', async ({ page }) => {
   test.skip(HOST === null, '本机没有可用的非回环 IPv4，无法构造真实局域网地址')
   if (HOST === null) return
 
@@ -111,7 +111,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await expect(dialog).toBeVisible()
   await expectDialogInsideViewport(dialog)
   await page.getByTestId('task-name').fill(TASK.name)
-  await page.getByTestId('task-agent').selectOption(TASK.agent)
+  await page.getByTestId('task-harness').selectOption(TASK.harness)
   await page.getByTestId('task-model').selectOption(TASK.model)
   await page.getByTestId('task-thinking').selectOption(TASK.thinking)
   await page.getByTestId('task-skill').selectOption(TASK.skill)
@@ -129,7 +129,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await activate(row.getByTestId('task-edit'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await page.getByTestId('task-name').fill(EDITED.name)
-  await page.getByTestId('task-agent').selectOption(EDITED.agent)
+  await page.getByTestId('task-harness').selectOption(EDITED.harness)
   await page.getByTestId('task-model').selectOption(EDITED.model)
   await page.getByTestId('task-thinking').selectOption(EDITED.thinking)
   await page.getByTestId('task-skill').selectOption(EDITED.skill)
@@ -146,7 +146,7 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await activate(page.getByTestId('task-create-open'), true)
   await expect(page.getByTestId('task-dialog')).toBeVisible()
   await page.getByTestId('task-name').fill('局域网创建')
-  await page.getByTestId('task-agent').selectOption('omp')
+  await page.getByTestId('task-harness').selectOption('omp')
   await page.getByTestId('task-model').selectOption('default')
   await page.getByTestId('task-thinking').selectOption('default')
   await page.getByTestId('task-skill').selectOption('')
@@ -154,32 +154,32 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   await saveTask(page, true)
   await expect(page.getByTestId('task-item')).toHaveCount(2)
 
-  // 从 zone 发起 Chat：预览、提交、阶段、成功与定位都在局域网页面完成。
+  // 从 zone 发起 Agent：预览、提交、阶段、成功与定位都在局域网页面完成。
   await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-files'), true)
   const zoneRow = zoneRowFor(page, zone)
-  await activate(zoneRow.getByTestId('zone-create-chat'), true)
-  const creation = page.getByTestId('chat-creation-dialog')
-  await expect(creation).toBeVisible()
-  await expect(creation.getByTestId('chat-zone')).toContainText(zone)
+  await activate(zoneRow.getByTestId('zone-launch-agent'), true)
+  const launch = page.getByTestId('agent-launch-dialog')
+  await expect(launch).toBeVisible()
+  await expect(launch.getByTestId('agent-zone')).toContainText(zone)
   const launchTask = (await (await fetch(`${lanURL}/api/tasks`)).json()).tasks.find((task: TaskView) => task.name === '局域网创建')!
-  await selectChatOption(creation.getByTestId('task'), launchTask.id, true)
-  const preview = creation.getByTestId('chat-name-preview')
+  await selectAgentOption(launch.getByTestId('task'), launchTask.id, true)
+  const preview = launch.getByTestId('agent-name-preview')
   await expect(preview).toHaveText(/^\[局域网创建\] zone · [0-9a-f]{6}$/)
   const previewName = (await preview.textContent()) ?? ''
 
-  await creation.getByTestId('chat-input').fill(INPUT)
-  await activate(creation.getByTestId('chat-create-submit'), true)
-  await expect(creation.getByTestId('chat-create-stage')).toHaveText('正在启动')
-  await expect(creation.getByTestId('chat-create-stage')).toHaveText('正在提交初始指示', {
+  await launch.getByTestId('agent-input').fill(INPUT)
+  await activate(launch.getByTestId('agent-launch-submit'), true)
+  await expect(launch.getByTestId('agent-launch-stage')).toHaveText('正在启动')
+  await expect(launch.getByTestId('agent-launch-stage')).toHaveText('正在提交初始指示', {
     timeout: 10_000,
   })
-  await expect(creation.getByTestId('chat-create-success')).toHaveText(
-    '创建成功，初始指示已提交',
+  await expect(launch.getByTestId('agent-launch-success')).toHaveText(
+    '发起成功，初始指示已提交',
     { timeout: 10_000 },
   )
-  await expect(creation.getByTestId('chat-result-name')).toHaveText(previewName)
-  await expectDialogInsideViewport(creation)
+  await expect(launch.getByTestId('agent-result-name')).toHaveText(previewName)
+  await expectDialogInsideViewport(launch)
   await expectNoHorizontalOverflow(page)
 
   const tabs = server.herdrTabs()
@@ -191,10 +191,10 @@ test('局域网地址可管理共享 Task 并从 zone 发起 Chat，不额外要
   expect(prompts[0].input).toBe(INPUT)
 
   // 关闭后仍在文件列表；删除 Task 经局域网地址完成，独立客户端确认已不可用。
-  const close = creation.getByTestId('chat-create-close')
-  await scrollToDialogAction(creation, close)
+  const close = launch.getByTestId('agent-launch-close')
+  await scrollToDialogAction(launch, close)
   await close.tap()
-  await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)
+  await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
 
   await activate(page.getByRole('button', { name: '展开导航' }), true)
   await activate(page.getByTestId('tab-tasks'), true)

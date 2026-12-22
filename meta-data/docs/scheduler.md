@@ -6,7 +6,7 @@
 
 [ADR 0019](../../docs/adr/0019-rust-script-bots.md) 的脚本目标字段为 `script`，例如 `create-blank-bot.ts`、`save-bot-guides.ts` 或用户自己的 `tools/export.ts`。路径相对配置 Bot 目录旁的 `scripts`（默认 `meta-data/scripts`），使用 `/` 分隔，不允许绝对路径、空段、`.`、`..`、反斜杠或冒号，扩展名为 `.ts`。与 `task_id`、`map_file` 按非 null 值两两互斥；均无值是不可运行草稿。定义保存检查形状，预检／派发检查实际脚本文件。
 
-部署者须先准备 Bun 和脚本依赖。宿主动态加载可信 TypeScript，不自动安装依赖，不提供沙箱或脚本编辑器。脚本 node 不使用 `manager_task_id`。`node.input` 作为原文传给 `context.input`，可为空。脚本必须使用 `auto_approved: true` 与 `auto_close: false`，不能设为结束节点。脚本通过成功校验后由宿主记录批准并报告；失败仍可报告，但不批准。运行细节见[无 Chat 的执行](workflow-runtime.md#无-chat-的执行与报告表示契约)。
+部署者须先准备 Bun 和脚本依赖。宿主动态加载可信 TypeScript，不自动安装依赖，不提供沙箱或脚本编辑器。脚本 node 不使用 `manager_task_id`。`node.input` 作为原文传给 `context.input`，可为空。脚本必须使用 `auto_approved: true` 与 `auto_close: false`，不能设为结束节点。脚本通过成功校验后由宿主记录批准并报告；失败仍可报告，但不批准。运行细节见[无 Agent 的执行](workflow-runtime.md#无-agent-的执行与报告表示契约)。
 
 可机读表示见 [JSON Schema](contracts/script-bots.schema.json) 与 [JSONL 实例](contracts/script-bots.examples.jsonl)。用户手工添加脚本，通过现有 Bot JSON 的 `script` 字段绑定；不新增脚本管理 UI。发布创建图保留原 Bot 身份、输入输出接线与修订 replace-text。脚本最小返回状态和可选输出地址；完整编写示例见[使用说明](usage.md#动态-typescript-脚本)。预检不代表脚本业务已经执行成功。
 
@@ -17,10 +17,10 @@
 | Map | 必需 `title`、`description` 字符串及 `nodes` 对象；key 是 Map 内 node ID。可选 `map_input_rule` 与 `map_output_rule` 是整图公开输入输出约定（见下文）。`description` 只描述用途，不作为 Map 专属执行指令。不含运行状态、管理者配置或重试策略。 |
 | node | 必需 `title`、`bot_id`、`input` 字符串、`zone`（固定 ID 字符串、`{"type":"dynamic"}` 或 `{"type":"dynamic","input_id":"本地输入 ID"}`）及 `blocked_by` 字符串数组；可选 `input_rule`、`output_rule` 为文件输入／输出规则数组（见下文），`auto_approved` 为布尔值（缺省 `true`），`auto_close` 与 `end_node` 为布尔值（缺省 `false`）。`end_node: true` 标记唯一普通 Task 型结束节点（见下文）。批准模式与自动关闭只属于 node，不从 Bot 或 Task 继承。Map 型 Bot 的调用节点使用可选字符串 `manager_task_id` 指定 manager Task，执行前必需且必须为 manager 类型；普通 Task 型节点不得指定它。Bot 不接受此字段。 |
 | Bot | 必需 `id`、`name`、`when`、`description`、`input_rule`、`output_rule` 字符串；可选 `task_id`（normal Task）、`map_file`（目录内确切 Map JSON 文件名）或 `script`（scripts 目录内的相对 .ts 路径），三者互斥，也可都未绑定。跨 Map 共享，只保存目标引用，不复制定义。 |
-| Task | 发起 Chat 的可复用预设，持有 agent、task launch config 与 env config；不嵌入 Map、node 或 Bot。 |
-| Chat | 实际对话与原生会话身份，不写进静态定义。执行身份、报告、状态和历史不属于 Map 或 Bot。 |
+| Task | 发起 Agent 的可复用预设，持有 `harness`、task launch config 与 env config；不嵌入 Map、node 或 Bot。 |
+| Agent | 实际对话与原生会话身份，不写进静态定义。执行身份、报告、状态和历史不属于 Map 或 Bot。 |
 
-Bot 的四个摘要字段不作为执行指令注入目标 Chat；目标引用仍用于解析实际实现。编写或联合调整 Bot、Task、Map/node 与关联文档时，按[提示词信息归属与 DRY](prompt-information-ownership.md)归位信息并核对执行侧实际可达性。
+Bot 的四个摘要字段不作为执行指令注入目标 Agent；目标引用仍用于解析实际实现。编写或联合调整 Bot、Task、Map/node 与关联文档时，按[提示词信息归属与 DRY](prompt-information-ownership.md)归位信息并核对执行侧实际可达性。
 
 Task、Bot 和 Map 顶层均可包含 `group` 字符串：同类型的同名归属形成分组，不需要独立定义或 ID。省略或 `null` 表示未分组；非空名称不得带首尾空白，区分大小写。分组仅用于组织列表与选择控件，不影响引用、运行或校验资格，node 不拥有分组字段。界面归属编辑和自举归类范围见[定义分组](usage.md#taskbot-与-map-分组)。
 
@@ -146,7 +146,7 @@ node 的 `input` 是业务指示文本；`input_rule`、`output_rule` 是静态�
 
 引用节点须存在于同图，`node_output_ref` 须匹配提供方 `output_rule` 已声明的 `id`，否则拒绝保存整张 Map；删除提供方或移除被引用的输出 ID 同样拒绝，不级联清理。规则与 `blocked_by` 独立，不补依赖、不自动派发。
 
-派发固定本次执行的 `inputRule`、`outputRule`，将解析后的地址以 `inputs: [{id,path}]` 保存在执行事实中；已开始执行的 Run 始终采用正式启动时冻结的 Map，不随候选副本编辑热更新。来源当前执行尚未登记所需输出时明确拒绝派发，不猜路径、不回退旧执行，也不先创建 Chat。实际 report 的 `outputs: [{id,path}]` 只允许本次冻结声明中的 ID，地址更新不改变文件名。
+派发固定本次执行的 `inputRule`、`outputRule`，将解析后的地址以 `inputs: [{id,path}]` 保存在执行事实中；已开始执行的 Run 始终采用正式启动时冻结的 Map，不随候选副本编辑热更新。来源当前执行尚未登记所需输出时明确拒绝派发，不猜路径、不回退旧执行，也不先创建 Agent。实际 report 的 `outputs: [{id,path}]` 只允许本次冻结声明中的 ID，地址更新不改变文件名。
 
 读取、编辑及保存保持数组和来源字段；scheduler 显示静态规则，workflow 区分冻结定义、已保存执行规则、实际输入和实际报告输出。
 
@@ -156,17 +156,17 @@ node 的 `input` 是业务指示文本；`input_rule`、`output_rule` 是静态�
 
 ### 成果批准设置
 
-`auto_approved` 是严格布尔值，不接受字符串或 `null`。`true` 选择自动批准模式，`false` 要求节点 Chat 在原生确认中获得明确 Yes。模式不等于已批准。报告发送不需要确认，批准不代替业务保存授权或管理者交接。正式启动时冻结本次 Map 的模式，派发时保存到 execution；修改来源定义只影响之后准备的 Run。详见[节点报告与独立通知](workflow-runtime.md#节点报告与独立通知)。
+`auto_approved` 是严格布尔值，不接受字符串或 `null`。`true` 选择自动批准模式，`false` 要求节点 Agent 在原生确认中获得明确 Yes。模式不等于已批准。报告发送不需要确认，批准不代替业务保存授权或管理者交接。正式启动时冻结本次 Map 的模式，派发时保存到 execution；修改来源定义只影响之后准备的 Run。详见[节点报告与独立通知](workflow-runtime.md#节点报告与独立通知)。
 
 ### 结束节点
 
 Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点必须引用普通 Task 型 Bot，不能引用脚本或 Map，也不能有后继节点；其他节点全部 completed 后才可派发，不能只满足部分 `blocked_by` 就提前交给用户。
 
-结束节点成功发起后，manager 可显式 `finish`；不会自动结束 Run。发起失败或其他节点未完成时不能结束。它的 Chat 保留业务输入与已解析材料，但启动与恢复均不加载 node-chat，不要求 report／complete，不自动关闭。Run 的完成表示“已交给用户”，并非 Chat 已完成业务。包含结束节点的 Map 仍可嵌套使用，子 Run 结束后的上报与父层验收沿用原流程。
+结束节点成功发起后，manager 可显式 `finish`；不会自动结束 Run。发起失败或其他节点未完成时不能结束。它的 Agent 保留业务输入与已解析材料，但启动与恢复均不加载 node-agent，不要求 report／complete，不自动关闭。Run 的完成表示“已交给用户”，并非 Agent 已完成业务。包含结束节点的 Map 仍可嵌套使用，子 Run 结束后的上报与父层验收沿用原流程。
 
 ## 删除 Map 与历史 Run
 
-选中 Map 后点击详情操作区的“删除 Map”，核对文件名后确认；取消不发送请求。`POST /api/scheduler/maps/{filename}/delete` 只接受空 JSON 对象 `{}`，只删除这张静态 Map。关联 Run 的副本、事实、报告和父子引用不变，列表和详情仍可查看。此操作也不会停止 Chat 或删除原生对话、共享 Bot、Task 和工作文件。
+选中 Map 后点击详情操作区的“删除 Map”，核对文件名后确认；取消不发送请求。`POST /api/scheduler/maps/{filename}/delete` 只接受空 JSON 对象 `{}`，只删除这张静态 Map。关联 Run 的副本、事实、报告和父子引用不变，列表和详情仍可查看。此操作也不会停止 Agent 或删除原生对话、共享 Bot、Task 和工作文件。
 
 删除前检查整个 Bot 定义目录。任一 Bot 的 `map_file` 引用本 Map 时，拒绝并显示 Bot ID 与文件位置；不自动解绑。损坏、不可读或链接／重解析点的 JSON 定义以及目录读取失败都不能按无引用处理。
 
@@ -184,11 +184,11 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 在 scheduler 选择 Map，点击“开始”。发起表单提供 **全部 manager 类型的管理者 Task（omp、pi 或 pi-durable）**、已登记的管理者 zone、只读 Workspace、可空的 Markdown“本次要求”及按当前 Map 声明填写的独立文件绑定。Workspace 由管理者 zone 末级目录名推导，不能临时指定当前／默认 Workspace。此表单不逐项覆盖 node；需要临时修改 node、依赖或公开规则时，先预启动，再编辑本次 Map 副本。
 
-“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Chat。点击“发起流程”先显示完整只读预览，用户批准后由 pi-durable 创建独立 Map 调用，并在 orchestrate 打开管理者对话，不占用 chief 身份。Map 启动只支持 pi-durable manager Task；pi/omp 的 manager 入口已退役。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。
+“校验启动配置”调用真实后端整图预检，**校验通过不表示已经启动**，此检查不创建 Run、Tab 或 Agent。点击“发起流程”先显示完整只读预览，用户批准后由 pi-durable 创建独立 Map 调用，并在 orchestrate 打开管理者对话，不占用 chief 身份。Map 启动只支持 pi-durable manager Task；pi/omp 的 manager 入口已退役。预览失败不创建执行，启动结果不确定时只核实原发起身份，不自动重发。
 
-scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 agent、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
+scheduler 只读预检读取当前来源 Map；待启动校验与正式启动读取本次副本。两者均读取共享 Bot、Task 与 zone 登记及真实目录，检查全部 node（包含尚有前置依赖的 node），而不是只检查当前可派发项。空 Map、非法图、缺失／无效 Bot、未绑定或不存在的 Task、错误用途／非法 `harness`、缺失登记或已失效的 zone 都拒绝。管理者必须使用 manager Task，node 经 Bot 的 `task_id` 必须引用普通（normal）Task，同一 Task 也可从 zone 独立发起；管理者支持 omp/pi/pi-durable，普通节点仍使用原生 omp/pi；不制造默认绑定，也不把 Bot 能力摘要、Task.prompt 或 node.input 的业务质量当成启动门禁。
 
-脚本型 Bot 检查目标路径、实际脚本与节点设置，不要求 Task 或 `manager_task_id`。缺失脚本、混合目标或不适用设置明确定位 Bot 或 node，不启动 Chat 或脚本；正式启动校验失败保留待启动记录。预检不运行脚本，也不判断业务请求或脚本依赖能否完成操作；普通节点的实际材料在派发时另行检查。
+脚本型 Bot 检查目标路径、实际脚本与节点设置，不要求 Task 或 `manager_task_id`。缺失脚本、混合目标或不适用设置明确定位 Bot 或 node，不启动 Agent 或脚本；正式启动校验失败保留待启动记录。预检不运行脚本，也不判断业务请求或脚本依赖能否完成操作；普通节点的实际材料在派发时另行检查。
 
 Map 型 Bot 通过 `map_file` 继续检查被调用 Map，节点自己的 `manager_task_id` 必须引用 manager Task。合法 A→B→C 及不同节点重复调用 B 均接受；A→A、A→B→A 按**当前调用路径**拒绝，错误 `map-call-cycle` 的 `callChain` 给出确切文件名链。调用关系检查不展开父图、不保存定义快照、不启动任何宿主。嵌套调用的执行与父子 Run 事实另见运行说明；预检通过本身不是执行成功证据。
 
@@ -196,9 +196,9 @@ zone 引用按稳定 ID 解析本机绑定。同一 ID 绑定一个目录，不�
 
 HTTP 对应 `POST /api/scheduler/maps/{filename}/preflight`，请求接受 `managerTaskId`、`zone`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；未知字段、查询参数、运行名称及 node 覆盖均拒绝。合法返回 `{"valid":true}`，无 Run ID。配置拒绝为 HTTP 400、`code: run-preflight-rejected`，`issues` 含错误码、说明、配置目标及可得的 `nodeId`／`botId`／`taskId`。此只读检查不缓存有效性；后续实际启动必须再次调用同一整图预检，不能信任页面曾经校验通过。
 
-### 定位已关联的 Run Chat
+### 定位已关联的 Run Agent
 
-发起后的观察、**定位** 与 **Resume** 见[运行说明](workflow-runtime.md#发起与观察)。定位不会启动新 Chat，Resume 不会接管旧 Run。
+发起后的观察、**定位** 与 **Resume** 见[运行说明](workflow-runtime.md#发起与观察)。定位不会启动新 Agent，Resume 不会接管旧 Run。
 
 ## 目录与定义管理
 
@@ -214,7 +214,7 @@ bot_directory = 'meta-data/bots'
 
 Map 以文件名标识，列表优先显示定义中的 `title`；空白或不可读时显示文件名，同名标题不合并。列表按文件修改时间倒序，同时间按文件名升序，刷新重新读取标题与顺序。
 
-选中 Map 后，常驻图显示真实的 `blocked_by` 依赖，包括无连线的节点。B 依赖 A 就画 A → B；边不代表材料流、运行状态、Chat 在线状态或实际调度顺序。静态图可平移并用键盘选择节点，不可拖动改定义或连线。node 明细分开显示本次 `input`、关联目标与固定 Task.prompt、成果批准模式、zone 和命名交接规则。脚本型目标显示脚本路径，Task.prompt 不适用。缺失或不可读的引用给出原因，不沿用旧提示词或捏造配置。空 Map 可查看但不能启动。
+选中 Map 后，常驻图显示真实的 `blocked_by` 依赖，包括无连线的节点。B 依赖 A 就画 A → B；边不代表材料流、运行状态、Agent 在线状态或实际调度顺序。静态图可平移并用键盘选择节点，不可拖动改定义或连线。node 明细分开显示本次 `input`、关联目标与固定 Task.prompt、成果批准模式、zone 和命名交接规则。脚本型目标显示脚本路径，Task.prompt 不适用。缺失或不可读的引用给出原因，不沿用旧提示词或捏造配置。空 Map 可查看但不能启动。
 
 Bot 列表（含空态）可新增，预览可修改；当前 Map 可新增 node，选中 node 可修改。ID 独立输入，新增初始为空，修改时只读，JSON 不含顶层 `id`。node 编辑器的 `node_id` 表示 `nodes` 的 key，不在 node 内容中新增字段；Bot ID 由服务端补回。ID 不是文件路径。新草稿使用打包的 [天气 Bot](../../docs/example/bots/weather-capability.json)／[上海 A](../../docs/example/maps/trip-readiness.json)，部署不依赖开发仓库；打开、修改草稿或放弃不写定义，也不自动安装依赖。
 
@@ -263,4 +263,4 @@ Map 文件加载、结构或依赖失败时清除当前图和详情，不把上�
 
 revision 为 `{file, original}`，绑定服务端目录内文件名与原始全文，不接受客户端任选路径。失败包含具体 message；不自动覆盖较新定义。读取不接受 zone、查询参数或请求体。Map filename 只能是顶层 JSON 文件名，拒绝绝对路径、`../`、分隔符和 Windows 文件流名。
 
-目录及各级父路径不跟随符号链接、目录联接或重解析点，目录项也不能越界读取。全部标题、文档、input、zone 仅作文本显示，不按 HTML、CSS、脚本或 Agent 指令执行；文中路径不触发文件读取或 Chat。浏览、筛选、预览、恢复、刷新不改写现存定义；只有显式保存／确认删除才修改目标。
+目录及各级父路径不跟随符号链接、目录联接或重解析点，目录项也不能越界读取。全部标题、文档、input、zone 仅作文本显示，不按 HTML、CSS、脚本或 Agent 指令执行；文中路径不触发文件读取或 Agent。浏览、筛选、预览、恢复、刷新不改写现存定义；只有显式保存／确认删除才修改目标。

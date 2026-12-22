@@ -444,16 +444,16 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
     let local = post_json_over_tcp(
         server.addr(),
         "/api/sessions/events",
-        &json!({"sessionId": "local-1", "kind": "register", "data": {"cwd": "C:\\work", "agentType": "pi", "forkSources": [{"kind": "root", "sessionId": "local-1"}]}})
+        &json!({"sessionId": "local-1", "kind": "register", "data": {"cwd": "C:\\work", "harness": "pi", "forkSources": [{"kind": "root", "sessionId": "local-1"}]}})
             .to_string(),
     )
     .await;
-    let local_chat = common::ChatCredentials::from_registration(&local);
+    let local_agent = common::AgentCredentials::from_registration(&local);
     let rejected = send(
         lan.clone(),
         "POST",
         "/api/sessions/events",
-        json!({"sessionId": "lan-1", "kind": "register", "data": {"cwd": "C:\\work", "agentType": "pi"}}).to_string(),
+        json!({"sessionId": "lan-1", "kind": "register", "data": {"cwd": "C:\\work", "harness": "pi"}}).to_string(),
     )
     .await;
     assert_eq!(
@@ -465,7 +465,7 @@ async fn lan_caller_can_browse_and_commit_but_cannot_write_sessions_or_run_comma
     );
     let (_, frame) = first_sse_frame(lan.clone(), "/api/sessions/events").await;
     assert!(
-        frame.contains(&local_chat.chat_id) && frame.contains("local-1") && !frame.contains("lan-1"),
+        frame.contains(&local_agent.agent_id) && frame.contains("local-1") && !frame.contains("lan-1"),
         "被拒的会话写入不得改动静止会话集合：{frame:?}"
     );
 
@@ -603,12 +603,12 @@ async fn zone_activity_does_not_change_fixed_operations_sessions_or_shutdown() {
     );
 
     // 同机会话写入仍被接受，并能从观察流读到。
-    let chat = common::ChatCredentials::register(
-        server.addr(), "still-here", json!({"cwd": "C:\\work", "agentType": "pi"}),
+    let agent = common::AgentCredentials::register(
+        server.addr(), "still-here", json!({"cwd": "C:\\work", "harness": "pi"}),
     ).await;
     let mut sessions = SseConnection::open(server.addr(), "/api/sessions/events", &[]).await;
     let snapshot = sessions.next_event("snapshot").await.json();
-    assert_eq!(snapshot["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(snapshot["sessions"][0]["agentId"], agent.agent_id);
     assert_eq!(snapshot["sessions"][0]["sessionId"], "still-here");
 
     // 全局关机命令仍只建立/取消安排；记录型动作不得被调用。

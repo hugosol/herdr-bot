@@ -1,6 +1,6 @@
 use std::{collections::{BTreeMap, BTreeSet}, num::NonZeroU32, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 
-use axum::{Json, extract::{Path as ChatPath, State}, http::StatusCode, response::{IntoResponse, Response}};
+use axum::{Json, extract::{Path as AgentPath, State}, http::StatusCode, response::{IntoResponse, Response}};
 use tokio::sync::watch;
 
 use super::{AppState, Binding, FileStore, NodeReply, OutputRule, Parent, Path, PathBuf, ResolvedFile, Value, WireError, check_input_file, identity, io, json, scheduler};
@@ -256,7 +256,7 @@ impl PreviewWriter {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::pi_durable) struct PreviewQuery { attempt_ids: BTreeSet<String> }
 
-pub(in crate::pi_durable) async fn read_previews(State(state): State<AppState>, ChatPath(id): ChatPath<String>, Json(query): Json<PreviewQuery>) -> Response {
+pub(in crate::pi_durable) async fn read_previews(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(query): Json<PreviewQuery>) -> Response {
     use super::super::{history, not_found};
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.clone().filter(|_| history::valid_id(&id)) else { return not_found(); };

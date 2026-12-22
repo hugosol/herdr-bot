@@ -1,12 +1,12 @@
 @import './header.css';
 
-.orchestrate-chat-tabs {
+.orchestrate-agent-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-block: 12px;
 }
-.orchestrate-chat-tabs [role='tab'][aria-selected='true'] {
+.orchestrate-agent-tabs [role='tab'][aria-selected='true'] {
   color: var(--nier-ground);
   background: var(--nier-ink);
 }

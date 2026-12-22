@@ -1,5 +1,5 @@
 //! Read-only launch validation shared by previews and actual Run startup.
-use crate::{files::FileAccess, tasks::{Agent, TaskType}};
+use crate::{files::FileAccess, tasks::{Harness, TaskType}};
 use crate::scheduler::{DirectoryError, object_array, with_definitions};
 use crate::scheduler::bots::{BotCatalog, read_bots};
 use crate::scheduler::maps::{WorkflowMap, InputRule, MapFileInput, ResolvedFile, check_child_interface, parse_map, read_map};
@@ -113,8 +113,8 @@ fn check_role(tasks: &crate::tasks::Snapshot, id: &str, role: TaskType, durable:
         Err(crate::tasks::TaskError::NotFound) => PreflightIssue::new("task-missing", target, format!("Task {id} 不存在；请在 task 入口配置并修正引用。")),
         Err(error) => PreflightIssue::new(error.code(), target, error.message()),
         Ok(task) if task.task_type != role => PreflightIssue::new("task-role-invalid", target, format!("Task {id} 必须是 {role_name} 类型；请回到此 Task 修正。")),
-        Ok(task) if (task.agent == Agent::PiDurable) != durable => PreflightIssue::new("manager-runtime-incompatible", target,
-            format!("Task {id} 的 agent {} 与此 Map 调用位置不兼容。", task.agent.label())),
+        Ok(task) if (task.harness == Harness::PiDurable) != durable => PreflightIssue::new("manager-runtime-incompatible", target,
+            format!("Task {id} 的 harness {} 与此 Map 调用位置不兼容。", task.harness.label())),
         Ok(_) => return None,
     };
     issue.task_id = Some(id.to_owned());

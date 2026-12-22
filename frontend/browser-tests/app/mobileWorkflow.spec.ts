@@ -5,7 +5,7 @@ import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 
-import { registerChat, startServer, type E2EServer, type TaskView } from '../support/support'
+import { registerAgent, startServer, type E2EServer, type TaskView } from '../support/support'
 import {
   activate,
   expectDialogInsideViewport,
@@ -14,7 +14,7 @@ import {
   jsonPost,
   saveTask,
   scrollToDialogAction,
-  selectChatOption,
+  selectAgentOption,
   switchToTaskList,
   zoneRowFor,
 } from '../support/ui'
@@ -23,7 +23,7 @@ import {
  * 电脑与手机尺寸下的真实浏览器工作流（P45 / H2 的自动部分）。
  *
  * 桌面与移动各用一份独立服务、独立目录和真实浏览器完成同一组操作：Task 新增、读取、编辑、删除，
- * 以及从 zone 打开创建弹窗、选择 Task、键盘输入、提交、观察两个阶段和成功/失败结果。移动尺寸另外
+ * 以及从 zone 打开发起弹窗、选择 Task、键盘输入、提交、观察两个阶段和成功/失败结果。移动尺寸另外
  * 检查没有横向溢出、弹窗在视口内可滚动、关键控件保持触控目标，并用触摸事件点按。
  *
  * 手机实机体验（H2）仍需用户确认；本文件只证明窄屏真实浏览器的可用性，不冒充真机结论。
@@ -53,21 +53,21 @@ const PROFILES: Profile[] = [
 ]
 
 const TASK = { name: '发布检查',
-agent: 'pi',
+harness: 'pi',
 taskType: 'normal',
 model: 'gpt-6.1-sol',
 thinking: 'high',
 skill: 'code-review', prompt: '第一行：检查登录\n第二行：保留 "引号" 与反斜杠 \\' }
 
 const EDITED = { name: '发布检查（改）',
-agent: 'omp',
+harness: 'omp',
 taskType: 'normal',
 model: 'deepseek-flash',
 thinking: 'high',
 skill: 'teach', prompt: '编辑后的第一行\n编辑后的第二行' }
 
-const CREATION_TASK = { name: '创建用',
-agent: 'omp',
+const LAUNCH_TASK = { name: '创建用',
+harness: 'omp',
 taskType: 'normal',
 model: 'default',
 thinking: 'default',
@@ -162,7 +162,7 @@ async function addTaskThroughUi(
   options: {
     touch: boolean
     checkTouch: boolean
-    literal: typeof TASK | typeof EDITED | typeof CREATION_TASK
+    literal: typeof TASK | typeof EDITED | typeof LAUNCH_TASK
   },
 ) {
   const { touch, checkTouch, literal } = options
@@ -180,7 +180,7 @@ async function addTaskThroughUi(
   await name.pressSequentially(literal.name)
 
 
-  await page.getByTestId('task-agent').selectOption(literal.agent)
+  await page.getByTestId('task-harness').selectOption(literal.harness)
   await page.getByTestId('task-model').selectOption(literal.model)
   await page.getByTestId('task-thinking').selectOption(literal.thinking)
   await page.getByTestId('task-skill').selectOption(literal.skill ?? '')
@@ -209,16 +209,16 @@ for (const profile of PROFILES) {
       hasTouch: profile.hasTouch,
     })
 
-    test(`${profile.label}发起 Chat 的各入口隔离背景、恢复焦点并使用一致的表单和按钮`, async ({ page }) => {
+    test(`${profile.label}发起 Agent 的各入口隔离背景、恢复焦点并使用一致的表单和按钮`, async ({ page }) => {
       server = await startServer({ herdr: {} })
       const { zone, cwd } = await prepareZone(server.baseURL)
-      await jsonPost(server.baseURL, '/api/tasks', CREATION_TASK)
-      await registerChat(server, 'modal-history', { agentType: 'omp', cwd, sessionName: '历史来源' })
+      await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
+      await registerAgent(server, 'modal-history', { harness: 'omp', cwd, sessionName: '历史来源' })
       await page.goto(server.baseURL)
 
       async function checkEntry(opener: Locator, empty = false) {
         await opener.press('Enter')
-        const dialog = page.getByRole('dialog', { name: /发起 Chat/ })
+        const dialog = page.getByRole('dialog', { name: /发起 Agent/ })
         await expect(dialog.getByRole('heading')).toBeFocused()
         const zoneField = dialog.getByRole('combobox', { name: 'zone', exact: true })
         await expect(zoneField).toBeEnabled()
@@ -238,38 +238,38 @@ for (const profile of PROFILES) {
         await page.getByTestId('server-button').focus()
         await expect(title).toBeFocused()
         await expectDialogInsideViewport(dialog)
-        const appearance = await dialog.locator('form, [data-testid="chat-create-submit"], [data-testid="chat-create-close"], [data-testid="chat-quick-title"]').evaluateAll(nodes => nodes.map(node => {
+        const appearance = await dialog.locator('form, [data-testid="agent-launch-submit"], [data-testid="agent-launch-close"], [data-testid="agent-quick-title"]').evaluateAll(nodes => nodes.map(node => {
           const style = getComputedStyle(node)
           return [node instanceof HTMLInputElement ? null : style.width, style.borderWidth, style.borderRadius, style.fontSize, style.padding]
         }))
-        const input = dialog.getByTestId('chat-input')
+        const input = dialog.getByTestId('agent-input')
         await input.fill(MULTILINE_INPUT)
         await expectDraftAfterDoubleEscape(input, MULTILINE_INPUT)
-        await dialog.getByTestId('chat-create-close').click()
+        await dialog.getByTestId('agent-launch-close').click()
         await expect(dialog).toHaveCount(0)
         await expect(opener).toBeFocused()
         return appearance
       }
 
       const standard = await checkEntry(page.getByRole('button', { name: 'chief bot', exact: true }), true)
-      await selectTab(page, 'tab-sessions', profile.hasTouch)
-      await page.getByRole('button', { name: '查看历史会话' }).click()
+      await selectTab(page, 'tab-agent', profile.hasTouch)
+      await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       const source = page.getByRole('row').filter({ hasText: '历史来源' })
       expect(await checkEntry(source.getByRole('button', { name: 'Rerun' }))).toEqual(standard)
       await selectTab(page, 'tab-orchestrate', profile.hasTouch)
-      expect(await checkEntry(page.getByRole('button', { name: '发起 Chat', exact: true }), true)).toEqual(standard)
+      expect(await checkEntry(page.getByRole('button', { name: '发起 Agent', exact: true }), true)).toEqual(standard)
       await selectTab(page, 'tab-tasks', profile.hasTouch)
-      const taskLaunch = page.getByTestId('task-create-chat')
+      const taskLaunch = page.getByTestId('task-launch-agent')
       expect(await checkEntry(taskLaunch)).toEqual(standard)
       await activate(taskLaunch, profile.hasTouch)
-      await expect(page.getByTestId('chat-input')).toBeEditable()
-      await page.getByTestId('chat-create-close').click()
+      await expect(page.getByTestId('agent-input')).toBeEditable()
+      await page.getByTestId('agent-launch-close').click()
       await openFiles(page, profile.hasTouch)
-      expect(await checkEntry(zoneRowFor(page, zone).getByTestId('zone-create-chat'))).toEqual(standard)
+      expect(await checkEntry(zoneRowFor(page, zone).getByTestId('zone-launch-agent'))).toEqual(standard)
       expect(server.herdrTabs()).toEqual([])
     })
 
-    test(`${profile.label}浏览器完成 Task 管理与从 zone 发起 Chat`, { tag: '@time-contract' }, async ({ page }) => {
+    test(`${profile.label}浏览器完成 Task 管理与从 zone 发起 Agent`, { tag: '@time-contract' }, async ({ page }) => {
       server = await startServer({
         herdr: {
           behavior: { agent_start_delay_ms: 2_000, prompt_delay_ms: 1_500 },
@@ -305,7 +305,7 @@ for (const profile of PROFILES) {
       await expect(page.getByTestId('task-prompt')).toHaveValue(TASK.prompt)
 
       await page.getByTestId('task-name').fill(EDITED.name)
-      await page.getByTestId('task-agent').selectOption(EDITED.agent)
+      await page.getByTestId('task-harness').selectOption(EDITED.harness)
       await page.getByTestId('task-model').selectOption(EDITED.model)
       await page.getByTestId('task-thinking').selectOption(EDITED.thinking)
       await page.getByTestId('task-skill').selectOption(EDITED.skill ?? '')
@@ -328,38 +328,38 @@ for (const profile of PROFILES) {
       )
       expect(removed.status).toBe(404)
 
-      // 再通过页面保存一个创建用 Task；创建弹窗从同一份后端列表读取它。
+      // 再通过页面保存一个创建用 Task；发起弹窗从同一份后端列表读取它。
       await addTaskThroughUi(page, {
         touch: profile.hasTouch,
         checkTouch: false,
-        literal: CREATION_TASK,
+        literal: LAUNCH_TASK,
       })
 
-      // 从 zone 行打开创建弹窗：绑定正确 zone，Task 可选，名称由后端预览。
+      // 从 zone 行打开发起弹窗：绑定正确 zone，Task 可选，名称由后端预览。
       await openFiles(page, profile.hasTouch)
       const zoneRow = zoneRowFor(page, zone)
       await expect(zoneRow).toHaveCount(1)
-      await activate(zoneRow.getByTestId('zone-create-chat'), profile.hasTouch)
-      const dialog = page.getByTestId('chat-creation-dialog')
+      await activate(zoneRow.getByTestId('zone-launch-agent'), profile.hasTouch)
+      const dialog = page.getByTestId('agent-launch-dialog')
       await expect(dialog).toBeVisible()
-      await expect(dialog.getByTestId('chat-zone')).toContainText(zone)
+      await expect(dialog.getByTestId('agent-zone')).toContainText(zone)
       await expectDialogInsideViewport(dialog)
       if (profile.isMobile) await expectTouchTargets(dialog)
 
-      const preview = dialog.getByTestId('chat-name-preview')
+      const preview = dialog.getByTestId('agent-name-preview')
       await expect(preview).toHaveAttribute('data-state', 'ready')
       const automaticName = await preview.textContent()
       // 唯一 Task 已自动选中；再次选择同一项不能作废预览或生成另一身份。
       const task = dialog.getByTestId('task')
-      await expect(task).toContainText(CREATION_TASK.name)
-      await selectChatOption(task, (await server.getTasks()).tasks[0].id, profile.hasTouch)
+      await expect(task).toContainText(LAUNCH_TASK.name)
+      await selectAgentOption(task, (await server.getTasks()).tasks[0].id, profile.hasTouch)
       await expect(preview).toHaveText(automaticName ?? '')
       await expect(preview).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
       const previewName = (await preview.textContent()) ?? ''
       expect(previewName.length).toBeGreaterThan(0)
 
       // 多行 input 用键盘输入。
-      const input = dialog.getByTestId('chat-input')
+      const input = dialog.getByTestId('agent-input')
       const initialHeight = await input.evaluate(node => node.clientHeight)
       await input.fill('第一行\n'.repeat(60))
       const maxHeight = profile.viewport.height * (profile.isMobile ? 0.4 : 0.5)
@@ -394,14 +394,14 @@ for (const profile of PROFILES) {
         await expect(input).toBeFocused()
         await expect(input).toBeInViewport({ ratio: 0.9 })
         await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
-        await expect(dialog.getByTestId('chat-create-submit')).toBeInViewport({ ratio: 1 })
+        await expect(dialog.getByTestId('agent-launch-submit')).toBeInViewport({ ratio: 1 })
       }
       await expectNoHorizontalOverflow(page)
 
-      await activate(dialog.getByTestId('chat-create-submit'), profile.hasTouch)
+      await activate(dialog.getByTestId('agent-launch-submit'), profile.hasTouch)
 
-      // “正在启动”是稳定阶段：受控 agent 未就绪前绝不提交初始输入。
-      await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在启动')
+      // “正在启动”是稳定阶段：受控 harness 未就绪前绝不提交初始输入。
+      await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
       if (profile.isMobile) await page.setViewportSize(profile.viewport)
       await expectDialogInsideViewport(dialog)
       await expect
@@ -415,17 +415,17 @@ for (const profile of PROFILES) {
       expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(0)
 
       // 就绪后才进入“正在提交初始指示”；提交确认前没有成功文案。
-      await expect(dialog.getByTestId('chat-create-stage')).toHaveText('正在提交初始指示', {
+      await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在提交初始指示', {
         timeout: 10_000,
       })
-      await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+      await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
 
-      await expect(dialog.getByTestId('chat-create-success')).toHaveText(
-        '创建成功，初始指示已提交',
+      await expect(dialog.getByTestId('agent-launch-success')).toHaveText(
+        '发起成功，初始指示已提交',
         { timeout: 10_000 },
       )
-      await expect(dialog.getByTestId('chat-result-name')).toHaveText(previewName)
-      await expect(dialog.getByTestId('chat-result-zone')).toHaveText(cwd)
+      await expect(dialog.getByTestId('agent-result-name')).toHaveText(previewName)
+      await expect(dialog.getByTestId('agent-result-zone')).toHaveText(cwd)
 
       // 外部记录独立证明名称、目录与一次多行投递。
       const tabs = server.herdrTabs()
@@ -441,11 +441,11 @@ for (const profile of PROFILES) {
 
       // 结果变长后弹窗仍在视口内；用户自己滚到操作区并关闭，页面停留在文件列表。
       await expectDialogInsideViewport(dialog)
-      const close = dialog.getByTestId('chat-create-close')
+      const close = dialog.getByTestId('agent-launch-close')
       await scrollToDialogAction(dialog, close)
       await activate(close, profile.hasTouch)
-      await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)
-      await expect(zoneRow.getByTestId('zone-create-chat')).toBeFocused()
+      await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
+      await expect(zoneRow.getByTestId('zone-launch-agent')).toBeFocused()
       await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
 
       // 关闭弹窗不等于取消后端已接受的创建：外部没有额外创建或重发。
@@ -464,45 +464,45 @@ test.describe('移动尺寸失败结果', () => {
       herdr: { behavior: { agent_start_delay_ms: 500, prompt_delay_ms: 1_200, reject_input: 'controlled refusal' } },
     })
     const { zone, cwd } = await prepareZone(server.baseURL)
-    await jsonPost(server.baseURL, '/api/tasks', CREATION_TASK)
+    await jsonPost(server.baseURL, '/api/tasks', LAUNCH_TASK)
 
     await page.goto(server.baseURL)
     await openFiles(page, true)
     const zoneRow = zoneRowFor(page, zone)
-    await zoneRow.getByTestId('zone-create-chat').tap()
-    const dialog = page.getByTestId('chat-creation-dialog')
+    await zoneRow.getByTestId('zone-launch-agent').tap()
+    const dialog = page.getByTestId('agent-launch-dialog')
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByTestId('chat-name-preview')).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
+    await expect(dialog.getByTestId('agent-name-preview')).toHaveText(/^\[创建用\] zone · [0-9a-f]{6}$/)
 
-    await dialog.getByTestId('chat-input').fill('会被拒绝的指示')
+    await dialog.getByTestId('agent-input').fill('会被拒绝的指示')
     await page.setViewportSize({ width: 320, height: 360 })
-    await dialog.getByTestId('chat-create-submit').tap()
+    await dialog.getByTestId('agent-launch-submit').tap()
 
     // 在最终失败前能看到启动、一次提交。
-    const stage = dialog.getByTestId('chat-create-stage')
+    const stage = dialog.getByTestId('agent-launch-stage')
     await expect(stage).toHaveText('正在启动')
     await expect(dialog.getByRole('progressbar')).toBeInViewport({ ratio: 1 })
     await expect(stage).toHaveText('正在提交初始指示', { timeout: 10_000 })
-    const failure = dialog.getByTestId('chat-create-failure')
+    const failure = dialog.getByTestId('agent-launch-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
     await expect(dialog.getByRole('progressbar')).toBeHidden()
-    await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
-    await expect(failure.getByText(/Chat 已接入.*提交初始指示/)).toBeInViewport()
+    await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
+    await expect(failure.getByText(/Agent 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })
-    await expect(dialog.getByTestId('chat-create-close')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByTestId('agent-launch-close')).toBeInViewport({ ratio: 1 })
     await expect(failure).toContainText('提交初始指示')
     await expect(failure).toContainText('不会自动重发')
     await expect(failure).toContainText('controlled refusal')
-    await expect(dialog.getByTestId('chat-result-name')).toBeVisible()
-    await expect(dialog.getByTestId('chat-result-zone')).toHaveText(cwd)
+    await expect(dialog.getByTestId('agent-result-name')).toBeVisible()
+    await expect(dialog.getByTestId('agent-result-zone')).toHaveText(cwd)
 
     // 长失败结果与定位信息之后，弹窗仍可滚动、关闭按钮可达。
     await expectDialogInsideViewport(dialog)
     await expectNoHorizontalOverflow(page)
-    const close = dialog.getByTestId('chat-create-close')
+    const close = dialog.getByTestId('agent-launch-close')
     await scrollToDialogAction(dialog, close)
     await close.tap()
-    await expect(page.getByTestId('chat-creation-dialog')).toHaveCount(0)
+    await expect(page.getByTestId('agent-launch-dialog')).toHaveCount(0)
     await expect(page.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
 
     // 接收端明确拒绝后不重建、不重发，也不改向终端提交。

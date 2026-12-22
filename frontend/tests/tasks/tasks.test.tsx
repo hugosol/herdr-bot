@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
 import { TasksPanel } from '../../src/tasks/TasksPanel'
-import { pickLaunchOption } from '../support/chatLaunch'
+import { pickLaunchOption } from '../support/agentLaunch'
 
 /** 一个只提供客户端真正用到的成员的 JSON 答复。 */
 function jsonResponse(status: number, body: unknown): Response {
@@ -29,7 +29,7 @@ function mockTaskFetch(
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    if (url === '/api/chats/orchestrate' && method === 'GET') return jsonResponse(200, { chats: [] })
+    if (url === '/api/agents/orchestrate' && method === 'GET') return jsonResponse(200, { agents: [] })
     if (url === '/api/scheduler/bots') return loadBots()
     return url === '/api/zones' && method === 'GET' ? loadZones() : reply(url, method, body)
   })
@@ -37,9 +37,9 @@ function mockTaskFetch(
   return { calls, fetchMock }
 }
 
-/** 页面从后端读取的固定选项：与目标 agent 源码中的能力事实一致。 */
+/** 页面从后端读取的固定选项：与目标 harness 源码中的能力事实一致。 */
 const OPTIONS = {
-  agents: ['omp', 'pi'],
+  harnesses: ['omp', 'pi'],
   models: ['default', 'gpt-6.1-sol', 'deepseek-flash'],
   thinking: {
     omp: {
@@ -58,7 +58,7 @@ const OPTIONS = {
 
 const TASK = {
   id: 'tpl-review', name: '审查',
-  agent: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '',
+  harness: 'omp', taskType: 'normal', model: 'default', thinking: 'default', skill: null, prompt: '',
 }
 const SECOND_TASK = { ...TASK, id: 'tpl-release', name: '发布', defaultZone: 'test/beta' }
 const REGISTERED_ZONES = [
@@ -84,7 +84,7 @@ it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进�
   expect(screen.queryByRole('heading', { name: TASK.name })).not.toBeInTheDocument()
   await user.click(toggle)
   const hidden = (await screen.findByRole('heading', { name: TASK.name })).closest('li')!
-  expect(within(hidden).queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(within(hidden).queryByTestId('task-launch-agent')).not.toBeInTheDocument()
   expect(within(hidden).getByTestId('task-edit')).toBeEnabled()
   expect(within(hidden).getByTestId('task-delete')).toBeEnabled()
   await user.click(toggle)
@@ -95,7 +95,7 @@ it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进�
   await screen.findByRole('button', { name: '切换到卡片视图' })
   const target = (await screen.findByRole('heading', { name: TASK.name })).closest('li')!
   await vi.waitFor(() => expect(target.querySelector('details')).toHaveAttribute('open'))
-  expect(within(target).queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(within(target).queryByTestId('task-launch-agent')).not.toBeInTheDocument()
   rerender(<TasksPanel {...props} active={false} />)
   rerender(<TasksPanel {...props} />)
   await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'))
@@ -108,29 +108,29 @@ it.each([
   { action: '编辑', dialog: '编辑 Task' },
   { action: '删除', dialog: '是否删除 Task「审查」？' },
   { action: 'group：审查（未分组）', dialog: '审查 · group' },
-])('可发起 Chat 的 Task 卡片点击「$action」只打开管理弹窗', async ({ action, dialog }) => {
+])('可发起 Agent 的 Task 卡片点击「$action」只打开管理弹窗', async ({ action, dialog }) => {
   const user = userEvent.setup()
   mockTaskFetch(() => jsonResponse(200, { tasks: [TASK], options: OPTIONS }))
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
-  const card = (await screen.findByRole('button', { name: '发起 Chat：审查' })).closest('li')!
+  const card = (await screen.findByRole('button', { name: '发起 Agent：审查' })).closest('li')!
   await user.hover(card)
   await user.click(within(card).getByRole('button', { name: action }))
   expect(await screen.findByRole('dialog', { name: dialog })).toBeVisible()
-  expect(screen.queryByTestId('chat-creation-dialog')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('agent-launch-dialog')).not.toBeInTheDocument()
 })
 
-it('manager 卡片不提供独立 Chat 入口，仍可管理并打开编辑器', async () => {
+it('manager 卡片不提供独立 Agent 入口，仍可管理并打开编辑器', async () => {
   const user = userEvent.setup()
-  const manager = { ...TASK, id: 'manager', name: '流程管理', agent: 'pi-durable', taskType: 'manager' }
-  const options = { ...OPTIONS, agents: [...OPTIONS.agents, 'pi-durable'],
+  const manager = { ...TASK, id: 'manager', name: '流程管理', harness: 'pi-durable', taskType: 'manager' }
+  const options = { ...OPTIONS, harnesses: [...OPTIONS.harnesses, 'pi-durable'],
     thinking: { ...OPTIONS.thinking, 'pi-durable': { default: [] } } }
   mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, manager], options }))
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
-  await screen.findByRole('button', { name: '发起 Chat：审查' })
+  await screen.findByRole('button', { name: '发起 Agent：审查' })
   const card = screen.getByRole('heading', { name: manager.name }).closest('li')!
   await user.hover(card)
   const actions = within(card)
-  expect(actions.queryByRole('button', { name: /发起 Chat/ })).not.toBeInTheDocument()
+  expect(actions.queryByRole('button', { name: /发起 Agent/ })).not.toBeInTheDocument()
   expect(actions.getByRole('button', { name: /group：流程管理/ })).toBeEnabled()
   expect(actions.getByRole('button', { name: '删除' })).toBeEnabled()
   await user.click(actions.getByRole('button', { name: '编辑' }))
@@ -138,31 +138,31 @@ it('manager 卡片不提供独立 Chat 入口，仍可管理并打开编辑器',
   expect(editor.getByTestId('task-type')).toHaveValue('manager')
 })
 
-it('切换 Task 视图保留搜索、Agent、可见性和分组折叠状态', async () => {
+it('切换 Task 视图保留搜索、Harness、可见性和分组折叠状态', async () => {
   const user = userEvent.setup()
-  const tasks = [{ ...TASK, group: '开发' }, SECOND_TASK, { ...TASK, id: 'pi-review', agent: 'pi', name: '代码审查' }]
+  const tasks = [{ ...TASK, group: '开发' }, SECOND_TASK, { ...TASK, id: 'pi-review', harness: 'pi', name: '代码审查' }]
   mockTaskFetch(() => jsonResponse(200, { tasks, options: OPTIONS }))
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
   await user.type(await screen.findByRole('searchbox', { name: '搜索 Task' }), '审查')
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'omp')
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Harness' }), 'omp')
   await user.click(screen.getByRole('button', { name: '仅显示 visible Task' }))
   await user.click(screen.getByText('组：开发', { selector: 'summary' }))
 
   for (const name of ['切换到列表视图', '切换到卡片视图']) {
     await user.click(screen.getByRole('button', { name }))
     expect(screen.getByRole('searchbox', { name: '搜索 Task' })).toHaveValue('审查')
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('omp')
+    expect(screen.getByRole('combobox', { name: 'Harness' })).toHaveValue('omp')
     expect(screen.getByRole('button', { name: '仅显示 visible Task' })).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByText('显示 1 / 3 个 Task')).toBeVisible()
     expect(screen.getByText('组：开发', { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
   }
   await user.click(screen.getByText('组：开发', { selector: 'summary' }))
-  expect(screen.getByRole('button', { name: '发起 Chat：审查' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: '发起 Agent：审查' })).toBeEnabled()
 })
 
-it('组合搜索、Agent 和可见性后可用键盘清除空结果，且不开放隐藏 Task 的发起入口', async () => {
+it('组合搜索、Harness 和可见性后可用键盘清除空结果，且不开放隐藏 Task 的发起入口', async () => {
   const user = userEvent.setup()
-  const review = { ...TASK, id: 'pi-review', agent: 'pi', name: '代码审查' }
+  const review = { ...TASK, id: 'pi-review', harness: 'pi', name: '代码审查' }
   mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, review], options: OPTIONS }), undefined,
     () => jsonResponse(200, { bots: [{
       id: 'hidden', name: 'hidden', task_id: TASK.id, visible: false,
@@ -171,11 +171,11 @@ it('组合搜索、Agent 和可见性后可用键盘清除空结果，且不开�
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
   await screen.findByRole('heading', { name: review.name })
   const query = screen.getByRole('searchbox', { name: '搜索 Task' })
-  const agent = screen.getByRole('combobox', { name: 'Agent' })
+  const harness = screen.getByRole('combobox', { name: 'Harness' })
   const toggle = screen.getByRole('button', { name: '仅显示 visible Task' })
   await user.type(query, TASK.name)
   expect(screen.getByText('显示 1 / 3 个 Task')).toBeVisible()
-  await user.selectOptions(agent, 'omp')
+  await user.selectOptions(harness, 'omp')
   expect(screen.getByText('显示 0 / 3 个 Task')).toBeVisible()
   expect(screen.getByText(/没有匹配的 Task/)).toBeVisible()
   expect(screen.queryByTestId('task-empty')).not.toBeInTheDocument()
@@ -187,11 +187,11 @@ it('组合搜索、Agent 和可见性后可用键盘清除空结果，且不开�
   expect(toggle).toHaveFocus()
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   expect(query).toHaveValue('')
-  expect(agent).toHaveValue('all')
+  expect(harness).toHaveValue('all')
   expect(screen.getByText('显示 3 / 3 个 Task')).toBeVisible()
   expect(screen.queryByRole('button', { name: '清除筛选' })).not.toBeInTheDocument()
   const hidden = screen.getByRole('heading', { name: TASK.name }).closest('li')!
-  expect(within(hidden).queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(within(hidden).queryByTestId('task-launch-agent')).not.toBeInTheDocument()
 })
 
 it('编辑中的新组名只提交一次，等待回执时禁用操作，不推进 Task 步骤或覆盖草稿', async () => {
@@ -229,14 +229,14 @@ it('Bot 关联未读到或读取失败时不显示发起按钮，仍可取消筛
   render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
   const toggle = await screen.findByRole('button', { name: '仅显示 visible Task' })
   expect(await screen.findByText('正在读取关联 Bot……')).toBeVisible()
-  expect(screen.queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
   await user.click(toggle)
   expect(await screen.findByRole('heading', { name: TASK.name })).toBeVisible()
   expect(screen.getByTestId('task-edit')).toBeEnabled()
-  expect(screen.queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
   await act(async () => settle(jsonResponse(503, { message: 'Bot 不可用' })))
   expect(await screen.findByTestId('task-bot-error')).toHaveTextContent('Bot 不可用')
-  expect(screen.queryByTestId('task-create-chat')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('task-launch-agent')).not.toBeInTheDocument()
 })
 
 async function openTasks(user: UserEvent) {
@@ -260,13 +260,13 @@ async function openTaskLaunch(
       listLoaded = true
       return tasksReply
     }
-    if (url === '/api/chats/preview' && method === 'POST') {
+    if (url === '/api/agents/preview' && method === 'POST') {
       const { zone, taskId } = JSON.parse(body!) as { zone: string; taskId: string }
       const task = tasks.find(entry => entry.id === taskId)!
       const zoneName = zone.split('/').at(-1)
       return jsonResponse(200, {
-        chatNo: 'a7f3c2', taskName: task.name, zoneName,
-        name: `[${task.name}] ${zoneName} · a7f3c2`, zone, taskId, agent: task.agent,
+        agentNo: 'a7f3c2', taskName: task.name, zoneName,
+        name: `[${task.name}] ${zoneName} · a7f3c2`, zone, taskId, harness: task.harness,
       })
     }
     return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -274,8 +274,8 @@ async function openTaskLaunch(
 
   render(<App />)
   await openTasks(user)
-  await user.click(await screen.findByRole('button', { name: `发起 Chat：${TASK.name}` }))
-  const dialog = within(screen.getByTestId('chat-creation-dialog'))
+  await user.click(await screen.findByRole('button', { name: `发起 Agent：${TASK.name}` }))
+  const dialog = within(screen.getByTestId('agent-launch-dialog'))
   return { dialog, calls, release: () => settle(delayed === 'tasks' ? tasksReply : zonesReply) }
 }
 
@@ -289,7 +289,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('从 Task 卡片发起 Chat：默认 zone', () => {
+describe('从 Task 卡片发起 Agent：默认 zone', () => {
   it.each([
     { name: 'Task 先返回', delayed: 'zones', manual: false },
     { name: 'zone 先返回', delayed: 'tasks', manual: false },
@@ -298,7 +298,7 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     const user = userEvent.setup()
     const { dialog, calls, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, delayed)
     const task = dialog.getByTestId('task')
-    const zone = dialog.getByTestId('chat-zone')
+    const zone = dialog.getByTestId('agent-zone')
     if (delayed === 'tasks') {
       expect(zone).toBeEnabled()
       expect(task).toBeDisabled()
@@ -309,16 +309,16 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     }
     expect(zone).toHaveValue('')
     if (manual) await pickLaunchOption(user, zone, 'test/gamma')
-    expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+    expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
 
     await act(async () => release())
 
     const expectedZone = manual ? 'test/gamma' : 'test/alpha'
     expect(task).toHaveValue(TASK.id)
     expect(zone).toHaveValue(expectedZone)
-    expect(dialog.getByTestId('chat-create-submit')).toBeEnabled()
-    const preview = calls.find(call => call.url === '/api/chats/preview')
-    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ zone: expectedZone, taskId: TASK.id, agent: 'omp', suite: null })
+    expect(dialog.getByTestId('agent-launch-submit')).toBeEnabled()
+    const preview = calls.find(call => call.url === '/api/agents/preview')
+    expect(JSON.parse(preview?.body ?? 'null')).toEqual({ zone: expectedZone, taskId: TASK.id, harness: 'omp', suite: null })
   })
 
   it.each([
@@ -327,20 +327,20 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     { name: '未登记', preference: { defaultZone: 'test/retired' } },
   ])('默认 zone $name 时留空且不提示错误', async ({ preference }) => {
     const { dialog, calls } = await openTaskLaunch(userEvent.setup(), preference)
-    const zone = dialog.getByTestId('chat-zone')
+    const zone = dialog.getByTestId('agent-zone')
     expect(dialog.getByTestId('task')).toHaveValue(TASK.id)
     expect(zone).toBeEnabled()
     expect(zone).toHaveValue('')
     expect(dialog.queryByRole('alert')).toBeNull()
-    expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
-    expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+    expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
+    expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
   })
 
   it('zone 未返回时切换 Task 不会在返回后选中任何默认 zone', async () => {
     const user = userEvent.setup()
     const { dialog, calls, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, 'zones')
     const task = dialog.getByTestId('task')
-    const zone = dialog.getByTestId('chat-zone')
+    const zone = dialog.getByTestId('agent-zone')
     expect(zone).toBeDisabled()
     await pickLaunchOption(user, task, SECOND_TASK.id)
 
@@ -349,13 +349,13 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     expect(task).toHaveValue(SECOND_TASK.id)
     expect(zone).toBeEnabled()
     expect(zone).toHaveValue('')
-    expect(calls.some(call => call.url === '/api/chats/preview')).toBe(false)
+    expect(calls.some(call => call.url === '/api/agents/preview')).toBe(false)
   })
 
   it('手动覆盖或清空后切换 Task 不会重选默认 zone', async () => {
     const user = userEvent.setup()
     const { dialog, release } = await openTaskLaunch(user, { defaultZone: 'test/alpha' }, 'zones')
-    const zone = dialog.getByTestId('chat-zone')
+    const zone = dialog.getByTestId('agent-zone')
     const task = dialog.getByTestId('task')
     await act(async () => release())
     expect(zone).toHaveValue('test/alpha')
@@ -369,7 +369,7 @@ describe('从 Task 卡片发起 Chat：默认 zone', () => {
     await pickLaunchOption(user, task, TASK.id)
     expect(task).toHaveValue(TASK.id)
     expect(zone).toHaveValue('')
-    expect(dialog.getByTestId('chat-create-submit')).toBeDisabled()
+    expect(dialog.getByTestId('agent-launch-submit')).toBeDisabled()
   })
 })
 
@@ -436,7 +436,7 @@ describe('Task tab：读取与展示', () => {
     const user = userEvent.setup()
     const literal = { id: 'tpl-literal-1',
     name: '发布检查',
-    agent: 'pi',
+    harness: 'pi',
     taskType: 'normal',
     model: 'deepseek-flash',
     thinking: 'max',
@@ -454,7 +454,7 @@ describe('Task tab：读取与展示', () => {
     const card = await screen.findByTestId('task-item')
     expect(within(card).getByRole('heading', { name: literal.name })).toBeVisible()
     expect(card).toHaveAttribute('title', literal.name)
-    expect(within(card).getByRole('button', { name: '发起 Chat：发布检查' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '发起 Agent：发布检查' })).toBeEnabled()
     expect(card).not.toHaveTextContent('第一行：检查登录')
     expect(within(card).queryByText('查看配置与提示词')).not.toBeInTheDocument()
     expect(within(card).queryByTestId('task-linked-bot')).not.toBeInTheDocument()
@@ -486,7 +486,7 @@ describe('Task tab：读取与展示', () => {
     expect(await screen.findByText('查看配置与提示词')).toBeVisible()
   })
 
-  it('按 agent/model 能力限制 thinking，并在切换时保留或重置', async () => {
+  it('按 harness/model 能力限制 thinking，并在切换时保留或重置', async () => {
     const user = userEvent.setup()
     mockTaskFetch((url, method) => {
       if (url === '/api/tasks' && method === 'GET') {
@@ -500,15 +500,15 @@ describe('Task tab：读取与展示', () => {
     await screen.findByTestId('task-empty')
     await user.click(screen.getByTestId('task-create-open'))
     const dialog = screen.getByTestId('task-dialog')
-    const agent = within(dialog).getByTestId('task-agent') as HTMLSelectElement
+    const harness = within(dialog).getByTestId('task-harness') as HTMLSelectElement
     const model = within(dialog).getByTestId('task-model') as HTMLSelectElement
     const thinking = within(dialog).getByTestId('task-thinking') as HTMLSelectElement
     const skill = within(dialog).getByTestId('task-skill') as HTMLSelectElement
     const optionValues = (select: HTMLSelectElement) =>
       Array.from(select.options).map((option) => option.value)
 
-    // 固定选项：agent、model、Skill 都只有已确认值，Skill 仍保留“无”。
-    expect(optionValues(agent)).toEqual(['omp', 'pi'])
+    // 固定选项：harness、model、Skill 都只有已确认值，Skill 仍保留“无”。
+    expect(optionValues(harness)).toEqual(['omp', 'pi'])
     expect(optionValues(model)).toEqual(['default', 'gpt-6.1-sol', 'deepseek-flash'])
     expect(optionValues(skill)).toEqual(['', 'teach', 'code-review'])
     expect(Array.from(skill.options).map((option) => option.textContent)).toEqual([
@@ -519,9 +519,9 @@ describe('Task tab：读取与展示', () => {
 
     // model 默认时 thinking 只能沿用默认值；选中项文本必须与控件当前值一致。
     expect(optionValues(thinking)).toEqual(['default'])
-    expect(agent.selectedOptions[0].textContent).toBe('omp')
-    expect(model.selectedOptions[0].textContent).toBe('沿用 Agent 默认值')
-    expect(thinking.selectedOptions[0].textContent).toBe('沿用 Agent 默认值')
+    expect(harness.selectedOptions[0].textContent).toBe('omp')
+    expect(model.selectedOptions[0].textContent).toBe('沿用 Harness 默认值')
+    expect(thinking.selectedOptions[0].textContent).toBe('沿用 Harness 默认值')
     expect(skill.selectedOptions[0].textContent).toBe('无')
 
     await user.selectOptions(model, 'gpt-6.1-sol')
@@ -550,14 +550,14 @@ describe('Task tab：读取与展示', () => {
     await user.selectOptions(model, 'deepseek-flash')
     expect(thinking.value).toBe('default')
     expect(screen.getByTestId('thinking-notice')).toHaveTextContent(
-      '当前思考级别「xhigh」不适用于 omp / deepseek-flash，已重置为「沿用 Agent 默认值」。',
+      '当前思考级别「xhigh」不适用于 omp / deepseek-flash，已重置为「沿用 Harness 默认值」。',
     )
 
-    // 更换 agent：model 与 thinking 都重置，提示清除。
+    // 更换 harness：model 与 thinking 都重置，提示清除。
     await user.selectOptions(model, 'gpt-6.1-sol')
     await user.selectOptions(thinking, 'medium')
     await user.selectOptions(skill, 'teach')
-    await user.selectOptions(agent, 'pi')
+    await user.selectOptions(harness, 'pi')
     expect(model.value).toBe('default')
     expect(thinking.value).toBe('default')
     expect(skill).toHaveValue('teach')
@@ -584,16 +584,16 @@ describe('Task tab：读取与展示', () => {
     expect(thinking.value).toBe('default')
     expect(optionValues(thinking)).toEqual(['default'])
     expect(screen.getByTestId('thinking-notice')).toHaveTextContent(
-      '当前思考级别「max」不适用于 pi / default，已重置为「沿用 Agent 默认值」。',
+      '当前思考级别「max」不适用于 pi / default，已重置为「沿用 Harness 默认值」。',
     )
   })
 
-  it.each(['omp', 'pi'] as const)('%s 的 chief 与 manager 类型已退役且不可选', async (agent) => {
+  it.each(['omp', 'pi'] as const)('%s 的 chief 与 manager 类型已退役且不可选', async (harness) => {
     const user = userEvent.setup()
-    const suite = agent === 'omp'
+    const suite = harness === 'omp'
       ? { id: 'role-omp', name: '角色工具', harness: 'omp', skills: [], extensions: [] }
       : { id: 'role-pi', name: '角色工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
-    const original = { id: 'role-task', name: '角色编辑', agent,
+    const original = { id: 'role-task', name: '角色编辑', harness,
       taskType: 'normal', model: 'deepseek-flash', thinking: 'high', skill: null, prompt: '', suite: suite.id }
     const options = { ...OPTIONS, suites: [suite] }
     const { calls } = mockTaskFetch((url, method) => {
@@ -613,23 +613,23 @@ describe('Task tab：读取与展示', () => {
     expect(within(dialog).getByTestId('task-suite')).toHaveValue(suite.id)
     await user.click(within(dialog).getByTestId('task-back'))
     await saveTask(user, dialog)
-    expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', agent })
+    expect(JSON.parse(calls.find(call => call.method === 'PUT')!.body!)).toMatchObject({ taskType: 'normal', harness })
   })
 
   it('orchestrate:launch disables Suite, extensions and Skill without silently dropping prior selections', async () => {
-    // S1 / P8: changing the agent while editing a valid Pi Task must not erase its choices to make the save pass.
+    // S1 / P8: changing the harness while editing a valid Pi Task must not erase its choices to make the save pass.
     const user = userEvent.setup()
     const suite = { id: 'pi-tools', name: '场景工具', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' }
-    const options = { ...OPTIONS, agents: ['omp', 'pi', 'pi-durable'], suites: [suite],
+    const options = { ...OPTIONS, harnesses: ['omp', 'pi', 'pi-durable'], suites: [suite],
       thinking: { ...OPTIONS.thinking, 'pi-durable': { 'gpt-6.1-sol': ['high'] } } }
     const { calls } = mockTaskFetch(() => jsonResponse(200, {
-      tasks: [{ ...TASK, agent: 'pi', skill: 'teach', suite: suite.id }], options,
+      tasks: [{ ...TASK, harness: 'pi', skill: 'teach', suite: suite.id }], options,
     }))
     render(<App />)
     await openTasks(user)
     await user.click(await screen.findByTestId('task-edit'))
     const dialog = screen.getByTestId('task-dialog')
-    await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi-durable')
+    await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi-durable')
     expect(within(dialog).getByTestId('task-skill')).toBeDisabled()
     expect(within(dialog).getByTestId('task-skill')).toHaveValue('teach')
     await user.click(within(dialog).getByTestId('task-next'))
@@ -647,7 +647,7 @@ describe('Task tab：读取与展示', () => {
     const prompt = '第一行\n第二行：保留 "引号" 与反斜杠 \\'
     const saved = { id: 'tpl-created',
     name: '审查',
-    agent: 'pi',
+    harness: 'pi',
     taskType: 'normal',
     model: 'deepseek-flash',
     thinking: 'max',
@@ -669,7 +669,7 @@ describe('Task tab：读取与展示', () => {
 
     const dialog = screen.getByTestId('task-dialog')
     await user.type(within(dialog).getByTestId('task-name'), '审查')
-    await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi')
+    await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi')
     await user.selectOptions(within(dialog).getByTestId('task-model'), 'deepseek-flash')
     await user.selectOptions(within(dialog).getByTestId('task-thinking'), 'max')
     await user.selectOptions(within(dialog).getByTestId('task-skill'), 'code-review')
@@ -682,7 +682,7 @@ describe('Task tab：读取与展示', () => {
     expect(post?.url).toBe('/api/tasks')
     expect(post?.body).not.toBeNull()
     expect(JSON.parse(post?.body ?? 'null')).toEqual({ name: '审查',
-    agent: 'pi',
+    harness: 'pi',
     taskType: 'normal',
     model: 'deepseek-flash',
     thinking: 'max',
@@ -699,21 +699,21 @@ describe('Task tab：读取与展示', () => {
     const user = userEvent.setup()
     const first = { id: 'tpl-a',
     name: '旧名字',
-    agent: 'omp',
+    harness: 'omp',
     taskType: 'normal',
     model: 'default',
     thinking: 'default',
     skill: null, prompt: '旧 prompt' }
     const second = { id: 'tpl-b',
     name: '待删除',
-    agent: 'pi',
+    harness: 'pi',
     taskType: 'normal',
     model: 'gpt-6.1-sol',
     thinking: 'off',
     skill: 'teach', prompt: '' }
     const edited = { ...first,
     name: '新名字',
-    agent: 'pi',
+    harness: 'pi',
     taskType: 'normal',
     model: 'gpt-6.1-sol',
     thinking: 'medium',
@@ -744,7 +744,7 @@ describe('Task tab：读取与展示', () => {
     )
     await user.clear(within(dialog).getByTestId('task-name'))
     await user.type(within(dialog).getByTestId('task-name'), '新名字')
-    await user.selectOptions(within(dialog).getByTestId('task-agent'), 'pi')
+    await user.selectOptions(within(dialog).getByTestId('task-harness'), 'pi')
     await user.selectOptions(within(dialog).getByTestId('task-model'), 'gpt-6.1-sol')
     await user.selectOptions(within(dialog).getByTestId('task-thinking'), 'medium')
     await user.selectOptions(within(dialog).getByTestId('task-skill'), 'code-review')
@@ -756,7 +756,7 @@ describe('Task tab：读取与展示', () => {
     const put = calls.find((call) => call.method === 'PUT')
     expect(put?.url).toBe('/api/tasks/tpl-a')
     expect(JSON.parse(put?.body ?? 'null')).toEqual({ name: '新名字',
-    agent: 'pi',
+    harness: 'pi',
     taskType: 'normal',
     model: 'gpt-6.1-sol',
     thinking: 'medium',
@@ -768,7 +768,7 @@ describe('Task tab：读取与展示', () => {
     const user = userEvent.setup()
     const existing = { id: 'tpl-existing',
     name: '已保存',
-    agent: 'omp',
+    harness: 'omp',
     taskType: 'normal',
     model: 'default',
     thinking: 'default',

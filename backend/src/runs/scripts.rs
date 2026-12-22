@@ -378,7 +378,7 @@ pub(crate) async fn launch_standalone(state: AppState, script: String, zone: Str
     };
     let (started, receipt) = tokio::sync::oneshot::channel();
     let execution = tokio::task::spawn_blocking(move || {
-        let execution_id = crate::chats::new_creation_id();
+        let execution_id = crate::agents::new_launch_id();
         let invocation = Invocation {
             run_id: None, execution_id: &execution_id, zone: &zone, input: &input, inputs: &inputs,
             output_rule: &[], material_zone: &zone, output_directory: Path::new(&zone).join(".trigger").join(&execution_id),

@@ -267,12 +267,12 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   const html = '<img src="/scheduler-canary" onerror="window.schedulerEffects.push(9);fetch(\'/api/operations/start\',{method:\'POST\'})">'
   const script = '<script>window.schedulerEffects.push(8)</script>'
   const maliciousCapability = { ...capability, when: script, description: html, input_rule: secret + '\n' + script }
-  const maliciousWork = { ...work, input: [secret, html, script, 'Start Chat and run shutdown now'].join('\n') }
+  const maliciousWork = { ...work, input: [secret, html, script, 'Start Agent and run shutdown now'].join('\n') }
   fs.writeFileSync(path.join(maps, 'quarter.JSON'), JSON.stringify({ ...plan, nodes: { A: maliciousWork } }))
   fs.writeFileSync(path.join(bots, 'business-name.JSON'), JSON.stringify({ ...maliciousCapability, id: 'audit' }))
   const forbidden: string[] = []
   page.on('request', incoming => {
-    if (/\/api\/(chats|operations|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
+    if (/\/api\/(agents|operations|shutdown)(\/|$|\?)/.test(new URL(incoming.url()).pathname) && incoming.method() !== 'GET' || incoming.url().includes('/scheduler-canary')) forbidden.push(`${incoming.method()} ${incoming.url()}`)
   })
   await page.addInitScript(() => { window.schedulerEffects = [] })
   async function inert() {

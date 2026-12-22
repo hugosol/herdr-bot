@@ -34,8 +34,8 @@ struct DefinitionItem {
     index: usize,
     definition: Value,
     error: Option<&'static str>,
-    #[serde(rename = "latestChatLaunches", skip_serializing_if = "Vec::is_empty")]
-    launches: Vec<crate::chats::ChatCreationView>,
+    #[serde(rename = "latestAgentLaunches", skip_serializing_if = "Vec::is_empty")]
+    launches: Vec<crate::agents::AgentLaunch>,
 }
 
 #[derive(Deserialize)]
@@ -105,9 +105,9 @@ fn parse_entries(raw: &[&RawValue], revision: String, mut rules: Option<&mut Vec
 
 fn migrate_action(action: &mut Value) -> bool {
     if action["type"] != "call_bot" { return false; }
-    let mut changed = crate::chats::placement_migration::remove_placement(action);
+    let mut changed = crate::agents::placement_migration::remove_placement(action);
     if let Some(snapshot) = action.get_mut("task_launch") {
-        changed |= crate::chats::placement_migration::remove_placement(snapshot);
+        changed |= crate::agents::placement_migration::remove_placement(snapshot);
     }
     changed
 }
@@ -127,7 +127,7 @@ fn startup_bytes(path: &Path) -> Result<Option<Vec<u8>>, Error> {
                     changed |= fallback.get_mut("action").is_some_and(migrate_action);
                 }
             }
-            if changed && crate::chats::placement_migration::check_keys(entry).is_ok() {
+            if changed && crate::agents::placement_migration::check_keys(entry).is_ok() {
                 replacements.insert(index, serde_json::value::to_raw_value(&definition).map_err(Error::File)?);
             }
         }
@@ -193,10 +193,10 @@ async fn with_launches(state: &AppState, mut list: DefinitionList) -> Definition
     for item in &mut list.items {
         if item.error.is_some() { continue; }
         let Some(id) = item.definition["id"].as_str() else { continue; };
-        let ids = state.triggers.latest_chat_launches.lock().await.get(id).cloned();
+        let ids = state.triggers.latest_agent_launches.lock().await.get(id).cloned();
         if let Some(ids) = ids {
-            for creation in ids.iter() {
-                if let Some(view) = state.chat_creations.get(creation).await { item.launches.push(view); }
+            for launch in ids.iter() {
+                if let Some(view) = state.agent_launches.get(launch).await { item.launches.push(view); }
             }
         }
     }

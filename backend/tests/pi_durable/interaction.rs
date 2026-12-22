@@ -36,20 +36,20 @@ async fn renders_partial_assistant_text_before_the_provider_finishes() {
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let launch = fixture.launch(&server).await;
     assert_eq!(launch.status, 201, "{}", launch.body);
-    let chat: Value = serde_json::from_str(&launch.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&launch.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let mut events = SseConnection::open(server.addr(), &format!("{CREATE}/{id}/events"), &[]).await;
     let receipt = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/input"), &json!({
-        "runId":chat["runId"], "requestId":"segmented", "text":"First question"
+        "runId":agent["runId"], "requestId":"segmented", "text":"First question"
     }).to_string()).await;
     assert_eq!(receipt.status, 202, "{}", receipt.body);
     let request = timeout(WAIT, requests.recv()).await.unwrap().unwrap();
     assert_eq!(request["messages"].as_array().unwrap().last().unwrap()["content"], "First question");
-    let partial = snapshot(&mut events, &chat, |view| view["streamingText"] == "First segment").await;
+    let partial = snapshot(&mut events, &agent, |view| view["streamingText"] == "First segment").await;
     assert_eq!(transcript(&partial), json!([["user", "First question"]]));
     finish.notify_one();
-    let complete = snapshot(&mut events, &chat, |view| {
+    let complete = snapshot(&mut events, &agent, |view| {
         transcript(view) == json!([["user", "First question"], ["assistant", "First segment and final."]])
     }).await;
     assert!(complete.get("streamingText").is_none());
@@ -101,8 +101,8 @@ async fn attributes_parallel_progress_outcomes_and_follow_up_to_the_receiving_ru
     assert_eq!(launch_b.status, 201, "{}", launch_b.body);
     let b: Value = serde_json::from_str(&launch_b.body).unwrap();
     let node_b = OwnedNode::open(&b);
-    let a_id = a["chatId"].as_str().unwrap();
-    let b_id = b["chatId"].as_str().unwrap();
+    let a_id = a["agentId"].as_str().unwrap();
+    let b_id = b["agentId"].as_str().unwrap();
     let mut a_events = SseConnection::open(server.addr(), &format!("{CREATE}/{a_id}/events"), &[]).await;
     let mut b_events = SseConnection::open(server.addr(), &format!("{CREATE}/{b_id}/events"), &[]).await;
     let rejected = submit(&server, a_id, &b["runId"], "crossed", "Must never reach the provider").await;
@@ -151,7 +151,7 @@ fn chunk(delta: Value, reason: Value) -> String {
     }))
 }
 
-async fn snapshot(events: &mut SseConnection, chat: &Value, matches: impl Fn(&Value) -> bool) -> Value {
+async fn snapshot(events: &mut SseConnection, agent: &Value, matches: impl Fn(&Value) -> bool) -> Value {
     let mut last = Value::Null;
     timeout(WAIT, async {
         loop {
@@ -159,12 +159,12 @@ async fn snapshot(events: &mut SseConnection, chat: &Value, matches: impl Fn(&Va
             if event.event.is_none() { continue; }
             event.named("snapshot");
             last = event.json();
-            assert_eq!(last["chatId"], chat["chatId"]);
-            assert_eq!(last["runId"], chat["runId"]);
+            assert_eq!(last["agentId"], agent["agentId"]);
+            assert_eq!(last["runId"], agent["runId"]);
             if matches(&last) { break true; }
         }
     }).await.ok().filter(|matched| *matched)
-        .unwrap_or_else(|| panic!("expected Chat snapshot; last seen: {last}"));
+        .unwrap_or_else(|| panic!("expected Agent snapshot; last seen: {last}"));
     last
 }
 

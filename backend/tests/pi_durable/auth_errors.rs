@@ -33,9 +33,9 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
     assert_eq!(launched.status, 201, "{}", launched.body);
     let secrets = [EXPIRED_ACCESS, OLD_REFRESH];
     assert_no_secret(&launched.body, &secrets);
-    let chat: Value = serde_json::from_str(&launched.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let (id, run) = (chat["chatId"].as_str().unwrap(), chat["runId"].as_str().unwrap());
+    let agent: Value = serde_json::from_str(&launched.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let (id, run) = (agent["agentId"].as_str().unwrap(), agent["runId"].as_str().unwrap());
     let mut events = SseConnection::open(server.addr(), &format!("{CREATE}/{id}/events"), &[]).await;
     assert_no_secret(&submit(&server, id, run, "refresh-denied", "Answer after refreshing").await, &secrets);
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ("/v1/oauth/token".into(), true));
@@ -53,7 +53,7 @@ async fn expired_token_refresh_failure_does_not_attempt_a_model() {
 }
 
 #[tokio::test]
-async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
+async fn parallel_agents_share_rotating_credentials_under_the_file_lock() {
     // S1/S2/S3 P33/P34/P35/P36: hold the first real refresh in-flight while a
     // second Node admits and places input. Without a shared read/modify/write
     // lock each can spend the old token; both must instead use the rotation.
@@ -93,10 +93,10 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
     let addr = panel.addr;
     let secrets = [EXPIRED_ACCESS, OLD_REFRESH, NEW_ACCESS, NEW_REFRESH];
     register(addr, &fixture).await;
-    let first = open_chat(addr, &secrets).await;
-    let second = open_chat(addr, &secrets).await;
-    let started: Vec<_> = [&first, &second].iter().map(|chat| OwnedNode::open(chat)).collect();
-    let identity = |chat: &Value| (chat["chatId"].as_str().unwrap().to_owned(), chat["runId"].as_str().unwrap().to_owned());
+    let first = open_agent(addr, &secrets).await;
+    let second = open_agent(addr, &secrets).await;
+    let started: Vec<_> = [&first, &second].iter().map(|agent| OwnedNode::open(agent)).collect();
+    let identity = |agent: &Value| (agent["agentId"].as_str().unwrap().to_owned(), agent["runId"].as_str().unwrap().to_owned());
     let (first_id, first_run) = identity(&first);
     let (second_id, second_run) = identity(&second);
     assert_ne!(first["pid"], second["pid"]);
@@ -138,7 +138,7 @@ async fn parallel_chats_share_rotating_credentials_under_the_file_lock() {
 fn configure_expired_auth(fixture: &Fixture) -> String {
     let overrides = fixture.path("local/override.toml");
     let mut toml = fs::read_to_string(&overrides).unwrap();
-    toml.push_str("\ncore.roots.pi_credentials = 'owned-auth'\ncore.chat.pi-durable.auth_file = '${core.roots.pi_credentials}/credentials.json'\n");
+    toml.push_str("\ncore.roots.pi_credentials = 'owned-auth'\ncore.agent.pi-durable.auth_file = '${core.roots.pi_credentials}/credentials.json'\n");
     fs::write(overrides, toml).unwrap();
     let auth = json!({
         "fixture":{"type":"oauth","access":EXPIRED_ACCESS,"refresh":OLD_REFRESH,"expires":1},
@@ -191,9 +191,9 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     let panel = OwnedBackend::start(&fixture, &source);
     let addr = panel.addr;
     register(addr, &fixture).await;
-    let chat = open_chat(addr, &[BAD_KEY]).await;
-    let process = OwnedNode::open(&chat);
-    let (id, run) = (chat["chatId"].as_str().unwrap(), chat["runId"].as_str().unwrap());
+    let agent = open_agent(addr, &[BAD_KEY]).await;
+    let process = OwnedNode::open(&agent);
+    let (id, run) = (agent["agentId"].as_str().unwrap(), agent["runId"].as_str().unwrap());
     let mut events = SseConnection::open(addr, &format!("{CREATE}/{id}/events"), &[]).await;
     let receipt = submit_at(addr, id, run, "refused", "Keep the submitted question").await;
     assert_no_secret(&receipt, &[BAD_KEY]);
@@ -201,7 +201,7 @@ async fn provider_rejection_is_visible_without_echoing_credentials_or_switching_
     let failed = snapshot(&mut events, &[BAD_KEY], |data| data["inputFailure"]["requestId"] == "refused").await;
     assert_eq!(failed["inputFailure"]["code"], "auth-invalid");
     assert_eq!(failed["inputFailure"]["message"], "所选 provider 拒绝了 Pi 凭据。");
-    assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Chat.
+    assert_eq!(failed["status"], "ready"); // Only the input failed, not the original ready Agent.
     let messages = failed["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 1);
     assert!(messages[0]["entryId"].is_u64());
@@ -274,9 +274,9 @@ async fn register(addr: std::net::SocketAddr, fixture: &Fixture) {
     assert_eq!(result.status, 200, "{}", result.body);
 }
 
-async fn open_chat(addr: std::net::SocketAddr, secrets: &[&str]) -> Value {
+async fn open_agent(addr: std::net::SocketAddr, secrets: &[&str]) -> Value {
     let result = timeout(WAIT, post_json_over_tcp(addr, CREATE, &json!({
-        "zoneId":"runtime-zone","name":"Owned authenticated Chat","model":"fixture/mechanical"
+        "zoneId":"runtime-zone","name":"Owned authenticated Agent","model":"fixture/mechanical"
     }).to_string())).await.unwrap();
     assert_no_secret(&result.body, secrets);
     assert_eq!(result.status, 201, "{}", result.body);
@@ -304,7 +304,7 @@ async fn snapshot(events: &mut SseConnection, secrets: &[&str], done: impl Fn(&V
             assert_no_secret(&data.to_string(), secrets);
             if done(&data) { break data; }
         }
-    }).await.expect("Chat did not publish the expected state")
+    }).await.expect("Agent did not publish the expected state")
 }
 
 #[tokio::test]
@@ -361,20 +361,20 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
         import { setTimeout as delay } from 'node:timers/promises';
         const rl = createInterface({input:process.stdin});
         const { value } = await rl[Symbol.asyncIterator]().next();
-        const { chatId, runId } = JSON.parse(value);
+        const { agentId, runId } = JSON.parse(value);
         await writeFile('partial-effect', String(process.pid));
         for (;;) {
             try { await access('send-ready'); break; }
             catch (error) { if (error.code !== 'ENOENT') throw error; await delay(10); }
         }
-        process.stdout.write(JSON.stringify({chatId, runId, type:'ready', pid:process.pid, conversationId:1}) + '\n');
+        process.stdout.write(JSON.stringify({agentId, runId, type:'ready', pid:process.pid, conversationId:1}) + '\n');
         await delay(10_000);
     "#).unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     register(server.addr(), &fixture).await;
     let addr = server.addr();
     let launch = tokio::spawn(async move {
-        post_json_over_tcp(addr, CREATE, r#"{"zoneId":"runtime-zone","name":"Unconfirmed Chat","model":"fixture/mechanical"}"#).await
+        post_json_over_tcp(addr, CREATE, r#"{"zoneId":"runtime-zone","name":"Unconfirmed Agent","model":"fixture/mechanical"}"#).await
     });
     let marker = fixture.path("zone/partial-effect");
     let pid = timeout(WAIT, async {
@@ -390,7 +390,7 @@ async fn ready_receipt_without_native_storage_keeps_partial_effects_but_never_re
     let response = timeout(WAIT, launch).await.unwrap().unwrap();
     assert_eq!(response.status, 502, "{}", response.body);
     let failed: Value = serde_json::from_str(&response.body).unwrap();
-    let id = failed["chatId"].as_str().unwrap();
+    let id = failed["agentId"].as_str().unwrap();
     assert_eq!(failed["failure"]["code"], "invalid-protocol");
     assert_eq!(view(&server, id).await, failed);
     assert!(failed.get("conversationId").is_none());
@@ -427,11 +427,11 @@ async fn missing_selected_credentials_prevent_ready_without_contacting_model() {
     fs::write(fixture.path("auth.json"), "{}").unwrap();
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let failed = expect_launch_failure(&fixture, &server, "auth-missing").await;
-    let chat_id = failed["chatId"].as_str().unwrap();
-    let mut events = super::super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{chat_id}/events"), &[]).await;
+    let agent_id = failed["agentId"].as_str().unwrap();
+    let mut events = super::super::common::sse::SseConnection::open(server.addr(), &format!("{CREATE}/{agent_id}/events"), &[]).await;
     assert_eq!(events.next_named_frame().await.json(), failed);
     assert!(requests.try_recv().is_err());
-    assert!(fixture.history_record(chat_id).is_none());
+    assert!(fixture.history_record(agent_id).is_none());
     drop((events, server, provider));
     fixture.close().await;
 }

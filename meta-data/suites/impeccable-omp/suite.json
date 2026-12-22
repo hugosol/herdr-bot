@@ -5,6 +5,6 @@
     "${features.suite.repositories.impeccable}/.omp/skills/impeccable"
   ],
   "extensions": [
-    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
   ]
 }

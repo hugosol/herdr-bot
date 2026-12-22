@@ -14,9 +14,9 @@ const input = createInterface({ input: process.stdin, crlfDelay: Infinity })[Sym
 const command = await input.next();
 if (command.done) process.exit(1);
 const init = JSON.parse(command.value);
-const { chatId, runId, cwd, authFile, database, model, thinking, managerConversationId } = init;
+const { agentId, runId, cwd, authFile, database, model, thinking, managerConversationId } = init;
 const MAX_FRAME = 4 * 1024 * 1024;
-const encode = frame => `${JSON.stringify({ chatId, runId, ...frame })}\n`;
+const encode = frame => `${JSON.stringify({ agentId, runId, ...frame })}\n`;
 const write = line => new Promise((resolve, reject) => {
   process.stdout.write(line, error => error ? reject(error) : resolve());
 });
@@ -103,15 +103,15 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     if (!root || root.id !== anchorId || root.parent || root.owner) throw new StorageError('storage-incomplete');
     const visibleId = managerConversationId ?? anchorId;
     if (native && managerConversationId !== undefined) {
-      const receipt = mapLaunchReceipt(state, chatId);
+      const receipt = mapLaunchReceipt(state, agentId);
       const row = getConversation.get(visibleId);
       const manager = row && JSON.parse(row.record);
       if (receipt?.anchorConversationId !== anchorId || managerConversationId !== receipt.conversationId || manager?.owner?.conversationId !== anchorId) {
         throw new StorageError('storage-incomplete');
       }
       const call = state.calls[receipt.callId];
-      if (receipt.launchId !== chatId || call?.conversationId !== managerConversationId ||
-          call.origin?.kind !== 'scheduler' || call.origin.launchId !== chatId) throw new StorageError('storage-incomplete');
+      if (receipt.launchId !== agentId || call?.conversationId !== managerConversationId ||
+          call.origin?.kind !== 'scheduler' || call.origin.launchId !== agentId) throw new StorageError('storage-incomplete');
     } else if (managerConversationId !== undefined || (native && state?.roles?.[anchorId]?.origin !== 'root')) {
       throw new StorageError('storage-incomplete');
     }
@@ -288,7 +288,7 @@ async function run() {
   const { createRegistry, Harness, LiveDoc } = sdk;
   const { nativeWorkflow: nativeConfig, nativeMap, conversationId } = init;
   const resumed = conversationId !== undefined;
-  if (nativeMap && (!nativeConfig || nativeMap.launchId !== chatId || (!resumed && managerConversationId !== undefined))) {
+  if (nativeMap && (!nativeConfig || nativeMap.launchId !== agentId || (!resumed && managerConversationId !== undefined))) {
     failure = 'invalid-protocol';
     throw new Error();
   }
@@ -520,13 +520,13 @@ async function run() {
         continue;
       }
       if (type === 'nativeNode' && native) {
-        const { action, chatId: nodeChatId, executionId, source, report } = command;
-        if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof nodeChatId !== 'string' || !nodeChatId.trim()
+        const { action, agentId: nodeAgentId, executionId, source, report } = command;
+        if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof nodeAgentId !== 'string' || !nodeAgentId.trim()
             || !['context', 'approve', 'report'].includes(action)) throw new Error();
         try {
-          const value = action === 'context' ? await native.nodeContext(nodeChatId)
-            : action === 'approve' ? await native.approveNode(nodeChatId, executionId, source)
-            : await native.reportNode(nodeChatId, report);
+          const value = action === 'context' ? await native.nodeContext(nodeAgentId)
+            : action === 'approve' ? await native.approveNode(nodeAgentId, executionId, source)
+            : await native.reportNode(nodeAgentId, report);
           await send({ type: 'nativeNodeResult', commandId, ok: true, value });
         } catch {
           await send({ type: 'nativeNodeResult', commandId, ok: false,

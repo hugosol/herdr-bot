@@ -2,7 +2,7 @@
 
 - 状态：accepted（[ADR 0028](0028-environment-checks.md) 调整声明层级和 Node.js 入口，[ADR 0029](0029-capability-scope-and-startup-requirements.md) 调整能力分类与启动条件。[ADR 0030](0030-unified-dependency-declarations.md) 取代配置声明结构，保留按键补缺规则。下文 TOML 示例保留原决定的格式和键名。）
 - 日期：2026-12-19
-- 术语：[核心配置、功能配置、配置编译、仅配置模式](../../GLOSSARY.md#主界面与外部系统)、[Suite 包、随包 Task](../../GLOSSARY.md#task-与-chat)
+- 术语：[核心配置、功能配置、配置编译、仅配置模式](../../GLOSSARY.md#主界面与外部系统)、[Suite 包、随包 Task](../../GLOSSARY.md#task-与-agent)
 - 部分取代 [ADR 0026](0026-distributed-setup-manifests.md) 的声明、编译、引导和交付方案，以及 [ADR 0024](0024-portable-suite-packages.md) 的删除引用保护。沿用 [ADR 0017](0017-portable-zones-and-prompt-dictionary.md) 的启动快照和 [ADR 0016](0016-unified-file-persistence.md) 的文件协调。
 
 **功能作者声明需要在本机初始化的键。每次启动全量合并声明，只补缺，不覆盖实际赋值。** 复制一个 Suite 包就能带走配置需求和随包 Task。两个包可以共用一个本机值，不需要维护集中样例，也不需要记住上次读过哪些文件。

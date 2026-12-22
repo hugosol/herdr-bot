@@ -209,23 +209,23 @@ fn legacy_data(root: &Path, zone: &Path) -> Vec<u8> {
 async fn save(panel: &Panel) -> Value {
     let input = json!({
         "name": "Fresh task", 
-        "agent": "omp", "model": "default", "thinking": "default",
+        "harness": "omp", "model": "default", "thinking": "default",
         "skill": null, "prompt": "fresh prompt\nsecond line"
     });
     body(post_json_over_tcp(panel.addr, "/api/tasks", &input.to_string()).await)["tasks"][0].clone()
 }
 
-async fn create(panel: &Panel, zone: &Path, task: &Value) -> Value {
+async fn launch_agent(panel: &Panel, zone: &Path, task: &Value) -> Value {
     let preview = body(
         post_json_over_tcp(
             panel.addr,
-            "/api/chats/preview",
+            "/api/agents/preview",
             &json!({"zone": zone, "taskId": task["id"]}).to_string(),
         )
         .await,
     );
-    let response = post_json_over_tcp(panel.addr, "/api/chats", &json!({
-        "zone": zone, "taskId": task["id"], "chatNo": preview["chatNo"], "input": "new task"
+    let response = post_json_over_tcp(panel.addr, "/api/agents", &json!({
+        "zone": zone, "taskId": task["id"], "agentNo": preview["agentNo"], "input": "new task"
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
@@ -234,7 +234,7 @@ async fn create(panel: &Panel, zone: &Path, task: &Value) -> Value {
         let view = body(
             get_over_tcp(
                 panel.addr,
-                &format!("/api/chats/{}", accepted["id"].as_str().unwrap()),
+                &format!("/api/agents/{}", accepted["launchId"].as_str().unwrap()),
             )
             .await,
         );
@@ -290,13 +290,13 @@ fn native_snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Ve
     entries
 }
 
-// P23/P25, S4: public creations leave the complete old native tree unchanged;
+// P23/P25, S4: public launches leave the complete old native tree unchanged;
 // the actual delivered executable is stopped/restarted, not an in-process store double.
 #[tokio::test]
-async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
+async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
     for delivered in [false, true] {
-        let root = TempDir::new("runtime fresh creations");
-        let herdr = HerdrFixture::new("runtime fresh creation calls");
+        let root = TempDir::new("runtime fresh launches");
+        let herdr = HerdrFixture::new("runtime fresh launch calls");
         if delivered {
             configure_delivery(root.path(), &herdr);
         } else {
@@ -319,17 +319,17 @@ async fn default_and_delivered_creations_leave_old_native_tree_unchanged() {
         fs::write(native.join("old-session/context.jsonl"), b"{\"type\":\"session\",\"id\":\"old-native\"}\n").unwrap();
         fs::write(native.join("old-session/records/tool.bin"), b"\0old-sidecar\xff\r\n").unwrap();
         let before = native_snapshot(&native);
-        let first = create(&panel, &zone, &task).await;
-        let second = create(&panel, &zone, &task).await;
-        assert_ne!(first["id"], second["id"]);
-        assert!(first["chatId"].is_string() && second["chatId"].is_string());
-        assert_ne!(first["chatId"], second["chatId"]);
+        let first = launch_agent(&panel, &zone, &task).await;
+        let second = launch_agent(&panel, &zone, &task).await;
+        assert_ne!(first["launchId"], second["launchId"]);
+        assert!(first["agentId"].is_string() && second["agentId"].is_string());
+        assert_ne!(first["agentId"], second["agentId"]);
         let data = root.path().join(".data");
         assert!(!data.join("session-history.json").exists());
         let stored = common::history_snapshot(&data);
-        for chat in [&first, &second] {
+        for agent in [&first, &second] {
             let session = stored["sessions"].as_array().unwrap().iter()
-                .find(|entry| entry["chatId"] == chat["chatId"]).unwrap();
+                .find(|entry| entry["agentId"] == agent["agentId"]).unwrap();
             assert_eq!(session["sourceTaskId"], task["id"]);
             assert_eq!(session["launchOptions"]["input"], "new task");
         }
@@ -457,7 +457,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
     let database = data.join("herdr-bot.db");
     let source = data.join("session-history.json");
     let archive = data.join("archive/session-history.20261217-153000.json");
-    let legacy = br#"{"version":1,"chats":[{"chatId":"old","firstRecordedAt":1}],"sessions":[{"agentType":"pi","sessionId":"old-native","chatId":"old","firstRecordedAt":1}]}"#;
+    let legacy = br#"{"version":1,"agents":[{"agentId":"old","firstRecordedAt":1}],"sessions":[{"harness":"pi","sessionId":"old-native","agentId":"old","firstRecordedAt":1}]}"#;
     fs::create_dir(&data).unwrap();
     fs::write(&source, legacy).unwrap();
 
@@ -468,15 +468,15 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
             fs::rename(&source, &archive).unwrap();
         }
         let panel = Panel::start(root.path(), &herdr);
-        let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+        let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
         assert_eq!(history["total"], 0);
         assert_eq!(history["sessions"], json!([]));
-        assert_eq!(common::history_snapshot(&data), json!({"version":1,"chats":[],"sessions":[]}));
+        assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
         drop(db);
-        common::ChatCredentials::register(panel.addr, "new-native", json!({"agentType":"pi", "cwd":root.path()})).await;
+        common::AgentCredentials::register(panel.addr, "new-native", json!({"harness":"pi", "cwd":root.path()})).await;
         panel.finish();
         let stored = common::history_snapshot(&data);
         assert_eq!(stored["sessions"][0]["sessionId"], "new-native");
@@ -510,9 +510,11 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     rejected();
     fs::remove_file(&database).unwrap();
     common::seed_history(&data, json!({
-        "chats":[{"chatId":"preserve","firstRecordedAt":123}], "sessions":[]
+        "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
     }));
-    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 3).unwrap();
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    rejected();
+    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 4).unwrap();
     rejected();
 }
 
@@ -548,16 +550,16 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     let preview = body(
         post_json_over_tcp(
             panel.addr,
-            "/api/chats/preview",
+            "/api/agents/preview",
             &json!({"zone": zone, "taskId": saved["id"]}).to_string(),
         )
         .await,
     );
     let response = post_json_over_tcp(
         panel.addr,
-        "/api/chats",
+        "/api/agents",
         &json!({
-            "zone": zone, "taskId": saved["id"], "chatNo": preview["chatNo"], "input": "task"
+            "zone": zone, "taskId": saved["id"], "agentNo": preview["agentNo"], "input": "task"
         })
         .to_string(),
     )
@@ -566,7 +568,7 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        let view = body(get_over_tcp(panel.addr, &format!("/api/chats/{}", accepted["id"].as_str().unwrap())).await);
+        let view = body(get_over_tcp(panel.addr, &format!("/api/agents/{}", accepted["launchId"].as_str().unwrap())).await);
         if view["stage"] == "succeeded" { break; }
         assert_ne!(view["stage"], "failed", "{view}");
         assert!(Instant::now() < deadline, "{view}");
@@ -581,7 +583,7 @@ async fn runtime_directory_and_write_failures_are_not_reported_as_success() {
     readonly.set_readonly(true);
     fs::set_permissions(&storage, readonly).unwrap();
     let response = post_json_over_tcp(panel.addr, "/api/tasks", &json!({
-        "name": "must fail", "agent": "omp", "model": "default", "thinking": "default", "prompt": "new"
+        "name": "must fail", "harness": "omp", "model": "default", "thinking": "default", "prompt": "new"
     }).to_string()).await;
     fs::set_permissions(&storage, permissions).unwrap();
     assert_eq!(response.status, 500, "{}", response.body);
@@ -669,41 +671,41 @@ async fn session_identity_fork_groups_restart_revokes_admission_and_preserves_hi
     let zone = root.path();
     body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id":zone,"path":zone}).to_string()).await);
     let saved = body(post_json_over_tcp(panel.addr, "/api/tasks", &json!({
-        "name":"Restart chat","taskType":"normal","agent":"pi","model":"default"
+        "name":"Restart agent","taskType":"normal","harness":"pi","model":"default"
     }).to_string()).await);
-    let created = create(&panel, zone, &saved["tasks"][0]).await;
-    let old = herdr.chat_registration("chief-native");
-    assert_eq!(created["chatId"], old.chat_id);
-    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let created = launch_agent(&panel, zone, &saved["tasks"][0]).await;
+    let old = herdr.agent_registration("chief-native");
+    assert_eq!(created["agentId"], old.agent_id);
+    let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
     assert_eq!(history["sessions"][0]["records"][0]["sessionId"], "chief-native");
-    assert_eq!(snapshot(&panel).await["sessions"][0]["chatId"], old.chat_id);
+    assert_eq!(snapshot(&panel).await["sessions"][0]["agentId"], old.agent_id);
     let calls = herdr.calls().len();
     let before_restart_log = panel.finish();
 
     let restarted = Panel::start(root.path(), &herdr);
     assert_eq!(snapshot(&restarted).await["sessions"], json!([]));
     assert_eq!(old.event(restarted.addr, "heartbeat", None).await.status, 401);
-    assert_eq!(body(get_over_tcp(restarted.addr, "/api/chats/history").await), history);
+    assert_eq!(body(get_over_tcp(restarted.addr, "/api/agents/history").await), history);
 
-    let fresh = common::ChatCredentials::register(restarted.addr, "chief-native", json!({
-        "agentType":"pi","cwd":zone,"sessionFile":native_file,"business":true
+    let fresh = common::AgentCredentials::register(restarted.addr, "chief-native", json!({
+        "harness":"pi","cwd":zone,"sessionFile":native_file,"business":true
     })).await;
-    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(fresh.agent_id, old.agent_id);
     assert!(fresh.token != old.token, "restart must issue fresh credentials");
     assert_eq!(fresh.event(restarted.addr, "heartbeat", None).await.status, 200);
-    // The ordinary startup workspace lookup is not a scan of agent processes.
+    // The ordinary startup workspace lookup is not a scan of harness processes.
     assert!(herdr.calls()[calls..].iter().all(|call| call["kind"] == "workspace_list"));
     let after_restart_log = restarted.finish();
-    assert!(after_restart_log.contains("invalid-chat-credentials"), "rejected requests must reach the real backend log");
+    assert!(after_restart_log.contains("invalid-agent-credentials"), "rejected requests must reach the real backend log");
     for log in [&before_restart_log, &after_restart_log] {
         assert!(!log.contains(&old.token) && !log.contains(&fresh.token), "backend output leaked admission credentials");
     }
 }
 
-// P48. Establish real session/monitor/countdown intent and an externally blocked creation
+// P48. Establish real session/monitor/countdown intent and an externally blocked launch
 // before stopping the process. Restart must not recover or replay any of these transient states.
 #[tokio::test]
-async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_creation() {
+async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_launch() {
     let root = TempDir::new("runtime transient lifecycle");
     let herdr = HerdrFixture::new("runtime transient calls");
     configure(root.path(), &herdr, None);
@@ -720,27 +722,27 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let panel = Panel::start(root.path(), &herdr);
     body(post_json_over_tcp(panel.addr, "/api/zones", &json!({"id": zone, "path": zone}).to_string()).await);
     let saved = save(&panel).await;
-    let chat = common::ChatCredentials::register(
-        panel.addr, "transient", json!({"cwd": zone, "agentType": "pi"}),
+    let agent = common::AgentCredentials::register(
+        panel.addr, "transient", json!({"cwd": zone, "harness": "pi"}),
     ).await;
-    body(chat.event(panel.addr, "state", Some(json!({"value": "working"}))).await);
+    body(agent.event(panel.addr, "state", Some(json!({"value": "working"}))).await);
     let monitored = body(
         post_json_over_tcp(
             panel.addr,
             "/api/shutdown/monitor",
             &json!({
-                "chatId": chat.chat_id, "selected": true
+                "agentId": agent.agent_id, "selected": true
             })
             .to_string(),
         )
         .await,
     );
     assert_eq!(
-        monitored["shutdown"]["monitoredChatIds"],
-        json!([chat.chat_id])
+        monitored["shutdown"]["monitoredAgentIds"],
+        json!([agent.agent_id])
     );
     let first = snapshot(&panel).await;
-    assert_eq!(first["sessions"][0]["chatId"], chat.chat_id);
+    assert_eq!(first["sessions"][0]["agentId"], agent.agent_id);
     assert_eq!(first["sessions"][0]["sessionId"], "transient");
     let started = common::post_over_tcp(panel.addr, "/api/shutdown/start").await;
     assert_eq!(started.status, 200, "{}", started.body);
@@ -748,16 +750,16 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let preview = body(
         post_json_over_tcp(
             panel.addr,
-            "/api/chats/preview",
+            "/api/agents/preview",
             &json!({"zone": zone, "taskId": saved["id"]}).to_string(),
         )
         .await,
     );
     let response = post_json_over_tcp(
         panel.addr,
-        "/api/chats",
+        "/api/agents",
         &json!({
-            "zone": zone, "taskId": saved["id"], "chatNo": preview["chatNo"], "input": "task"
+            "zone": zone, "taskId": saved["id"], "agentNo": preview["agentNo"], "input": "task"
         })
         .to_string(),
     )
@@ -771,9 +773,9 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
             .any(|call| call["kind"] == "agent_start"))
         .await
     );
-    let creation_path = format!("/api/chats/{}", accepted["id"].as_str().unwrap());
+    let launch_path = format!("/api/agents/{}", accepted["launchId"].as_str().unwrap());
     assert_eq!(
-        body(get_over_tcp(panel.addr, &creation_path).await)["stage"],
+        body(get_over_tcp(panel.addr, &launch_path).await)["stage"],
         "starting"
     );
     drop(panel);
@@ -782,24 +784,24 @@ async fn real_restart_does_not_restore_registry_shutdown_intent_or_inflight_crea
     let restarted = Panel::start(root.path(), &herdr);
     let current = snapshot(&restarted).await;
     // Accepted registration metadata persists independently of transient runtime state.
-    let history = body(get_over_tcp(restarted.addr, "/api/chats/history").await);
+    let history = body(get_over_tcp(restarted.addr, "/api/agents/history").await);
     assert_eq!(history["sessions"].as_array().unwrap().len(), 1);
-    let saved_chat = &history["sessions"][0];
-    assert_eq!(saved_chat["chatId"], chat.chat_id);
-    assert_eq!(saved_chat["records"].as_array().unwrap().len(), 1);
-    assert_eq!(saved_chat["records"][0]["sessionId"], "transient");
-    assert_eq!(saved_chat["records"][0]["cwd"], json!(zone));
+    let saved_agent = &history["sessions"][0];
+    assert_eq!(saved_agent["agentId"], agent.agent_id);
+    assert_eq!(saved_agent["records"].as_array().unwrap().len(), 1);
+    assert_eq!(saved_agent["records"][0]["sessionId"], "transient");
+    assert_eq!(saved_agent["records"][0]["cwd"], json!(zone));
     assert_eq!(current["sessions"], json!([]));
     assert_eq!(current["shutdown"]["phase"], "none");
-    assert_eq!(current["shutdown"]["monitoredChatIds"], json!([]));
+    assert_eq!(current["shutdown"]["monitoredAgentIds"], json!([]));
     assert_eq!(
-        get_over_tcp(restarted.addr, &creation_path).await.status,
+        get_over_tcp(restarted.addr, &launch_path).await.status,
         404
     );
     assert_eq!(
         herdr.calls().len(),
         calls,
-        "restart replayed external creation"
+        "restart replayed external launch"
     );
 
 }
@@ -1043,7 +1045,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     assert!(read.status >= 400, "{}", read.body);
     let zone = json!({"id":"node","path":root});
     body(post_json_over_tcp(panel.addr, "/api/zones", &zone.to_string()).await);
-    let task = json!({"name":"Manager","taskType":"manager","agent":"pi-durable","model":"default","thinking":"default","skill":null,"prompt":""});
+    let task = json!({"name":"Manager","taskType":"manager","harness":"pi-durable","model":"default","thinking":"default","skill":null,"prompt":""});
     let task = body(post_json_over_tcp(panel.addr, "/api/tasks", &task.to_string()).await);
     let start = json!({"managerTaskId":task["tasks"][0]["id"],"zone":"node","userInput":"Do not launch"});
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;

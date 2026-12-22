@@ -53,26 +53,26 @@ fn shipped_setup_needs_only_machine_inputs_and_respects_overrides_across_restart
     fs::write(root.join("setup.toml"), include_str!("../../../setup.toml")).unwrap();
     let Startup::Normal(initial) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
     assert!(initial.pi_durable.is_none());
-    let reason = initial.feature_error("core.chat.pi-durable.auth_file").unwrap();
-    assert!(reason.contains("core.chat.agents.pi"), "{reason}");
+    let reason = initial.feature_error("core.agent.pi-durable.auth_file").unwrap();
+    assert!(reason.contains("core.agent.harnesses.pi"), "{reason}");
     let options = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meta-data/task-options.toml");
     let catalog = herdr_bot::tasks::catalog::Catalog::load(&options, &initial.roots).unwrap();
-    assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.chat.toolkit"))));
+    assert!(catalog.extensions.iter().any(|ext| ext.check_entrypoint().is_err_and(|error| error.contains("core.agent.toolkit"))));
     assert!(!root.join(".data").exists());
     let mut settings: toml::Table = toml::from_str(&fs::read_to_string(&local).unwrap()).unwrap();
     let core = settings["core"].as_table_mut().unwrap();
     assert_eq!(core["roots"]["zone_parent"].as_str(), Some("/*unset*/"));
-    assert_eq!(core["chat"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(core["agent"]["toolkit"].as_str(), Some("/*unset*/"));
     assert_eq!(core["operations"]["streaming"].as_str(), Some("/*unset*/"));
     assert_eq!(core["server"]["proxy"].as_str(), Some("/*unset*/"));
     for (toolkit, omp, pi) in [("/*unset*/", "omp", "pi"), ("tools", "/*unset*/", "pi"), ("tools", "omp", "/*unset*/")] {
-        fs::write(&local, format!("[core.chat]\ntoolkit = '{toolkit}'\n[core.chat.agents]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
+        fs::write(&local, format!("[core.agent]\ntoolkit = '{toolkit}'\n[core.agent.harnesses]\nomp = '{omp}'\npi = '{pi}'")).unwrap();
         let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("{toolkit} {omp} {pi}") };
         assert_eq!(config.pi_durable.is_some(), pi != "/*unset*/");
     }
-    core["chat"]["toolkit"] = "toolkit".into();
-    core["chat"]["agents"]["omp"] = "omp".into();
-    core["chat"]["agents"]["pi"] = "pi".into();
+    core["agent"]["toolkit"] = "toolkit".into();
+    core["agent"]["harnesses"]["omp"] = "omp".into();
+    core["agent"]["harnesses"]["pi"] = "pi".into();
     let filled = toml::to_string(&settings).unwrap();
     fs::write(&local, &filled).unwrap();
     let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("optional paths blocked startup") };
@@ -121,7 +121,7 @@ working_directory = '.'
     fs::write(root.join("setup.toml"), r#"[core.toolkit]
 required = true
 [core.toolkit.config]
-core.chat.toolkit = '/*unset*/'
+core.agent.toolkit = '/*unset*/'
 [features.share.config]
 features.share.temp = '/*unset*/'
 [core.node]
@@ -135,7 +135,7 @@ check_params = ['--version']
         ("a", "[features.share.config]\nfeatures.share.token = 'hide-alpha'\nfeatures.share.temp = '/*unset*/'"),
         ("b", "[features.share.config]\nfeatures.share.token = 'hide-beta'\nfeatures.share.tool = '${features.share.temp}/tool'"),
         ("c", "[features.share.config]\nfeatures.share.password = 'hide-parser-error"),
-        ("d", "[features.share.config]\ncore.chat.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
+        ("d", "[features.share.config]\ncore.agent.toolkit = 'unauthorized'\nfeatures.share.other = 'ignored'"),
     ] {
         let package = root.join("packages").join(id);
         fs::create_dir_all(&package).unwrap();
@@ -151,7 +151,7 @@ check_params = ['--version']
     }
     let generated = fs::read_to_string(&machine).unwrap();
     let table: toml::Table = toml::from_str(&generated).unwrap();
-    assert_eq!(table["core"]["chat"]["toolkit"].as_str(), Some("/*unset*/"));
+    assert_eq!(table["core"]["agent"]["toolkit"].as_str(), Some("/*unset*/"));
     assert_eq!(table["features"]["share"]["tool"].as_str(), Some("${features.share.temp}/tool"));
     assert!(table["features"]["share"].get("token").is_none());
     assert!(table["features"]["share"].get("other").is_none());
@@ -174,7 +174,7 @@ check_params = ['--version']
     assert_eq!(dependencies[0]["checkParams"], serde_json::json!(["--version"]));
     assert!(dependencies[0].get("probe").is_none());
     let task = |name: &str| serde_json::json!({"tasks":[{
-        "id":"shared", "name":name, "agent":"omp", "taskType":"normal",
+        "id":"shared", "name":name, "harness":"omp", "taskType":"normal",
         "model":"default", "thinking":"default", "skill":null, "prompt":"hide-prompt"
     }]});
     for id in ["a", "b"] {
@@ -184,7 +184,7 @@ check_params = ['--version']
     }
     fs::create_dir(root.join("meta-data")).unwrap();
     let broken = root.join("meta-data").join("tasks.json");
-    fs::write(&broken, r#"{"tasks":[{"agent":"hide-invalid-agent"}]}"#).unwrap();
+    fs::write(&broken, r#"{"tasks":[{"harness":"hide-invalid-harness"}]}"#).unwrap();
     let data = read_config("/api/config/source").await;
     assert_eq!(data["taskIssues"][0]["code"], "tasks-corrupt");
     assert_eq!(data["taskIssues"][0]["path"], serde_json::json!(broken));
@@ -208,14 +208,14 @@ check_params = ['--version']
     assert!(!data.to_string().contains("hide-"));
     let issues = data["diagnostics"].as_array().unwrap();
     assert!(issues.iter().any(|d| d["kind"] == "required" && d["key"] == "core.server.listen_addr"));
-    assert!(issues.iter().any(|d| d["kind"] == "unset" && d["key"] == "core.chat.toolkit"));
+    assert!(issues.iter().any(|d| d["kind"] == "unset" && d["key"] == "core.agent.toolkit"));
     assert_eq!(issues.iter().filter(|d| d["kind"] == "unset" && d["key"] == "features.share.temp").count(), 1);
     assert!(issues.iter().any(|d| d["kind"] == "conflict" && d["key"] == "features.share.token"));
     let comparison = |key: &str| {
         &issues.iter().find(|d| d["kind"] == "source" && d["key"] == key).unwrap()["comparison"]
     };
-    assert_eq!(comparison("core.chat.toolkit")["state"], "unset");
-    assert_eq!(comparison("core.chat.toolkit")["required"], true);
+    assert_eq!(comparison("core.agent.toolkit")["state"], "unset");
+    assert_eq!(comparison("core.agent.toolkit")["required"], true);
     assert_eq!(comparison("features.share.temp")["localFile"], serde_json::json!(machine));
     assert_eq!(comparison("features.share.temp")["state"], "unset");
     assert_eq!(comparison("features.share.tool")["state"], "dependency");
@@ -225,18 +225,18 @@ check_params = ['--version']
     assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::Normal(_)));
 
     for invalid in [
-        "core.chat.toolkit = '${core.roots.missing}'",
-        "core.chat.toolkit = 3",
-        "core.chat.toolkit = '${features.share.temp}'",
-        "core.chat.toolkit = ''",
+        "core.agent.toolkit = '${core.roots.missing}'",
+        "core.agent.toolkit = 3",
+        "core.agent.toolkit = '${features.share.temp}'",
+        "core.agent.toolkit = ''",
     ] {
         fs::write(&machine, invalid).unwrap();
         let Startup::Normal(config) = Config::load_for_startup(&main).unwrap() else { panic!("{invalid}") };
-        assert!(config.feature_error("core.chat.toolkit").is_some(), "{invalid}");
+        assert!(config.feature_error("core.agent.toolkit").is_some(), "{invalid}");
     }
     for invalid in [
-        "core.chat.toolkit = 'tools'\ncore.chat.teh_toolkit = 'typo'",
-        "core.chat.toolkit = 'hide-parser-error",
+        "core.agent.toolkit = 'tools'\ncore.agent.teh_toolkit = 'typo'",
+        "core.agent.toolkit = 'hide-parser-error",
     ] {
         fs::write(&machine, invalid).unwrap();
         assert!(matches!(Config::load_for_startup(&main).unwrap(), Startup::ConfigOnly(_)), "{invalid}");

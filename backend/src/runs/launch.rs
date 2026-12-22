@@ -1,6 +1,6 @@
 //! Approval binds one invocation, not the future definitions its nodes reference.
 use super::{preflight::{self, DefinitionRoot, PreflightFailure, RunPreflight, RunPreflightRequest}, prelaunch, *};
-use crate::{scheduler::maps::{MapParameterFormat, OutputRule, ResolvedFile, WorkflowMap}, tasks::{Agent, Task}};
+use crate::{scheduler::maps::{MapParameterFormat, OutputRule, ResolvedFile, WorkflowMap}, tasks::{Harness, Task}};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -79,9 +79,9 @@ pub(crate) async fn inspect(
     let manager_error = |e: crate::tasks::TaskError| issue(e.code(), "manager", e.message());
     let tasks = state.tasks.snapshot().map_err(manager_error)?;
     let task = tasks.get(&options.manager_task_id).map_err(manager_error)?;
-    let durable = task.agent == Agent::PiDurable;
+    let durable = task.harness == Harness::PiDurable;
     if !durable {
-        return Err(issue("manager-runtime-incompatible", "manager", format!("Map 启动只支持 pi-durable manager Task；{} 已退役。", task.agent.label())));
+        return Err(issue("manager-runtime-incompatible", "manager", format!("Map 启动只支持 pi-durable manager Task；{} 已退役。", task.harness.label())));
     }
     let (root, source) = match copy {
         Some(source) => (DefinitionRoot::Copy { source_name: map }, source),
@@ -179,7 +179,7 @@ fn validate_output(map: &WorkflowMap, output: &[OutputRule]) -> Result<(), Prefl
 impl Checked {
     pub(crate) fn evidence(&self, options: &RunPreflightRequest) -> Value {
         let Manager::Durable { config, input } = &self.manager;
-        let manager = json!({"agent":self.task.agent,"config":config,"input":input});
+        let manager = json!({"harness":self.task.harness,"config":config,"input":input});
         json!({"manager":manager,"task":self.task,"zone":self.run.zone_bindings[&options.zone],"options":options,
             "parameters":self.parameters,"map":self.run.map,"source":self.run.map_source})
     }
@@ -187,7 +187,7 @@ impl Checked {
     pub(crate) fn display(&self, options: &RunPreflightRequest, map: &str, output: &[OutputRule]) -> Value {
         let Manager::Durable { input, .. } = &self.manager;
         let (request, parameters): (Value, &BTreeMap<String, Value>) = (json!(input.files), &input.parameters);
-        json!({"map":map,"mapTitle":self.run.map.title,"managerTaskId":self.task.id,"manager":self.task.name,"agent":self.task.agent,
+        json!({"map":map,"mapTitle":self.run.map.title,"managerTaskId":self.task.id,"manager":self.task.name,"harness":self.task.harness,
             "zoneId":options.zone,"cwd":self.run.zone_bindings[&options.zone],"businessInput":options.user_input,
             "parameters":parameters,"materials":request,"outputRequirements":output,
             "mapOutputs":self.run.map.map_output_rule})
@@ -246,7 +246,7 @@ pub(crate) struct Preview { preview_id: String, title: String, message: String, 
 
 pub(crate) fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
 fn epoch(state: &AppState) -> &(String, tokio::time::Instant) {
-    state.runs.launch_epoch.get_or_init(|| (crate::chats::new_creation_id(), tokio::time::Instant::now()))
+    state.runs.launch_epoch.get_or_init(|| (crate::agents::new_launch_id(), tokio::time::Instant::now()))
 }
 fn journal(state: &AppState, id: &str) -> PathBuf {
     let mut directory = state.run_directory.as_os_str().to_os_string();
@@ -327,7 +327,7 @@ async fn outcome(state: &AppState, id: &str, record: Receipt) -> Result<Value, R
             else { Err(unknown(id)) }
         }
         Receipt::Submitted { target: Target::Durable, .. } => crate::pi_durable::map_receipt(state, id).await
-            .map(|chat| json!({"kind":"orchestrate","chat":chat})).ok_or_else(|| unknown(id)),
+            .map(|agent| json!({"kind":"orchestrate","agent":agent})).ok_or_else(|| unknown(id)),
     }
 }
 
@@ -372,9 +372,9 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
                 prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
             }
             drop(operation);
-            let chat = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
+            let agent = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.zone, start).await
                 .ok_or_else(|| unknown(&id))?;
-            json!({"kind":"orchestrate","chat":chat})
+            json!({"kind":"orchestrate","agent":agent})
         };
         if save(&state, &id, &Receipt::Accepted { result: result.clone() }).is_err() {
             eprintln!("[herdr-bot] cannot cache accepted Map launch receipt {id}");

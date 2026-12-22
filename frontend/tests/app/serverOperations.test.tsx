@@ -21,8 +21,8 @@ describe('App（herdr-bot 主界面）', () => {
 
   it('点击「启动」提交请求并显示执行完成反馈', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/chats/orchestrate' && (init?.method ?? 'GET') === 'GET') {
-        return Response.json({ chats: [] })
+      if (String(input) === '/api/agents/orchestrate' && (init?.method ?? 'GET') === 'GET') {
+        return Response.json({ agents: [] })
       }
       if (String(input) !== '/api/operations/start' || init?.method !== 'POST') {
         throw new Error('未知请求：' + input)

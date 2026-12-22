@@ -80,8 +80,8 @@ h1 {
   display: none;
 }
 
-/* ---------- chat 当前／历史互斥视图 ---------- */
-.chat-views .nier-toolbar h2 { margin: 0 auto 0 0; color: var(--nier-muted); font-size: 16px; font-weight: 500; }
+/* ---------- agent 当前／历史互斥视图 ---------- */
+.agent-views .nier-toolbar h2 { margin: 0 auto 0 0; color: var(--nier-muted); font-size: 16px; font-weight: 500; }
 
 /* ---------- 文件列表：zone 登记 ---------- */
 
@@ -198,7 +198,7 @@ h1 {
   color: var(--nier-muted);
 }
 
-/* 发起 Chat 与编辑 Task 共用控件尺寸和箭头，不依赖浏览器原生外观；选项仍使用原生菜单。 */
+/* 发起 Agent 与编辑 Task 共用控件尺寸和箭头，不依赖浏览器原生外观；选项仍使用原生菜单。 */
 .zone-form__select {
   appearance: none;
   flex: none;

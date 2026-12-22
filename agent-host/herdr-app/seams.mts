@@ -26,7 +26,7 @@ export const seams = {
             return { prepared: { space } };
         },
 
-        async observe({ receipt, binding, prepared: { space }, config, agent }) {
+        async observe({ receipt, binding, prepared: { space }, config, harness }) {
             const target = await receipt.then(result => result.target, () => undefined);
             const proof = await binding?.();
             const terminal = proof?.origin.HC_TERMINAL_ID;
@@ -42,7 +42,7 @@ export const seams = {
                 return { effect: 'started', target };
             }
             // In a Windows PTY OMP runs its session in a supervised Bun child.
-            return { effect: 'started', pid: spawn.pid, allowDescendants: agent.kind === 'omp',
+            return { effect: 'started', pid: spawn.pid, allowDescendants: harness.kind === 'omp',
                 target: { space, tab: current.tab, terminal: spawn.terminal, owner: current.owner } };
         },
     },

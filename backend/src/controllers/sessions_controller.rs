@@ -59,8 +59,8 @@ struct UpsertData {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoveData {
-    chat_id: String,
-    agent_type: String,
+    agent_id: String,
+    harness: String,
     session_id: String,
 }
 
@@ -93,8 +93,8 @@ fn frame_event(frame: Observation) -> Event {
         Observation::SessionUpsert(view) => {
             named_event(UPSERT_EVENT, &UpsertData { session: view })
         }
-        Observation::SessionRemove { chat_id, agent_type, session_id } => {
-            named_event(REMOVE_EVENT, &RemoveData { chat_id, agent_type, session_id })
+        Observation::SessionRemove { agent_id, harness, session_id } => {
+            named_event(REMOVE_EVENT, &RemoveData { agent_id, harness, session_id })
         }
         Observation::Shutdown(view) => {
             named_event(SHUTDOWN_EVENT, &ShutdownData { shutdown: view })

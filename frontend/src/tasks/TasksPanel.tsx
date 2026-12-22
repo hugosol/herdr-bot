@@ -4,8 +4,8 @@ import { TaskCard, TaskCardPreview, cardStyles, defaultCardStyle } from './TaskC
 import { indexBotsByTask, isTaskVisible } from './taskVisibility'
 import { modelCompatibility } from './TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl, skillUnavailable, suiteCompatibility } from './TaskSelectionControls'
-import { ChatCreationDialog } from '../chats/ChatCreationDialog'
-import type { OrchestrateChat } from '../controllers/chatController'
+import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
+import type { OrchestrateAgent } from '../controllers/agentController'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { VisibilityFilter } from '../app/Workbench'
@@ -50,11 +50,11 @@ function describeFailure(result: TaskResult, action: string): string {
 
 /** Task 的展示值：默认值不显示成具体模型或级别。 */
 function modelLabel(task: Pick<Task, 'model'>): string {
-  return task.model === 'default' ? '沿用 Agent 默认值' : task.model
+  return task.model === 'default' ? '沿用 Harness 默认值' : task.model
 }
 
 function thinkingLabel(task: Pick<Task, 'thinking'>): string {
-  return task.thinking === 'default' ? '沿用 Agent 默认值' : task.thinking
+  return task.thinking === 'default' ? '沿用 Harness 默认值' : task.thinking
 }
 
 function skillLabel(task: Pick<Task, 'skill'>): string {
@@ -67,11 +67,11 @@ function suiteLabel(task: Pick<Task, 'suite'>, options: TaskOptions): string {
   return suite ? suiteOption(suite) : `${task.suite}（不可用）`
 }
 
-/** 新增 Task 的初始表单：agent 必须有固定选择，其余使用默认值。 */
+/** 新增 Task 的初始表单：harness 必须有固定选择，其余使用默认值。 */
 function emptyDraft(): TaskInput {
   return {
     name: '',
-    agent: 'omp',
+    harness: 'omp',
     taskType: 'normal',
     model: 'default',
     thinking: 'default',
@@ -86,7 +86,7 @@ function emptyDraft(): TaskInput {
 function draftFrom(task: Task): TaskInput {
   return {
     name: task.name,
-    agent: task.agent,
+    harness: task.harness,
     taskType: task.taskType,
     model: task.model,
     thinking: task.thinking,
@@ -105,7 +105,7 @@ function draftFrom(task: Task): TaskInput {
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
 export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onOrchestrateLaunched }: {
-  onOrchestrateLaunched?: (chat: OrchestrateChat) => void
+  onOrchestrateLaunched?: (agent: OrchestrateAgent) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
@@ -134,7 +134,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const editorTrigger = useRef<HTMLElement | null>(null)
   const [launchTaskId, setLaunchTaskId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [agentFilter, setAgentFilter] = useState('all')
+  const [harnessFilter, setHarnessFilter] = useState('all')
   const [visibleOnly, setVisibleOnly] = useState(true)
   const [bots, setBots] = useState<Bot[] | null>(null)
   const [botFailure, setBotFailure] = useState<string | null>(null)
@@ -185,7 +185,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     discardDraft()
     setDetailId(null)
     setQuery('')
-    setAgentFilter('all')
+    setHarnessFilter('all')
     setVisibleOnly(false)
     setLoading(true)
     let cancelled = false
@@ -296,7 +296,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     }
     setDialog(current ? { kind: 'edit', id: current.id } : { kind: 'create' })
     setStep(1)
-    setDraft(current ? draftFrom(current) : { ...emptyDraft(), agent: result.options.agents[0] })
+    setDraft(current ? draftFrom(current) : { ...emptyDraft(), harness: result.options.harnesses[0] })
     setPreviewFace(cardFaces[0])
     setFormError(null)
     setNotice(null)
@@ -393,8 +393,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     ? { modelUnavailable: false, thinkingUnavailable: false }
     : modelCompatibility(draft, data.options)
   const suiteState = data ? suiteCompatibility(draft, data.options) : null
-  const durable = draft.agent === 'pi-durable'
-  const blockedSelection = !!suiteState?.agentMismatch || (durable &&
+  const durable = draft.harness === 'pi-durable'
+  const blockedSelection = !!suiteState?.harnessMismatch || (durable &&
     (draft.suite != null || draft.skill !== null || modelUnavailable || thinkingUnavailable))
   const selectionErrors = [
     ...(suiteState?.issue ? [suiteState.issue] : []),
@@ -414,8 +414,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const visibleTasks = (data?.tasks ?? []).filter(task =>
     (!visibleOnly || (bots !== null && isTaskVisible(botsByTask.get(task.id)))) &&
-    (agentFilter === 'all' || task.agent === agentFilter) &&
-    (!normalizedQuery || [task.name, task.agent, task.taskType, task.model, task.skill ?? '', task.suite ?? '',
+    (harnessFilter === 'all' || task.harness === harnessFilter) &&
+    (!normalizedQuery || [task.name, task.harness, task.taskType, task.model, task.skill ?? '', task.suite ?? '',
       data?.options.suites?.find(suite => suite.id === task.suite)?.name ?? '']
       .some(value => value.toLocaleLowerCase().includes(normalizedQuery))))
 
@@ -431,14 +431,14 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             <input type="search" aria-label="搜索 Task" value={query} onChange={event => setQuery(event.target.value)}
               placeholder="搜索 Task" title="按名称、模型或 Suite 搜索" />
           </label>
-          <select aria-label="Agent" value={agentFilter} onChange={event => setAgentFilter(event.target.value)}>
-            <option value="all">全部 Agent</option>
-            {data.options.agents.map(agent => <option key={agent} value={agent}>{data.options.labels?.agents?.[agent] ?? agent}</option>)}
+          <select aria-label="Harness" value={harnessFilter} onChange={event => setHarnessFilter(event.target.value)}>
+            <option value="all">全部 Harness</option>
+            {data.options.harnesses.map(harness => <option key={harness} value={harness}>{data.options.labels?.harnesses?.[harness] ?? harness}</option>)}
           </select>
           <VisibilityFilter entity="Task" matched={visibleTasks.length} total={data.tasks.length}
             visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
-            hasOtherFilters={query !== '' || agentFilter !== 'all'}
-            clearOtherFilters={() => { setQuery(''); setAgentFilter('all') }} />
+            hasOtherFilters={query !== '' || harnessFilter !== 'all'}
+            clearOtherFilters={() => { setQuery(''); setHarnessFilter('all') }} />
         </div>}
         <div className="work-actions">
           <div className="task-views" role="group" aria-label="Task 视图">
@@ -542,7 +542,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                       disabled={saving || deleting !== null}
                       onSave={name => renameTask(task.id, name)}
                     />
-                    <p className="task-item__meta"><span className="task-item__agent">{task.agent}</span><span>{task.taskType === 'manager' ? '流程管理者' : task.taskType === 'chief' ? '需求分流者' : '普通 Task'}</span></p>
+                    <p className="task-item__meta"><span className="task-item__harness">{task.harness}</span><span>{task.taskType === 'manager' ? '流程管理者' : task.taskType === 'chief' ? '需求分流者' : '普通 Task'}</span></p>
                   </div>
                   <div className="task-item__model"><span className="task-item__label">模型 / 思考</span><p>{modelLabel(task)}</p><small>思考：{thinkingLabel(task)}</small></div>
                   <div className="task-item__suite"><span className="task-item__label">Suite</span><p>{suiteLabel(task, data.options)}</p></div>
@@ -554,8 +554,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                         disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
                         onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
                     })()}
-                    {canLaunch && <NierButton className="task-item__launch" data-testid="task-create-chat"
-                      disabled={busy} onClick={launch}>发起 Chat</NierButton>}
+                    {canLaunch && <NierButton className="task-item__launch" data-testid="task-launch-agent"
+                      disabled={busy} onClick={launch}>发起 Agent</NierButton>}
                     {actions}
                   </div>
                 </div>
@@ -566,8 +566,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   <div><dt>Task 类型</dt><dd>{task.taskType}</dd></div>
                   <div><dt>Suite</dt><dd className="task-item__reference">{suiteLabel(task, data.options)}</dd></div>
                   <div>
-                    <dt>agent</dt>
-                    <dd>{task.agent}</dd>
+                    <dt>harness</dt>
+                    <dd>{task.harness}</dd>
                   </div>
                   <div>
                     <dt>model</dt>
@@ -591,7 +591,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </div>
         ))}
 
-      {launchTaskId !== null && <ChatCreationDialog useTaskDefaultZone initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
+      {launchTaskId !== null && <AgentLaunchDialog useTaskDefaultZone initialTaskId={launchTaskId} onOrchestrateLaunched={onOrchestrateLaunched} onClose={() => setLaunchTaskId(null)} />}
 
       {deleteTarget !== null && (
         <dialog
@@ -636,13 +636,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
             {selectionErrors.length > 0 && (
               <p className="zone-error" data-testid="task-selection-error" role="alert">
-                {selectionErrors.join('；')}；请显式修正选择后再保存或创建。仅查看或切换步骤不会修正已保存 Task。
+                {selectionErrors.join('；')}；请显式修正选择后再保存或发起。仅查看或切换步骤不会修正已保存 Task。
               </p>
             )}
 
             {step === 1 && (
             <fieldset className="task-settings">
-              <legend className="nier-title-readable">Agent 与 Task 设置</legend>
+              <legend className="nier-title-readable">Harness 与 Task 设置</legend>
               <div className="task-card-styles">
                 <div className="task-field task-display-name">
                   <label className="zone-form__label" htmlFor="task-name">
@@ -661,7 +661,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     disabled={saving}
                   />
                   <p className="task-hint">
-                    必填；只是 Task 的显示名，不是新 Chat 的固定名字。
+                    必填；只是 Task 的显示名，不是新 Agent 的固定名字。
                   </p>
                 </div>
                 {cardFaces.map(face => {
@@ -698,7 +698,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                       <option value={draft.defaultZone}>{draft.defaultZone}{zones !== null ? '（未登记）' : ''}</option>}
                     {(zones ?? []).map(zone => <option key={zone.id} value={zone.id}>{zone.id} · {zone.path}</option>)}
                   </select>
-                  <p className="task-hint">仅从 Task 列表发起 Chat 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
+                  <p className="task-hint">仅从 Task 列表发起 Agent 时预选，可在弹窗中更改。未登记的默认 zone 不会被自动清除。</p>
                   {zones === null && zoneError === null && <p role="status">正在读取已登记 zone……</p>}
                   {zoneError !== null && <p className="zone-error" role="alert">{zoneError}</p>}
                 </div>
@@ -707,8 +707,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                   <select id="task-type" data-testid="task-type" className="zone-form__input zone-form__select"
                     value={draft.taskType} onChange={(event) => changeType(event.target.value as TaskInput['taskType'])} disabled={saving}>
                     <option value="normal">普通（normal）</option>
-                    <option value="manager" disabled={draft.agent !== 'pi-durable'}>流程管理者（manager）</option>
-                    <option value="chief" disabled={draft.agent !== 'pi-durable'}>需求分流者（chief）</option>
+                    <option value="manager" disabled={draft.harness !== 'pi-durable'}>流程管理者（manager）</option>
+                    <option value="chief" disabled={draft.harness !== 'pi-durable'}>需求分流者（chief）</option>
                   </select>
                   <p className="task-hint">{durable ? 'pi-durable 的 chief 用于人工确认后的 Bot 委派，manager 用于 Map 内部管理会话；普通 Task 用于独立对话。' : '普通 Task 支持独立启动和 Bot 节点绑定；pi/omp 仅保留 normal，chief 与 manager 仅由 pi-durable（chief 入口／Map 管理者）使用。节点角色仅在实际流程执行时加载。'}</p>
                 </div>
@@ -739,8 +739,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
             {step === 2 && <section aria-label="扩展配置">
               <TaskSuiteControl value={draft} options={data.options} prefix="task" disabled={saving}
                 onChange={suite => setDraft(current => ({ ...current, suite }))} />
-              <p>Suite 不替代初始 Skill、固定 prompt、模型。切换 Agent 不会自动更换 Suite。</p>
-              <p>{durable ? 'pi-durable 不支持扩展选择。' : '扩展自动发现：关闭。创建时仅加载对应 Agent 的固定项与所选 Suite 声明。'}</p>
+              <p>Suite 不替代初始 Skill、固定 prompt、模型。切换 Harness 不会自动更换 Suite。</p>
+              <p>{durable ? 'pi-durable 不支持扩展选择。' : '扩展自动发现：关闭。发起时仅加载对应 Harness 的固定项与所选 Suite 声明。'}</p>
             </section>}
 
             {step === 3 && <section data-testid="task-summary" aria-label="确认保存摘要">
@@ -754,7 +754,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                 })}
                 <div><dt>默认 zone</dt><dd data-testid="summary-defaultZone">{draft.defaultZone ?? '未配置'}</dd></div>
                 <div><dt>Suite</dt><dd data-testid="summary-suite">{suiteLabel(draft, data.options)}</dd></div>
-                <div><dt>agent</dt><dd data-testid="summary-agent">{data.options.labels?.agents?.[draft.agent] ?? draft.agent}</dd></div>
+                <div><dt>harness</dt><dd data-testid="summary-harness">{data.options.labels?.harnesses?.[draft.harness] ?? draft.harness}</dd></div>
                 <div><dt>model</dt><dd data-testid="summary-model">{data.options.labels?.models?.[draft.model] ?? modelLabel(draft)}</dd></div>
                 <div><dt>thinking</dt><dd data-testid="summary-thinking">{thinkingLabel(draft)}</dd></div>
                 <div><dt>Skill</dt><dd data-testid="summary-skill">{draft.skill === null ? '无' : (data.options.labels?.skills?.[draft.skill] ?? skillLabel(draft))}</dd></div>

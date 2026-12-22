@@ -4,12 +4,12 @@ import { startServer, type E2EServer } from '../support/support'
 import { swipe } from '../support/ui'
 
 const menuLabel = /^(展开|收起)导航$/
-const workTabs = ['Orchestrate', 'chat', 'zone', 'trigger']
+const workTabs = ['Orchestrate', 'agent', 'zone', 'trigger']
 const configTabs = ['task', 'suite', 'bot', 'scheduler', 'config']
 const allTabs = [...workTabs, ...configTabs]
 
 // S1/P2 + owned P4: keyboard events exercise native focus/activation. Keeping
-// server inline alongside tabs, returning to chat unconditionally, or losing
+// server inline alongside tabs, returning to agent unconditionally, or losing
 // focus on return must fail, even though a click handler might otherwise work.
 test('P2/P4: keyboard opens a same-page server view and returns to each originating tab', async ({ page, context }) => {
   server = await startServer({ safeShutdown: true })
@@ -136,15 +136,15 @@ test.describe('mobile navigation interruption', () => {
     const navigation = page.getByRole('navigation', { name: '主导航' })
     const selected = navigation.getByRole('tab', { selected: true })
     const toggle = page.getByRole('button', { name: '展开导航' })
-    await navigation.getByRole('tab', { name: 'chat', exact: true }).tap()
-    await expect(page.getByTestId('panel-sessions')).toBeVisible()
+    await navigation.getByRole('tab', { name: 'agent', exact: true }).tap()
+    await expect(page.getByTestId('panel-agent')).toBeVisible()
     await swipe(navigation, { x: -165 })
     await expect(navigation.getByRole('tab')).toHaveText(configTabs)
     await expect(navigation.getByRole('tab', { name: 'config', exact: true })).toBeInViewport({ ratio: 1 })
     await navigation.getByRole('tab', { name: 'suite', exact: true }).tap()
     await expect(selected).toHaveText('suite')
     await swipe(navigation, { x: 165 })
-    await expect(selected).toHaveText('chat')
+    await expect(selected).toHaveText('agent')
     await page.getByRole('button', { name: 'server', exact: true }).tap()
     await expect(page.getByRole('region', { name: 'Server', exact: true })).toBeVisible()
     await expect(navigation).toBeHidden()
@@ -152,7 +152,7 @@ test.describe('mobile navigation interruption', () => {
     await page.getByTestId('server-back').tap()
     await expect(toggle).toBeVisible()
     await expect(selected).toBeFocused()
-    await expect(selected).toHaveText('chat')
+    await expect(selected).toHaveText('agent')
     await swipe(navigation, { x: -165 })
     await expect(selected).toHaveText('suite')
     await expect(page).toHaveURL(new URL(server.baseURL).href)
@@ -168,8 +168,8 @@ test.describe('mobile navigation interruption', () => {
     const tabs = navigation.getByRole('tab')
     const home = navigation.getByRole('tab', { name: 'Orchestrate', exact: true, selected: true })
     await expect(tabs).toHaveText(workTabs)
-    await navigation.getByRole('tab', { name: 'chat', exact: true }).tap()
-    await expect(page.getByTestId('panel-sessions')).toBeVisible()
+    await navigation.getByRole('tab', { name: 'agent', exact: true }).tap()
+    await expect(page.getByTestId('panel-agent')).toBeVisible()
     await page.reload()
     await expect(home).toBeVisible()
     await expect(page.getByRole('tabpanel', { name: '对话' })).toBeVisible()

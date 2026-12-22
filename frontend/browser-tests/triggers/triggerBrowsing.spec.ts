@@ -17,8 +17,8 @@ test('browses configured Trigger definitions without changing files or executing
         id: 'review-reminder', enabled: false, condition: { type: 'cron', expression: '15 9 * * 1', time_zone: 'Asia/Shanghai' },
         action: { type: 'call_bot', bot_id: 'review', zone_id: 'review-zone', input, file_inputs: [{ id: 'notes', zone_id: 'source-zone', path: 'docs/notes.md' }] },
         fallbacks: [
-          { on: { domain: 'map', error: 'AgentStartRejected' }, action: { type: 'send_message', target: { type: 'chat', chat_id: 'chat-archive' }, input: 'first fallback' } },
-          { on: { domain: 'chat', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second fallback' } },
+          { on: { domain: 'map', error: 'HarnessStartRejected' }, action: { type: 'send_message', target: { type: 'agent', agent_id: 'agent-archive' }, input: 'first fallback' } },
+          { on: { domain: 'agent', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second fallback' } },
         ],
       },
       { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' }, fallbacks: [] },
@@ -62,7 +62,7 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(detail.getByText('文件输入', { exact: true })).toHaveCount(0)
     await expect(detail.getByText('无文件输入。', { exact: true })).toHaveCount(0)
     const choices = detail.getByRole('list', { name: '有序降级' }).getByRole('listitem')
-    await expect(choices.nth(0)).toContainText('Chat：chat-archive')
+    await expect(choices.nth(0)).toContainText('Agent：agent-archive')
     await expect(choices.nth(0)).toContainText('first fallback')
     await expect(choices.nth(1)).toContainText('当前 chief')
     await expect(choices.nth(1)).toContainText('second fallback')
@@ -140,9 +140,9 @@ test('creates Trigger rules from an empty list using the shared editor without d
     await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
     expect(fs.existsSync(triggerFile)).toBe(false)
     await panel.getByLabel('动作类型').selectOption('send_message')
-    await panel.getByLabel('消息目标').selectOption('chat')
+    await panel.getByLabel('消息目标').selectOption('agent')
     await expect(panel.getByRole('button', { name: '保存规则' })).toBeDisabled()
-    await panel.getByLabel('Chat ID').fill('owned-chat')
+    await panel.getByLabel('Agent ID').fill('owned-agent')
     await panel.getByLabel('消息正文').fill('  New message\nkeep whitespace  ')
     await panel.getByLabel('条件类型').selectOption('once')
     await panel.getByLabel('时间（RFC3339）').fill('invalid time')
@@ -160,7 +160,7 @@ test('creates Trigger rules from an empty list using the shared editor without d
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
     const original = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[0]
     expect(original).toEqual({ id, enabled: false, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, fallbacks: [],
-      action: { type: 'send_message', target: { type: 'chat', chat_id: 'owned-chat' }, input: '  New message\nkeep whitespace  ' } })
+      action: { type: 'send_message', target: { type: 'agent', agent_id: 'owned-agent' }, input: '  New message\nkeep whitespace  ' } })
     await expect(panel.getByRole('region', { name: id, exact: true })).toBeVisible()
     await panel.getByRole('button', { name: '编辑规则', exact: true }).click()
     await panel.getByLabel('消息正文').fill('Edited after creation')
@@ -205,7 +205,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const botFields = { when: '', description: '', input_rule: '', output_rule: '' }
     for (const [id, name, prompt] of [['first', 'First Task', 'first default'], ['second', 'Second Task', 'second default']]) {
       const response = await request.post(`${server.baseURL}/api/tasks`, { data: {
-        name, taskType: 'normal', agent: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
+        name, taskType: 'normal', harness: 'omp', model: 'default', thinking: 'default', skill: null, prompt,
         defaultZone: 'work',
       } })
       expect(response.status()).toBe(200)
@@ -218,9 +218,9 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
     const rules = [
       { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [
-        { on: { domain: 'chat', error: 'AgentStartRejected' }, action: {
+        { on: { domain: 'agent', error: 'HarnessStartRejected' }, action: {
           type: 'call_bot', bot_id: 'first', zone_id: 'work', input: 'backup input', file_inputs: [],
-          task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
+          task_launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
             prompt: 'independent fallback' },
         } },
       ] },
@@ -300,7 +300,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     expect(saved[0].action.task_launch).not.toHaveProperty('workspaceTarget')
     expect(saved[0].fallbacks).toEqual(rules[0].fallbacks)
     expect(saved[0]).toMatchObject({ enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
-      bot_id: 'second', input: 'frozen input', task_launch: { agent: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
+      bot_id: 'second', input: 'frozen input', task_launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
         prompt: 'frozen instruction' },
     } })
 
@@ -341,13 +341,13 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     }
 
     await message.getByRole('button', { name: '编辑规则' }).click()
-    await message.getByLabel('消息目标').selectOption('chat')
+    await message.getByLabel('消息目标').selectOption('agent')
     await expect(message.getByRole('button', { name: '保存规则' })).toBeDisabled()
-    await message.getByLabel('Chat ID').fill('exact-durable-chat')
+    await message.getByLabel('Agent ID').fill('exact-durable-agent')
     await message.getByRole('button', { name: '保存规则' }).click()
-    await expect(message.getByText('Chat：exact-durable-chat')).toBeVisible()
+    await expect(message.getByText('Agent：exact-durable-agent')).toBeVisible()
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[1].action).toEqual({
-      type: 'send_message', target: { type: 'chat', chat_id: 'exact-durable-chat' }, input: body,
+      type: 'send_message', target: { type: 'agent', agent_id: 'exact-durable-agent' }, input: body,
     })
     await message.getByRole('button', { name: '编辑规则' }).click()
     await message.getByLabel('消息正文').fill('must not overwrite the Bot')

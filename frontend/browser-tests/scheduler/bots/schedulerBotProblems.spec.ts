@@ -97,7 +97,7 @@ test('P20 P29 an actual unreadable bot file leaves the valid graph and normal ca
     const node = page.getByRole('region', { name: 'node 详情', exact: true })
     const detail = node.getByRole('alert')
     await expect(detail).toContainText('problem')
-    await expect(detail).not.toContainText('chat')
+    await expect(detail).not.toContainText('agent')
     await expect(detail).not.toContainText('不可读取的业务说明')
     await normalDetails(page)
     expect(server!.herdrCalls()).toEqual([])
@@ -128,7 +128,7 @@ test('P5 P35 duplicate identity diagnoses every conflicting file in list and nod
   await expect(node.getByRole('alert')).toContainText('冲突')
   await page.getByTestId('tab-bot').click()
   for (const text of ['first.json', 'second.json', 'problem']) await expect(issues).toContainText(text)
-  for (const text of ['FIRST_BUSINESS_TEXT', 'SECOND_BUSINESS_TEXT', '禁止任选第一说明', '禁止任选第二说明', 'chat']) await expect(issues).not.toContainText(text)
+  for (const text of ['FIRST_BUSINESS_TEXT', 'SECOND_BUSINESS_TEXT', '禁止任选第一说明', '禁止任选第二说明', 'agent']) await expect(issues).not.toContainText(text)
   const detail = page.getByRole('region', { name: 'Bot 预览', exact: true })
   const listing = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
   await expect(listing.getByRole('listitem').getByRole('button')).toHaveCount(1)
@@ -167,7 +167,7 @@ test('P21 invalid duplicate declaration cannot make another file an unambiguous 
 // P22 S1/S2: each independently specified malformed field is a real file.
 // Existing strict serde behavior is retained, not replaced with an internal
 // validation seam. Missing/defaulting, null coercion, permissive structures or
-// fallback-to-chat would expose a bad capability instead of a local diagnostic.
+// fallback-to-agent would expose a bad capability instead of a local diagnostic.
 const requiredFields = ['id', 'name', 'when', 'description', 'input_rule', 'output_rule'] as const
 const invalidDefinitions: { name: string; value: Record<string, unknown>; diagnostic: string }[] = []
 for (const field of requiredFields) {
@@ -183,7 +183,7 @@ invalidDefinitions.push(
   { name: 'legacy version one', value: { ...normal, id: 'problem', schema_version: 1 }, diagnostic: 'unknown field `schema_version`' },
   { name: 'unsupported version', value: { ...normal, id: 'problem', schema_version: 2 }, diagnostic: 'unknown field `schema_version`' },
   { name: 'fractional version', value: { ...normal, id: 'problem', schema_version: 1.5 }, diagnostic: 'unknown field `schema_version`' },
-  { name: 'legacy implementation', value: { ...normal, id: 'problem', implementation: { type: 'chat' } }, diagnostic: 'unknown field `implementation`' },
+  { name: 'legacy implementation', value: { ...normal, id: 'problem', implementation: { type: 'agent' } }, diagnostic: 'unknown field `implementation`' },
   { name: 'legacy inputs', value: { ...normal, id: 'problem', inputs: {} }, diagnostic: 'unknown field `inputs`' },
   { name: 'legacy outputs', value: { ...normal, id: 'problem', outputs: {} }, diagnostic: 'unknown field `outputs`' },
   { name: 'legacy planning guide', value: { ...normal, id: 'problem', plan_guide: '' }, diagnostic: 'unknown field `plan_guide`' },
@@ -212,7 +212,7 @@ for (const example of invalidDefinitions) {
     await expect(node.getByRole('alert')).toContainText('problem')
     const details = node.getByRole('alert')
     await expect(details.locator('h4, dl')).toHaveCount(0)
-    await expect(details.getByText('chat', { exact: true })).toHaveCount(0)
+    await expect(details.getByText('agent', { exact: true })).toHaveCount(0)
     await normalDetails(page)
     expect(fs.readFileSync(filename, 'utf8')).toBe(bytes)
     expect(server!.herdrCalls()).toEqual([])

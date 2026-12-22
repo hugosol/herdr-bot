@@ -282,7 +282,7 @@ fn assert_shutdown_shape(view: &Value) {
     for key in object.keys() {
         assert!(
             [
-                "monitoredChatIds",
+                "monitoredAgentIds",
                 "arrangementId",
                 "phase",
                 "deadline",
@@ -293,7 +293,7 @@ fn assert_shutdown_shape(view: &Value) {
         );
     }
     assert!(
-        object["monitoredChatIds"].is_array(),
+        object["monitoredAgentIds"].is_array(),
         "监听集合必须可读（没有监听时就是空集合）：{view}"
     );
     assert!(
@@ -420,7 +420,7 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     let first = observer.first_shutdown();
     assert_eq!(first["phase"], json!("none"), "启动时没有安排：{first}");
     assert_eq!(
-        first["monitoredChatIds"],
+        first["monitoredAgentIds"],
         json!([]),
         "没有监听时提供权威空集合：{first}"
     );
@@ -431,7 +431,7 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     assert_wire_order(
         &observer.first.raw,
         &[
-            "monitoredChatIds",
+            "monitoredAgentIds",
             "arrangementId",
             "phase",
             "deadline",
@@ -440,12 +440,12 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
     );
 
     // 会话增量仍是原来的语义：注册、状态变化、注销各自产生自己那一种帧。
-    let chat = common::ChatCredentials::register(server.addr(), "s-manual", json!({
-        "cwd": "/work/manual", "agentType": "pi", "sessionName": "手动关机用例"
+    let agent = common::AgentCredentials::register(server.addr(), "s-manual", json!({
+        "cwd": "/work/manual", "harness": "pi", "sessionName": "手动关机用例"
     })).await;
     let upsert = observer.next_named().await;
     upsert.named("upsert");
-    assert_eq!(upsert.json()["session"]["chatId"], chat.chat_id);
+    assert_eq!(upsert.json()["session"]["agentId"], agent.agent_id);
     assert_eq!(upsert.json()["session"]["sessionId"], json!("s-manual"));
     assert!(
         upsert.json().get("shutdown").is_none(),
@@ -458,11 +458,11 @@ async fn the_first_frame_carries_sessions_and_shutdown_state_and_session_deltas_
         "首帧已经取过，不会因为后来的增量而改变"
     );
 
-    let response = chat.event(server.addr(), "unregister", None).await;
+    let response = agent.event(server.addr(), "unregister", None).await;
     assert_eq!(response.status, 200, "注销应被接受：{}", response.body);
     let remove = observer.next_named().await;
     remove.named("remove");
-    assert_eq!(remove.json(), json!({"chatId":chat.chat_id,"agentType":"pi","sessionId":"s-manual"}));
+    assert_eq!(remove.json(), json!({"agentId":agent.agent_id,"harness":"pi","sessionId":"s-manual"}));
 }
 
 /// 验收 P37、P46、P31：一次手动开始意图建立唯一安排，整个生命周期以完整关机状态事件下发，
@@ -496,7 +496,7 @@ async fn a_manual_start_forms_one_arrangement_and_its_lifecycle_arrives_as_compl
         "终局不再有截止时间：{issued}"
     );
     assert_eq!(
-        issued["monitoredChatIds"],
+        issued["monitoredAgentIds"],
         json!([]),
         "监听集合仍然可读：{issued}"
     );
@@ -861,7 +861,7 @@ async fn the_shutdown_commands_close_their_request_face_and_keep_no_immediate_al
 
 /// 验收 P37：交付装配（真实的 Win32 动作）同样注册这两条命令；探测只用 GET，不产生任何副作用。
 #[tokio::test]
-async fn the_production_assembly_registers_chath_shutdown_commands() {
+async fn the_production_assembly_registers_both_shutdown_commands() {
     let storage = common::TempDir::new("shutdown routes");
     let config = common::config(Path::new("unused.bat"), storage.path());
     let app = herdr_bot::app(&config);

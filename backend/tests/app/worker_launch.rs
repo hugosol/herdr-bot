@@ -12,9 +12,9 @@ const name = basename(import.meta.filename);
 let calls: number = 0;
 appendFileSync('loads', `${name} ${process.pid}\n`);
 export default {
-    launch({agent, cwd}, config) {
+    launch({harness, cwd}, config) {
         execFileSync(process.execPath, ['-e', `require('node:fs').appendFileSync('effects', process.argv[1] + '\\n')`,
-            `${name} ${process.pid} ${++calls} ${config.mode} ${agent}`], {cwd});
+            `${name} ${process.pid} ${++calls} ${config.mode} ${harness}`], {cwd});
         return {effect: 'started'};
     }
 };
@@ -54,15 +54,15 @@ async fn prepare(panel: &Panel, root: &Path) -> Value {
     save(panel).await
 }
 
-async fn start_chat(panel: &Panel, task: &Value) -> String {
-    let preview = body(post_json_over_tcp(panel.addr, "/api/chats/preview",
+async fn start_agent(panel: &Panel, task: &Value) -> String {
+    let preview = body(post_json_over_tcp(panel.addr, "/api/agents/preview",
         &json!({"zone":"owned", "taskId":task["id"]}).to_string()).await);
-    let response = post_json_over_tcp(panel.addr, "/api/chats", &json!({
-        "zone":"owned", "taskId":task["id"], "chatNo":preview["chatNo"], "sendInitialMessage":false
+    let response = post_json_over_tcp(panel.addr, "/api/agents", &json!({
+        "zone":"owned", "taskId":task["id"], "agentNo":preview["agentNo"], "sendInitialMessage":false
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
     let accepted: Value = serde_json::from_str(&response.body).unwrap();
-    format!("/api/chats/{}", accepted["id"].as_str().unwrap())
+    format!("/api/agents/{}", accepted["launchId"].as_str().unwrap())
 }
 
 // S2/S5/S6: P56 permits three replacements, never a retry of a launch.
@@ -84,7 +84,7 @@ async fn p56_interrupted_launch_is_not_replayed_and_rebuilds_are_bounded() {
     let panel = Panel::start_backend(root);
     let task = prepare(&panel, root).await;
     for attempt in 1..=6 {
-        let path = start_chat(&panel, &task).await;
+        let path = start_agent(&panel, &task).await;
         if attempt <= 4 {
             assert!(common::wait_until(Duration::from_secs(4), || {
                 fs::read_to_string(root.join("effects")).is_ok_and(|s| s.lines().count() == attempt)
@@ -95,9 +95,9 @@ async fn p56_interrupted_launch_is_not_replayed_and_rebuilds_are_bounded() {
         }
         let view = stage(&panel, &path, "failed").await;
         if attempt <= 4 {
-            assert_eq!(view["agentStartOutcome"], "unknown", "{view}");
+            assert_eq!(view["harnessStartOutcome"], "unknown", "{view}");
         } else {
-            assert_eq!(view["agentStartOutcome"], "not_started", "{view}");
+            assert_eq!(view["harnessStartOutcome"], "not_started", "{view}");
             assert!(view["failure"].to_string().contains("重建预算已耗尽"), "{view}");
         }
     }
@@ -119,9 +119,9 @@ fn terminate(pid: u32) {
 }
 
 async fn launch(panel: &Panel, task: &Value) {
-    let path = start_chat(panel, task).await;
+    let path = start_agent(panel, task).await;
     let view = stage(panel, &path, "initializing").await;
-    assert_eq!(view["agentStartOutcome"], "started");
+    assert_eq!(view["harnessStartOutcome"], "started");
 }
 
 async fn stage(panel: &Panel, path: &str, expected: &str) -> Value {
@@ -176,7 +176,7 @@ fn targets_with(root: &Path, source: &str) -> Panel {
         import { writeFileSync, renameSync } from 'node:fs';
         const path = 'owned-' + process.argv[2];
         writeFileSync(path + '.tmp', JSON.stringify({pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
-            cwd:process.cwd(), agentType:'omp'}));
+            cwd:process.cwd(), harness:'omp'}));
         renameSync(path + '.tmp', path);
         setTimeout(() => process.exit(1), 30000);
     "#).unwrap();
@@ -198,7 +198,7 @@ impl Native {
         Self { handle: unsafe { OwnedHandle::from_raw_handle(raw) }, report }
     }
 
-    async fn admit(&self, addr: SocketAddr, id: &str) -> common::ChatCredentials {
+    async fn admit(&self, addr: SocketAddr, id: &str) -> common::AgentCredentials {
         let response = post_json_over_tcp(addr, "/api/sessions/events", &json!({
             "kind":"launch_identity","sessionId":id,"data":self.report,
         }).to_string()).await;
@@ -220,10 +220,10 @@ impl Drop for Native {
 
 async fn resume(panel: &Panel, root: &Path, id: &str) -> tokio::task::JoinHandle<HttpResponse> {
     let addr = panel.addr;
-    let chat = common::ChatCredentials::register(addr, id, json!({"agentType":"omp", "cwd":root})).await;
-    assert_eq!(chat.event(addr, "unregister", None).await.status, 200);
-    let selection = chat.selection(id, "omp").to_string();
-    tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await })
+    let agent = common::AgentCredentials::register(addr, id, json!({"harness":"omp", "cwd":root})).await;
+    assert_eq!(agent.event(addr, "unregister", None).await.status, 200);
+    let selection = agent.selection(id, "omp").to_string();
+    tokio::spawn(async move { post_json_over_tcp(addr, "/api/agents/resume", &selection).await })
 }
 
 // P56: if a host binds only at return, its lost launch reply prevents
@@ -253,7 +253,7 @@ async fn p56_staged_launch_and_interrupted_focus_keep_the_admitted_descendant() 
     terminate(pid);
     let view: Value = serde_json::from_str(&result.await.unwrap().body).unwrap();
     assert_eq!(view["stage"], "focus", "{view}");
-    assert_eq!(view["agentStartOutcome"], "started");
+    assert_eq!(view["harnessStartOutcome"], "started");
     assert_eq!(admission.event(panel.addr, "heartbeat", None).await.status, 200);
     let other = resume(&panel, root, "other").await;
     let next = Native::observe(root, "other").await;
@@ -302,13 +302,13 @@ async fn p58_restart_requires_fresh_admission_and_a_new_resume_target() {
     let identity = json!({"sessionId":"saved", "kind":"launch_identity", "data":native.report});
     let event = "/api/sessions/events";
     assert_eq!(post_json_over_tcp(panel.addr, event, &identity.to_string()).await.status, 200);
-    let old = common::ChatCredentials::register(panel.addr, "saved", json!({"agentType":"omp", "cwd":root,
+    let old = common::AgentCredentials::register(panel.addr, "saved", json!({"harness":"omp", "cwd":root,
         "pid":native.report["pid"], "inputPort":port.local_addr().unwrap().port(), "launch":{"launchId":native.report["launchId"]}})).await;
     terminate(pid);
     assert_eq!(old.event(panel.addr, "heartbeat", None).await.status, 200);
     assert_eq!(body(result.await.unwrap())["stage"], "focused");
     assert_eq!(snapshot(&panel).await["sessions"][0]["deliverable"], true);
-    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
     let (_, worker) = loaded(root, "own.mts");
     stop(panel, worker);
     let panel = Panel::start_backend(root);
@@ -316,21 +316,21 @@ async fn p58_restart_requires_fresh_admission_and_a_new_resume_target() {
     assert_eq!(snapshot(&panel).await["sessions"], json!([]));
     assert_eq!(old.event(panel.addr, "heartbeat", None).await.status, 401);
     assert_eq!(post_json_over_tcp(panel.addr, event, &identity.to_string()).await.status, 409);
-    assert_eq!(body(get_over_tcp(panel.addr, "/api/chats/history").await), history);
-    let fresh = common::ChatCredentials::register(panel.addr, "saved", json!({
-        "agentType":"omp", "cwd":root, "pid":native.report["pid"], "business":true
+    assert_eq!(body(get_over_tcp(panel.addr, "/api/agents/history").await), history);
+    let fresh = common::AgentCredentials::register(panel.addr, "saved", json!({
+        "harness":"omp", "cwd":root, "pid":native.report["pid"], "business":true
     })).await;
     assert!(fresh.token != old.token);
-    assert_eq!(fresh.chat_id, old.chat_id);
+    assert_eq!(fresh.agent_id, old.agent_id);
     assert_eq!(snapshot(&panel).await["sessions"][0]["deliverable"], false);
     assert_eq!(body(get_over_tcp(panel.addr, "/api/chief").await)["current"], Value::Null);
-    let qualify = json!({"chatId":fresh.chat_id}).to_string();
+    let qualify = json!({"agentId":fresh.agent_id}).to_string();
     assert_ne!(fresh.request(panel.addr, "POST", "/api/chief/qualify", Some(&qualify)).await.status, 200);
     assert_eq!(fresh.event(panel.addr, "unregister", None).await.status, 200);
     fs::remove_file(root.join("owned-saved")).unwrap();
     let addr = panel.addr;
     let selection = old.selection("saved", "omp").to_string();
-    let result = tokio::spawn(async move { post_json_over_tcp(addr, "/api/chats/resume", &selection).await });
+    let result = tokio::spawn(async move { post_json_over_tcp(addr, "/api/agents/resume", &selection).await });
     let next = Native::observe(root, "saved").await;
     let (pid, _) = loaded(root, "own.mts");
     terminate(pid);
@@ -365,7 +365,7 @@ async fn p57_rebuilt_host_focuses_each_live_resume_without_exposing_targets() {
     let (_, worker) = loaded(root, "own.mts");
     assert_eq!(fs::read_to_string(root.join("focus")).unwrap(),
         format!("right {}\nleft {}\n", b.report["pid"], a.report["pid"]));
-    let history = body(get_over_tcp(panel.addr, "/api/chats/history").await);
+    let history = body(get_over_tcp(panel.addr, "/api/agents/history").await);
     assert!(!history.to_string().contains("PRIVATE-SLOT"));
     assert!(!snapshot(&panel).await.to_string().contains("PRIVATE-SLOT"));
     stop(panel, worker);
@@ -385,7 +385,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
         export default defineAgentHost({
             launch(request) {
                 const keys: string[] = Object.keys(request).sort();
-                if (keys.join() !== 'agent,args,cwd,env,title' || request.agent !== 'omp' || !request.title)
+                if (keys.join() !== 'args,cwd,env,harness,title' || request.harness !== 'omp' || !request.title)
                     throw Error('unexpected launch');
                 return launchInTerminal(request, process.execPath, ['../observe.mjs', '目录 "quoted" & %PATH%']);
             }
@@ -396,7 +396,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
         const report = pid => fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
             method: 'POST', headers: {'content-type':'application/json'},
             body: JSON.stringify({sessionId:'local-session',kind:'launch_identity',data:{
-                agentType:'omp', cwd:process.cwd(), pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
             }}),
         }).then(response => response.status);
         const other = await report(process.ppid);
@@ -444,7 +444,7 @@ async fn direct_accepts_the_supervised_omp_process_but_not_its_tool() {
         const report = () => fetch(`http://${readFileSync('../endpoint','utf8')}/api/sessions/events`, {
             method:'POST', headers:{'content-type':'application/json'},
             body: JSON.stringify({sessionId:'owned-omp',kind:'launch_identity',data:{
-                agentType:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
             }}),
         }).then(r => r.status);
         const run = mode => Bun.spawn([process.execPath, import.meta.filename, mode], {
@@ -508,7 +508,7 @@ async fn p50_built_js_client_can_bind_a_new_agent_process() {
         const response = await fetch(`http://${readFileSync('../endpoint', 'utf8')}/api/sessions/events`, {
             method: 'POST', headers: {'content-type':'application/json'},
             body: JSON.stringify({sessionId:'from-client',kind:'launch_identity',data:{
-                agentType:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
+                harness:'omp', cwd:process.cwd(), pid:process.pid, launchId:process.env.HERDR_BOT_LAUNCH_ID,
             }}),
         });
         writeFileSync('response.tmp', String(response.status));
@@ -603,7 +603,7 @@ fn node_startup_log(version: &str, overrides: Option<(&str, &str)>) -> String {
     let root = dir.path();
     fs::write(root.join("one.mts"), HOST).unwrap();
     configure_host(root, "active='one'\nimplementations.one.entry='one.mts'\n\
-        [core.chat.pi-durable]\nauth_file='owned.json'");
+        [core.agent.pi-durable]\nauth_file='owned.json'");
     if let Some((settings, local)) = overrides {
         fs::write(root.join("local.toml"), local).unwrap();
         let path = root.join("herdr-bot.toml");
@@ -646,7 +646,7 @@ async fn p54_public_node_allows_durable_and_worker_together() {
     let root = dir.path();
     fs::write(root.join("one.mts"), HOST).unwrap();
     configure_host(root, "active = 'one'\nimplementations.one = {entry='one.mts', config={mode='shared'}}\n\
-        [core.chat.pi-durable]\nauth_file = 'owned.json'");
+        [core.agent.pi-durable]\nauth_file = 'owned.json'");
     let panel = Panel::start_backend(root);
     let (pid, worker) = loaded(root, "one.mts");
     let task = prepare(&panel, root).await;

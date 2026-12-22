@@ -39,8 +39,8 @@ use crate::sessions::observation::{Hub, Observation};
 use crate::sessions::{SessionView, SessionsState, StateValue};
 use crate::shutdown::power_off::{PowerOff, PowerOffFailure, ShutdownOutcome};
 
-fn has_working_session(views: &[SessionView], chat_id: &str) -> bool {
-    views.iter().any(|row| row.chat_id == chat_id && row.online && row.state == Some(StateValue::Working))
+fn has_working_session(views: &[SessionView], agent_id: &str) -> bool {
+    views.iter().any(|row| row.agent_id == agent_id && row.online && row.state == Some(StateValue::Working))
 }
 
 /// 关机安排的阶段：调用者可据此区分「没有安排」「还在倒计时」「执行已开始」与三种终局。
@@ -68,7 +68,7 @@ pub enum ShutdownPhase {
 #[serde(rename_all = "camelCase")]
 pub struct ShutdownView {
     /// 当前完成后关机监听集合；没有监听时就是权威的空集合。
-    pub monitored_chat_ids: Vec<String>,
+    pub monitored_agent_ids: Vec<String>,
     /// 相关安排标识；从未有过安排时省略。它只用于观察与区分结果，不用于取消目标校验。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arrangement_id: Option<String>,
@@ -220,29 +220,29 @@ impl ShutdownState {
     /// 在同一份当前登记下变更并重判监听集合，避免根据已经过时的成员状态安排关机。
     pub async fn set_monitoring(
         self: &Arc<Self>,
-        chat_id: &str,
+        agent_id: &str,
         selected: bool,
     ) -> Result<ShutdownView, MonitorRefusal> {
         let mut inner = self.inner.lock().await;
         let (view, created) = self.sessions.with_snapshot(|views| {
             let server_time = epoch_millis();
-            if !views.iter().any(|row| row.chat_id == chat_id) {
+            if !views.iter().any(|row| row.agent_id == agent_id) {
                 return Err(MonitorRefusal::UnknownSession);
             }
 
             if selected {
-                if inner.monitored.contains(chat_id) {
+                if inner.monitored.contains(agent_id) {
                     // 重申同一个目标值：集合不变，也不重置任何安排。
                     return Ok((view_locked(&inner, server_time), None));
                 }
                 if inner.active.is_some() {
                     return Err(MonitorRefusal::CountdownActive);
                 }
-                if !has_working_session(&views, chat_id) {
+                if !has_working_session(&views, agent_id) {
                     return Err(MonitorRefusal::NotEligible);
                 }
-                inner.monitored.insert(chat_id.to_string());
-            } else if !inner.monitored.remove(chat_id) {
+                inner.monitored.insert(agent_id.to_string());
+            } else if !inner.monitored.remove(agent_id) {
                 return Ok((view_locked(&inner, server_time), None));
             }
 
@@ -304,14 +304,14 @@ impl ShutdownState {
         let before = inner.monitored.len();
         inner
             .monitored
-            .retain(|id| views.iter().any(|session| &session.chat_id == id));
+            .retain(|id| views.iter().any(|session| &session.agent_id == id));
         let removed = inner.monitored.len() != before;
 
         // 自动触发条件：集合**非空**，且全部成员**当前都在线并等待用户输入**。
         // 离线成员不满足条件（哪怕它最后上报的是等待用户输入）；成员的历史状态不参与判定。
         let all_ready = !inner.monitored.is_empty()
             && inner.monitored.iter().all(|id| {
-                views.iter().filter(|session| &session.chat_id == id).all(|session| {
+                views.iter().filter(|session| &session.agent_id == id).all(|session| {
                     session.online && session.state == Some(StateValue::AwaitingInput)
                 })
             });
@@ -498,7 +498,7 @@ fn view_locked(inner: &Inner, server_time: u64) -> ShutdownView {
         },
     };
     ShutdownView {
-        monitored_chat_ids: inner.monitored.iter().cloned().collect(),
+        monitored_agent_ids: inner.monitored.iter().cloned().collect(),
         arrangement_id,
         phase,
         deadline,

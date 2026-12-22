@@ -13,9 +13,9 @@ export function launchReceiver(directory: string): Parameters<typeof startLoopba
     for await (const chunk of request) chunks.push(chunk)
     const packet = Buffer.concat(chunks)
     const nonce = packet.subarray(0, 12)
-    const receipts = fs.readFileSync(path.join(directory, 'chat-registrations.jsonl'), 'utf8').trim().split('\n')
+    const receipts = fs.readFileSync(path.join(directory, 'agent-registrations.jsonl'), 'utf8').trim().split('\n')
     for (const record of receipts.reverse()) {
-      const { token, target, chatId, sessionId } = JSON.parse(record)
+      const { token, target, agentId, sessionId } = JSON.parse(record)
       const key = createHash('sha256').update(token).digest()
       const open = createDecipheriv('aes-256-gcm', key, nonce)
       open.setAAD(Buffer.from('connect-bot/input/v1'))
@@ -24,7 +24,7 @@ export function launchReceiver(directory: string): Parameters<typeof startLoopba
       try { plain = Buffer.concat([open.update(packet.subarray(12, -16)), open.final()]) }
       catch { continue }
       const message = JSON.parse(plain.toString())
-      if (message.chatId !== chatId || message.sessionId !== sessionId) return response.writeHead(403).end()
+      if (message.agentId !== agentId || message.sessionId !== sessionId) return response.writeHead(403).end()
       const settings = JSON.parse(fs.readFileSync(path.join(directory, 'behavior.json'), 'utf8'))
       fs.appendFileSync(path.join(directory, 'calls.jsonl'), `${JSON.stringify({ ...message, kind: 'connect_input', target })}\n`)
       if (settings.prompt_delay_ms) await delay(settings.prompt_delay_ms)

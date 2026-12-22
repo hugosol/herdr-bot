@@ -2,7 +2,7 @@
 
 按[测试指引](agents/testing.md)设置 `$TESTER`、`$BOT`，并遵守通用隔离和取证规则。
 
-本场景覆盖文件交接协议的 P23/P24：真实 Herdr、Pi 原生 Chat、实际模型和两个参与 worktree。受控 HTTP 回归、已有旧版 A/B→C 示例、准备好的文件或最终 completed 状态都不能替代本场景。角色工具与门禁另见[测试指引](agents/testing.md#文件交接真实角色自动验收)；本入口复用其隔离部署和真实模型传输，不复制旧例中“manager 默认读材料验收”的职责。
+本场景覆盖文件交接协议的 P23/P24：真实 Herdr、Pi 原生 Agent、实际模型和两个参与 worktree。受控 HTTP 回归、已有旧版 A/B→C 示例、准备好的文件或最终 completed 状态都不能替代本场景。角色工具与门禁另见[测试指引](agents/testing.md#文件交接真实角色自动验收)；本入口复用其隔离部署和真实模型传输，不复制旧例中“manager 默认读材料验收”的职责。
 
 ## 入口与依赖
 
@@ -36,15 +36,15 @@ python "$TESTER/run.py" --herdr-bot-worktree "$BOT" test-workflow-file-handoff `
 
 两份 Map 均在任一 Run 启动之前保存：
 
-- `source` 无依赖；其命名文件输入 seed 指向验收方固定的外部业务种子。真实 source Chat 用原生 read 读取种子、write 创建此前不存在的业务文件，然后用实际 `report` 登记 `outputs` 数组中 `id=result` 的地址。种子是已记录的验收方业务输入，不是伪造的运行记录或预先准备的最终产物；不依赖宿主 Bash 能否执行 Windows Python。
+- `source` 无依赖；其命名文件输入 seed 指向验收方固定的外部业务种子。真实 source Agent 用原生 read 读取种子、write 创建此前不存在的业务文件，然后用实际 `report` 登记 `outputs` 数组中 `id=result` 的地址。种子是已记录的验收方业务输入，不是伪造的运行记录或预先准备的最终产物；不依赖宿主 Bash 能否执行 Windows Python。
 - `left`、`right` 都 `blocked_by: [source]`；两者的 `input_rule` 都包含 `{id: shared, type: node, source_node_ref: source, node_output_ref: result}`；各提供方的 `output_rule` 均预先声明 `id=result`。初始化只带原始登记地址，不带正文或答案。left 读取后计算 `subtotal=units*unit_price`；right 独立读取同一文件后计算 `fee=units*fee_per_unit`。分别写独立文件并登记各自的 `outputs` 数组中 `id=result` 的地址。
-- `summary` 依赖 left/right，命名输入分别引用两者当前 execution 的 `result`。真实 summary Chat 必须实际读取两份文件，核对 item，再合并、相加并写最终文件。业务合并和内容检查属于这个明确安排的 node，不是框架动作。
+- `summary` 依赖 left/right，命名输入分别引用两者当前 execution 的 `result`。真实 summary Agent 必须实际读取两份文件，核对 item，再合并、相加并写最终文件。业务合并和内容检查属于这个明确安排的 node，不是框架动作。
 - `source`、`left`、`right` 和 `summary` 完成成果后，各自调用实际原生 `approve`，再发送成果 `report`。批准遵守当前 execution 冻结的模式；人工模式用真实原生确认。报告可先用于进度，但 `true` 不代替批准。逐节点留存原生批准回执、公开批准来源、当前 execution 的最新 `true` 报告和约定输出登记。
 - manager 只用真实 `run`／`collect` 编排。显式 dispatch source；批准、最新 `true` 报告和约定交付均成立后显式 complete。再 dispatch left／right、分别 complete；最后 dispatch summary，满足门禁后 complete 并显式 finish。manager 不默认读正文。验收器不代发批准、报告、complete 或 dispatch，也不改运行记录。
 
 ## 目录和隔离
 
-入口为一次执行创建独占 Temp 根；隔离 HOME/USERPROFILE、APPDATA、LOCALAPPDATA、XDG、Pi 存储、命名 Herdr server、后端持久目录和实际角色部署。后端只绑定动态数值回环地址，关闭 mDNS，不操作用户 Chat、Run、业务文件或真实关机。
+入口为一次执行创建独占 Temp 根；隔离 HOME/USERPROFILE、APPDATA、LOCALAPPDATA、XDG、Pi 存储、命名 Herdr server、后端持久目录和实际角色部署。后端只绑定动态数值回环地址，关闭 mDNS，不操作用户 Agent、Run、业务文件或真实关机。
 
 manager zone、source/left/right/summary 四个 node zone 互不相同；每组业务产物位于 `business/0` 或 `business/1`，均在所有 zone 外。文件直接登记外部原地址，消费者原生读取这个地址，不复制或移动到 zone。两个 Run 的中间资料指引为 manager zone 下各自的 `.manager-zone/.workflow/<Run ID>`，从实际初始化观察其区别；它只是位置指引，不要求预分配目录、输出文件或强制业务落盘位置。
 
@@ -76,7 +76,7 @@ Set-Location $TOOLKIT_WT
 $env:HERDR_BOT_REPO = $BOT
 $env:HERDR_BOT_BINARY = Join-Path $env:CARGO_TARGET_DIR 'debug/examples/safe_shutdown_shell.exe'
 $env:HERDR_BOT_METADATA = Join-Path $BOT 'meta-data/task-options.toml'
-bun test tests/workflow-chat
+bun test tests/workflow-agent
 bun test tests/harness-dock/node-report-contract.test.ts tests/harness-dock/node-report.test.ts tests/harness-dock/manager-state-actions.test.ts tests/harness-dock/role-guidance-rehearsal.test.ts
 bun run typecheck
 # 修改 toolkit 源码/夹具/依赖/环境时还需其最终集成入口

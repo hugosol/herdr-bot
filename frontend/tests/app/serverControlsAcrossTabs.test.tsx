@@ -29,7 +29,7 @@ function countingDown(seconds: number, receivedAt: number): ShutdownView {
     arrangementId: 'shutdown-1',
     deadline: SERVER_TIME + seconds * 1000,
     serverTime: SERVER_TIME,
-    monitoredChatIds: [],
+    monitoredAgentIds: [],
     receivedAt,
   }
 }
@@ -64,8 +64,8 @@ function mockFetch(
       const method = init?.method ?? 'GET'
       calls.push({ url, method })
       return (
-        (url.pathname === '/api/chats/orchestrate' && method === 'GET'
-          ? jsonResponse(200, { chats: [] })
+        (url.pathname === '/api/agents/orchestrate' && method === 'GET'
+          ? jsonResponse(200, { agents: [] })
           : await reply(url, method)) ??
         jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
       )
@@ -86,7 +86,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
   it('全局关机提醒在 Orchestrate、会话列表、文件与控制面板都可见，切 tab 不取消安排', async () => {
     const sessions: SessionView[] = [
       {
-        chatId: 'chat-one-id',
+        agentId: 'agent-one-id',
         sessionId: 'session-one-id',
         displayName: 'session-one',
         cwd: 'C:\\work',
@@ -111,7 +111,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
@@ -126,7 +126,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()
 
     await user.click(screen.getByTestId('server-back'))
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     expect(screen.getByText('session-one')).toBeVisible()
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
 
@@ -140,7 +140,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const { feed } = sessionFeed([], {
       phase: 'none',
       serverTime: SERVER_TIME,
-      monitoredChatIds: [],
+      monitoredAgentIds: [],
       receivedAt: Date.now(),
     })
     const calls = mockFetch((url, method) => {

@@ -2,7 +2,7 @@
 #[cfg(windows)]
 use {
     anyhow::{Context, Result, bail, ensure},
-    herdr_bot::{InnerChatImport, files::{FileAccess, FileStore}},
+    herdr_bot::{InnerAgentImport, files::{FileAccess, FileStore}},
     rusqlite::{Connection, OpenFlags, TransactionBehavior},
     std::{os::windows::fs::MetadataExt, path::{Path, PathBuf}, time::UNIX_EPOCH},
 };
@@ -58,7 +58,7 @@ fn migrate(data: &Path, apply: bool) -> Result<Counts> {
         } else {
             ensure!(files.try_exists(&root)?, "未找到 herdr-bot.db 或 pi-durable-native，请检查 --data");
             let db = Connection::open_in_memory()?;
-            db.execute_batch(include_str!("../../database/schema.sql"))?;
+            db.execute_batch(include_str!("migrate-orchestrate-history/schema-v2.sql"))?;
             db
         };
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -76,7 +76,7 @@ fn migrate(data: &Path, apply: bool) -> Result<Counts> {
             return import(files, &root, &db, false, version);
         }
         if version == 1 {
-            let backup = data.join(format!("herdr-bot.v1.{}.db", herdr_bot::chats::new_creation_id()));
+            let backup = data.join(format!("herdr-bot.v1.{}.db", herdr_bot::agents::new_launch_id()));
             db.execute("VACUUM INTO ?", [backup.to_str().context("备份路径无效")?])?;
             println!("版本 1 备份：{}", backup.display());
         }
@@ -108,7 +108,7 @@ fn import(files: &FileAccess, root: &Path, db: &Connection, apply: bool, version
         let id = entry.file_name();
         let id = id.to_str().unwrap_or_default();
         let bytes = files.read(&path).with_context(|| format!("无法读取 {}", path.display()))?;
-        let Some(chat) = InnerChatImport::parse(id, &bytes) else {
+        let Some(chat) = InnerAgentImport::parse(id, &bytes) else {
             counts.invalid += 1;
             continue;
         };

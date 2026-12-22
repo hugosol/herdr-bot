@@ -32,7 +32,7 @@ function mockZoneFetch(
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
-    if (url === '/api/chats/orchestrate' && method === 'GET') return jsonResponse(200, { chats: [] })
+    if (url === '/api/agents/orchestrate' && method === 'GET') return jsonResponse(200, { agents: [] })
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     return reply(url, method, body)
@@ -498,7 +498,7 @@ describe('文件列表：zone 登记', () => {
       screen.queryByRole('button', { name: '浏览 D:\\projects\\from-phone' }),
     ).toBeNull()
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await openFileList(user)
 
     expect(

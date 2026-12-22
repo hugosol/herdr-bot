@@ -7,6 +7,6 @@
     "${features.suite.skills.wayfinder}/dependent-skills/codebase-exploration"
   ],
   "extensions": [
-    "${core.chat.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
+    "${core.agent.toolkit}/entrypoints/omp-auto/codebase-tools.ts"
   ]
 }

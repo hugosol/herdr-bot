@@ -5,7 +5,7 @@ struct Deployment(PathBuf);
 
 impl Deployment {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("migrate-chat-names-{}", herdr_bot::chats::new_creation_id()));
+        let path = std::env::temp_dir().join(format!("migrate-chat-names-{}", herdr_bot::agents::new_launch_id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }

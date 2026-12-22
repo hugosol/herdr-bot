@@ -35,25 +35,25 @@ pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &cr
     let runtime_kind = RuntimeKind::Native;
     let purpose = Some(Purpose::Manager);
     let launch = Launch { zone_id: zone_id.into(), name: title.into(), model, thinking };
-    let metadata = Metadata { chat_id: id.to_owned(), conversation_id: 0, anchor_conversation_id: None,
+    let metadata = Metadata { agent_id: id.to_owned(), conversation_id: 0, anchor_conversation_id: None,
         launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
-            agent: task.agent, trigger: task.trigger.clone(), quick_title: None, input: None,
+            harness: task.harness, trigger: task.trigger.clone(), quick_title: None, input: None,
             send_initial_message: true,
         }), purpose, instructions };
-    let chat = Chat::new(metadata, None, Arc::clone(&state.chief)).ok()?;
+    let agent = Agent::new(metadata, None, Arc::clone(&state.chief)).ok()?;
     {
-        if runtime.chats.lock().unwrap().insert(id.to_owned(), Arc::clone(&chat)).is_some() { unreachable!("unique launch identity"); }
+        if runtime.agents.lock().unwrap().insert(id.to_owned(), Arc::clone(&agent)).is_some() { unreachable!("unique launch identity"); }
     }
-    startup(runtime, chat, config, String::new(), Some(start)).await;
+    startup(runtime, agent, config, String::new(), Some(start)).await;
     map_receipt(state, id).await
 }
 
 pub(crate) async fn map_receipt(state: &AppState, id: &str) -> Option<Value> {
     if !history::valid_id(id) { return None; }
     let runtime = Arc::clone(&state.pi_durable);
-    if let Some(chat) = runtime.get(id).filter(|chat| chat.purpose == Some(Purpose::Manager)) {
-        let view = chat.status.borrow();
+    if let Some(agent) = runtime.get(id).filter(|agent| agent.purpose == Some(Purpose::Manager)) {
+        let view = agent.status.borrow();
         if view.conversation_id.is_some() && view.anchor_conversation_id.is_some() {
             return serde_json::to_value(&*view).ok();
         }
@@ -64,20 +64,20 @@ pub(crate) async fn map_receipt(state: &AppState, id: &str) -> Option<Value> {
         let storage = config.data_directory.join(&id);
         let metadata = history::load_available(&runtime, &storage, &id).ok()??;
         if metadata.purpose != Some(Purpose::Manager) { return None; }
-        Some(json!({"chatId":id,"runId":metadata.launch_run_id?,"conversationId":metadata.conversation_id,
+        Some(json!({"agentId":id,"runId":metadata.launch_run_id?,"conversationId":metadata.conversation_id,
             "name":metadata.launch.name,"zoneId":metadata.launch.zone_id,
             "model":metadata.launch.model,"thinking":metadata.launch.thinking,"status":"released","purpose":Purpose::Manager,"messages":[],"working":false}))
     }).await.ok().flatten()
 }
 
-pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> Result<(history::StoredChat, u64), Failure> {
+pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> Result<(history::StoredAgent, u64), Failure> {
     if !storage.join(DATABASE).is_file() { return Err(FailureCode::StorageIncomplete.failure()); }
     let path = storage.join(PENDING_METADATA);
     let (bytes, modified) = FileStore.with(std::slice::from_ref(&path), |files| -> io::Result<_> {
         Ok((files.read(&path)?, files.metadata(&path)?.modified()?))
     }).and_then(|result| result).map_err(|error| FailureCode::StorageIncomplete.io(error))?;
-    let mut metadata: history::StoredChat = serde_json::from_slice(&bytes).map_err(|_| FailureCode::StorageCorrupt.failure())?;
-    if metadata.chat_id != id || metadata.purpose != Some(Purpose::Manager) || !Path::new(&metadata.cwd).is_absolute() {
+    let mut metadata: history::StoredAgent = serde_json::from_slice(&bytes).map_err(|_| FailureCode::StorageCorrupt.failure())?;
+    if metadata.agent_id != id || metadata.purpose != Some(Purpose::Manager) || !Path::new(&metadata.cwd).is_absolute() {
         return Err(FailureCode::StorageIncomplete.failure());
     }
     history::validate_workflow(&metadata)?;
@@ -95,12 +95,12 @@ fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launc
     let mut reader = WindowsOwnedRuntime::spawn(&executable, storage, &[runtime.cli.as_os_str(), OsStr::new("--map-launch")])
         .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
     let result = (|| {
-        let init = json!({"chatId":id,"runId":run_id,"database":storage.join(DATABASE),"launchId":launch,"commandId":1,"runtimeKind":RuntimeKind::Native});
+        let init = json!({"agentId":id,"runId":run_id,"database":storage.join(DATABASE),"launchId":launch,"commandId":1,"runtimeKind":RuntimeKind::Native});
         let bytes = encode_command(&init).map_err(|_| FailureCode::InvalidProtocol.failure())?;
         reader.stdin.take().expect("runtime stdin").write_all(&bytes).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
         let stdout = reader.stdout.take().expect("runtime stdout");
         let frame = read_frame(&mut BufReader::new(stdout), &mut Vec::new())?;
-        if frame.chat_id != id || frame.run_id != run_id { return Err(FailureCode::InvalidProtocol.failure()); }
+        if frame.agent_id != id || frame.run_id != run_id { return Err(FailureCode::InvalidProtocol.failure()); }
         match frame.event {
             RuntimeEvent::MapLaunchResult { command_id: 1, launch_id, receipt: Some(receipt) } if launch_id == launch && receipt.matches(launch) => Ok(receipt),
             RuntimeEvent::MapLaunchResult { .. } => Err(FailureCode::StorageIncomplete.failure()),

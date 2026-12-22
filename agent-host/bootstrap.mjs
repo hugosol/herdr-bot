@@ -16,7 +16,7 @@ child.once('error', () => { process.exitCode = 1; });
 child.once('exit', code => { process.exitCode = code ?? 1; });
 child.once('spawn', () => {
     const proof = { nonce, origin, cwd: process.cwd(), bootstrap: process.pid, parent: process.ppid, pid: child.pid };
-    // A late observation failure must never terminate an already running agent.
+    // A late observation failure must never terminate an already running harness.
     try {
         writeFileSync(join(dir, 'binding.tmp'), JSON.stringify(proof), { flag: 'wx', mode: 0o600 });
         renameSync(join(dir, 'binding.tmp'), join(dir, 'binding'));

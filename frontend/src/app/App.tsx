@@ -9,12 +9,12 @@ import { runOperation, type FailureKind, type OperationCall, type OperationName,
 import { TasksPanel } from '../tasks/TasksPanel'
 import { SuitesPanel } from '../suites/SuitesPanel'
 import { ZonesPanel } from '../zones/ZonesPanel'
-import { ChatPanel, selectedHistoryChatId } from '../chats/ChatPanel'
-import { ChiefEntry } from '../chats/ChiefEntry'
-import { ChatCreationDialog } from '../chats/ChatCreationDialog'
-import { OrchestrateChatWorkspace } from '../chats/OrchestrateChatWorkspace'
-import { OrchestrateChatHistory } from '../chats/OrchestrateChatHistory'
-import { fetchActiveOrchestrateChats, type OrchestrateChat } from '../controllers/chatController'
+import { AgentPanel, selectedHistoryAgentId } from '../agents/AgentPanel'
+import { ChiefEntry } from '../agents/ChiefEntry'
+import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
+import { OrchestrateAgentWorkspace } from '../agents/OrchestrateAgentWorkspace'
+import { OrchestrateAgentHistory } from '../agents/OrchestrateAgentHistory'
+import { fetchActiveOrchestrateAgents, type OrchestrateAgent } from '../controllers/agentController'
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
@@ -43,19 +43,19 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['orchestrate', 'sessions', 'files', 'trigger'],
+  work: ['orchestrate', 'agent', 'files', 'trigger'],
   config: ['tasks', 'suite', 'bot', 'scheduler', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  orchestrate: 'Orchestrate', sessions: 'chat', files: 'zone',
+  orchestrate: 'Orchestrate', agent: 'agent', files: 'zone',
   tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
   orchestrate: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
-  sessions: 'M4 4h16v12H9l-5 4V4Z',
+  agent: 'M4 4h16v12H9l-5 4V4Z',
   files: 'M3 6h7l2 2h9v12H3V6Z',
   tasks: ENTITY_ICON_PATHS.task,
   suite: 'M3 5h7l2 2h9v14H3V5ZM7 11h10M7 15h10',
@@ -75,7 +75,7 @@ type Feedback = {
 /**
  * herdr-bot 主界面。
  *
- * `sessionFeed` 是注入给 `chat` 入口的数据源；不传时用空数据源（页面显示引导空态）。
+ * `sessionFeed` 是注入给 `agent` 入口的数据源；不传时用空数据源（页面显示引导空态）。
  * 运行时由 `main.tsx` 注入真实 SSE 数据源；组件本身不依赖全局 `EventSource`，因此组件测试
  * 可以用假数据源直接驱动。
  */
@@ -87,14 +87,14 @@ export default function App({
   zoneWatchFeed?: ZoneWatchFeed
 } = {}) {
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
-  const [historyChatId, setHistoryChatId] = useState(selectedHistoryChatId)
+  const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyChatId !== null ? 'sessions' : 'orchestrate'
+  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : 'orchestrate'
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [orchestrateLaunchOpen, setOrchestrateLaunchOpen] = useState(false)
   const [orchestrateView, setOrchestrateView] = useState<'conversation' | 'history'>('conversation')
   const retiredOrchestrateRuns = useRef(new Set<string>())
-  const [orchestrate, setOrchestrate] = useState<{ chats: OrchestrateChat[]; selectedId: string | null }>({ chats: [], selectedId: null })
+  const [orchestrate, setOrchestrate] = useState<{ agents: OrchestrateAgent[]; selectedId: string | null }>({ agents: [], selectedId: null })
   const [orchestrateDiscoveryError, setOrchestrateDiscoveryError] = useState<string>()
   const orchestrateActive = tab === 'orchestrate'
   const mobile = useIsMobile()
@@ -200,46 +200,46 @@ export default function App({
   useEffect(() => {
     if (!orchestrateActive) return
     let current = true
-    void fetchActiveOrchestrateChats().then(result => {
+    void fetchActiveOrchestrateAgents().then(result => {
       if (!current) return
-      setOrchestrateDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Orchestrate Chat。' : undefined)
+      setOrchestrateDiscoveryError(result.kind === 'rejected' ? result.message : result.kind === 'unreachable' ? '无法读取活动 Orchestrate Agent。' : undefined)
       if (result.kind !== 'ok') return
       setOrchestrate(state => {
-        const existing = new Set(state.chats.map(chat => chat.chatId))
-        const additions = result.value.chats.filter(chat => !existing.has(chat.chatId) && !retiredOrchestrateRuns.current.has(chat.runId))
+        const existing = new Set(state.agents.map(agent => agent.agentId))
+        const additions = result.value.agents.filter(agent => !existing.has(agent.agentId) && !retiredOrchestrateRuns.current.has(agent.runId))
         if (additions.length === 0) return state
-        return { chats: [...state.chats, ...additions], selectedId: state.selectedId ?? additions[0].chatId }
+        return { agents: [...state.agents, ...additions], selectedId: state.selectedId ?? additions[0].agentId }
       })
     })
     return () => { current = false }
   }, [orchestrateActive])
 
-  function openOrchestrateChat(chat: OrchestrateChat) {
-    if (retiredOrchestrateRuns.current.has(chat.runId)) return
+  function openOrchestrateAgent(agent: OrchestrateAgent) {
+    if (retiredOrchestrateRuns.current.has(agent.runId)) return
     setOrchestrate(current => {
-      if (retiredOrchestrateRuns.current.has(chat.runId)) return current
-      const existing = current.chats.find(item => item.chatId === chat.chatId)
-      if (existing?.runId === chat.runId) {
-        return current.selectedId === chat.chatId ? current : { ...current, selectedId: chat.chatId }
+      if (retiredOrchestrateRuns.current.has(agent.runId)) return current
+      const existing = current.agents.find(item => item.agentId === agent.agentId)
+      if (existing?.runId === agent.runId) {
+        return current.selectedId === agent.agentId ? current : { ...current, selectedId: agent.agentId }
       }
       return {
-        chats: existing ? current.chats.map(item => item === existing ? chat : item) : [...current.chats, chat],
-        selectedId: chat.chatId,
+        agents: existing ? current.agents.map(item => item === existing ? agent : item) : [...current.agents, agent],
+        selectedId: agent.agentId,
       }
     })
     setOrchestrateView('conversation')
     selectTab('orchestrate', false)
   }
 
-  const removeOrchestrateRun = useCallback((chatId: string, runId: string) => {
+  const removeOrchestrateRun = useCallback((agentId: string, runId: string) => {
     retiredOrchestrateRuns.current.add(runId)
     setOrchestrate(current => {
-      const index = current.chats.findIndex(chat => chat.chatId === chatId && chat.runId === runId)
+      const index = current.agents.findIndex(agent => agent.agentId === agentId && agent.runId === runId)
       if (index === -1) return current
-      const adjacent = current.chats[index + 1] ?? current.chats[index - 1]
+      const adjacent = current.agents[index + 1] ?? current.agents[index - 1]
       return {
-        chats: current.chats.filter(chat => chat.runId !== runId),
-        selectedId: current.selectedId === chatId ? adjacent?.chatId ?? null : current.selectedId,
+        agents: current.agents.filter(agent => agent.runId !== runId),
+        selectedId: current.selectedId === agentId ? adjacent?.agentId ?? null : current.selectedId,
       }
     })
   }, [])
@@ -247,8 +247,8 @@ export default function App({
   useEffect(() => {
     const navigate = () => {
       if (window.location.hash === acceptedHash.current) return
-      const chatId = selectedHistoryChatId()
-      const routeTab = chatId !== null ? 'sessions' : null
+      const agentId = selectedHistoryAgentId()
+      const routeTab = agentId !== null ? 'agent' : null
       if (routeTab !== null && !selectTab(routeTab)) {
         const url = new URL(window.location.href)
         url.hash = acceptedHash.current
@@ -256,7 +256,7 @@ export default function App({
         return
       }
       acceptedHash.current = window.location.hash
-      setHistoryChatId(chatId)
+      setHistoryAgentId(agentId)
       if (routeTab !== null) setServerOpen(false)
     }
     window.addEventListener('hashchange', navigate)
@@ -331,7 +331,7 @@ export default function App({
       layoutToggle.current?.focus({ preventScroll: true })
     }
   }, [shutdownTakeover, drawerOpen])
-  // 后端权威的关机状态与观察流健康度：与 chat 入口同一条观察流，因此同一次订阅就够。
+  // 后端权威的关机状态与观察流健康度：与 agent 入口同一条观察流，因此同一次订阅就够。
   const { shutdown, connection } = useSessionFeedSnapshot(sessionFeed)
 
   function selectAdjacentTab(event: KeyboardEvent<HTMLDivElement>) {
@@ -391,7 +391,7 @@ export default function App({
           </p>
         </div>
         <div className="layout-header-actions" inert={drawerOpen}>
-          <ChiefEntry onOrchestrateLaunched={openOrchestrateChat} />
+          <ChiefEntry onOrchestrateLaunched={openOrchestrateAgent} />
           <button type="button" data-action="server" data-testid={serverOpen ? 'server-back' : 'server-button'} ref={serverBackRef} onClick={() => { if (serverOpen) setServerOpen(false); else if (!schedulerTab || schedulerNavigationGuard.current?.() !== false) setServerOpen(true) }}>
             <svg aria-hidden="true" viewBox="0 0 24 24">{serverOpen
               ? <path d="M20 12H4m7-7-7 7 7 7" />
@@ -431,7 +431,7 @@ export default function App({
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 5h16M6 15l6-6 6 6M12 9v12" /></svg>
         </button>
         {orchestrateActive && !serverOpen && <h1><NierTitleText>{TAB_LABELS.orchestrate}</NierTitleText></h1>}
-        <div className="orchestrate-chat-tabs orchestrate-view-tabs" role="tablist" aria-label="Orchestrate 视图" onKeyDown={event => {
+        <div className="orchestrate-agent-tabs orchestrate-view-tabs" role="tablist" aria-label="Orchestrate 视图" onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
           const next = event.key === 'Home' ? 'conversation' : event.key === 'End' ? 'history'
@@ -445,29 +445,29 @@ export default function App({
             {view === 'conversation' ? '对话' : '历史'}
           </button>)}
         </div>
-        {orchestrateView === 'conversation' && <NierButton variant="primary" className="orchestrate-launch" onClick={() => setOrchestrateLaunchOpen(true)}>发起 Chat</NierButton>}
+        {orchestrateView === 'conversation' && <NierButton variant="primary" className="orchestrate-launch" onClick={() => setOrchestrateLaunchOpen(true)}>发起 Agent</NierButton>}
         </div>
         <div id="orchestrate-panel-conversation" role="tabpanel" aria-labelledby="orchestrate-view-conversation" hidden={orchestrateView !== 'conversation'}>
           {orchestrateDiscoveryError && <p role="alert">{orchestrateDiscoveryError}</p>}
-          <OrchestrateChatWorkspace active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation'} chats={orchestrate.chats} selectedId={orchestrate.selectedId} onReleased={removeOrchestrateRun}
+          <OrchestrateAgentWorkspace active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'conversation'} agents={orchestrate.agents} selectedId={orchestrate.selectedId} onReleased={removeOrchestrateRun}
             onSelect={selectedId => setOrchestrate(current => ({ ...current, selectedId }))} />
         </div>
         <div id="orchestrate-panel-history" role="tabpanel" aria-labelledby="orchestrate-view-history" hidden={orchestrateView !== 'history'}>
-          <OrchestrateChatHistory active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'history'} onResume={openOrchestrateChat} />
+          <OrchestrateAgentHistory active={!serverOpen && tab === 'orchestrate' && orchestrateView === 'history'} onResume={openOrchestrateAgent} />
         </div>
-        {orchestrateLaunchOpen && <ChatCreationDialog orchestrateOnly useTaskDefaultZone
-          onOrchestrateLaunched={openOrchestrateChat} onClose={() => setOrchestrateLaunchOpen(false)} />}
+        {orchestrateLaunchOpen && <AgentLaunchDialog orchestrateOnly useTaskDefaultZone
+          onOrchestrateLaunched={openOrchestrateAgent} onClose={() => setOrchestrateLaunchOpen(false)} />}
       </div>
 
       <div
-        id="panel-sessions"
+        id="panel-agent"
         role="tabpanel"
-        aria-labelledby="tab-sessions"
+        aria-labelledby="tab-agent"
         className="tabpanel"
-        data-testid="panel-sessions"
-        hidden={serverOpen || tab !== 'sessions'}
+        data-testid="panel-agent"
+        hidden={serverOpen || tab !== 'agent'}
       >
-        <ChatPanel feed={sessionFeed} historyChatId={historyChatId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
+        <AgentPanel feed={sessionFeed} historyAgentId={historyAgentId ?? undefined} onCloseHistoryLink={() => { window.location.hash = '' }} />
       </div>
 
       <div
@@ -478,7 +478,7 @@ export default function App({
         data-testid="panel-tasks"
         hidden={serverOpen || tab !== 'tasks'}
       >
-        <TasksPanel onOrchestrateLaunched={openOrchestrateChat} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
+        <TasksPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
           onBot={(id) => { setTaskEditRequest(null); setSchedulerNavigationRequest({ kind: 'bot', id }); selectTab('bot', false) }} />
       </div>
@@ -495,7 +495,7 @@ export default function App({
         data-testid="panel-files"
         hidden={serverOpen || tab !== 'files'}
       >
-        <ZonesPanel onOrchestrateLaunched={openOrchestrateChat} active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
+        <ZonesPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && tab === 'files'} watchFeed={zoneWatchFeed} />
       </div>
 
       <div
@@ -506,7 +506,7 @@ export default function App({
         data-testid="panel-scheduler"
         hidden={serverOpen || !schedulerTab}
       >
-        <SchedulerPanel onOrchestrateLaunched={openOrchestrateChat} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
+        <SchedulerPanel onOrchestrateLaunched={openOrchestrateAgent} active={!serverOpen && schedulerTab} view={tab === 'bot' ? 'bot' : 'map'}
           navigationRequest={schedulerNavigationRequest}
           onNavigateTask={(id) => { setTaskEditRequest(null); setTaskDetailRequest({ id }); selectTab('tasks', false) }}
           onViewChange={(view) => { selectTab(view === 'bot' ? 'bot' : 'scheduler', false) }} navigationGuard={schedulerNavigationGuard}

@@ -91,7 +91,7 @@ async fn required_is_display_only_and_dependencies_do_not_inherit_it() {
         ),
         manifest(Some("owner"), "dependencies=['core.git']"),
     ];
-    let directory = std::env::temp_dir().join(format!("env-{}", crate::chats::new_creation_id()));
+    let directory = std::env::temp_dir().join(format!("env-{}", crate::agents::new_launch_id()));
     let suite = directory.join("owner");
     std::fs::create_dir_all(&suite).unwrap();
     std::fs::write(suite.join("suite.json"), r#"{"name":"Owner","harness":"pi","codemode":"on"}"#).unwrap();

@@ -83,7 +83,7 @@ metadata_file = '{}'
         (
             "contradiction",
             Some(CATALOG.replace("omp = ['low', 'high']", "ghost = ['high']")),
-            "未知 agent",
+            "未知 harness",
         ),
     ] {
         if let Some(content) = content {
@@ -152,7 +152,7 @@ async fn configuration_reads_its_metadata_directory_from_an_unrelated_process_cw
     fs::create_dir(dir.path().join("meta-data")).unwrap();
     fs::write(dir.path().join("meta-data/task-options.toml"), CATALOG).unwrap();
     // A decoy beside the config must not be used.
-    fs::write(dir.path().join("chat-options.toml"), "not TOML").unwrap();
+    fs::write(dir.path().join("agent-options.toml"), "not TOML").unwrap();
     let delivered = format!("core.server.listen_addr = '127.0.0.1:0'\n[operations.start]\nscript = 'unused.bat'\nworking_directory = '.'\n[operations.stop]\nscript = 'unused.bat'\nworking_directory = '.'\n[core.roots]\nproject = '{}'\n[tasks]\nmetadata_file = 'meta-data/task-options.toml'\n", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().display());
     let unrelated_cwd = TempDir::new("metadata unrelated cwd");
     let config_path = dir.path().join("herdr-bot.toml");
@@ -227,15 +227,15 @@ async fn metadata_paths_use_the_metadata_directory_and_startup_roots_snapshot() 
 }
 
 const CATALOG: &str = r#"
-[[agents]]
+[[harnesses]]
 id = 'omp'
 label = 'OMP'
-[[agents]]
+[[harnesses]]
 id = 'pi'
 label = 'Pi'
 [[models]]
 id = 'default'
-label = '沿用 Agent 默认值'
+label = '沿用 Harness 默认值'
 [[models]]
 id = 'lab-model'
 label = '实验模型'
@@ -248,19 +248,19 @@ native_name = 'lab-native'
 [[extensions]]
 id = 'omp-cost'
 label = 'model-cost'
-agent = 'omp'
+harness = 'omp'
 kind = 'fixed'
 entrypoint = 'C:/catalog/omp-cost.ts'
 [[extensions]]
 id = 'pi-cost'
 label = 'model-cost'
-agent = 'pi'
+harness = 'pi'
 kind = 'fixed'
 entrypoint = 'C:/catalog/pi-cost.ts'
 "#;
 
 fn payload(thinking: &str) -> String {
-    json!({"name":"动态样例", "agent":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
+    json!({"name":"动态样例", "harness":"omp", "model":"lab-model", "thinking":thinking, "skill":"lab-skill", "prompt":"第一行\n第二行"}).to_string()
 }
 
 // P25/P26: independent literals distinguish current metadata from compiled/cached choices.
@@ -303,7 +303,7 @@ async fn current_metadata_drives_public_options_save_validation_and_stable_stora
     assert_eq!(task["prompt"], "第一行\n第二行");
     assert!(task.get("extensions").is_none());
     assert_eq!(task["taskType"], "normal");
-    assert!(task.get("chatName").is_none());
+    assert!(task.get("agentName").is_none());
     fs::write(
         &metadata,
         CATALOG

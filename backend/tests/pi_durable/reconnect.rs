@@ -1,8 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn read_only_discovery_and_reopened_event_stream_reattach_the_same_owned_chat() {
-    // S1/S2/S3, P15: a new reader has no Chat ID or event cursor. Rediscovery
+async fn read_only_discovery_and_reopened_event_stream_reattach_the_same_owned_agent() {
+    // S1/S2/S3, P15: a new reader has no Agent ID or event cursor. Rediscovery
     // must return the same process, and the gap in observation cannot lose
     // the answer or cause another native submission.
     let fixture = Fixture::new();
@@ -12,43 +12,43 @@ async fn read_only_discovery_and_reopened_event_stream_reattach_the_same_owned_c
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let launch = fixture.launch(&server).await;
     assert_eq!(launch.status, 201, "{}", launch.body);
-    let chat: Value = serde_json::from_str(&launch.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
+    let agent: Value = serde_json::from_str(&launch.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
     let path = format!("{CREATE}/events?ids={id}");
     let mut original = SseConnection::open(server.addr(), &path, &[]).await;
-    snapshot(&mut original, &chat, |view| view["status"] == "ready").await;
+    snapshot(&mut original, &agent, |view| view["status"] == "ready").await;
     drop(original);
 
-    let response = submit(&server, id, &chat["runId"], "between-streams", "Question while disconnected").await;
+    let response = submit(&server, id, &agent["runId"], "between-streams", "Question while disconnected").await;
     assert_eq!(response.status, 202, "{}", response.body);
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), ["Question while disconnected"]);
     let mut reopened = SseConnection::open(server.addr(), &path, &[]).await;
     let expected = json!([["user", "Question while disconnected"], ["assistant", "Committed reconnect reply"]]);
-    snapshot(&mut reopened, &chat, |view| transcript(view) == expected).await;
+    snapshot(&mut reopened, &agent, |view| transcript(view) == expected).await;
 
     let listing = get_over_tcp(server.addr(), CREATE).await;
     assert_eq!(listing.status, 200, "{}", listing.body);
     let listed: Value = serde_json::from_str(&listing.body).unwrap();
-    let active = listed["chats"].as_array().unwrap();
+    let active = listed["agents"].as_array().unwrap();
     assert_eq!(active.len(), 1);
-    for field in ["chatId", "runId", "pid", "conversationId", "name", "status"] {
-        assert_eq!(active[0][field], chat[field], "active {field}");
+    for field in ["agentId", "runId", "pid", "conversationId", "name", "status"] {
+        assert_eq!(active[0][field], agent[field], "active {field}");
     }
     let history = get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await;
     assert_eq!(history.status, 200, "{}", history.body);
     assert_eq!(transcript(&serde_json::from_str(&history.body).unwrap()), expected);
     assert!(requests.try_recv().is_err(), "reopening started another model request");
     let current = view(&server, id).await;
-    assert_eq!(current["runId"], chat["runId"]);
-    assert_eq!(current["pid"], chat["pid"]);
+    assert_eq!(current["runId"], agent["runId"]);
+    assert_eq!(current["pid"], agent["pid"]);
 
-    let released = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({ "runId":chat["runId"] }).to_string()).await;
+    let released = post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({ "runId":agent["runId"] }).to_string()).await;
     assert_eq!(released.status, 200, "{}", released.body);
     process.assert_exited().await;
     let listing = get_over_tcp(server.addr(), CREATE).await;
     assert_eq!(listing.status, 200, "{}", listing.body);
-    assert_eq!(serde_json::from_str::<Value>(&listing.body).unwrap(), json!({"chats": []}));
+    assert_eq!(serde_json::from_str::<Value>(&listing.body).unwrap(), json!({"agents": []}));
     drop((reopened, server, provider));
     fixture.close().await;
 }
@@ -67,10 +67,10 @@ async fn repeated_request_and_lost_receipt_admit_one_native_input_per_identity()
     let server = TestServer::start(&Config::load(&source).unwrap()).await;
     let launch = fixture.launch(&server).await;
     assert_eq!(launch.status, 201, "{}", launch.body);
-    let chat: Value = serde_json::from_str(&launch.body).unwrap();
-    let process = OwnedNode::open(&chat);
-    let id = chat["chatId"].as_str().unwrap();
-    let run = &chat["runId"];
+    let agent: Value = serde_json::from_str(&launch.body).unwrap();
+    let process = OwnedNode::open(&agent);
+    let id = agent["agentId"].as_str().unwrap();
+    let run = &agent["runId"];
     let mut events = SseConnection::open(server.addr(), &format!("{CREATE}/{id}/events"), &[]).await;
     let text = "Exact same text, independent intent";
     let fixed = "first-fixed-request";
@@ -80,7 +80,7 @@ async fn repeated_request_and_lost_receipt_admit_one_native_input_per_identity()
     disconnected.write_all(format!("POST {CREATE}/{id}/input HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), [text]);
     drop(disconnected); // Never read the product's HTTP receipt.
-    snapshot(&mut events, &chat, |view| view["inputCompleted"] == fixed).await;
+    snapshot(&mut events, &agent, |view| view["inputCompleted"] == fixed).await;
 
     let first_replay = submit(&server, id, run, fixed, text).await;
     let second_replay = submit(&server, id, run, fixed, text).await;
@@ -96,7 +96,7 @@ async fn repeated_request_and_lost_receipt_admit_one_native_input_per_identity()
     let separate: Value = serde_json::from_str(&separate.body).unwrap();
     assert_ne!(separate["submissionId"], receipt["submissionId"]);
     assert_eq!(timeout(WAIT, requests.recv()).await.unwrap().unwrap(), [text, text]);
-    snapshot(&mut events, &chat, |view| view["inputCompleted"] == independent).await;
+    snapshot(&mut events, &agent, |view| view["inputCompleted"] == independent).await;
     assert!(requests.try_recv().is_err(), "a replay reached the model");
 
     let raw = Command::new(node()).args(["--input-type=module", "-e", r#"
@@ -112,7 +112,7 @@ async fn repeated_request_and_lost_receipt_admit_one_native_input_per_identity()
         }));
         db.close();
     "#]).arg(fixture.durable_root().join(id).join("conversation.sqlite"))
-        .arg(chat["conversationId"].to_string()).output().unwrap();
+        .arg(agent["conversationId"].to_string()).output().unwrap();
     assert!(raw.status.success(), "{}", String::from_utf8_lossy(&raw.stderr));
     assert_eq!(serde_json::from_slice::<Value>(&raw.stdout).unwrap(), json!({
         "inputs": [text, text],

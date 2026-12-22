@@ -24,9 +24,9 @@ use windows_sys::Win32::System::Threading::{
 const WAIT: Duration = Duration::from_secs(4);
 
 // S2: real Node and a detached tool, with independently observed file effects
-// and process handles. Sharing one Job across Chats would also stop the sibling.
+// and process handles. Sharing one Job across Agents would also stop the sibling.
 #[test]
-fn releasing_one_chat_stops_only_its_tree() {
+fn releasing_one_agent_stops_only_its_tree() {
     let first = Fixture::new();
     let second = Fixture::new();
     let a = first.start_tree();
@@ -78,8 +78,8 @@ fn owner_exit(test: &str, forced: bool) {
 // `detached: true` alone does not ask Windows to break away from a Job.
 // This tool, invoked by real Node, actually requests the native flag.
 #[test]
-fn tool_cannot_break_away_from_its_chat() {
-    const TEST: &str = "tool_cannot_break_away_from_its_chat";
+fn tool_cannot_break_away_from_its_agent() {
+    const TEST: &str = "tool_cannot_break_away_from_its_agent";
     if env::var_os(ROLE).as_deref() == Some(OsStr::new("breakaway")) {
         let result = Command::new(node())
             .args(["-e", "require('node:fs').writeFileSync('probe-ready', String(process.pid)); setTimeout(() => {}, 12000)"])

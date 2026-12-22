@@ -1,6 +1,6 @@
 //! Explicit diagnostics only. Never enumerate a skill collection or execute a command.
 use std::{env, fs, io, path::Path};
-use crate::{paths::Roots, suites::Inspection, tasks::Agent};
+use crate::{paths::Roots, suites::Inspection, tasks::Harness};
 use super::{Source, Suite};
 
 impl Suite {
@@ -14,7 +14,7 @@ impl Suite {
                 Source::Extension => "extensions",
                 Source::Prompt => "prompts",
             };
-            let file_only = matches!(source, Source::Extension) && self.harness() == Agent::Pi;
+            let file_only = matches!(source, Source::Extension) && self.harness() == Harness::Pi;
             for entry in entries {
                 match source.resolve(entry, roots, &base, None) {
                     Ok(None) => continue,

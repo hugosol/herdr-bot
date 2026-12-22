@@ -39,13 +39,13 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     } } }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native trigger"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
     fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../', import.meta.url))) +
-      '\n[core.chat.pi-durable]\nauth_file = "auth.json"\n[core.chat.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+      '\n[core.agent.pi-durable]\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/zones', { data: { id: 'native-trigger', path: zone } })
     expect(registered.ok(), await registered.text()).toBe(true)
     async function task(name: string, taskType: 'chief' | 'manager' | 'normal', prompt: string) {
       const response = await page.request.post(server.baseURL + '/api/tasks', { data: {
-        name, taskType, agent: taskType === 'normal' ? 'pi' : 'pi-durable',
+        name, taskType, harness: taskType === 'normal' ? 'pi' : 'pi-durable',
         model: taskType === 'normal' ? 'default' : 'native-model', thinking: taskType === 'normal' ? 'default' : 'off', skill: null, prompt,
       } })
       expect(response.ok(), await response.text()).toBe(true)
@@ -82,21 +82,21 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
       }, fallbacks: [] },
     ]))
     await server.restart()
-    type Chat = { chatId: string; runId: string; name: string }
-    async function chats(): Promise<Chat[]> {
-      const response = await page.request.get(server.baseURL + '/api/chats/orchestrate')
+    type Agent = { agentId: string; runId: string; name: string }
+    async function agents(): Promise<Agent[]> {
+      const response = await page.request.get(server.baseURL + '/api/agents/orchestrate')
       expect(response.ok(), await response.text()).toBe(true)
-      return (await response.json()).chats
+      return (await response.json()).agents
     }
     const chiefName = /^\[Trigger native chief\] native-trigger · [0-9a-f]{6}$/
-    await expect.poll(async () => (await chats()).map(chat => chat.name).sort()).toEqual(['[M]Trigger native Map', expect.stringMatching(chiefName)])
+    await expect.poll(async () => (await agents()).map(agent => agent.name).sort()).toEqual(['[M]Trigger native Map', expect.stringMatching(chiefName)])
     await expect.poll(() => received.some(text => text.includes('CHIEF-FIXED-INSTRUCTIONS') && text.includes('CHIEF-TRIGGER-INPUT') && text.includes(brief))).toBe(true)
     await expect.poll(() => received.filter(text => text.startsWith('Workflow work input:\n')).map(text => JSON.parse(text.slice(text.indexOf('\n') + 1)))
       .find(work => work.request === 'MAP-TRIGGER-INPUT')?.files).toEqual([{ id: 'brief', path: brief }])
-    const initialChats = await chats()
-    const chief = initialChats.find(chat => chiefName.test(chat.name))!
+    const initialAgents = await agents()
+    const chief = initialAgents.find(agent => chiefName.test(agent.name))!
     async function messages() {
-      const response = await page.request.get(server.baseURL + '/api/chats/orchestrate/history/' + chief.chatId)
+      const response = await page.request.get(server.baseURL + '/api/agents/orchestrate/history/' + chief.agentId)
       expect(response.ok(), await response.text()).toBe(true)
       const transcript = await response.json()
       return transcript.messages.filter((message: { role: string }) => message.role === 'user').map((message: { text: string }) => message.text) as string[]
@@ -110,11 +110,11 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
         type: 'send_message', target: { type: 'current_chief' }, input: message,
       }, fallbacks: [] },
       { id: 'message-fixed', enabled: true, condition: { type: 'once', at }, action: {
-        type: 'send_message', target: { type: 'chat', chat_id: chief.chatId }, input: fixed,
+        type: 'send_message', target: { type: 'agent', agent_id: chief.agentId }, input: fixed,
       }, fallbacks: [] },
       { id: 'chief-occupied', enabled: true, condition: { type: 'once', at }, action: {
         ...chiefAction, input: 'MUST-NOT-START-ANOTHER-CHIEF',
-      }, fallbacks: [{ on: { domain: 'chat', error: 'ChiefAlreadyExists' }, action: {
+      }, fallbacks: [{ on: { domain: 'agent', error: 'ChiefAlreadyExists' }, action: {
         type: 'send_message', target: { type: 'current_chief' }, input: fallback,
       } }] },
     ]))
@@ -124,10 +124,10 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     const transcript = await messages()
     expect(transcript.filter(text => text.includes('CHIEF-TRIGGER-INPUT'))).toHaveLength(1)
     expect(transcript.some(text => text.includes('MUST-NOT-START-ANOTHER-CHIEF'))).toBe(false)
-    expect((await chats()).map(chat => chat.chatId).sort()).toEqual(initialChats.map(chat => chat.chatId).sort())
+    expect((await agents()).map(agent => agent.agentId).sort()).toEqual(initialAgents.map(agent => agent.agentId).sort())
     expect(server.herdrCalls()).toEqual([])
     await page.goto(server.baseURL)
-    for (const { name } of initialChats) {
+    for (const { name } of initialAgents) {
       await page.getByRole('tab', { name, exact: true }).click()
       const panel = page.getByRole('tabpanel', { name, exact: true })
       const body = panel.getByRole('list', { name: '对话正文', exact: true })

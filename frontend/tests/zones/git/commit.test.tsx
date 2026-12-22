@@ -263,7 +263,7 @@ describe('经审查复核的整仓 Commit', () => {
     await user.click(screen.getByTestId('browser-view-changes'))
     expect(screen.getByTestId('commit-message')).toHaveValue('keep this message')
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await user.click(screen.getByTestId('tab-files'))
     expect(screen.getByTestId('commit-message')).toHaveValue('keep this message')
   })
@@ -442,7 +442,7 @@ describe('经审查复核的整仓 Commit', () => {
     await confirmCommit(user)
     expect(requests.commits).toHaveLength(1)
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await user.click(screen.getByTestId('tab-files'))
     expect(requests.commits).toHaveLength(1)
     expect(screen.queryByTestId('commit-feedback')).not.toBeInTheDocument()

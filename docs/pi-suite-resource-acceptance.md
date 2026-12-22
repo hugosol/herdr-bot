@@ -64,7 +64,7 @@ paths without creating symlinks. Missing dependencies, startup failure,
 mismatched results and cleanup failure return
 nonzero. The runner does not install programs, elevate privileges, modify PATH,
 read real authentication, enable LAN/mDNS, run real shutdown or operate existing
-user Chat/daemon processes.
+user Agent/daemon processes.
 
 ## Independent observations
 

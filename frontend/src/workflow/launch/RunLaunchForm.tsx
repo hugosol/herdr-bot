@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
 import type { MapFileInput } from '../../controllers/schedulerController'
 import { preflightRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
-import type { OrchestrateChat } from '../../controllers/chatController'
+import type { OrchestrateAgent } from '../../controllers/agentController'
 import { MapLaunchConfirmation } from './MapLaunchConfirmation'
 
 type Props = {
@@ -17,7 +17,7 @@ type Props = {
   onBot: (id: string) => void
   onTask: (id?: string) => void
   onZones: () => void
-  onOrchestrateLaunched: (chat: OrchestrateChat) => void
+  onOrchestrateLaunched: (agent: OrchestrateAgent) => void
 }
 
 /** Preflight and launch share the backend's whole-Map admission check. */
@@ -93,11 +93,11 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
   return <form className="scheduler-run-form" aria-label="发起 Run" onSubmit={event => { event.preventDefault(); void check() }}>
     {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
       setPreview(null)
-      if (result.kind === 'orchestrate') onOrchestrateLaunched(result.chat)
+      if (result.kind === 'orchestrate') onOrchestrateLaunched(result.agent)
       else window.location.hash = `workflow/${encodeURIComponent(result.runId)}`
     }} />}
     <h3>发起 Map · {file}</h3>
-    <p>预启动只复制 Map 并保存当前选项，可留空。发起流程先显示确认预览，批准后自动预启动并执行；管理者按所选 Task 的 agent 启动。</p>
+    <p>预启动只复制 Map 并保存当前选项，可留空。发起流程先显示确认预览，批准后自动预启动并执行；管理者按所选 Task 的 harness 启动。</p>
     <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} zones={zones} loading={loading} busy={busy}
       requirements={requirements} prefix="run" manageTasks={() => onTask()} manageZones={onZones} />
     <RunFileFields declarations={declarations} disabled={busy} prefix="run"
@@ -114,7 +114,7 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
       <ul>{result.issues.map((issue, index) => <li key={index}>
       <p>{issue.nodeId && `node ${issue.nodeId}：`}{issue.message}</p><div className="scheduler-actions">{correction(issue)}</div>
     </li>)}</ul></div>}
-    {result?.kind === 'valid' && <p role="status">配置校验通过。尚未启动，未创建 Run 或 Chat。</p>}
+    {result?.kind === 'valid' && <p role="status">配置校验通过。尚未启动，未创建 Run 或发起 Agent。</p>}
     <div className="scheduler-execution-row">
       <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void submit()}><span aria-hidden="true">▶</span> 发起流程</button>
     </div>

@@ -532,7 +532,7 @@ describe('按现有 upstream 安全 Sync', () => {
     await confirmSync(user)
     expect(requests.syncs).toHaveLength(1)
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await user.click(screen.getByTestId('tab-files'))
     expect(requests.syncs).toHaveLength(1)
     expect(screen.queryByTestId('sync-feedback')).not.toBeInTheDocument()

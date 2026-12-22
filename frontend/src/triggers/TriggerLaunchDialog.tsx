@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
-import { ChatInitialMessageField, ChatInputField, ChatPrompt, ChatZoneField, chatTaskSelection, type ChatLaunchOptions } from '../chats/ChatLaunchFields'
+import { AgentInitialMessageField, AgentInputField, AgentPrompt, AgentZoneField, agentTaskSelection, type AgentLaunchOptions } from '../agents/AgentLaunchFields'
 import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
 import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
@@ -19,10 +19,10 @@ type Draft = CommonDraft & (
 )
 
 function taskDefaults(task: Task): TaskLaunchSnapshot {
-  const { agent, suite, skill, model, thinking } = chatTaskSelection(task)
+  const { harness, suite, skill, model, thinking } = agentTaskSelection(task)
   const fields = { model, thinking, prompt: task.prompt }
-  return agent === 'pi-durable' ? { ...fields, agent }
-    : { ...fields, agent, suite, skill }
+  return harness === 'pi-durable' ? { ...fields, harness }
+    : { ...fields, harness, suite, skill }
 }
 
 function initialDraft(action: BotAction, metadata: TriggerMetadata): Draft {
@@ -112,7 +112,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         const target = metadata.bots.get(botId)?.task_id
         const task = target ? metadata.tasks.get(target) : undefined
         if (!task) return { ...value, botId, launch: undefined }
-        if (!value.launch || (value.launch.agent === 'pi-durable') !== (task.agent === 'pi-durable')) {
+        if (!value.launch || (value.launch.harness === 'pi-durable') !== (task.harness === 'pi-durable')) {
           const launch = taskDefaults(task)
           if (value.launch?.sendInitialMessage === false) launch.sendInitialMessage = false
           return { ...value, botId, launch, zone: value.zone || task.defaultZone || '' }
@@ -122,15 +122,15 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     })
   }
 
-  function changeTask(patch: Partial<ChatLaunchOptions>) {
+  function changeTask(patch: Partial<AgentLaunchOptions>) {
     setDraft(value => {
       if (value.kind !== 'task' || !value.launch) return value
-      const { agent, model, thinking, prompt, sendInitialMessage, ...herdr } = patch
+      const { harness, model, thinking, prompt, sendInitialMessage, ...herdr } = patch
       const common = { model: model ?? value.launch.model, thinking: thinking ?? value.launch.thinking,
         prompt: prompt ?? value.launch.prompt,
         ...(sendInitialMessage !== undefined && { sendInitialMessage: sendInitialMessage ? undefined : false }) }
-      const launch = value.launch.agent === 'pi-durable' ? { ...value.launch, ...common }
-        : { ...value.launch, ...herdr, ...common, agent: agent === 'pi' || agent === 'omp' ? agent : value.launch.agent }
+      const launch = value.launch.harness === 'pi-durable' ? { ...value.launch, ...common }
+        : { ...value.launch, ...herdr, ...common, harness: harness === 'pi' || harness === 'omp' ? harness : value.launch.harness }
       return { ...value, launch }
     })
     setError(null)
@@ -194,10 +194,10 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
         </GroupOptions>}
       </select>
       {kind === 'task' && launch && taskOptions && <>
-        <ChatZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
-        <ChatInitialMessageField value={sendInitialMessage} disabled={busy} onChange={sendInitialMessage => changeTask({ sendInitialMessage })} />
-        {launch.agent === 'pi-durable' ? <>
-          <p>agent：pi-durable</p>
+        <AgentZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
+        <AgentInitialMessageField value={sendInitialMessage} disabled={busy} onChange={sendInitialMessage => changeTask({ sendInitialMessage })} />
+        {launch.harness === 'pi-durable' ? <>
+          <p>harness：pi-durable</p>
           <TaskModelControls value={launch} options={taskOptions} prefix="trigger" disabled={busy} onModel={model => {
             const { notice, ...patch } = changeTaskModel(launch, model, taskOptions)
             changeTask(patch)
@@ -205,13 +205,13 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
           }} onThinking={thinking => changeTask({ thinking })} />
           {notice && <p className="zone-feedback" role="status">{notice}</p>}
         </> : <>
-          <TaskSelectionControls value={launch} options={{ ...taskOptions, agents: taskOptions.agents.filter(agent => agent !== 'pi-durable') }}
+          <TaskSelectionControls value={launch} options={{ ...taskOptions, harnesses: taskOptions.harnesses.filter(harness => harness !== 'pi-durable') }}
             prefix="trigger" disabled={busy} showSkill={sendInitialMessage} notice={notice} onNotice={setNotice} onChange={changeTask} />
           <TaskSuiteControl value={launch} options={taskOptions} prefix="trigger" disabled={busy} onChange={suite => changeTask({ suite })} />
         </>}
         {sendInitialMessage && <>
-          <ChatPrompt id="trigger-task-prompt" value={launch.prompt} disabled={busy} onChange={prompt => changeTask({ prompt })} />
-          <ChatInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
+          <AgentPrompt id="trigger-task-prompt" value={launch.prompt} disabled={busy} onChange={prompt => changeTask({ prompt })} />
+          <AgentInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
         </>}
       </>}
       {kind === 'map' && mapFile && <div className="trigger-run-fields">
@@ -220,7 +220,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
             setDraft(value => value.kind === 'map' ? { ...value, zone: patch.zone ?? value.zone, manager: patch.managerTaskId ?? value.manager,
               input: patch.userInput ?? value.input, parameters: patch.parameters ?? value.parameters } : value)
             setError(null)
-          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.agent === 'pi-durable')} zones={zones ?? []} loading={zones === null}
+          }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')} zones={zones ?? []} loading={zones === null}
           busy={busy} prefix="trigger" requirements={loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.description ?? '' : ''} />
         {loadedMap === null && <p role="status">正在读取 Map 输入要求……</p>}
         {loadedMap && 'error' in loadedMap && <p role="alert">{loadedMap.error}</p>}
@@ -230,8 +230,8 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
             zones={zones ?? []} onChange={zone_id => setMapFile(id, { zone_id })} />} />}
       </div>}
       {kind === 'script' && available && <>
-        <ChatZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
-        <ChatInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
+        <AgentZoneField id="trigger-zone" value={draft.zone} zones={zones} disabled={busy} onChange={zone => common({ zone })} />
+        <AgentInputField id="trigger-initial-input" value={draft.input} disabled={busy} onChange={input => common({ input })} />
         <fieldset className="trigger-script-files" disabled={busy}>
           <legend>文件输入</legend>
           {draft.files.map((file, index) => {

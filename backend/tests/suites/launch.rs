@@ -22,7 +22,7 @@ pub async fn start(config: &herdr_bot::Config, root: &TempDir) -> TestServer {
 
 pub async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
     let reply = post(server, "/api/tasks", json!({"name":name, 
-        "agent":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
+        "harness":"omp", "taskType":"normal", "model":"default", "thinking":"default", "skill":null,
         "prompt":"unchanged", "suite":suite})).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     let reply: Value = serde_json::from_str(&reply.body).unwrap();
@@ -30,21 +30,21 @@ pub async fn save_task(server: &TestServer, suite: &str, name: &str) -> Value {
 }
 
 pub async fn launch_body(server: &TestServer, id: &Value) -> Value {
-    let preview = post(server, "/api/chats/preview", json!({"zone":"owned", "taskId":id})).await;
+    let preview = post(server, "/api/agents/preview", json!({"zone":"owned", "taskId":id})).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let preview: Value = serde_json::from_str(&preview.body).unwrap();
-    json!({"zone":"owned", "taskId":id, "chatNo":preview["chatNo"], "input":"observe publication"})
+    json!({"zone":"owned", "taskId":id, "agentNo":preview["agentNo"], "input":"observe publication"})
 }
 
 pub async fn accept(server: &TestServer, body: Value) -> String {
-    let reply = post(server, "/api/chats", body).await;
+    let reply = post(server, "/api/agents", body).await;
     assert_eq!(reply.status, 202, "{}", reply.body);
     let accepted: Value = serde_json::from_str(&reply.body).unwrap();
-    accepted["id"].as_str().unwrap().to_owned()
+    accepted["launchId"].as_str().unwrap().to_owned()
 }
 
 pub async fn wait_finished(server: &TestServer, id: &str) {
-    let path = format!("/api/chats/{id}");
+    let path = format!("/api/agents/{id}");
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let reply = common::get_over_tcp(server.addr(), &path).await;

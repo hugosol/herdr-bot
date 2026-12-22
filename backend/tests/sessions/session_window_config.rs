@@ -101,13 +101,13 @@ impl WindowServer {
     }
 
     /// 经真 TCP 提交一次完成后关机监听命令。
-    async fn post_monitor(&self, chat: &common::ChatCredentials, selected: bool) -> HttpResponse {
+    async fn post_monitor(&self, agent: &common::AgentCredentials, selected: bool) -> HttpResponse {
         post_json_over_tcp(self.server.addr(), "/api/shutdown/monitor",
-            &json!({"chatId":chat.chat_id,"selected":selected}).to_string()).await
+            &json!({"agentId":agent.agent_id,"selected":selected}).to_string()).await
     }
 
-    async fn post_state(&self, chat: &common::ChatCredentials, value: &str) -> HttpResponse {
-        chat.event(self.server.addr(), "state", Some(json!({"value":value}))).await
+    async fn post_state(&self, agent: &common::AgentCredentials, value: &str) -> HttpResponse {
+        agent.event(self.server.addr(), "state", Some(json!({"value":value}))).await
     }
 
     /// 从一条新的观察连接首帧读取权威关机状态（页面同一条读取路径）。
@@ -137,7 +137,7 @@ fn register(session_id: &str) -> String {
     json!({
         "sessionId": session_id,
         "kind": "register",
-        "data": { "cwd": "C:/work/agent", "agentType":"omp",
+        "data": { "cwd": "C:/work/agent", "harness":"omp",
                     "forkSources":[{"kind":"root","sessionId":session_id}] },
     })
     .to_string()
@@ -247,7 +247,7 @@ async fn configuring_only_the_retention_window_keeps_the_default_online_window()
 ///
 /// 期望值使用独立字面量：age=7 在线、age=8 离线、age=20 维护后仍保留、age=21 维护后清除。
 #[tokio::test]
-async fn explicitly_configured_windows_move_chath_registration_thresholds() {
+async fn explicitly_configured_windows_move_both_registration_thresholds() {
     assert_window_boundaries(
         "[sessions]\nonline_timeout_seconds = 7\noffline_retention_seconds = 13\n",
         7,
@@ -364,12 +364,12 @@ async fn the_configured_online_window_decides_monitoring_eligibility() {
         "[sessions]\nonline_timeout_seconds = 7\noffline_retention_seconds = 13\n",
     )
     .await;
-    let chat = common::ChatCredentials::from_registration(&server.post(&register("sess-late")).await);
-    let working = server.post_state(&chat, "working").await;
+    let agent = common::AgentCredentials::from_registration(&server.post(&register("sess-late")).await);
+    let working = server.post_state(&agent, "working").await;
     assert_eq!(working.status, 200, "状态上报应被接受：{}", working.body);
 
     server.advance(Duration::from_secs(8));
-    let refusal = server.post_monitor(&chat, true).await;
+    let refusal = server.post_monitor(&agent, true).await;
     assert_eq!(
         refusal.status, 409,
         "离线会话不能新增监听（配置的在线有效期是 7 秒）：{}",
@@ -381,16 +381,16 @@ async fn the_configured_online_window_decides_monitoring_eligibility() {
         refusal.body
     );
 
-    // 保留期内的一次普通上报（心跳不改变 agent 状态）之后即可新增。
-    let heartbeat = chat.event(server.server.addr(), "heartbeat", None).await;
+    // 保留期内的一次普通上报（心跳不改变 Session 状态）之后即可新增。
+    let heartbeat = agent.event(server.server.addr(), "heartbeat", None).await;
     assert_eq!(heartbeat.status, 200, "心跳应被接受：{}", heartbeat.body);
-    let accepted = server.post_monitor(&chat, true).await;
+    let accepted = server.post_monitor(&agent, true).await;
     assert_eq!(accepted.status, 200, "刷新后即可新增：{}", accepted.body);
     let receipt: Value = serde_json::from_str(&accepted.body).expect("回执必须是 JSON");
     let shutdown = receipt["shutdown"].clone();
     assert_eq!(
-        shutdown["monitoredChatIds"],
-        json!([chat.chat_id]),
+        shutdown["monitoredAgentIds"],
+        json!([agent.agent_id]),
         "刷新后的新增必须生效：{shutdown}"
     );
 }
@@ -403,14 +403,14 @@ async fn the_configured_online_window_decides_monitoring_eligibility() {
 #[tokio::test]
 async fn the_configured_online_window_blocks_and_then_allows_the_automatic_arrangement() {
     /// 跑同一段时间线：两个成员都新增监听，A 先进入等待用户输入，B 在 t=9 才进入。
-    async fn run(sessions: &str) -> (WindowServer, [common::ChatCredentials; 2]) {
+    async fn run(sessions: &str) -> (WindowServer, [common::AgentCredentials; 2]) {
         let server = WindowServer::start(sessions).await;
-        let a = common::ChatCredentials::from_registration(&server.post(&register("sess-a")).await);
-        let b = common::ChatCredentials::from_registration(&server.post(&register("sess-b")).await);
-        for chat in [&a, &b] {
-            let working = server.post_state(chat, "working").await;
+        let a = common::AgentCredentials::from_registration(&server.post(&register("sess-a")).await);
+        let b = common::AgentCredentials::from_registration(&server.post(&register("sess-b")).await);
+        for agent in [&a, &b] {
+            let working = server.post_state(agent, "working").await;
             assert_eq!(working.status, 200, "状态上报应被接受：{}", working.body);
-            let monitored = server.post_monitor(chat, true).await;
+            let monitored = server.post_monitor(agent, true).await;
             assert_eq!(
                 monitored.status, 200,
                 "在线工作中即可新增：{}",
@@ -433,7 +433,7 @@ async fn the_configured_online_window_blocks_and_then_allows_the_automatic_arran
     // 配置窗口（在线 7 秒）：A 在 t=9 时已离线，因此整组被阻塞，两个成员都还在集合里。
     let (configured, [a, b]) =
         run("[sessions]\nonline_timeout_seconds = 7\noffline_retention_seconds = 13\n").await;
-    let mut monitored_ids = [a.chat_id.as_str(), b.chat_id.as_str()];
+    let mut monitored_ids = [a.agent_id.as_str(), b.agent_id.as_str()];
     monitored_ids.sort_unstable();
     let shutdown = configured.shutdown().await;
     assert_eq!(
@@ -442,7 +442,7 @@ async fn the_configured_online_window_blocks_and_then_allows_the_automatic_arran
         "配置窗口下的离线成员必须阻塞自动触发：{shutdown}"
     );
     assert_eq!(
-        shutdown["monitoredChatIds"],
+        shutdown["monitoredAgentIds"],
         json!(monitored_ids),
         "被阻塞只是不触发，成员不移出：{shutdown}"
     );
@@ -456,7 +456,7 @@ async fn the_configured_online_window_blocks_and_then_allows_the_automatic_arran
         "缺省 10 秒窗口下同一时间线应已满足条件：{shutdown}"
     );
     assert_eq!(
-        shutdown["monitoredChatIds"],
+        shutdown["monitoredAgentIds"],
         json!([]),
         "形成安排即消耗整组监听：{shutdown}"
     );
@@ -586,7 +586,7 @@ impl Panel {
             .post_json(json!({
                 "sessionId": session_id,
                 "kind": "register",
-                "data": { "cwd": "C:/work/agent", "agentType":"omp",
+                "data": { "cwd": "C:/work/agent", "harness":"omp",
                     "forkSources":[{"kind":"root","sessionId":session_id}] },
             }))
             .await;

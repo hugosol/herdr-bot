@@ -36,7 +36,7 @@ const stem = `herdr-bot-${version}-windows-x64`;
 const binaries = ['herdr-bot', 'migrate-chat-names', 'migrate-config', 'migrate-orchestrate-history'];
 const common = [
     ...binaries.map(name => name + '.exe'), 'herdr-bot.toml',
-    'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host',
+    'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host', 'scripts', 'backend',
 ];
 const archives = new Map([
     [`${stem}.zip`, [...common, 'meta-data']],
@@ -64,6 +64,7 @@ try {
     const defaults = join(stage, 'defaults.tar');
     run('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--',
         'herdr-bot.toml', 'setup.toml', 'setup.md', 'docs/GETTING-STARTED.md',
+        'scripts/migrate-agents.py', 'backend/database/002_to_003_agents.sql',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json',
         'meta-data/bots', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/scripts', 'meta-data/docs']);
     run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', defaults], dir);

@@ -17,13 +17,13 @@ Select the [pstack Suite](./meta-data/suites/pstack-grilling-suite-omp/) for an 
 Two [Tasks in this repository](./meta-data/tasks.json) use the same [pstack-grilling-suite](./meta-data/suites/pstack-grilling-suite-omp/suite.json) but start very different conversations:
 
 - **pstack** starts with `grill-with-docs` to work through open questions and record decisions.
-- **对话式架构重构** (interactive architecture refactoring) starts with `improve-codebase-architecture`. Its saved instructions ask the agent to discuss options in the chat instead of generating an HTML report.
+- **对话式架构重构** (interactive architecture refactoring) starts with `improve-codebase-architecture`. Its saved instructions ask the agent to discuss options in the conversation instead of generating an HTML report.
 
 The Suite determines which tools are available. The Task captures how you like to use them.
 
 ### Keep several sessions open
 
-Start a Pi or OMP session in Herdr App or Herdr TUI. Use **chat** to see which sessions are working, find one in its terminal, or resume a past conversation. In **zone**, browse the files and review the Git diff alongside the agent's work.
+Start a Pi or OMP session in Herdr App or Herdr TUI. Use **agent** to see which sessions are working, find one in its terminal, or resume a past conversation. In **zone**, browse the files and review the Git diff alongside the agent's work.
 
 ### Run a routine on demand or on a schedule
 
@@ -45,12 +45,14 @@ Once you've allowed LAN access, open `http://herdr-bot.local:18787/` or use the 
 
 | Primitive | What you control |
 | --- | --- |
-| Task | How to start a session: agent, model, instructions, initial skill and optional Suite. One Task can start many conversations, each called a Chat. |
+| Task | Choose a harness, model, instructions, initial skill and optional Suite. You can launch multiple Agents with one Task. |
+| Agent | A conversation with a persistent identity. Through `connect-bot`, one Agent can group multiple native sessions. Choose a specific session to resume. |
+| Harness | The software that runs an Agent. Choose Pi, OMP or pi-durable to match the Task. |
 | Suite | Which skills, MCP servers and extensions to load for Pi or OMP. Each Suite targets one of the two. |
 | Zone | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
 | Bot | A reusable capability backed by a Task, a TypeScript script or a workflow. Call it on its own or use it as a step. |
 | Scheduler | How Bots work together. Define a workflow as a **Map** of steps, dependencies and handoffs. A Map can call another Map. |
-| Orchestrate | Where you chat with agents and follow workflows. Ask the **chief** to clarify a request, propose a Bot and delegate the work with your approval. |
+| Orchestrate | Where you talk to Agents and follow workflows. Ask the **chief** to clarify a request, propose a Bot and delegate the work with your approval. |
 
 ## Durable orchestration
 
@@ -83,7 +85,7 @@ Extract `herdr-bot-<version>-windows-x64.zip` into an empty folder. Double-click
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, herdr-bot warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up pi-pidgin with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Before starting the new server, upgrade version 1 databases offline with `migrate-orchestrate-history`. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. The update does not convert them or move Tasks. Keep custom hosts in separate files.
+To upgrade, stop all writers and back up the installation. Follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) before applying `herdr-bot-<version>-windows-x64-update.zip`. Neither ZIP ships a local configuration. Only the installer includes `meta-data/`. The update replaces product files and built-in hosts, not your definitions or `.data/`. Before starting the new server, upgrade version 1 databases offline with `migrate-orchestrate-history`. Run `migrate-chat-names` offline to remove naming rules from retained Task and Trigger definitions. Use `migrate-config` for local overrides and Suite declarations you keep. Then use Python 3.11 or later to preview `python scripts/migrate-agents.py --root PATH` on the installation directory. Review the changes and repeat with `--apply` to convert the retained configuration and definitions and upgrade the database to version 3. Startup does not migrate data or move Tasks. Keep custom hosts in separate files.
 
 ### Build on Windows
 
@@ -130,27 +132,27 @@ From the repository root, run:
 .\backend\target\release\herdr-bot.exe --config .\herdr-bot.toml
 ```
 
-Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or agent directories. Before starting a terminal Chat, set `core.chat.toolkit` and the matching `core.chat.agents.omp` or `core.chat.agents.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
+Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set `core.agent.toolkit` and the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [herdr-bot.toml](./herdr-bot.toml) locally.
 
 | To use | Set up |
 | --- | --- |
-| Browser chat in Orchestrate | `auth_file` defaults to `${core.chat.agents.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). Plain chat doesn't require Herdr. |
-| Pi or OMP in a terminal | Install and sign in to the agent you want. Point `core.chat.agents` at its agent directory and `core.chat.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
-| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `core.chat.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
+| Orchestrate in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
+| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [pi-pidgin](https://github.com/hugosol/pi-pidgin) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
+| Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-pidgin/native/durable-workflow.mjs` in pi-pidgin. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#orchestrate-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App. If you still use `[core.herdr]`, record your choice and commands under `core.agent_host` before upgrading.
 
 - **Direct**: set `active = 'direct'` for standalone Pi or OMP terminals without Herdr.
 - **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.
-- **TUI**: set `active = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your agent. Open a Workspace named `bot-playground`.
+- **TUI**: set `active = 'tui'`. Install `herdr` and run `herdr integration install pi` or `herdr integration install omp` for your harness. Open a Workspace named `bot-playground`.
 
 If you use another name, set `workspace_name` to match it exactly.
 
 ### Start your first session
 
 1. Open [herdr-bot](http://127.0.0.1:18787/). In **zone**, choose **登记已有目录** to register a project directory.
-2. In **task**, create a normal Task with your agent and an available model. For a first run, leave the Suite and initial skill empty.
-3. Choose **发起 Chat**, select the Zone, enter your request and click **创建**. Open **chat** for Pi or OMP, or **Orchestrate** for pi-durable.
+2. In **task**, create a normal Task with your harness and an available model. For a first run, leave the Suite and initial skill empty.
+3. Choose **Launch Agent** (**发起 Agent**), select the Zone, enter your request and click **发起**. Open **agent** for Pi or OMP, or **Orchestrate** for pi-durable.
 
 ### Use a Suite
 
@@ -162,6 +164,6 @@ For pstack, run `bun run pstack:build` in pi-pidgin. In `config.toml`, set the p
 
 The pstack Suite also requires [Matt Pocock's skills](https://github.com/mattpocock/skills) and [Oh My Wayfinder](https://github.com/hugosol/oh-my-wayfinder). In `config.toml`, set `features.suite.skills.matt_pocock` and `features.suite.skills.wayfinder` to their respective repository roots.
 
-Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Chat. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.
+Restart the backend after editing TOML. Select **pstack** as the Suite for an OMP Task and launch a new Agent. Use `/skill:setup-pstack` in OMP to configure models for pstack roles.
 
 [Deployment and upgrades](./docs/usage.md) · [Task and Suite reference](./meta-data/docs/usage.md) · [Workflow examples](./docs/example/README.md) · [Glossary](./GLOSSARY.md)

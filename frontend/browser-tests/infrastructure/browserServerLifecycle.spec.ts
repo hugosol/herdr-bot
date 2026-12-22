@@ -28,16 +28,16 @@ async function preparePendingQuery() {
   const gate = path.join(root, 'never-release')
   server = await startServer({ herdr: { behavior: { native_session_gate: { wait_for_file: gate, timeout_ms: 60_000 } } } })
   const zones = await post('/api/zones', { id: 'test/zone', path: root })
-  await post('/api/tasks', { name: 'Pi history browser', agent: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
+  await post('/api/tasks', { name: 'Pi history browser', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })
   return zones.zones[0].id as string
 }
 async function createInPage(page: Page, zone: string) {
   await page.goto(server!.baseURL)
   await page.getByTestId('tab-files').click()
-  await zoneRowFor(page, zone).getByTestId('zone-create-chat').click()
-  const dialog = page.getByTestId('chat-creation-dialog')
-  await dialog.getByTestId('chat-input').fill('/settings')
-  await dialog.getByTestId('chat-create-submit').click()
+  await zoneRowFor(page, zone).getByTestId('zone-launch-agent').click()
+  const dialog = page.getByTestId('agent-launch-dialog')
+  await dialog.getByTestId('agent-input').fill('/settings')
+  await dialog.getByTestId('agent-launch-submit').click()
   return dialog
 }
 
@@ -71,11 +71,11 @@ test('isolated browser server cleanup also stops its pending Herdr query child',
   const zone = await preparePendingQuery()
   const dialog = await createInPage(page, zone)
   const owned = server!
-  // The native report makes the backend verify the launch with agent get.
+  // The native report makes the backend verify the launch with harness get.
   // Leave that child blocked: creation cannot succeed until verification.
   await expect.poll(() => owned.herdrCalls().some(c => c.kind === 'agent_get' && typeof c.pid === 'number')).toBe(true)
   expect(owned.herdrCalls().filter(c => c.kind === 'agent_prompt')).toHaveLength(0)
-  await expect(dialog.getByTestId('chat-create-success')).toHaveCount(0)
+  await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
   // Keep afterEach ownership if cleanup fails; never kill a recycled record PID.
   await owned.cleanup()
   server = null

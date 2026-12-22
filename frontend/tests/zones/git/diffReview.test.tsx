@@ -409,7 +409,7 @@ describe('变更审查 diff：HEAD 到最终本地内容', () => {
     )
     expect(screen.getByTestId('changes-list-scroll').scrollTop).toBe(180)
 
-    await user.click(screen.getByTestId('tab-sessions'))
+    await user.click(screen.getByTestId('tab-agent'))
     await user.click(screen.getByTestId('tab-files'))
     await waitFor(() =>
       expect(screen.getByTestId('diff-view')).toHaveAttribute(
@@ -491,7 +491,7 @@ describe('自定义比较', () => {
       await user.click(await dialog.findByText(option))
     }
     const returnToZone = async () => {
-      await user.click(screen.getByTestId('tab-sessions'))
+      await user.click(screen.getByTestId('tab-agent'))
       await user.click(screen.getByTestId('tab-files'))
     }
     await user.click(screen.getByRole('button', { name: /^目标/ }))

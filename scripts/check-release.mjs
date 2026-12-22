@@ -34,9 +34,11 @@ test('standalone Windows install and in-place upgrade', async t => {
     assert.deepEqual(entries('-update'), installation.filter(name => !name.startsWith('meta-data/')));
     execFileSync(tar, ['-xf', archive('')], { cwd: dir });
     assert.deepEqual(readdirSync(dir).sort(), [
-        'GETTING-STARTED.md', 'agent-host', 'herdr-bot.exe', 'herdr-bot.toml', 'lib',
-        'meta-data', 'migrate-chat-names.exe', 'migrate-config.exe', 'migrate-orchestrate-history.exe', 'setup.md', 'setup.toml', 'static',
+        'GETTING-STARTED.md', 'agent-host', 'backend', 'herdr-bot.exe', 'herdr-bot.toml', 'lib',
+        'meta-data', 'migrate-chat-names.exe', 'migrate-config.exe', 'migrate-orchestrate-history.exe', 'scripts', 'setup.md', 'setup.toml', 'static',
     ]);
+    assert.deepEqual(files(join(dir, 'scripts')), ['migrate-agents.py']);
+    assert.deepEqual(files(join(dir, 'backend')), [join('database', '002_to_003_agents.sql')]);
     const system = read('herdr-bot.toml');
     assert.match(system, /^local_file = "config\.toml"$/m);
     assert.match(system, /^static_directory = "\$\{core\.roots\.project\}\/static"/m);

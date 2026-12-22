@@ -4,12 +4,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { RunLaunchForm } from '../../src/workflow/launch/RunLaunchForm'
 import type { Task } from '../../src/controllers/taskController'
 
-const options = { agents: ['omp', 'pi', 'pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] }
-const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(agent =>
+const options = { harnesses: ['omp', 'pi', 'pi-durable'], models: ['default'], thinking: {}, skills: [], suites: [] }
+const tasks: Task[] = (['omp', 'pi', 'pi-durable'] as const).flatMap(harness =>
   (['normal', 'manager', 'chief'] as const).map(taskType => ({
-    id: `${agent}-${taskType}`, name: `${agent} ${taskType}`, agent, taskType,
+    id: `${harness}-${taskType}`, name: `${harness} ${taskType}`, harness, taskType,
     model: 'default', thinking: 'default', skill: null, prompt: '',
-  }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', agent: 'pi-durable', taskType: 'manager',
+  }))).concat([{ id: 'pi-durable-manager-2', name: 'pi-durable manager 2', harness: 'pi-durable', taskType: 'manager',
     model: 'default', thinking: 'default', skill: null, prompt: '' }])
 
 function response(body: unknown): Response {
@@ -88,7 +88,7 @@ it('fills loaded Map defaults without replacing selections or refilling cleared 
   expect(zone).toHaveValue('')
 })
 
-it('AH19 lists every agent’s manager Tasks only and sends the selected Pi manager unchanged to preflight and launch', async () => {
+it('AH19 lists every harness’s manager Tasks only and sends the selected Pi manager unchanged to preflight and launch', async () => {
   const user = userEvent.setup()
   const calls: { url: string; body: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

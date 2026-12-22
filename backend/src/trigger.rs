@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{value::RawValue, Value};
 
-use crate::{AppState, chats::{self, ChatLaunchEffect, ChatLaunchFallback, messaging}, runs::{self, map_launch, preflight::RunPreflightRequest, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
+use crate::{AppState, agents::{self, HarnessStartOutcome, AgentLaunchFallback, messaging}, runs::{self, map_launch, preflight::RunPreflightRequest, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
 
 pub use clock::{Clock, ClockSample};
 pub use runtime::{start, start_with_clock};
@@ -92,7 +92,7 @@ struct CallBot {
 enum TaskLaunchSnapshot {
     #[cfg(windows)]
     Chief(crate::pi_durable::ChiefLaunchSnapshot),
-    Herdr(chats::ChatLaunchSnapshot),
+    Herdr(agents::AgentLaunchSnapshot),
 }
 
 #[derive(Deserialize)]
@@ -125,7 +125,7 @@ struct MatchDefinition {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FallbackMatch {
-    ChatLaunch(ChatLaunchFallback),
+    AgentLaunch(AgentLaunchFallback),
     MapLaunch(map_launch::Fallback),
     Message(messaging::MessageFallback),
     Script(crate::runs::scripts::ScriptFallback),
@@ -134,7 +134,7 @@ enum FallbackMatch {
 impl MatchDefinition {
     fn parse(&self) -> Result<FallbackMatch, &'static str> {
         match self.domain.as_str() {
-            "chat" => ChatLaunchFallback::parse(&self.error).map(FallbackMatch::ChatLaunch)
+            "agent" => AgentLaunchFallback::parse(&self.error).map(FallbackMatch::AgentLaunch)
                 .or_else(|| messaging::MessageFallback::parse(&self.error).map(FallbackMatch::Message))
                 .ok_or("fallback-error-not-allowed"),
             "map" => map_launch::Fallback::parse(&self.error).map(FallbackMatch::MapLaunch).ok_or("fallback-error-not-allowed"),
@@ -182,8 +182,8 @@ impl Action {
                 }
             }
             Action::SendMessage { target, .. } => {
-                if let messaging::Target::Chat { chat_id } = target && chat_id.trim().is_empty() {
-                    return Err("chat-id-required");
+                if let messaging::Target::Agent { agent_id } = target && agent_id.trim().is_empty() {
+                    return Err("agent-id-required");
                 }
             }
         }
@@ -248,15 +248,15 @@ impl ActionError {
     }
 }
 
-impl From<chats::ChatPreparationError> for ActionError {
-    fn from(error: chats::ChatPreparationError) -> Self {
-        use chats::Error;
+impl From<agents::AgentPreparationError> for ActionError {
+    fn from(error: agents::AgentPreparationError) -> Self {
+        use agents::Error;
         match error.0 {
             Error::Invalid(code, message) | Error::Internal(code, message) => Self::new(code, message),
             Error::Task(error, _) => Self::new(error.code(), error.message()),
             Error::Zone(error) => Self::new(error.code(), error.message()),
             Error::Browse(error) => Self::new(error.code(), error.message()),
-            _ => Self::new("chat-preparation-rejected", "无法准备 Trigger Chat。"),
+            _ => Self::new("agent-preparation-rejected", "无法准备 Trigger Agent。"),
         }
     }
 }
@@ -273,7 +273,7 @@ impl From<runs::RunError> for ActionError {
 }
 
 enum PreparedCall<'a> {
-    Task(chats::BotChat, Option<&'a chats::ChatLaunchSnapshot>),
+    Task(agents::BotAgent, Option<&'a agents::AgentLaunchSnapshot>),
     #[cfg(windows)]
     Chief(crate::pi_durable::PreparedLaunch),
     Map(String, RunPreflightRequest),
@@ -305,7 +305,7 @@ impl CallBot {
             return Err(ActionError::new("manager-task-id-not-applicable", "只有 Map 型 Bot 接受管理者 Task。"));
         }
         if self.task_launch.is_some() && bot.task_id.is_none() {
-            return Err(ActionError::new("task-launch-not-applicable", "只有 Task 型 Bot 接受 Chat 发起选项。"));
+            return Err(ActionError::new("task-launch-not-applicable", "只有 Task 型 Bot 接受 Agent 发起选项。"));
         }
         if !self.parameters.is_empty() && bot.map_file.is_none() {
             return Err(ActionError::new("parameters-unsupported", "只有 Map 型 Bot 接受命名参数。"));
@@ -344,21 +344,21 @@ impl CallBot {
         if edited && self.task_launch.is_none() {
             return Err(ActionError::new("task-launch-required", "修改 Task 型 Bot 的动作时必须保存完整的发起选项。"));
         }
-        use crate::tasks::{Agent, TaskType};
+        use crate::tasks::{Harness, TaskType};
         let task = state.tasks.get(&task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
-        let native_chief = task.task_type == TaskType::Chief && task.agent == Agent::PiDurable;
+        let native_chief = task.task_type == TaskType::Chief && task.harness == Harness::PiDurable;
         let input = if send_initial_message { self.input.clone() } else { String::new() };
-        let chat = chats::BotChat { task, zone: self.zone_id.clone(), input, files };
-        let snapshot_mismatch = || ActionError::new("task-launch-agent-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
+        let agent = agents::BotAgent { task, zone: self.zone_id.clone(), input, files };
+        let snapshot_mismatch = || ActionError::new("task-launch-harness-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
         match self.task_launch.as_ref() {
             #[cfg(windows)]
-            Some(TaskLaunchSnapshot::Chief(snapshot)) if native_chief => crate::pi_durable::prepare_chief_bot(state, chat, Some(snapshot)).await
+            Some(TaskLaunchSnapshot::Chief(snapshot)) if native_chief => crate::pi_durable::prepare_chief_bot(state, agent, Some(snapshot)).await
                 .map(PreparedCall::Chief).map_err(Into::into),
             #[cfg(windows)]
-            None if native_chief => crate::pi_durable::prepare_chief_bot(state, chat, None).await
+            None if native_chief => crate::pi_durable::prepare_chief_bot(state, agent, None).await
                 .map(PreparedCall::Chief).map_err(Into::into),
-            Some(TaskLaunchSnapshot::Herdr(snapshot)) if !native_chief => Ok(PreparedCall::Task(chat, Some(snapshot))),
-            None if !native_chief => Ok(PreparedCall::Task(chat, None)),
+            Some(TaskLaunchSnapshot::Herdr(snapshot)) if !native_chief => Ok(PreparedCall::Task(agent, Some(snapshot))),
+            None if !native_chief => Ok(PreparedCall::Task(agent, None)),
             _ => Err(snapshot_mismatch()),
         }
     }
@@ -372,7 +372,7 @@ impl Action {
                 .map_err(|error| ActionError::new(error.code(), error.message())),
         };
         match call.prepare(state, edited).await? {
-            PreparedCall::Task(chat, snapshot) => chat.validate(state, snapshot).await.map_err(Into::into),
+            PreparedCall::Task(agent, snapshot) => agent.validate(state, snapshot).await.map_err(Into::into),
             #[cfg(windows)]
             PreparedCall::Chief(_) => crate::pi_durable::validate_chief_runtime(state).map_err(Into::into),
             PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map(drop).map_err(Into::into),
@@ -409,7 +409,7 @@ impl ActionDiagnostic<'_> {
     fn map_result(&self, result: Result<runs::RootLaunch, runs::RunError>) -> Option<FallbackMatch> {
         let (run, outcome, effect, reason, candidate) = match &result {
             Ok(launch) => match &launch.outcome {
-                Ok(()) => (launch.id.as_str(), "map-manager-launch-confirmed", ChatLaunchEffect::Started, "-", None),
+                Ok(()) => (launch.id.as_str(), "map-manager-launch-confirmed", HarnessStartOutcome::Started, "-", None),
                 Err(error) => (launch.id.as_str(), "map-launch-failed", error.effect(), error.code(), error.fallback_candidate()),
             },
             Err(error) => {
@@ -420,7 +420,7 @@ impl ActionDiagnostic<'_> {
                     runs::RunError::Preflight(_) => ("-", "run-preflight-rejected"),
                     _ => ("-", "run-preparation-failed"),
                 };
-                (run, "map-preparation-rejected", ChatLaunchEffect::NotStarted, reason, None)
+                (run, "map-preparation-rejected", HarnessStartOutcome::NotStarted, reason, None)
             }
         };
         let name = candidate.map_or("-", map_launch::Fallback::name);
@@ -429,17 +429,17 @@ impl ActionDiagnostic<'_> {
         candidate.map(FallbackMatch::MapLaunch)
     }
 
-    fn stop(&self, outcome: &str, effect: ChatLaunchEffect, creation_id: Option<&str>) -> Option<FallbackMatch> {
-        self.record(outcome, effect, creation_id, None, "-");
+    fn stop(&self, outcome: &str, effect: HarnessStartOutcome, launch_id: Option<&str>) -> Option<FallbackMatch> {
+        self.record(outcome, effect, launch_id, None, "-");
         None
     }
 
-    fn record(&self, outcome: &str, effect: ChatLaunchEffect, creation_id: Option<&str>, candidate: Option<ChatLaunchFallback>, reason: &str) {
-        let name = candidate.map_or("-", ChatLaunchFallback::name);
+    fn record(&self, outcome: &str, effect: HarnessStartOutcome, launch_id: Option<&str>, candidate: Option<AgentLaunchFallback>, reason: &str) {
+        let name = candidate.map_or("-", AgentLaunchFallback::name);
         // Only identities, stable outcome codes and the domain effect are logged.
         // Host replies and input/path payloads can contain credentials.
-        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} domain=chat reason={reason} fallback_candidate={name} creation={}",
-            self.rule, self.condition, self.ordinal, self.target_kind, self.target, creation_id.unwrap_or("-"));
+        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} domain=agent reason={reason} fallback_candidate={name} launch={}",
+            self.rule, self.condition, self.ordinal, self.target_kind, self.target, launch_id.unwrap_or("-"));
     }
 }
 
@@ -458,7 +458,7 @@ async fn execute(state: AppState, id: &str, chain: &ActionChain, condition: Invo
             }
             (Some(_), Some(_)) => "next-error-mismatch",
         };
-        let mut latest = state.triggers.latest_chat_launches.lock().await;
+        let mut latest = state.triggers.latest_agent_launches.lock().await;
         if launches.is_empty() { latest.remove(id); }
         else { latest.insert(id.to_owned(), launches.into()); }
         drop(latest);
@@ -474,7 +474,7 @@ async fn execute_action(
         Action::CallBot(call) => call,
         Action::SendMessage { target, input } => {
             let (target_kind, identity) = match target {
-                messaging::Target::Chat { chat_id } => ("chat_id", chat_id.as_str()),
+                messaging::Target::Agent { agent_id } => ("agent_id", agent_id.as_str()),
                 messaging::Target::CurrentChief => ("recipient", "current_chief"),
             };
             let (outcome, reason, candidate) = match messaging::send(state, target, input).await {
@@ -485,7 +485,7 @@ async fn execute_action(
                 }
             };
             let name = candidate.map_or("-", messaging::MessageFallback::name);
-            eprintln!("[trigger] rule={id} condition={condition} action={ordinal} {target_kind}={identity:?} outcome={outcome} domain=chat reason={reason} fallback_candidate={name}");
+            eprintln!("[trigger] rule={id} condition={condition} action={ordinal} {target_kind}={identity:?} outcome={outcome} domain=agent reason={reason} fallback_candidate={name}");
             return candidate.map(FallbackMatch::Message);
         }
     };
@@ -495,16 +495,16 @@ async fn execute_action(
     };
     let prepared = match call.prepare(state, false).await {
         Ok(prepared) => prepared,
-        Err(error) => return diagnostic.stop(error.code, ChatLaunchEffect::NotStarted, None),
+        Err(error) => return diagnostic.stop(error.code, HarnessStartOutcome::NotStarted, None),
     };
-    let (chat, snapshot) = match prepared {
-        PreparedCall::Task(chat, snapshot) => (chat, snapshot),
+    let (agent, snapshot) = match prepared {
+        PreparedCall::Task(agent, snapshot) => (agent, snapshot),
         #[cfg(windows)]
         PreparedCall::Chief(launch) => return match crate::pi_durable::launch_chief_bot(state, launch).await {
-            Ok(chat_id) => diagnostic.stop("chat-launch-confirmed", ChatLaunchEffect::Started, Some(&chat_id)),
+            Ok(agent_id) => diagnostic.stop("agent-launch-confirmed", HarnessStartOutcome::Started, Some(&agent_id)),
             Err(error) => {
-                diagnostic.record("chat-launch-failed", error.effect, error.chat_id.as_deref(), error.fallback, error.reason);
-                error.fallback.map(FallbackMatch::ChatLaunch)
+                diagnostic.record("agent-launch-failed", error.effect, error.agent_id.as_deref(), error.fallback, error.reason);
+                error.fallback.map(FallbackMatch::AgentLaunch)
             }
         },
         PreparedCall::Map(map, input) => return diagnostic.map_result(runs::start_map(state, map, input, id).await),
@@ -512,23 +512,23 @@ async fn execute_action(
             return execute_script(state, diagnostic, script, zone, input, files).await;
         }
     };
-    let launch = match chat.launch(state.clone(), snapshot).await {
+    let launch = match agent.launch(state.clone(), snapshot).await {
         Ok(launch) => launch,
         Err(error) => {
             let error = ActionError::from(error);
-            diagnostic.record("chat-preparation-rejected", ChatLaunchEffect::NotStarted, None, None,
+            diagnostic.record("agent-preparation-rejected", HarnessStartOutcome::NotStarted, None, None,
                 if error.code == "durable-execution-unsupported" { error.code } else { "-" });
             return None;
         }
     };
-    launches.push(launch.view.id.clone());
-    let creation_id = launches.last().unwrap();
+    launches.push(launch.view.launch_id.clone());
+    let launch_id = launches.last().unwrap();
     match launch.finish().await {
-        Ok(()) => diagnostic.stop("chat-launch-confirmed", ChatLaunchEffect::Started, Some(creation_id)),
+        Ok(()) => diagnostic.stop("agent-launch-confirmed", HarnessStartOutcome::Started, Some(launch_id)),
         Err(error) => {
             let candidate = error.fallback_candidate();
-            diagnostic.record("chat-launch-failed", error.effect(), Some(creation_id), candidate, error.diagnostic_code());
-            candidate.map(FallbackMatch::ChatLaunch)
+            diagnostic.record("agent-launch-failed", error.effect(), Some(launch_id), candidate, error.diagnostic_code());
+            candidate.map(FallbackMatch::AgentLaunch)
         }
     }
 }

@@ -104,20 +104,20 @@ fn history_connection(dir: &Path) -> rusqlite::Connection {
 pub fn seed_history(dir: &Path, catalog: serde_json::Value) {
     let mut db = history_connection(dir);
     let tx = db.transaction().unwrap();
-    tx.execute_batch("DELETE FROM sessions; DELETE FROM chats;").unwrap();
+    tx.execute_batch("DELETE FROM sessions; DELETE FROM agents;").unwrap();
     let data = catalog.to_string();
     tx.execute(
-        "INSERT INTO chats (chat_id, title, memo, root_agent_type, root_session_id, first_recorded_at)
-         SELECT value ->> 'chatId', value ->> 'title', value ->> 'memo',
-                value ->> '$.root.agentType', value ->> '$.root.sessionId', value ->> 'firstRecordedAt'
-         FROM json_each(?1, '$.chats') ORDER BY key",
+        "INSERT INTO agents (agent_id, title, memo, root_harness, root_session_id, first_recorded_at)
+         SELECT value ->> 'agentId', value ->> 'title', value ->> 'memo',
+                value ->> '$.root.harness', value ->> '$.root.sessionId', value ->> 'firstRecordedAt'
+         FROM json_each(?1, '$.agents') ORDER BY key",
         [&data],
     )
     .unwrap();
     tx.execute(
-        "INSERT INTO sessions (agent_type, session_id, chat_id, cwd, session_name, launch_title,
+        "INSERT INTO sessions (harness, session_id, agent_id, cwd, session_name, launch_title,
                                session_file, startup_identity_path, source_task_id, launch_options, first_recorded_at)
-         SELECT value ->> 'agentType', value ->> 'sessionId', value ->> 'chatId', value ->> 'cwd',
+         SELECT value ->> 'harness', value ->> 'sessionId', value ->> 'agentId', value ->> 'cwd',
                 value ->> 'sessionName', value ->> 'launchTitle', value ->> 'sessionFile',
                 value ->> 'startupIdentityPath', value ->> 'sourceTaskId', value ->> 'launchOptions',
                 value ->> 'firstRecordedAt'
@@ -148,14 +148,14 @@ pub fn history_snapshot(dir: &Path) -> serde_json::Value {
         Value::Array(entries)
     };
     let mut snapshot = json!({"version":1});
-    snapshot["chats"] = rows(
-        "SELECT json_object('chatId', chat_id, 'title', title, 'memo', memo,
-             'root', CASE WHEN root_agent_type IS NOT NULL THEN
-                 json_object('agentType', root_agent_type, 'sessionId', root_session_id) END,
-             'firstRecordedAt', first_recorded_at) FROM chats ORDER BY rowid",
+    snapshot["agents"] = rows(
+        "SELECT json_object('agentId', agent_id, 'title', title, 'memo', memo,
+             'root', CASE WHEN root_harness IS NOT NULL THEN
+                 json_object('harness', root_harness, 'sessionId', root_session_id) END,
+             'firstRecordedAt', first_recorded_at) FROM agents ORDER BY rowid",
     );
     snapshot["sessions"] = rows(
-        "SELECT json_object('agentType', agent_type, 'sessionId', session_id, 'chatId', chat_id,
+        "SELECT json_object('harness', harness, 'sessionId', session_id, 'agentId', agent_id,
              'cwd', cwd, 'sessionName', session_name, 'launchTitle', launch_title,
              'sessionFile', session_file, 'startupIdentityPath', startup_identity_path,
              'sourceTaskId', source_task_id, 'launchOptions', json(launch_options),
@@ -176,7 +176,7 @@ impl HistoryWriteBlock {
 
     fn set_blocked(db: &mut rusqlite::Connection, blocked: bool) {
         let tx = db.transaction().unwrap();
-        for table in ["chats", "sessions"] {
+        for table in ["agents", "sessions"] {
             for operation in ["INSERT", "UPDATE", "DELETE"] {
                 let sql = if blocked {
                     format!(
@@ -585,45 +585,45 @@ pub async fn post_operation(app: axum::Router, name: &str) -> (axum::http::Statu
 pub async fn report_ready(
     server: &TestServer,
     herdr: &HerdrFixture,
-    agent: &str,
+    harness: &str,
     cwd: &str,
     id: &str,
     file: Option<&Path>,
-) -> ChatCredentials {
-    let data = launch_report_data(herdr, agent, cwd, file);
-    let identity = report_launch(server, herdr, agent, cwd, id, file, "launch_identity").await;
+) -> AgentCredentials {
+    let data = launch_report_data(herdr, harness, cwd, file);
+    let identity = report_launch(server, herdr, harness, cwd, id, file, "launch_identity").await;
     assert_eq!(identity.status, 200, "launch_identity: {}", identity.body);
-    let chat = herdr.register_input(server.addr(), id, &data).await;
-    let ready = report_launch(server, herdr, agent, cwd, id, file, "launch_ready").await;
+    let agent = herdr.register_input(server.addr(), id, &data).await;
+    let ready = report_launch(server, herdr, harness, cwd, id, file, "launch_ready").await;
     assert_eq!(ready.status, 200, "launch_ready: {}", ready.body);
-    chat
+    agent
 }
 
-pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> ChatCredentials {
-    let chat = ChatCredentials::register(
+pub async fn register_launch(addr: SocketAddr, id: &str, report: &serde_json::Value) -> AgentCredentials {
+    let agent = AgentCredentials::register(
         addr,
         id,
         serde_json::json!({
-            "cwd":report["cwd"],"agentType":report["agentType"],"pid":report["pid"],"sessionFile":report["sessionFile"],
+            "cwd":report["cwd"],"harness":report["harness"],"pid":report["pid"],"sessionFile":report["sessionFile"],
             "launch":{"launchId":report["launchId"]},
         }),
     )
     .await;
-    let confirmation = chat.event(addr, "heartbeat", None).await;
+    let confirmation = agent.event(addr, "heartbeat", None).await;
     assert_eq!(confirmation.status, 200, "{}", confirmation.body);
-    chat
+    agent
 }
 
-pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture, agent: &str, cwd: &str, id: &str) {
+pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture, harness: &str, cwd: &str, id: &str) {
     assert!(wait_until(Duration::from_secs(5), || herdr.path().join("started.jsonl").is_file()).await);
-    let report = launch_report_data(herdr, agent, cwd, None);
+    let report = launch_report_data(herdr, harness, cwd, None);
     for kind in ["launch_identity", "launch_ready"] {
         let body = serde_json::json!({"kind":kind,"sessionId":id,"data":report});
         let response = post_json_over_tcp(addr, "/api/sessions/events", &body.to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
     let register = serde_json::json!({"kind":"register", "sessionId":id, "data":{
-        "cwd":cwd, "agentType":agent, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
+        "cwd":cwd, "harness":harness, "pid":report["pid"], "forkSources":[{"kind":"root","sessionId":id}],
         "launch":{"launchId":report["launchId"]},
     }});
     let response = post_json_over_tcp(addr, "/api/sessions/events", &register.to_string()).await;
@@ -636,23 +636,23 @@ pub async fn report_history_write_failure(addr: SocketAddr, herdr: &HerdrFixture
 pub async fn report_launch(
     server: &TestServer,
     herdr: &HerdrFixture,
-    agent: &str,
+    harness: &str,
     cwd: &str,
     id: &str,
     file: Option<&Path>,
     kind: &str,
 ) -> HttpResponse {
-    let data = launch_report_data(herdr, agent, cwd, file);
+    let data = launch_report_data(herdr, harness, cwd, file);
     let body = serde_json::json!({"kind":kind,"sessionId":id,"data":data});
     post_json_over_tcp(server.addr(), "/api/sessions/events", &body.to_string()).await
 }
 
-fn launch_report_data(herdr: &HerdrFixture, agent: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
+fn launch_report_data(herdr: &HerdrFixture, harness: &str, cwd: &str, file: Option<&Path>) -> serde_json::Value {
     let records = read_json_lines(&herdr.path().join("tab-launches.jsonl"));
     let launch = records.last().expect("fixture launch correlation");
     let started = read_json_lines(&herdr.path().join("started.jsonl"));
-    let process = started.iter().find(|entry| entry["pane_id"] == launch["pane"]).expect("fixture agent process");
-    serde_json::json!({"launchId":launch["launch"],"agentType":agent,
+    let process = started.iter().find(|entry| entry["pane_id"] == launch["pane"]).expect("fixture harness process");
+    serde_json::json!({"launchId":launch["launch"],"harness":harness,
         "cwd":cwd,"pid":process["pid"],"sessionFile":file})
 }
 
@@ -823,12 +823,12 @@ pub fn launch_commit_path(preview: &HttpResponse) -> String {
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChatCredentials {
-    pub chat_id: String,
+pub struct AgentCredentials {
+    pub agent_id: String,
     pub token: String,
 }
 
-impl ChatCredentials {
+impl AgentCredentials {
     pub fn from_registration(response: &HttpResponse) -> Self {
         if response.status != 200 {
             let error: serde_json::Value = serde_json::from_str(&response.body).unwrap_or_default();
@@ -852,65 +852,65 @@ impl ChatCredentials {
     }
 
     fn headers(&self) -> String {
-        format!("x-herdr-chat-id: {}\r\nAuthorization: Bearer {}\r\n", self.chat_id, self.token)
+        format!("x-herdr-agent-id: {}\r\nAuthorization: Bearer {}\r\n", self.agent_id, self.token)
     }
 
     pub async fn event(&self, addr: SocketAddr, kind: &str, data: Option<serde_json::Value>) -> HttpResponse {
-        let mut body = serde_json::json!({"kind":kind, "chatId":self.chat_id});
+        let mut body = serde_json::json!({"kind":kind, "agentId":self.agent_id});
         if let Some(data) = data {
             body["data"] = data;
         }
         self.request(addr, "POST", "/api/sessions/events", Some(&body.to_string())).await
     }
 
-    pub fn selection(&self, session_id: &str, agent_type: &str) -> serde_json::Value {
-        chat_selection(&self.chat_id, session_id, agent_type)
+    pub fn selection(&self, session_id: &str, harness: &str) -> serde_json::Value {
+        agent_selection(&self.agent_id, session_id, harness)
     }
 }
 
-pub async fn register_working_monitor(addr: SocketAddr, native_id: &str, agent_type: &str) -> ChatCredentials {
+pub async fn register_working_monitor(addr: SocketAddr, native_id: &str, harness: &str) -> AgentCredentials {
     use serde_json::json;
-    let chat = ChatCredentials::register(addr, native_id, json!({"cwd":"C:/current","agentType":agent_type})).await;
-    let state = chat.event(addr, "state", Some(json!({"value":"working"}))).await;
+    let agent = AgentCredentials::register(addr, native_id, json!({"cwd":"C:/current","harness":harness})).await;
+    let state = agent.event(addr, "state", Some(json!({"value":"working"}))).await;
     assert_eq!(state.status, 200, "{}", state.body);
     let monitor =
-        post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"chatId":chat.chat_id,"selected":true}).to_string())
+        post_json_over_tcp(addr, "/api/shutdown/monitor", &json!({"agentId":agent.agent_id,"selected":true}).to_string())
             .await;
     assert_eq!(monitor.status, 200, "{}", monitor.body);
-    chat
+    agent
 }
 
-pub fn chat_selection(chat_id: &str, session_id: &str, agent_type: &str) -> serde_json::Value {
-    serde_json::json!({"chatId":chat_id, "sessionId":session_id, "agentType":agent_type})
+pub fn agent_selection(agent_id: &str, session_id: &str, harness: &str) -> serde_json::Value {
+    serde_json::json!({"agentId":agent_id, "sessionId":session_id, "harness":harness})
 }
 
 impl HerdrFixture {
-    pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> ChatCredentials {
-        let chat = ChatCredentials::register(
+    pub async fn register_input(&self, addr: SocketAddr, id: &str, data: &serde_json::Value) -> AgentCredentials {
+        let agent = AgentCredentials::register(
             addr,
             id,
             serde_json::json!({
-                "cwd":data["cwd"], "agentType":data["agentType"], "pid":data["pid"], "sessionFile":data["sessionFile"],
+                "cwd":data["cwd"], "harness":data["harness"], "pid":data["pid"], "sessionFile":data["sessionFile"],
                 "launch":{"launchId":data["launchId"]},
                 "inputPort": self.receiver.as_ref().unwrap().addr().port(),
             }),
         )
         .await;
-        let receipt = serde_json::json!({"sessionId":id,"chatId":chat.chat_id,"token":chat.token});
+        let receipt = serde_json::json!({"sessionId":id,"agentId":agent.agent_id,"token":agent.token});
         use std::io::Write;
         fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.path().join("chat-registrations.jsonl"))
+            .open(self.path().join("agent-registrations.jsonl"))
             .unwrap()
             .write_all(format!("{receipt}\n").as_bytes())
             .unwrap();
-        assert_eq!(chat.event(addr, "heartbeat", None).await.status, 200);
-        chat
+        assert_eq!(agent.event(addr, "heartbeat", None).await.status, 200);
+        agent
     }
 
-    pub fn chat_registration(&self, session_id: &str) -> ChatCredentials {
-        read_json_lines(&self.path().join("chat-registrations.jsonl"))
+    pub fn agent_registration(&self, session_id: &str) -> AgentCredentials {
+        read_json_lines(&self.path().join("agent-registrations.jsonl"))
             .into_iter()
             .rev()
             .find(|row| row["sessionId"] == session_id)
@@ -1008,8 +1008,8 @@ impl OpenJsonRequest {
         Self::submit_with_headers(addr, path, body, "").await
     }
 
-    pub async fn submit_authenticated(addr: SocketAddr, path: &str, body: &str, chat: &ChatCredentials) -> Self {
-        Self::submit_with_headers(addr, path, body, &chat.headers()).await
+    pub async fn submit_authenticated(addr: SocketAddr, path: &str, body: &str, agent: &AgentCredentials) -> Self {
+        Self::submit_with_headers(addr, path, body, &agent.headers()).await
     }
 
     async fn submit_with_headers(addr: SocketAddr, path: &str, body: &str, headers: &str) -> Self {

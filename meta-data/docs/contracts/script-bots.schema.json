@@ -38,7 +38,7 @@
         "autoApproved": {"const": true}, "approved": {"type": "boolean"}, "approvalSource": {"enum": ["auto", null]}, "autoClose": {"const": false}, "endNode": {"const": false}, "lifecycle": {"$ref": "#/$defs/lifecycle"}
       }
     },
-    "chat_reference": {
+    "agent_reference": {
       "type": "object", "additionalProperties": false, "required": ["sessionId", "workspaceId", "tabId", "paneId", "agentName"],
       "properties": {"sessionId": {"$ref": "#/$defs/nonempty"}, "workspaceId": {"$ref": "#/$defs/nonempty"}, "tabId": {"$ref": "#/$defs/nonempty"}, "paneId": {"$ref": "#/$defs/nonempty"}, "agentName": {"$ref": "#/$defs/nonempty"}}
     },
@@ -49,7 +49,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/nonempty"}, "type": {"const": "report"}, "at": {"type": "integer", "minimum": 0},
         "runId": {"$ref": "#/$defs/nonempty"}, "nodeId": {"$ref": "#/$defs/nonempty"}, "executionId": {"$ref": "#/$defs/nonempty"},
-        "from": {"type": "null"}, "source": {"$ref": "#/$defs/script_source"}, "to": {"$ref": "#/$defs/chat_reference"},
+        "from": {"type": "null"}, "source": {"$ref": "#/$defs/script_source"}, "to": {"$ref": "#/$defs/agent_reference"},
         "body": {"type": "string"}, "canComplete": {"type": "boolean"}, "outputs": {"type": "array", "items": {"$ref": "#/$defs/resolved_file"}}
       }
     },
@@ -103,10 +103,10 @@
     },
     "task_configuration": {
       "type": "object", "additionalProperties": false,
-      "required": ["id", "name", "agent", "taskType", "model", "thinking", "skill", "prompt"],
+      "required": ["id", "name", "harness", "taskType", "model", "thinking", "skill", "prompt"],
       "properties": {
         "id": {"$ref": "#/$defs/nonempty"}, "name": {"type": "string"}, "group": {"type": ["string", "null"]},
-        "agent": {"enum": ["omp", "pi"]}, "taskType": {"const": "normal"},
+        "harness": {"enum": ["omp", "pi"]}, "taskType": {"const": "normal"},
         "model": {"type": "string"}, "thinking": {"type": "string"}, "skill": {"type": ["string", "null"]},
         "prompt": {"type": "string"}, "suite": {"type": ["string", "null"]},
         "defaultZone": {"type": ["string", "null"]}
