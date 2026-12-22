@@ -65,6 +65,16 @@
   .task-toolbar .work-actions { gap: 8px; }
   .task-toolbar .nier-button { padding-inline: 6px; }
 }
+.tasks .dock-feedback { overflow-wrap: anywhere; }
+.tasks .task-issues { padding-block: 0; }
+.task-issues > summary { cursor: pointer; padding-block: 0.75rem; font-weight: 600; }
+.task-issues ul { list-style: none; margin: 0; padding: 0 0 0.75rem; color: var(--task-ink); }
+.task-issues li + li { margin-top: 10px; }
+.task-issues strong { color: var(--nier-negative); }
+.task-issues :is(p, dl) { margin: 4px 0 0; }
+.task-issues dl > div { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.task-issues dt { font-weight: 600; }
+.task-issues dd { margin: 0; }
 .task-list { padding: 0; margin: 0; list-style: none; }
 .task-item { padding: 16px 0; }
 .task-item + .task-item { border-top: 1px solid var(--task-line); }

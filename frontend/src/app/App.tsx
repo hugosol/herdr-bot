@@ -18,6 +18,7 @@ import { fetchActiveConsoleAgents, type ConsoleAgent } from '../controllers/agen
 import { SchedulerPanel } from '../scheduler/SchedulerPanel'
 import { TriggerPanel } from '../triggers/TriggerPanel'
 import { ConfigPanel } from '../config/ConfigPanel'
+import { createConfigSession } from '../config/DetailList'
 import { EMPTY_SESSION_FEED, type SessionFeed } from '../sessions/sessionFeed'
 import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
@@ -95,6 +96,7 @@ export default function App({
   const [initialReader] = useState(selectedReaderLocation)
   const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS.work[0]
   const [tab, setTab] = useState<TabKey>(initialTab)
+  const [configSession] = useState(createConfigSession)
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
   const [consoleView, setConsoleView] = useState<'conversation' | 'history'>('conversation')
   const retiredConsoleRuns = useRef(new Set<string>())
@@ -523,7 +525,7 @@ export default function App({
       </div>
 
       <div id="panel-config" role="tabpanel" aria-labelledby="tab-config" className="tabpanel" tabIndex={0} hidden={serverOpen || tab !== 'config'}>
-        {!serverOpen && tab === 'config' && <ConfigPanel />}
+        {!serverOpen && tab === 'config' && <ConfigPanel session={configSession} />}
       </div>
 
 

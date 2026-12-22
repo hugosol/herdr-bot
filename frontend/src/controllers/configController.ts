@@ -1,5 +1,4 @@
 import { configLabel, configTree, pathSegments, type ConfigEntry, type ConfigNodes } from '../config/configTree'
-import { isTaskIssue, type TaskIssue } from './taskController'
 
 type ConfigDocument = { path: string; entries: ConfigEntry[]; error: string | null }
 type ConfigFile = { path: string; nodes: ConfigNodes; error: string | null }
@@ -28,7 +27,6 @@ export type ConfigSnapshot = {
   diagnostics: ConfigDiagnostic[]
   sources: SourceTree
   sourceCount: number
-  taskIssues: TaskIssue[]
 }
 
 // A conflicting declaration can be both a value and the parent of other keys.
@@ -102,8 +100,7 @@ export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
   const value = await requestConfig('source', signal)
   if (value === null || typeof value !== 'object' || !('files' in value) ||
     !Array.isArray(value.files) || !value.files.every(isFile) || !('diagnostics' in value) ||
-    !Array.isArray(value.diagnostics) || !value.diagnostics.every(isDiagnostic) || !('taskIssues' in value) ||
-    !Array.isArray(value.taskIssues) || !value.taskIssues.every(isTaskIssue)) {
+    !Array.isArray(value.diagnostics) || !value.diagnostics.every(isDiagnostic)) {
     throw new Error('配置响应无效。')
   }
   const blockers: ConfigDiagnostic[] = []
@@ -120,6 +117,5 @@ export async function loadConfig(signal: AbortSignal): Promise<ConfigSnapshot> {
   return {
     files: value.files.map(file => ({ path: file.path, nodes: configTree(file.entries), error: file.error })),
     blockers, diagnostics, sources, sourceCount,
-    taskIssues: value.taskIssues,
   }
 }

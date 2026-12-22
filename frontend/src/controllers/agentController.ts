@@ -35,6 +35,13 @@ export type AgentLaunch = {
   dock: string
   taskId: string
   stage: AgentLaunchStage
+  progress?: {
+    nativeIdentity: boolean
+    registered: boolean
+    admitted: boolean
+    inputReady: boolean
+    inputRequired: boolean | null
+  }
   harnessStartOutcome?: HarnessStartOutcome
   admissionTimedOut?: boolean
   inputSubmitted: boolean
@@ -86,6 +93,11 @@ const FAILURE_STAGES: AgentFailureStage[] = ['workspace', 'tab', 'start', 'submi
 export function isAgentLaunch(value: unknown): value is AgentLaunch {
   if (typeof value !== 'object' || value === null) return false
   const launch = value as Record<string, unknown>
+  const progress = launch.progress as Record<string, unknown> | undefined
+  if (progress !== undefined && (typeof progress !== 'object' || progress === null ||
+    typeof progress.nativeIdentity !== 'boolean' || typeof progress.registered !== 'boolean' ||
+    typeof progress.admitted !== 'boolean' || typeof progress.inputReady !== 'boolean' ||
+    !(progress.inputRequired === null || typeof progress.inputRequired === 'boolean'))) return false
   const failure = launch.failure
   const failureShape =
     failure === undefined ||

@@ -603,11 +603,11 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     let source = read(&app, SOURCE).await;
     let files = effective["files"].as_array().unwrap();
     let source_files = source["files"].as_array().unwrap();
+    assert_eq!(source_files.len(), 2);
+    assert_eq!(files.len(), 3);
     for readback in [&effective, &source] {
-        assert_eq!(readback["taskIssues"][0]["code"], "tasks-corrupt");
-        assert_eq!(Path::new(readback["taskIssues"][0]["path"].as_str().unwrap()), definitions);
+        assert!(readback.get("taskIssues").is_none());
         let files = readback["files"].as_array().unwrap();
-        assert_eq!(files.len(), 3);
         for (entry, path) in files.iter().zip([&main, &local, &catalog]) {
             assert_eq!(Path::new(entry["path"].as_str().unwrap()), path);
             assert_eq!(entry["error"], Value::Null);
@@ -617,11 +617,11 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
         assert_eq!(value(&files[1], r#"core.values["group.label"]"#), "literal dot");
         assert_eq!(value(&files[1], "core.values.group.label"), "nested");
         assert_eq!(value(&files[1], "core.values.group.apiToken"), "[redacted]");
-        assert_eq!(value(&files[2], "skills"), &serde_json::json!([]));
-        assert_eq!(value(&files[2], "harnesses[0].id"), "omp");
-        assert_eq!(value(&files[2], "extensions[0].label"), "[redacted]");
         assert!(!readback.to_string().contains("hide-"));
     }
+    assert_eq!(value(&files[2], "skills"), &serde_json::json!([]));
+    assert_eq!(value(&files[2], "harnesses[0].id"), "omp");
+    assert_eq!(value(&files[2], "extensions[0].label"), "[redacted]");
     assert!(files.iter().all(|file| find(file, "core.values.api_url").is_none()));
     assert_eq!(value(&source_files[1], "core.values.api_url"), "[redacted]");
     assert_eq!(value(&files[1], "features.translate.second"), "[redacted]");
@@ -651,22 +651,16 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     assert_eq!(value(&source_files[1], "core.values.label"), "local label");
     assert_eq!(value(&source_files[1], "tasks.metadata_file"), "catalog.toml");
     assert!(find(&source_files[1], "operations.start.script").is_none());
-    assert_eq!(value(&source_files[2], "extensions[0].entrypoint"), "${core.agent.toolkit}/fixed.ts");
-    assert!(find(&source_files[2], "models[0].thinking").is_none());
 
     let updated = original.replace("Original agent", "Updated agent").replace("${core.agent.toolkit}/fixed.ts", "changed.ts");
     std::fs::write(&catalog, updated).unwrap();
     std::fs::write(&definitions, r#"{"tasks":[]}"#).unwrap();
     let after = read(&app, EFFECTIVE).await;
-    let source_after = read(&app, SOURCE).await;
-    assert_eq!(after["taskIssues"], serde_json::json!([]));
-    assert_eq!(source_after["taskIssues"], serde_json::json!([]));
-    assert_eq!(source_after["diagnostics"], source["diagnostics"]);
+    assert_eq!(read(&app, SOURCE).await, source);
+    assert!(after.get("taskIssues").is_none());
+    assert_eq!(after["diagnostics"], effective["diagnostics"]);
     assert_eq!(&after["files"].as_array().unwrap()[..2], &files[..2]);
-    assert_eq!(&source_after["files"].as_array().unwrap()[..2], &source_files[..2]);
     assert_eq!(value(&after["files"][2], "harnesses[0].label"), "Updated agent");
-    assert_eq!(value(&source_after["files"][2], "harnesses[0].label"), "Updated agent");
-    assert_eq!(value(&source_after["files"][2], "extensions[0].entrypoint"), "changed.ts");
     assert_eq!(Path::new(value(&after["files"][2], "extensions[0].entrypoint").as_str().unwrap()), fixture.0.join("machine/changed.ts"));
 
     for invalid in [
@@ -675,15 +669,15 @@ entrypoint = '${core.agent.toolkit}/fixed.ts'
     ] {
         std::fs::write(&catalog, invalid).unwrap();
         let broken = read(&app, EFFECTIVE).await;
-        let broken_source = read(&app, SOURCE).await;
+        assert_eq!(read(&app, SOURCE).await, source);
         assert!(!broken["files"][2]["error"].is_null());
         assert_eq!(broken["files"][2]["entries"], serde_json::json!([]));
-        assert_eq!(broken_source["files"][2], broken["files"][2]);
-        assert!(!broken_source.to_string().contains("hide-"));
+        assert!(!broken.to_string().contains("hide-"));
     }
     std::fs::remove_file(&catalog).unwrap();
+    assert_eq!(read(&app, SOURCE).await, source);
+    assert!(!read(&app, EFFECTIVE).await["files"][2]["error"].is_null());
     for endpoint in [EFFECTIVE, SOURCE] {
-        assert!(!read(&app, endpoint).await["files"][2]["error"].is_null());
         let response = app.clone().oneshot(Request::post(endpoint).body(Body::from("malicious write")).unwrap()).await.unwrap();
         assert_eq!(response.status(), 405);
     }

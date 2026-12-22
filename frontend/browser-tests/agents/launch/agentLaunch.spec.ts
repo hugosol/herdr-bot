@@ -373,7 +373,9 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
 
   server.setHerdrBehavior({ app_spaces: [{ id: 'space-default', name: 'bot-playground', tabs: [] }] })
   await submit.click()
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+  const progress = dialog.getByLabel('发起进度')
+  await expect(progress).toContainText('harness 已启动')
+  await expect(progress).toContainText('输入就绪等待就绪')
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const tabs = fs.readFileSync(path.join(directory, 'herdr', 'app-tabs.jsonl'), 'utf8')
     .trim().split('\n').map(line => JSON.parse(line))
@@ -385,7 +387,9 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   expect(callsOfKind('connect_input')).toHaveLength(0)
   const connection = await registerAgent(server, 'browser-app-native', { harness: data.harness, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-app-native', data })
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+  await expect(progress).toContainText('输入就绪已就绪')
+  await expect(progress).toContainText('已登记，等待确认')
+  await expect(progress).toContainText('提交初始指示待提交')
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await confirmAgentAdmission(server, connection)
   await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
@@ -397,9 +401,7 @@ test('AH07 App 发起使用默认 Space 并等待原生 ready', async ({ page },
   await page.screenshot({ path: testInfo.outputPath('app-space-fallback.png'), fullPage: true })
 })
 
-test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名称、阶段、成功与定位', { tag: '@time-contract' }, async ({
-  page,
-}) => {
+test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名称、阶段、成功与定位', { tag: '@time-contract' }, async ({ page }, info) => {
   server = await startServer({
     herdr: {
       workspaces: [{ workspace_id: 'w-target', label: 'alpha' }, { workspace_id: 'w-beta', label: 'beta' }],
@@ -443,22 +445,32 @@ test('从普通目录与 Git 工作树对应的 Dock 行发起 Agent：预览名
   // S1/P50: a Tab and agent-start request do not authorize input. The page
   // must show the backend-owned initialization phase, not infer submission.
   await waitForHerdrCall(page, 'agent_start')
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+  const progress = dialog.getByLabel('发起进度')
+  await expect(progress).toContainText('harness 已启动')
+  await expect(progress).toContainText('正在等待 OMP 初始化')
+  await expect(progress).toContainText('原生会话身份等待确认')
+  await page.screenshot({ path: info.outputPath('harness-initializing.png') })
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   const argv = callsOfKind('tab_create')[0].argv as string[]
   const env = (key: string) => argv.find(arg => arg.startsWith(`${key}=`))?.slice(key.length + 1)
   const data = { launchId: env('PI_ARGONAUTS_LAUNCH_ID'), harness: 'omp', cwd: docks.normalPath, pid: JSON.parse(fs.readFileSync(path.join(path.dirname(server.configPath), 'herdr', 'started.jsonl'), 'utf8').trim()).pid }
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_identity', sessionId: 'browser-owned-native', data })
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+  await expect(progress).toContainText('原生会话身份已确认')
+  await expect(progress).toContainText('初始化 Harness已完成')
+  await expect(progress).toContainText('等待接入')
   expect(callsOfKind('agent_prompt')).toHaveLength(0)
   const connection = await registerAgent(server, 'browser-owned-native', { harness: data.harness, cwd: data.cwd, pid: data.pid, launch: { launchId: data.launchId } })
   await jsonPost(server.baseURL, '/api/sessions/events', { kind: 'launch_ready', sessionId: 'browser-owned-native', data })
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+  await expect(progress).toContainText('输入就绪已就绪')
+  await expect(progress).toContainText('已登记，等待确认')
+  await expect(progress).toContainText('提交初始指示待提交')
+  await expect(progress).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath('launch-progress.png') })
   expect(callsOfKind('connect_input')).toHaveLength(0)
   await confirmAgentAdmission(server, connection)
 
   // 就绪之后才进入提交阶段；提交响应未确认之前没有成功。
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在提交初始指示', {
+  await expect(progress).toContainText('正在提交初始指示', {
     timeout: 10_000,
   })
   await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)

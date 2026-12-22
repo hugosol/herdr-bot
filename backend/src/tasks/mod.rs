@@ -407,10 +407,6 @@ impl Tasks {
         })
     }
 
-    pub(crate) fn catalog_source(&self) -> Result<toml::Table, TaskError> {
-        catalog::Catalog::load_source(&self.metadata_file, &self.roots)
-    }
-
     pub(crate) fn suite_extensions(&self) -> Result<Vec<catalog::FixedExtensionOption>, TaskError> {
         catalog::Catalog::suite_extensions(&self.metadata_file, &self.roots)
     }

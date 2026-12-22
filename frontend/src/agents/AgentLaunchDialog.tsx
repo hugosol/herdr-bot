@@ -12,7 +12,7 @@ import {
   type NativeSessionRecord,
   type NativeRecordSelector,
 } from '../controllers/agentController'
-import { LaunchStages } from './LaunchStages'
+import { isAdmitted, LaunchStages } from './LaunchStages'
 import { listBots } from '../controllers/botController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
@@ -24,28 +24,6 @@ import { useGroupRefresh } from '../app/entityGroups'
 import { AgentComposer, AgentPrompt, agentTaskSelection } from './AgentLaunchFields'
 import { LaunchPicker, rememberLaunch } from './LaunchPicker'
 import { useAgentFieldHighlight } from './useAgentFieldHighlight'
-
-const LAUNCH_STAGES = {
-  starting: { label: '正在启动', step: 1 },
-  initializing: { label: '正在初始化输入', step: 2 },
-  submitting: { label: '正在提交初始指示', step: 3 },
-}
-
-function LaunchProgress({ launch }: { launch: AgentLaunch | null }) {
-  const stage = launch?.stage
-  if (stage === 'failed') return null
-  const complete = stage === 'succeeded'
-  const { label, step } = stage === undefined ? { label: '正在提交发起请求', step: undefined }
-    : complete
-      ? { label: launch?.inputSubmitted ? '发起成功，初始指示已提交' : '发起成功，无需发送初始指示', step: 4 }
-      : LAUNCH_STAGES[stage]
-  return (
-    <div className="agent-stage" data-kind={complete ? 'success' : 'pending'}>
-      <span role="status" data-testid={complete ? 'agent-launch-success' : 'agent-launch-stage'}>{label}</span>
-      <progress aria-label="发起进度" aria-valuetext={label} value={step} max={4} />
-    </div>
-  )
-}
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
   tab: '准备终端',
@@ -71,7 +49,7 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
     case 'start':
       return (launch.harnessStartOutcome === 'not_started'
         ? '请检查宿主配置与终端状态。'
-        : launch.agentId ? '请在原生终端继续。' : '请先检查终端和 connect-bot 扩展，避免重复启动。') +
+        : isAdmitted(launch) ? '请在原生终端继续。' : '请先检查终端和 connect-bot 扩展，避免重复启动。') +
         '初始指示尚未提交；不会自动重发。'
     case 'submit':
       if (launch.inputOutcome === 'rejected') return '接收端已拒绝初始指示，不会自动重发。'
@@ -85,10 +63,8 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
 /**
  * 从 Dock、Task 或历史会话发起 Agent 的共享弹窗；选择只影响本次启动。
  *
- * 后端提供真实命名上下文；快捷标题只替换显示编号，不修改 Task。确认后页面轮询同一次发起：只有后端确认目标
- * 就绪且有内容的初始指示提交成功，才显示“发起成功，初始指示已提交”；无初始内容则显示等待用户输入。
- * 成功与失败都留在弹窗里，由用户关闭，
- * 不自动切换会话列表。
+ * 快捷标题只替换显示编号，不修改 Task。页面轮询同一次发起，按后端回执展示各项状态。
+ * 成功与失败都留在弹窗里，由用户关闭，不自动切换会话列表。
  */
 export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultDock = false, consoleOnly = false, retro, rerun, onClose, onConsoleLaunched }: { useTaskDefaultDock?: boolean; consoleOnly?: boolean; onConsoleLaunched?: (agent: ConsoleAgent) => void; chief?: boolean; dock?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
   const allowConsole = onConsoleLaunched !== undefined && !retro && !rerun
@@ -133,7 +109,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const [previewing, setPreviewing] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewRevision, setPreviewRevision] = useState(0)
-  const [submitting, setSubmitting] = useState(false)
+  const [submittedHarness, setSubmittedHarness] = useState<TaskSelection['harness']>()
   const [launch, setLaunch] = useState<AgentLaunch | null>(null)
   const [requestError, setRequestError] = useState<string | null>(null)
   const [observationError, setObservationError] = useState<string | null>(null)
@@ -173,15 +149,6 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       viewport.removeEventListener('scroll', fitKeyboard)
     }
   }, [])
-
-  // Long failures must start at the explanation, not at the end of the diagnostic.
-  useEffect(() => {
-    const panel = body.current
-    if (!panel || !(launch || requestError || observationError || loadError || previewError)) return
-    const alert = panel.querySelector('[role="alert"]')
-    if (alert) alert.scrollIntoView?.({ block: 'start' })
-    else panel.scrollTop = panel.scrollHeight
-  }, [launch?.stage, requestError, observationError, loadError, previewError])
 
   // 弹窗打开时读取后端共享 Task；没有 Task 时明确说明，而不是让确认按钮假装可用。
   useEffect(() => {
@@ -265,6 +232,18 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const suiteState = selection && options ? suiteCompatibility(selection, options) : null
   const suiteIssue = suiteState?.issue ?? null
   const compatible = compatibility !== null && !harnessIssue && !modelIssue && !skillIssue && suiteIssue === null
+
+  const submitting = submittedHarness !== undefined && launch === null
+  const panelHarness = submittedHarness === 'pi-durable' ? undefined : submittedHarness
+
+  // Long failures must start at the explanation, not at the end of the diagnostic.
+  useEffect(() => {
+    const panel = body.current
+    if (!panel || !(panelHarness || requestError || observationError || loadError || previewError)) return
+    const alert = panel.querySelector('[role="alert"]')
+    if (alert) alert.scrollIntoView?.({ block: 'start' })
+    else panel.scrollTop = panel.scrollHeight
+  }, [panelHarness, launch?.stage, requestError, observationError, loadError, previewError])
 
   useEffect(() => setNotice(null), [taskId])
 
@@ -363,7 +342,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
 
     body.current?.focus({ preventScroll: true })
     setLaunch(null)
-    setSubmitting(true)
+    setSubmittedHarness(selection.harness)
     setRequestError(null)
     setObservationError(null)
     const initialMessage = sendInitialMessage ? { input } : { input: '', sendInitialMessage: false }
@@ -376,7 +355,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       if (result.kind === 'ok' && !result.value.initialInputFailure) rememberLaunch(preview.taskId, dock)
       // A dismissed launch continues on the server; its reply must not close a newer dialog.
       if (!dialog.current) return
-      setSubmitting(false)
+      setSubmittedHarness(undefined)
       if (result.kind === 'ok') {
         onConsoleLaunched(result.value)
         onClose()
@@ -401,10 +380,10 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       prompt: override.prompt,
       retro: retroSelector,
     })
-    setSubmitting(false)
     if (result.kind === 'ok') {
       setLaunch(result.value)
     } else {
+      setSubmittedHarness(undefined)
       setRequestError(
         result.kind === 'rejected'
           ? result.message
@@ -571,18 +550,16 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
               </p>
             )}
 
-            {launch !== null && (
-              <dl className="agent-result" data-testid="agent-result">
-                <div>
-                  <dt>Agent</dt>
-                  <dd data-testid="agent-result-name">{launch.name}</dd>
-                </div>
-                <div>
-                  <dt>Dock</dt>
-                  <dd data-testid="agent-result-dock">{launch.dock}</dd>
-                </div>
-                <LaunchStages launch={launch} />
-              </dl>
+            {panelHarness && (
+              <div data-testid="agent-result">
+                {launch && <dl className="agent-result">
+                  <div><dt>Agent</dt><dd data-testid="agent-result-name">{launch.name}</dd></div>
+                  <div><dt>Dock</dt><dd data-testid="agent-result-dock">{launch.dock}</dd></div>
+                </dl>}
+                <dl className="agent-result agent-progress" aria-label="发起进度" aria-live="polite">
+                  <LaunchStages launch={launch} harness={panelHarness} sendInitialMessage={sendInitialMessage} interrupted={observationError !== null} />
+                </dl>
+              </div>
             )}
 
             {launch?.stage === 'failed' && (
@@ -593,8 +570,8 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
                 role="alert"
               >
                 <p>
-                  {launch.agentId ? 'Agent 已接入' : launch.admissionTimedOut ? 'Agent 接入超时' : '发起失败'}
-                  {launch.failure?.stage !== 'workspace' && <>（{launch.agentId && launch.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[launch.failure?.stage ?? ''] ?? '未知阶段'}）</>}：
+                  {isAdmitted(launch) ? 'Agent 已接入' : launch.admissionTimedOut ? 'Agent 接入超时' : '发起失败'}
+                  {launch.failure?.stage !== 'workspace' && <>（{isAdmitted(launch) && launch.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[launch.failure?.stage ?? ''] ?? '未知阶段'}）</>}：
                   {launch.failure?.message ?? '后端没有给出可读说明。'}
                 </p>
                 {failureOutcome && <p>{failureOutcome}</p>}
@@ -602,7 +579,15 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
             )}
           </div>
         </div>
-        {observationError === null && (submitting || launch !== null) && <LaunchProgress launch={launch} />}
+        {submitting && submittedHarness === 'pi-durable' && <div className="agent-stage" data-kind="pending">
+          <span role="status" data-testid="agent-launch-stage">正在提交发起请求</span>
+          <progress aria-label="发起进度" aria-valuetext="正在提交发起请求" />
+        </div>}
+        {launch?.stage === 'succeeded' && <div className="agent-stage" data-kind="success">
+          <span role="status" data-testid="agent-launch-success">
+            {launch.inputSubmitted ? '发起成功，初始指示已提交' : '发起成功，无需发送初始指示'}
+          </span>
+        </div>}
         <div className="dock-dialog__actions">
           <NierButton
             type="button"

@@ -138,6 +138,8 @@ From the repository root, run:
 
 Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from the root and Suite declarations. You can open the main interface without setting the toolkit or harness directories. Before starting a terminal Agent, set `core.agent.toolkit` and the matching `core.agent.harnesses.omp` or `core.agent.harnesses.pi` directory, then restart. See [setup.md](./setup.md). Leave unused features at `/*unset*/`. The service fills gaps on restart without replacing your choices. Override shared defaults from [pi-argonauts.toml](./pi-argonauts.toml) locally.
 
+[Config](./docs/usage.md#config-只读页面) shows the main and local files as they were read at startup. Run the dependency check from the local machine to see which Suites are affected. In normal mode, open **Task** to find unreadable definitions or duplicate Task IDs.
+
 | To use | Set up |
 | --- | --- |
 | Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |

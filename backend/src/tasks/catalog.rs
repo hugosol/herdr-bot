@@ -164,13 +164,6 @@ impl Catalog {
         Ok(options)
     }
 
-    pub(super) fn load_source(path: &Path, roots: &crate::paths::Roots) -> Result<toml::Table, TaskError> {
-        let raw = Self::read(path)?;
-        Self::parse_paths(path, roots, &raw)?;
-        toml::from_str(&raw)
-            .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：TOML：{error}", path.display())))
-    }
-
     pub(super) fn read(path: &Path) -> Result<String, TaskError> {
         crate::files::FileStore::default().read_to_string(path)
             .map_err(|error| TaskError::Metadata(format!("选项元数据 {}：读取失败：{error}", path.display())))

@@ -44,9 +44,15 @@ it('asks once per run for all third-party argv, including an empty argv but not 
   await user.click(dialog.getByRole('button', { name: '取消' }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(submissions).toEqual([])
+  const environment = within(screen.getByRole('region', { name: '环境依赖' }))
+  await user.click(environment.getByRole('button', { name: '仅看异常' }))
+  expect(environment.queryByRole('group', { name: inspect.key })).not.toBeInTheDocument()
   for (const confirmation of ['this-run', 'next-run']) {
-    await user.click(start)
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认并检查' }))
+    await user.click(environment.getByRole('button', { name: '检查依赖' }))
+    const confirm = within(screen.getByRole('dialog'))
+    expect(confirm.getByText(inspect.entry)).toBeVisible()
+    expect(confirm.getByText('info')).toBeVisible()
+    await user.click(confirm.getByRole('button', { name: '确认并检查' }))
     expect(submissions.at(-1)).toEqual({ confirmation })
   }
   expect(submissions).toHaveLength(2)
@@ -96,6 +102,18 @@ it('orders each scope by method then name, keeping marks and sources separate fr
   expect(row(inspect.key).getByText('core.node').closest('li')).toHaveTextContent('检测失败')
   expect(row(node.key).getByRole('img', { name: '启动必需' })).toBeVisible()
   expectOrder()
+  const environment = within(screen.getByRole('region', { name: '环境依赖' }))
+  await user.click(list.getByText('core'))
+  expect(list.getByText('core').closest('details')).not.toHaveAttribute('open')
+  await user.click(environment.getByRole('button', { name: '仅看异常', pressed: false }))
+  const filtered = within(environment.getByRole('group', { name: '依赖清单' }))
+  expect(within(filtered.getByRole('group', { name: node.key })).getByText('检测失败')).toBeVisible()
+  expect(filtered.queryByRole('group', { name: 'core.bun' })).not.toBeInTheDocument()
+  expect(filtered.queryByText('features')).not.toBeInTheDocument()
+  await user.click(environment.getByRole('button', { name: '仅看异常', pressed: true }))
+  const restored = within(environment.getByRole('group', { name: '依赖清单' }))
+  expect(restored.getByText('core').closest('details')).not.toHaveAttribute('open')
+  expect(restored.getByRole('group', { name: inspect.key })).toHaveAttribute('open')
 })
 
 it('shows declaration errors and each Suite requirement separately from failed probe output', async () => {
@@ -107,7 +125,12 @@ it('shows declaration errors and each Suite requirement separately from failed p
       { ...inspect, state: 'failed', stdout, stderr, message: '退出码 1' },
       { ...inspect, key: 'core.bun', state: 'invalid', thirdParty: false, message: '循环依赖' },
     ],
-    suites: [{ id: 'example-omp', name: 'Example', dependencies: [inspect.key, 'core.bun', 'core.omp'], issues: ['扩展入口不存在'], state: 'blocked' }],
+    suites: [
+      { id: 'example-omp', name: 'Example', dependencies: [inspect.key, 'core.bun', 'core.omp'], issues: ['扩展入口不存在'], state: 'invalid' },
+      { id: 'waiting', name: 'Waiting', dependencies: [inspect.key], issues: [], state: 'blocked' },
+      { id: 'ready', name: 'Ready', dependencies: [], issues: [], state: 'passed' },
+      { id: 'pending', name: 'Pending', dependencies: [], issues: [], state: 'unchecked' },
+    ],
   }
   vi.stubGlobal('fetch', async () => Response.json(snapshot))
   const user = userEvent.setup()
@@ -131,13 +154,38 @@ it('shows declaration errors and each Suite requirement separately from failed p
   expect(list.getByText('循环依赖')).not.toBeVisible()
   expect(within(list.getByRole('group', { name: 'core.bun' })).getByText('声明错误')).toBeVisible()
   expect(item.getByLabelText('标准输出')).not.toBeVisible()
-  await user.click(screen.getByText('Suite 检查 · 1'))
-  const suite = within(screen.getByRole('region', { name: 'example-omp' }))
-  expect(suite.getByText('依赖未满足')).toBeVisible()
+  const suites = screen.getByRole('group', { name: 'Suite 检查' })
+  expect(suites).toHaveAttribute('open')
+  expect(screen.getByRole('region', { name: '环境依赖' })).not.toContainElement(suites)
+  expect(screen.getAllByRole('button', { name: '检查依赖' })).toHaveLength(1)
+  const summary = (name: string) => within(suites).getByText(new RegExp(name)).closest('summary')!
+  expect(summary('example-omp')).toHaveTextContent('检查项有误')
+  expect(summary('Waiting')).toHaveTextContent('依赖未满足')
+  expect(summary('Ready')).toHaveTextContent('已知检查项通过')
+  expect(summary('Pending')).toHaveTextContent('未检测')
+  expect(summary('example-omp').closest('details')).not.toHaveAttribute('open')
+  await user.click(summary('example-omp'))
+  const suite = within(summary('example-omp').closest('details')!)
   expect(suite.getByText('扩展入口不存在')).toBeVisible()
   expect(suite.getByText(inspect.key).closest('li')).toHaveTextContent('检测失败')
   expect(suite.getByText('core.bun').closest('li')).toHaveTextContent('声明错误')
   expect(suite.getByText('core.omp').closest('li')).toHaveTextContent('未声明')
+  expect(suite.queryByRole('button', { name: 'core.omp' })).not.toBeInTheDocument()
+  expect(suite.getByRole('button', { name: inspect.key })).toBeVisible()
+  await user.click(within(suites).getByRole('button', { name: '仅看异常', pressed: false }))
+  expect(summary('example-omp')).toBeVisible()
+  expect(summary('Waiting')).toBeVisible()
+  expect(within(suites).queryByText(/Ready/)).not.toBeInTheDocument()
+  expect(within(suites).queryByText(/Pending/)).not.toBeInTheDocument()
+  await user.click(within(suites).getByRole('button', { name: '展开全部' }))
+  expect(summary('Waiting').closest('details')).toHaveAttribute('open')
+  expect(summary('example-omp').closest('details')).toHaveAttribute('open')
+  await user.click(await within(suites).findByRole('button', { name: '收起全部' }))
+  expect(summary('Waiting').closest('details')).not.toHaveAttribute('open')
+  await user.click(within(suites).getByRole('button', { name: '仅看异常', pressed: true }))
+  expect(summary('example-omp').closest('details')).toHaveAttribute('open')
+  expect(summary('Waiting').closest('details')).not.toHaveAttribute('open')
+  expect(summary('Ready')).toBeVisible()
 })
 
 it('observes another page’s run and keeps the last completion time until the new result arrives', async () => {
@@ -149,12 +197,12 @@ it('observes another page’s run and keeps the last completion time until the n
   expect(start).toBeEnabled()
   snapshot = { ...snapshot, running: true }
   await act(async () => { await vi.advanceTimersToNextTimerAsync() })
-  expect(start).toBeDisabled()
-  expect(screen.getByText(/正在检测/)).toBeVisible()
+  expect(screen.getByRole('button', { name: '检测中' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: '检查依赖' })).not.toBeInTheDocument()
   expect(screen.getByRole('time')).toHaveAttribute('datetime', '1970-01-01T00:00:01.234Z')
   snapshot = { ...snapshot, running: false, checkedAt: 5678, dependencies: [{ ...inspect, state: 'passed' }] }
   await act(async () => { await vi.advanceTimersToNextTimerAsync() })
-  expect(start).toBeEnabled()
+  expect(screen.getByRole('button', { name: '检查依赖' })).toBeEnabled()
   expect(screen.getByText('通过')).toBeVisible()
   expect(screen.getByRole('time')).toHaveAttribute('datetime', '1970-01-01T00:00:05.678Z')
 })
@@ -167,6 +215,27 @@ it.each([{ required: undefined }, { required: 'false' }, { dependencies: undefin
     expect(screen.queryByRole('button', { name: '检查依赖' })).not.toBeInTheDocument()
   },
 )
+
+it('recovers from an uncertain submission by reading the result, without replaying the check', async () => {
+  const user = userEvent.setup()
+  const requests: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    requests.push(`${init.method ?? 'GET'} ${url}`)
+    if (init.method === 'POST') throw new TypeError('connection lost')
+    return Response.json(requests.length === 1 ? first : {
+      ...first, checkedAt: 3456, dependencies: [{ ...inspect, state: 'passed' }],
+    })
+  })
+  render(<EnvironmentPanel />)
+  await user.click(await screen.findByRole('button', { name: '检查依赖' }))
+  await user.click(screen.getByRole('button', { name: '确认并检查' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法确认是否已开始检测')
+  expect(screen.queryByRole('button', { name: '检查依赖' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '重新读取环境依赖' }))
+  expect(await screen.findByText('通过')).toBeVisible()
+  expect(screen.getByRole('button', { name: '检查依赖' })).toBeEnabled()
+  expect(requests).toEqual(['GET /api/config/environment', 'POST /api/config/environment/check', 'GET /api/config/environment'])
+})
 
 it('does not offer execution for an unconfirmed third-party command', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ ...first, confirmation: null }))

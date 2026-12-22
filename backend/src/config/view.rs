@@ -224,24 +224,12 @@ impl ConfigFile {
                 });
                 Self::valid(path, entries)
             }
-            Err(_) => Self::task_options_error(path),
-        }
-    }
-
-    pub(crate) fn task_options_source(tasks: &Tasks) -> Self {
-        let path = tasks.metadata_file();
-        match tasks.catalog_source() {
-            Ok(table) => Self::from_source(path, &table),
-            Err(_) => Self::task_options_error(path),
-        }
-    }
-
-    fn task_options_error(path: &Path) -> Self {
-        // Parser diagnostics can quote arbitrary file contents.
-        Self {
-            path: path.to_path_buf(),
-            entries: Vec::new(),
-            error: Some("无法读取 Task 选项配置，或配置内容无效。"),
+            // Parser diagnostics can quote arbitrary file contents.
+            Err(_) => Self {
+                path: path.to_path_buf(),
+                entries: Vec::new(),
+                error: Some("无法读取 Task 选项配置，或配置内容无效。"),
+            },
         }
     }
 }

@@ -41,6 +41,29 @@ type Feedback = {
 
 type Dialog = { kind: 'create' } | { kind: 'edit'; id: string }
 
+function TaskIssues({ issues }: { issues: TaskList['issues'] }) {
+  if (!issues?.length) return null
+  return (
+    <details open className="dock-feedback task-issues" data-kind="error" aria-labelledby="task-issues-title">
+      <summary id="task-issues-title">Task 定义异常</summary>
+      <ul>{issues.map(issue => issue.code === 'task-id-conflict'
+        ? <li key={`conflict:${issue.id}`}>
+          <strong>Task ID 冲突</strong> <code>{issue.id}</code>
+          <dl>{issue.sources.map(({ path, name, index }) => (
+            <div key={`${path}:${index}`}>
+              <dt>{name}</dt><dd><code>{path}</code> · 第 {index + 1} 项</dd>
+            </div>
+          ))}</dl>
+        </li>
+        : <li key={issue.path}>
+          <strong>{issue.code === 'tasks-corrupt' ? '文件损坏' : '无法读取'}</strong> <code>{issue.path}</code>
+          <p>{issue.message}</p>
+        </li>)}
+      </ul>
+    </details>
+  )
+}
+
 /** 把一次失败归一化成面向使用者的说明；未得到可用响应时明确说“无法确认”。 */
 function describeFailure(result: TaskResult, action: string): string {
   return result.kind === 'rejected'
@@ -464,6 +487,8 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           </NierButton>
         </div>
       </header>
+
+      <TaskIssues issues={data?.issues} />
 
       {feedback !== null && (
         <p

@@ -67,6 +67,64 @@ const REGISTERED_DOCKS = [
   { id: 'test/gamma', path: 'C:\\work\\gamma' },
 ]
 
+it('Task 定义异常列出文件原因及重号的每个来源，不受搜索和视图切换影响', async () => {
+  const user = userEvent.setup()
+  const sources = [
+    { name: '根定义', path: 'tasks.json', index: 0 },
+    { name: '随包定义', path: 'bundle/tasks.json', index: 2 },
+    { name: '同文件重号', path: 'bundle/tasks.json', index: 3 },
+  ]
+  const issues = [
+    { code: 'tasks-corrupt', path: 'broken/tasks.json', message: '第 3 行无效' },
+    { code: 'tasks-unreadable', path: 'locked/tasks.json', message: '拒绝访问' },
+    { code: 'task-id-conflict', id: 'duplicate', sources },
+  ]
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK], options: OPTIONS, issues }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  const summary = await screen.findByText('Task 定义异常', { selector: 'summary' })
+  const panel = within(summary.closest('details')!)
+  expect(panel.queryByRole('button', { name: /重读|重新读取/ })).not.toBeInTheDocument()
+  expect(panel.getByText('broken/tasks.json').closest('li')).toHaveTextContent(/文件损坏.*第 3 行无效/)
+  expect(panel.getByText('locked/tasks.json').closest('li')).toHaveTextContent(/无法读取.*拒绝访问/)
+  const conflict = within(panel.getByText('duplicate').closest('li')!)
+  expect(conflict.getByText('Task ID 冲突')).toBeVisible()
+  for (const source of sources) {
+    expect(conflict.getByText(source.name).nextElementSibling).toHaveTextContent(`${source.path} · 第 ${source.index + 1} 项`)
+  }
+
+  await user.type(screen.getByRole('searchbox', { name: '搜索 Task' }), '无匹配')
+  await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
+  expect(screen.getByText(/没有匹配的 Task/)).toBeVisible()
+  expect(screen.getByText('拒绝访问')).toBeVisible()
+  await user.click(summary)
+  await user.click(screen.getByRole('button', { name: '切换到卡片视图' }))
+  expect(screen.getByText('拒绝访问')).not.toBeVisible()
+  await user.click(summary)
+  expect(screen.getByText('拒绝访问')).toBeVisible()
+})
+
+it('没有可用 Task 时仍显示定义异常，重新进入后按最新列表移除或恢复提示', async () => {
+  const failure = { code: 'tasks-corrupt', path: 'tasks.json', message: '格式无效' }
+  let issues = [failure]
+  mockTaskFetch(() => jsonResponse(200, { tasks: [], options: OPTIONS, issues }))
+  const props = { active: true, editRequest: null, onEditRequestHandled: () => {} }
+  const { rerender } = render(<TasksPanel {...props} />)
+  expect(await screen.findByText('暂无可用的 Task。')).toBeVisible()
+  await userEvent.setup().click(screen.getByText('Task 定义异常'))
+  expect(screen.getByText('格式无效')).not.toBeVisible()
+
+  issues = []
+  rerender(<TasksPanel {...props} active={false} />)
+  rerender(<TasksPanel {...props} />)
+  expect(await screen.findByText('尚未保存任何 Task。')).toBeVisible()
+  expect(screen.queryByText('Task 定义异常')).not.toBeInTheDocument()
+
+  issues = [failure]
+  rerender(<TasksPanel {...props} active={false} />)
+  rerender(<TasksPanel {...props} />)
+  expect(await screen.findByText('格式无效')).toBeVisible()
+})
+
 it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进入恢复默认', async () => {
   const user = userEvent.setup()
   const tasks = [TASK, SECOND_TASK]

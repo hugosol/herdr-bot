@@ -4,6 +4,7 @@
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, Weak}, time::{Duration, Instant}};
 
 use crate::agents::history::{Entry, ForkSource, History, RecordedGroup, RecordSelector, Registration, TaskLaunch};
+use crate::agents::progress::NativeEvents;
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -68,6 +69,7 @@ struct State {
 }
 
 struct Pending {
+    events: Option<Arc<NativeEvents>>,
     kind: &'static str,
     cwd: Option<String>,
     origin: Origin,
@@ -172,18 +174,18 @@ impl Launches {
         Self { pending: Mutex::new(HashMap::new()), clock: sessions.clock(), sessions }
     }
 
-    pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, facts: TaskLaunch, role: LaunchRole, business: bool) -> Result<Launch, HerdrError> {
-        self.track(kind, cwd, Origin::Task { facts: Arc::new(facts), role }, business)
+    pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, facts: TaskLaunch, role: LaunchRole, business: bool, events: Option<Arc<NativeEvents>>) -> Result<Launch, HerdrError> {
+        self.track(kind, cwd, Origin::Task { facts: Arc::new(facts), role }, business, events)
     }
 
     pub(crate) fn begin_restore(self: &Arc<Self>, agent_id: &str, kind: &'static str, cwd: Option<&str>, session_id: &str, file: Option<&str>, business: bool, chief: bool) -> Result<Launch, HerdrError> {
-        self.track(kind, cwd, Origin::Restore(ExpectedSession { agent_id: agent_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned), chief }), business)
+        self.track(kind, cwd, Origin::Restore(ExpectedSession { agent_id: agent_id.to_owned(), id: session_id.to_owned(), file: file.map(str::to_owned), chief }), business, None)
     }
 
-    fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin, business: bool) -> Result<Launch, HerdrError> {
+    fn track(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, origin: Origin, business: bool, events: Option<Arc<NativeEvents>>) -> Result<Launch, HerdrError> {
         let id = super::secure_id().map_err(|error| HerdrError::NotStarted(format!("launch entropy unavailable: {error}")))?;
         let pending = Arc::new(Pending {
-            kind, cwd: cwd.map(str::to_owned), origin, business,
+            kind, cwd: cwd.map(str::to_owned), origin, business, events,
             state: watch::channel(State::default()).0,
         });
         self.pending.lock().unwrap().insert(id.clone(), Arc::clone(&pending));
@@ -282,14 +284,20 @@ impl Launches {
                 Phase::Identity => {
                     if state.identity { return false; }
                     state.ready = state.early_ready.take().is_some_and(|early| early == owner);
+                    if let Some(events) = &pending.events {
+                        let mut events = events.lock().unwrap();
+                        events.identity = Some(Instant::now());
+                        if !state.ready { events.ready = None; }
+                    }
                     state.owner = Some(owner);
                     state.identity = true;
                     true
                 }
-                Phase::Ready if state.identity => !std::mem::replace(&mut state.ready, true),
                 Phase::Ready => {
-                    if state.early_ready.as_ref() == Some(&owner) { return false; }
-                    state.early_ready = Some(owner);
+                    if state.ready || state.early_ready.as_ref() == Some(&owner) { return false; }
+                    // Show verified reports immediately. Only the identity match authorizes input.
+                    if let Some(events) = &pending.events { events.lock().unwrap().ready = Some(Instant::now()); }
+                    if state.identity { state.ready = true; } else { state.early_ready = Some(owner); }
                     true
                 }
                 Phase::Ended => {
@@ -357,6 +365,11 @@ impl Admission {
         // interval wins over the in-flight registration.
         self.pending.state.send_if_modified(|state| {
             if state.rejects(&self.owner) || state.registered.is_some() { return false; }
+            if let Some(events) = &self.pending.events {
+                let mut events = events.lock().unwrap();
+                events.registration = Some(Instant::now());
+                if state.early_ready.as_ref().is_some_and(|early| *early != self.owner) { events.ready = None; }
+            }
             state.registered = Some(Registered { owner: self.owner, agent_id: agent_id.into(), stamp, token_seen: false });
             true
         }).then(|| ManagedRegistration { target: self.target, startup: Arc::downgrade(&self.pending), acknowledged: false })

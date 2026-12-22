@@ -635,13 +635,14 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
             "目标、Task、dock、材料地址或完整输入已变化；本次未发起，请重新预览并确认。",
         ));
     }
+    let started_at = std::time::Instant::now();
     fresh.preset.env.suite_args = state.tasks.prepare_environment(&fresh.facts.task, fresh.facts.cwd.as_ref()).map_err(Error::Task)?;
     let view = AgentLaunch::starting(
         input.preview_id.clone(),
         fresh.facts.name.clone(),
         fresh.facts.cwd.clone(),
         fresh.facts.task.id.clone(),
-    );
+    ).observed(started_at, true);
     {
         let _membership = state.authorize_agent(&input.agent_id).await.map_err(|error| Error::Chief(crate::chief::Error::Authentication(error)))?;
         state.chief.authorize(&input.agent_id, |claim| {
@@ -669,8 +670,8 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
             Arc::clone(&state.herdr),
             Arc::clone(&state.launches),
             state.prompts.clone(),
-            Arc::clone(&job),
-            prepared.facts.task,
+            &job,
+            &prepared.facts.task,
             prepared.preset,
             &prepared.facts.cwd,
             agents::AgentLaunchSelection {
@@ -688,7 +689,11 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
             Some(launch),
         )
         .await;
-        let final_view = job.lock().await.clone();
+        let final_view = {
+            let mut view = job.lock().await;
+            view.finish_observation(&prepared.facts.task, true);
+            view.clone()
+        };
         if let Err(error) = store.finish(final_view) {
             let mut view = job.lock().await;
             let previous = view.failure.clone();
@@ -839,9 +844,11 @@ pub(crate) async fn launch_native_task(
     if target.map_file.is_some() {
         return Err(rejected("delegation-task-target-required", "已批准的是 Task 委派；不能以此调用启动 Map。"));
     }
+    let started_at = std::time::Instant::now();
     let mut prepared = prepare(&state, request, target, &id, &agents::new_agent_no()).await?;
     prepared.preset.env.suite_args = state.tasks.prepare_environment(&prepared.facts.task, prepared.facts.cwd.as_ref()).map_err(Error::Task)?;
-    let view = AgentLaunch::starting(id.clone(), prepared.facts.name.clone(), prepared.facts.cwd.clone(), prepared.facts.task.id.clone());
+    let view = AgentLaunch::starting(id.clone(), prepared.facts.name.clone(), prepared.facts.cwd.clone(), prepared.facts.task.id.clone())
+        .observed(started_at, true);
     {
         let _membership = state.chief.membership.lock().await;
         authorize()?;

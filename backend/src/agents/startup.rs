@@ -13,6 +13,7 @@ use crate::{
 use super::{HarnessStartOutcome, history::{LaunchOptions, LaunchOrigin, RecordSelector, TaskLaunch}};
 
 pub(crate) struct LaunchSelection<'a> {
+    pub(crate) events: Option<Arc<super::progress::NativeEvents>>,
     pub(crate) send_initial_message: bool,
     pub(crate) role: LaunchRole,
     pub(crate) dock_id: Option<&'a str>,
@@ -94,7 +95,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
             retro: selection.retro,
             origin: selection.origin,
         },
-    }, selection.role, preset.env.has_business_tools()).map_err(|error| TaskStartError {
+    }, selection.role, preset.env.has_business_tools(), selection.events).map_err(|error| TaskStartError {
         kind: TaskStartFailure::Start(StartError::Tab(error)), admitted: None, effect: HarnessStartOutcome::NotStarted,
     })?;
     let failed = |kind, effect| {

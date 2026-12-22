@@ -97,7 +97,11 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
     if (missing) {
       // An out-of-order ready report cannot authorize input without identity.
       await report('launch_ready')
-      await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+      const progress = dialog.getByLabel('发起进度')
+      await expect(progress).toContainText('输入就绪已就绪')
+      await expect(progress).toContainText('正在等待 Pi 初始化')
+      await expect(progress).toContainText('原生会话身份等待确认')
+      await expect(progress).toContainText('提交初始指示待提交')
     } else {
       // Missing paths are allowed before first persistence; an incomplete header is not.
       fs.writeFileSync(file, '{"type":')
@@ -107,6 +111,7 @@ for (const failure of ['missing-identity', 'unreadable-header'] as const) {
     // Rejected reports cannot end a launch or substitute for valid admission.
     await expect(failed).toContainText('Agent 接入超时', { timeout: 35_000 })
     await expect(failed).toContainText('初始指示尚未提交；不会自动重发')
+    await expect(dialog.getByLabel('发起进度')).toContainText('初始化 Harness未确认')
     await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
     await expect(dialog).not.toContainText(/历史|收录|保存失败/)
     const terminal = await readLaunch(server!, launchId)

@@ -15,7 +15,7 @@
 
 1. 双击 `pi-argonauts.exe`。服务在 EXE 旁生成 `config.toml`。打开 <http://127.0.0.1:18787/>。不填写对话目录也能打开主界面。若只能访问 **Config**，查看「阻止正常启动」中的原因，检查本机文件格式和 Node.js 入口。页面打不开时，在安装目录的 PowerShell 运行 `.\pi-argonauts.exe` 查看端口或静态文件错误。
 2. 按 `setup.md` 填写要用的目录。终端对话需要 `core.agent.toolkit` 和对应的 `core.agent.harnesses.omp` 或 `core.agent.harnesses.pi`。替换原有的 `/*unset*/`，不要重复添加同名表或键。`auth_file` 默认由 Pi 目录派生。未启用的功能可保留占位符。
-3. 保存，关闭服务再启动。**Config** 显示这次启动的原值、来源和诊断。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
+3. 保存，关闭服务再启动。**Config** 显示这次启动的配置诊断。展开底部的「配置浏览」，选择主配置或本机配置，可按完整键名的一部分查找原值。坏声明或冲突要修正对应的 `setup.toml`，填写本机值不能消除声明冲突。本机文件损坏时先从备份恢复，不要用安装包覆盖。
 
 **Config** 中的星号标记依赖声明中的「启动必需」。默认标记 Node.js、Pi 和 toolkit，不标记 OMP。星号不会触发检测，也不决定能否启动。后端仍会单独运行 Node.js 并检查所需能力。
 
@@ -104,11 +104,11 @@ features.suite.repositories.ok_use = '/*unset*/'
 
 在 `config.toml` 填写 `features.suite.repositories.ok_use`。`mcp.json` 用 `"command": "${environment.features.ok-use.python}"` 引用入口。多个 Suite 可声明同一依赖，共用本机设置。每个包都要声明自己用到的 `features` 依赖，不能把同一配置键归给其他依赖。
 
-新建 Task 写入 `meta-data/tasks.json`。包内 `tasks.json` 与根文件统一分组，编辑和删除只改来源文件。运行时选择的 Suite 不决定存放位置。ID 重复或文件损坏时，按 **Config** 的路径和位置修复，重新读取 Task 即可。
+新建 Task 写入 `meta-data/tasks.json`。包内 `tasks.json` 与根文件统一分组，编辑和删除只改来源文件。运行时选择的 Suite 不决定存放位置。文件不可读、损坏或 ID 重复时，正常模式下的 **Task** 页会在列表上方提示。按提示核对来源，修复后重新打开 Task 页即可，无需重启。
 
 删除 Suite 前核对预览。取消不会改文件。确认会移除包内 Task、声明和受管定义，保留包外引用者、本机配置与历史。包外引用失效后需改选 Suite 或恢复包。
 
-在本机进入 **Config → 检查依赖**，确认第三方程序和参数后再执行。检查结果不代表功能已经实际调用成功。服务不会安装或修复程序。指定非默认程序的方法见安装目录中的 `setup.md`。
+在本机进入 **Config → 检查依赖**，确认第三方程序和参数后再执行。在下方的「Suite 检查」展开受影响的 Suite，点击已列入依赖清单的依赖名可查看明细。检查结果不代表功能已经实际调用成功。服务不会安装或修复程序。指定非默认程序的方法见安装目录中的 `setup.md`。
 
 ## 自定义终端宿主
 

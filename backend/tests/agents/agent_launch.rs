@@ -1170,6 +1170,8 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
         })).await;
         assert_eq!(registration.event(server.addr(), "heartbeat", None).await.status, 200);
         let mut expected = at_init;
+        expected["progress"]["registered"] = json!(true);
+        expected["progress"]["inputReady"] = json!(harness == "omp");
         if harness == "pi" {
             tokio::time::timeout(Duration::from_secs(3), async {
                 while launch_view(&server, id).await["agentId"] != registration.agent_id {
@@ -1177,6 +1179,8 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
                 }
             }).await.expect("admission is visible while native readiness is still withheld");
             expected["agentId"] = json!(registration.agent_id);
+            expected["progress"]["nativeIdentity"] = json!(true);
+            expected["progress"]["admitted"] = json!(true);
         }
         assert_eq!(launch_view(&server, id).await, expected);
         receiver.assert_empty();
@@ -1295,6 +1299,49 @@ async fn timed_out_launch_cannot_authorize_or_end_a_new_launch_of_the_same_sessi
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["input"], "current only");
     assert_eq!(launch_view(&server, &first).await, expired);
+}
+
+#[tokio::test]
+async fn admission_without_ready_does_not_finish_start_only_or_empty_launch() {
+    for send in [false, true] {
+        let f = input_fixture("readiness without delivery").await;
+        f.herdr.set_behavior(json!({"manual_launch_events": true}));
+        let task = save_task(&f.server, default_task()).await;
+        let task_id = task["id"].as_str().unwrap();
+        let preview = preview(&f.server, &f.dock, task_id).await;
+        let mut body = launch_body(&f.dock, task_id, &serde_json::from_str(&preview.body).unwrap(), "");
+        body["sendInitialMessage"] = json!(send);
+        let response = launch_agent(&f.server, body).await;
+        assert_eq!(response.status, 202, "{}", response.body);
+        let accepted: Value = serde_json::from_str(&response.body).unwrap();
+        let id = accepted["launchId"].as_str().unwrap();
+        let init = wait_stage(&f.server, id, "initializing").await;
+        let cwd = init["dock"].as_str().unwrap();
+        let native = "no-delivery";
+        let report = |kind| common::report_launch(&f.server, &f.herdr, "omp", cwd, native, None, kind);
+        assert_eq!(report("launch_identity").await.status, 200);
+        let launch = &common::read_json_lines(&f.herdr.path().join("tab-launches.jsonl"))[0]["launch"];
+        let pid = &common::read_json_lines(&f.herdr.path().join("started.jsonl"))[0]["pid"];
+        let data = json!({"launchId":launch,"harness":"omp","cwd":cwd,"pid":pid});
+        let agent = f.herdr.register_input(f.server.addr(), native, &data).await;
+        let pending = tokio::time::timeout(STAGE_DEADLINE, async {
+            loop {
+                let view = launch_view(&f.server, id).await;
+                if view["progress"]["admitted"] == true { break view; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("admission before readiness");
+        assert_eq!(pending["stage"], "initializing");
+        assert_eq!(pending["progress"]["registered"], true);
+        assert_eq!(pending["progress"]["inputReady"], false);
+        assert_eq!(report("launch_ready").await.status, 200);
+        let done = wait_stage(&f.server, id, "succeeded").await;
+        assert_eq!(done["agentId"], agent.agent_id);
+        assert_eq!(done["progress"], json!({"nativeIdentity":true,"registered":true,"admitted":true,
+            "inputReady":true,"inputRequired":false}));
+        assert_eq!(done["inputSubmitted"], false);
+        assert!(calls_of_kind(&f.herdr, "connect_input").is_empty());
+    }
 }
 
 // AH21 / P38 S2: after admission only the readiness gate remains. Timing
@@ -1417,6 +1464,9 @@ async fn assert_current_launch_ready(child_owner: bool) {
         let response = post_json_over_tcp(address, "/api/sessions/events", &report(session, kind, &launch).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
     }
+    let progress = launch_view(&server, &id).await;
+    assert_eq!(progress["progress"]["inputReady"], true);
+    assert_eq!(progress["progress"]["registered"], false);
     let wrong = json!({"kind":"register", "sessionId":session, "data":{
         "cwd":cwd, "harness":"omp", "pid":owner_pid,
         "launch":{"launchId":"wrong-launch"},

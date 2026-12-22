@@ -478,6 +478,7 @@ it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的
   await vi.waitFor(() => expect(start).toBeEnabled())
   await user.click(start)
   expect(await dialog.findByTestId('agent-launch-success')).toHaveTextContent('发起成功，无需发送初始指示')
+  expect(dialog.getByLabelText('发起进度')).not.toHaveTextContent('提交初始指示')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
     dock: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', skillArgs: '--old  保留', prompt: '历史固定指示',
   })
@@ -900,9 +901,18 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(calls.slice(beforeDialog).filter((call) => call.url === '/api/tasks')).toHaveLength(1)
   })
 
-  it('AH19 接受后分别呈现正在启动与正在提交，两者确认后才显示成功并保留在弹窗', async () => {
+  it('AH19 输入就绪早于身份和接入时独立更新，提交确认后才显示成功并保留在弹窗', async () => {
     const user = userEvent.setup()
-    let polls = 0
+    const progress = { nativeIdentity: false, registered: false, admitted: false, inputReady: false, inputRequired: null }
+    const ready = { ...progress, inputReady: true }
+    const registered = { ...ready, registered: true }
+    const admitted = { ...registered, nativeIdentity: true, admitted: true, inputRequired: true }
+    const snapshots = [
+      launch('initializing', { harnessStartOutcome: 'started', progress: ready }),
+      launch('initializing', { harnessStartOutcome: 'started', progress: registered }),
+      launch('submitting', { harnessStartOutcome: 'started', progress: admitted }),
+      launch('succeeded', { harnessStartOutcome: 'started', progress: admitted }),
+    ]
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
@@ -920,17 +930,10 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
         return jsonResponse(200, PREVIEW)
       }
       if (url === '/api/agents' && method === 'POST') {
-        return jsonResponse(202, launch('starting'))
+        return jsonResponse(202, launch('starting', { progress }))
       }
       if (url === '/api/agents/bc-1' && method === 'GET') {
-        polls += 1
-        return jsonResponse(
-          200,
-          polls === 1
-            ? launch('submitting')
-            : launch('succeeded', {
-              }),
-        )
+        return jsonResponse(200, snapshots.shift())
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -943,18 +946,23 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     )
     await user.click(within(dialog).getByTestId('agent-launch-submit'))
 
-    expect(await within(dialog).findByText('正在启动')).toBeVisible()
-    const progress = within(dialog).getByRole('progressbar', { name: '发起进度' }) as HTMLProgressElement
-    const starting = progress.position
-    expect(starting).toBeGreaterThan(0)
-    expect(await within(dialog).findByText('正在提交初始指示')).toBeVisible()
-    expect(progress.position).toBeGreaterThan(starting)
-    expect(progress.position).toBeLessThan(1)
-    expect(
-      await within(dialog).findByText('发起成功，初始指示已提交'),
-    ).toBeVisible()
-
-    expect(progress.position).toBe(1)
+    const panel = within(dialog).getByLabelText('发起进度')
+    expect(panel).toHaveTextContent('准备启动环境已完成')
+    expect(panel).toHaveTextContent('启动终端正在启动初始化 Harness待初始化')
+    expect(within(dialog).getByTestId('agent-input')).toHaveValue('检查登录逻辑')
+    expect(within(dialog).queryByRole('progressbar')).toBeNull()
+    expect(await within(panel).findByText('已就绪')).toBeVisible()
+    expect(panel).toHaveTextContent('初始化 Harness正在等待 OMP 初始化原生会话身份等待确认')
+    expect(panel).toHaveTextContent('Agent 接入等待接入')
+    expect(panel).toHaveTextContent('提交初始指示待提交')
+    expect(await within(panel).findByText('已登记，等待确认')).toBeVisible()
+    expect(panel).not.toHaveTextContent('Agent 已接入')
+    expect(await within(panel).findByText('正在提交初始指示')).toBeVisible()
+    expect(panel).toHaveTextContent('初始化 Harness已完成原生会话身份已确认')
+    expect(panel).toHaveTextContent('Agent 已接入')
+    expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
+    expect(await within(dialog).findByText('发起成功，初始指示已提交')).toBeVisible()
+    expect(panel).toHaveTextContent('已发起原生调用')
     // 结果留在发起弹窗，文件列表仍是当前 tab；只有用户关闭才收起。
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('agent-launch-dialog')).toBeVisible()
@@ -1119,8 +1127,9 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('AH07 空正文仍可启动，成功时明确无需发送', async () => {
+  it('AH07 空正文仍须输入就绪，成功后省略提交步骤', async () => {
     const user = userEvent.setup()
+    const progress = { nativeIdentity: true, registered: true, admitted: false, inputReady: false, inputRequired: null }
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
@@ -1138,12 +1147,13 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
         return jsonResponse(200, PREVIEW)
       }
       if (url === '/api/agents' && method === 'POST') {
-        return jsonResponse(202, launch('starting'))
+        return jsonResponse(202, launch('initializing', { harnessStartOutcome: 'started', progress }))
       }
       if (url === '/api/agents/bc-1' && method === 'GET') {
         return jsonResponse(
           200,
-          launch('succeeded', { harnessStartOutcome: 'started', agentId: 'online', inputSubmitted: false }),
+          launch('succeeded', { harnessStartOutcome: 'started', agentId: 'online', inputSubmitted: false,
+            progress: { ...progress, admitted: true, inputReady: true, inputRequired: false } }),
         )
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -1159,7 +1169,13 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(within(dialog).getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name)
     await user.click(within(dialog).getByTestId('agent-launch-submit'))
 
+    const panel = within(dialog).getByLabelText('发起进度')
+    expect(panel).toHaveTextContent('已登记，等待确认')
+    expect(panel).toHaveTextContent('输入就绪等待就绪')
     expect(await within(dialog).findByTestId('agent-launch-success')).toHaveTextContent('无需发送初始指示')
+    expect(panel).toHaveTextContent('Agent 已接入')
+    expect(panel).toHaveTextContent('输入就绪已就绪')
+    expect(panel).not.toHaveTextContent('提交初始指示')
     expect(within(dialog).queryByTestId('agent-launch-failure')).toBeNull()
     const launchCall = calls.find(
       (call) => call.url === '/api/agents' && call.method === 'POST',

@@ -13,15 +13,25 @@ use tower_http::services::ServeDir;
 use crate::{
     AppState,
     config::{ConfigFile, ConfigOnly, Diagnostic},
-    tasks::{Issue, Snapshot},
 };
 
 #[derive(Serialize)]
-struct Readback<'a, File> {
-    files: Vec<File>,
+struct Readback<'a> {
+    files: Files<'a>,
     diagnostics: &'a [Diagnostic],
-    #[serde(rename = "taskIssues")]
-    task_issues: Vec<Issue>,
+}
+
+struct Files<'a> {
+    startup: &'a [ConfigFile],
+    catalog: Option<&'a ConfigFile>,
+    origin: Option<&'a str>,
+}
+
+impl Serialize for Files<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut origin = self.origin;
+        serializer.collect_seq(self.startup.iter().chain(self.catalog).map(|file| file.readback(origin.take())))
+    }
 }
 
 pub(crate) fn mode(name: &'static str) -> Response {
@@ -29,37 +39,31 @@ pub(crate) fn mode(name: &'static str) -> Response {
 }
 
 pub(crate) async fn get(State(state): State<AppState>) -> Response {
-    normal(state, false).await
-}
-
-pub(crate) async fn get_source(State(state): State<AppState>) -> Response {
-    normal(state, true).await
-}
-
-async fn normal(state: AppState, source: bool) -> Response {
     tokio::task::spawn_blocking(move || {
         let view = &state.config_view;
-        let (files, catalog, origin) = if source {
-            (view.source.as_ref(), ConfigFile::task_options_source(&state.tasks), None)
-        } else {
-            (view.effective.as_slice(), ConfigFile::task_options(&state.tasks), state.service_origin().ok())
+        let catalog = ConfigFile::task_options(&state.tasks);
+        let files = Files {
+            startup: &view.effective,
+            catalog: Some(&catalog),
+            origin: state.service_origin().ok(),
         };
-        let issues = Snapshot::diagnostics(Some(state.tasks.storage_file()), Some(&state.suites.directory));
-        readback(files, Some(catalog), origin, &view.diagnostics, issues)
+        readback(files, &view.diagnostics)
     })
     .await
     .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-fn readback(
-    startup: &[ConfigFile],
-    catalog: Option<ConfigFile>,
-    mut origin: Option<&str>,
-    diagnostics: &[Diagnostic],
-    task_issues: Vec<Issue>,
-) -> Response {
-    let files = startup.iter().chain(catalog.as_ref()).map(|file| file.readback(origin.take())).collect();
-    ([(header::CACHE_CONTROL, "no-store")], Json(Readback { files, diagnostics, task_issues })).into_response()
+pub(crate) async fn get_source(State(state): State<AppState>) -> Response {
+    let view = &state.config_view;
+    source(&view.source, &view.diagnostics)
+}
+
+fn source(startup: &[ConfigFile], diagnostics: &[Diagnostic]) -> Response {
+    readback(Files { startup, catalog: None, origin: None }, diagnostics)
+}
+
+fn readback(files: Files<'_>, diagnostics: &[Diagnostic]) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(Readback { files, diagnostics })).into_response()
 }
 
 impl ConfigOnly {
@@ -71,15 +75,7 @@ impl ConfigOnly {
             .route(
                 "/api/config/source",
                 route_get(|State(snapshot): State<Arc<Self>>| async move {
-                    tokio::task::spawn_blocking(move || {
-                        let issues = Snapshot::diagnostics(
-                            snapshot.task_file.as_deref(),
-                            snapshot.suite_directory.as_deref(),
-                        );
-                        readback(&snapshot.files, None, None, &snapshot.diagnostics, issues)
-                    })
-                    .await
-                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+                    source(&snapshot.files, &snapshot.diagnostics)
                 }),
             )
             .route("/api/{*path}", any(|| async { StatusCode::NOT_FOUND }))

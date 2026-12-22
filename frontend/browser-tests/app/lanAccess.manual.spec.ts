@@ -170,8 +170,9 @@ test('局域网地址可管理共享 Task 并从 Dock 发起 Agent，不额外�
 
   await launch.getByTestId('agent-input').fill(INPUT)
   await activate(launch.getByTestId('agent-launch-submit'), true)
-  await expect(launch.getByTestId('agent-launch-stage')).toHaveText('正在启动')
-  await expect(launch.getByTestId('agent-launch-stage')).toHaveText('正在提交初始指示', {
+  const progress = launch.getByLabel('发起进度')
+  await expect(progress).toContainText('启动终端正在启动')
+  await expect(progress).toContainText('正在提交初始指示', {
     timeout: 10_000,
   })
   await expect(launch.getByTestId('agent-launch-success')).toHaveText(
