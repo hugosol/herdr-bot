@@ -16,7 +16,7 @@ const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';
 
-async function fixture(t, version = 3) {
+async function fixture(t, version = 4) {
   const directory = await mkdtemp(join(tmpdir(), 'native-scheduler-reader-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'data.sqlite');
@@ -83,11 +83,20 @@ test('old storage schema is rejected without rewriting the database', async t =>
   assert.deepEqual(await readFile(database), before);
 });
 
-test('previous native workflow storage cannot provide a launch receipt', async t => {
-  const { database } = await fixture(t, 2);
-  assert.deepEqual(read('--map-launch', database, { launchId, commandId: 2 }, { status: 1 }),
-    [{ agentId: launchId, runId: 'reader-run', type: 'error', code: 'storage-incompatible' }]);
-});
+for (const version of [2, 3]) {
+  test(`workflow v${version} rejects history and launch lookup without rewriting storage`, async t => {
+    const { database, receipt } = await fixture(t, version);
+    const before = await readFile(database);
+    for (const [mode, fields] of [
+      ['--history', { conversationId: receipt.anchorConversationId, managerConversationId: receipt.conversationId }],
+      ['--map-launch', { launchId, commandId: 2 }],
+    ]) {
+      assert.deepEqual(read(mode, database, fields, { status: 1 }),
+        [{ agentId: launchId, runId: 'reader-run', type: 'error', code: 'workflow-incompatible' }]);
+    }
+    assert.deepEqual(await readFile(database), before);
+  });
+}
 
 test('native manager history reads the visible conversation and rejects mismatched launch identity', async t => {
   const { database, receipt } = await fixture(t);

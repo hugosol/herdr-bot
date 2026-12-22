@@ -141,7 +141,6 @@ function businessResult(tool, text) {
 }
 
 // The chief delegation receipt is the only structural target the tree needs.
-// Stored tool results are immutable. Earlier native transcripts contain id/chatId.
 function delegationTarget(tool, message, args) {
   if (tool.name !== 'chief_delegate' || message.isError === true) return undefined;
   const { content } = message;
@@ -154,9 +153,8 @@ function delegationTarget(tool, message, args) {
   if (kind === 'map' || (kind === undefined && typeof result.callId === 'string')) {
     return { kind: 'map', ...(typeof result.callId === 'string' ? { callId: result.callId } : {}) };
   }
-  const recorded = typeof result.id === 'string' && result.launchId === undefined;
-  if (kind === 'task' || (kind === undefined && typeof result.stage === 'string' && (typeof result.launchId === 'string' || recorded))) {
-    const agentId = recorded ? result.chatId : result.agentId;
+  if (kind === 'task' || (kind === undefined && typeof result.stage === 'string' && typeof result.launchId === 'string')) {
+    const { agentId } = result;
     return {
       kind: 'task',
       ...(typeof args?.botId === 'string' ? { botId: args.botId } : {}),
@@ -205,7 +203,7 @@ function projectResult(tool, message, args, dispatch) {
     try { result = JSON.parse(firstText); } catch {}
     if (typeof result?.attemptId === 'string' && result.attemptId.length > 0 && result.attemptId.length <= 128) {
       if (Number.isSafeInteger(result.pid) && result.pid > 0) projected.dispatchAttempt = { attemptId: result.attemptId, script: true };
-      else if (typeof result.agentId === 'string' || typeof result.chatId === 'string' || Number.isSafeInteger(result.conversationId)) delete projected.dispatchAttempt;
+      else if (typeof result.agentId === 'string' || Number.isSafeInteger(result.conversationId)) delete projected.dispatchAttempt;
     }
   }
   const payload = details === undefined

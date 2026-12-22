@@ -157,6 +157,8 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
+使用 chief 或 Map 时，请停服备份数据和原有模块，并同时更新 herdr-bot 的 pi-durable 宿主与上文的 `durable-workflow.mjs`。新版只支持原生 Workflow deployment v4。旧版记录仍在历史目录中，但不能查看正文或恢复；请重新发起 chief 或 Map。要查看旧工作流，请在隔离副本中使用配套的旧宿主和旧模块。此限制不影响普通 Agent 和未启用工作流的裸连对话，`herdr-bot.db` 仍为版本 3。
+
 新版不兼容旧声明或旧入口覆盖。新安装包中的根声明和随包 Suite 都已更新。升级包只替换产品文件，不更新现有的 `meta-data/`。**只迁移自己保留的旧文件**，包括从旧安装包留下的 Suite。无需转换即将被替换的产品根声明。
 
 1. 停止服务，备份安装目录和另行配置的数据目录。若改过内置入口，先按上节把改动存到独立文件。不要用安装包覆盖已有目录。若仍有集中式 Suite 清单或普通 Agent 历史 JSON，先在独立副本中用历史版本转换并核对，参见源码提交 `acba8eb` 的 `docs/usage.md`。新版不导入旧历史，也不搬移 Task。

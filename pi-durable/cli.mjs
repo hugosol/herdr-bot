@@ -49,7 +49,7 @@ async function storedDocument(db, kind, ownerId, expectedVersion) {
       kind, ownerId === undefined ? 'session' : 'conversation', ownerId ?? 0,
     );
   if (!base) return undefined;
-  if (expectedVersion !== undefined && base.version !== expectedVersion) throw new StorageError('storage-incompatible');
+  if (expectedVersion !== undefined && base.version !== expectedVersion) throw new StorageError('workflow-incompatible');
   let value = JSON.parse(base.content);
   const revisions = db.prepare('SELECT kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq');
   const { apply } = await import('@earendil-works/chord/delta');
@@ -93,7 +93,7 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
     const native = init.nativeWorkflow || init.runtimeKind === 'native';
     const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1) : undefined;
-    if (native && state && state.deployment?.version !== 3) throw new StorageError('storage-incompatible');
+    if (native && state && state.deployment?.version !== 4) throw new StorageError('workflow-incompatible');
     if (receiptOnly) return { db, state };
 
     const { conversationId: anchorId } = init;

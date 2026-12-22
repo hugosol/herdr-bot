@@ -84,10 +84,6 @@ test('emits the same recorded error and business payload for incremental live an
   assert.match(definitions.resultText, /Example/);
   assert.deepEqual(delegate.target, { kind: 'map', callId: 'map-42' });
   assert.deepEqual(task.target, { kind: 'task', botId: 'task-bot', taskId: 'leaf-task', agentId: 'child-agent' });
-  const historical = toolTranscript(42)([entries[0], result(9, 't', {
-    id: 'native-task-1', taskId: 'leaf-task', chatId: 'child-agent', stage: 'starting',
-  })]);
-  assert.deepEqual(historical.tools.find(tool => tool.callId === 't').target, task.target);
   assert.equal(unresolved.target, undefined);
   assert.match(delegate.summary, /map-bot.*work.*Map.*已接纳/);
   assert.doesNotMatch(delegate.summary, /已完成/);
