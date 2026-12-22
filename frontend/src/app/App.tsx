@@ -43,26 +43,30 @@ const OPERATION_LABELS: Record<OperationName, string> = {
 type FeedbackKind = 'idle' | 'completed' | 'failed' | 'busy' | 'unreachable'
 
 const TAB_GROUPS = {
-  work: ['console', 'agent', 'files', 'trigger'],
-  config: ['tasks', 'suite', 'bot', 'scheduler', 'config'],
+  work: ['tasks', 'files', 'scheduler', 'console'],
+  config: ['agent', 'suite', 'bot', 'trigger', 'config'],
 } as const
 const TAB_ORDER = [...TAB_GROUPS.work, ...TAB_GROUPS.config]
 type TabKey = (typeof TAB_ORDER)[number]
 type NavigationGroup = keyof typeof TAB_GROUPS
 const TAB_LABELS: Record<TabKey, string> = {
-  console: 'console', agent: 'agent', files: 'dock',
-  tasks: 'task', suite: 'suite', bot: 'bot', scheduler: 'scheduler', trigger: 'trigger', config: 'config',
+  tasks: 'task', files: 'dock', scheduler: 'scheduler', console: 'console',
+  agent: 'agent', suite: 'suite', bot: 'bot', trigger: 'trigger', config: 'config',
 }
 const TAB_ICONS: Record<TabKey, string> = {
-  console: 'M4 4h16v12H9l-5 4V4Zm5 5 2 2-2 2m4 0h3',
-  agent: 'M4 4h16v12H9l-5 4V4Z',
-  files: 'M3 6h7l2 2h9v12H3V6Z',
   tasks: ENTITY_ICON_PATHS.task,
-  suite: 'M3 5h7l2 2h9v14H3V5ZM7 11h10M7 15h10',
-  bot: ENTITY_ICON_PATHS.bot,
+  files: 'M3 6h7l2 2h9v12H3V6Z',
   scheduler: ENTITY_ICON_PATHS.map,
+  console: 'M3.5 3h17A1.5 1.5 0 0 1 22 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-17A1.5 1.5 0 0 1 2 19.5v-15A1.5 1.5 0 0 1 3.5 3ZM2 8h20M6 12l3 3-3 3M12 18h5',
+  agent: 'M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 21v-2a7 6 0 0 1 14 0v2M16 5h6M17 9h5M19 13h3',
+  suite: 'M3 8h18v12H3ZM8 8V4h8v4M3 13h7m4 0h7M10 11h4v5h-4Z',
+  bot: ENTITY_ICON_PATHS.bot,
   trigger: 'M13 3 5 14h6l-1 7 9-11h-6l1-7Z',
   config: 'M5 3h10l4 4v14H5V3Zm10 0v4h4M8 11h8m-8 4h8m-8 3h5',
+}
+
+function groupForTab(tab: TabKey): NavigationGroup {
+  return (TAB_GROUPS.work as readonly TabKey[]).includes(tab) ? 'work' : 'config'
 }
 
 type Feedback = {
@@ -89,7 +93,7 @@ export default function App({
   const [state, setState] = useState<PanelState>({ kind: 'idle' })
   const [historyAgentId, setHistoryAgentId] = useState(selectedHistoryAgentId)
   const [initialReader] = useState(selectedReaderLocation)
-  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : 'console'
+  const initialTab: TabKey = initialReader ? 'files' : historyAgentId !== null ? 'agent' : TAB_GROUPS.work[0]
   const [tab, setTab] = useState<TabKey>(initialTab)
   const [consoleLaunchOpen, setConsoleLaunchOpen] = useState(false)
   const [consoleView, setConsoleView] = useState<'conversation' | 'history'>('conversation')
@@ -102,8 +106,10 @@ export default function App({
   const drawerOpen = mobile && drawer === 'open'
   const layout = mobile ? (drawer === 'closed' ? 'compact' : 'drawer') : 'expanded'
   const layoutToggle = useRef<HTMLButtonElement>(null)
-  const [group, setGroup] = useState<NavigationGroup>('work')
-  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({ work: initialTab, config: 'tasks' })
+  const group = groupForTab(tab)
+  const lastTabs = useRef<Record<NavigationGroup, TabKey>>({
+    work: TAB_GROUPS.work[0], config: TAB_GROUPS.config[0], [group]: tab,
+  })
   const [serverOpen, setServerOpen] = useState(false)
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
   const [taskDetailRequest, setTaskDetailRequest] = useState<{ id: string }>()
@@ -190,9 +196,7 @@ export default function App({
 
   function selectTab(next: TabKey, guarded = true) {
     if (next !== tab && guarded && schedulerTab && schedulerNavigationGuard.current?.() === false) return false
-    const nextGroup = (TAB_GROUPS.work as readonly TabKey[]).includes(next) ? 'work' : 'config'
-    lastTabs.current[nextGroup] = next
-    setGroup(nextGroup)
+    lastTabs.current[groupForTab(next)] = next
     setTab(next)
     return true
   }

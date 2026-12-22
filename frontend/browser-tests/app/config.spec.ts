@@ -317,7 +317,7 @@ test('a failed mode request leaves navigation and business feeds offline', async
   }
 })
 
-test('Config follows Scheduler and displays original per-file configuration read-only', async ({ page }, testInfo) => {
+test('Config follows Trigger and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
@@ -337,7 +337,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await page.keyboard.press('ArrowRight')

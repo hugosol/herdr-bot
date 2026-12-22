@@ -63,6 +63,16 @@ export async function activate(locator: Locator, touch: boolean) {
   }
 }
 
+/** 窄屏仅当前组可直接点击，跨组时通过展开的主导航进入。 */
+export async function clickMainTab(page: Page, name: string) {
+  const navigation = page.getByRole('navigation', { name: '主导航', exact: true })
+  // 收起动画期间两组仍在抽屉中，不能据此判断紧凑导航的可用入口。
+  await expect(navigation).toHaveJSProperty('inert', false)
+  const tab = navigation.getByRole('tab', { name, exact: true })
+  if (!await tab.count()) await page.getByRole('button', { name: '展开导航' }).click()
+  await tab.click()
+}
+
 export async function swipe(handle: Locator, { x: dx = 0, y: dy = 0 }: { x?: number; y?: number }) {
   await expect(handle).toBeInViewport({ ratio: 1 })
   const box = (await handle.boundingBox())!

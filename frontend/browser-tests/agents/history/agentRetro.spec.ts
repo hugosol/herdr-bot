@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { registerAgent, retireAgent, startServer, type AgentConnection, type E2EServer } from '../../support/support'
-import { selectAgentOption } from '../../support/ui'
+import { clickMainTab, selectAgentOption } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -41,7 +41,7 @@ for (const [harness, width] of [['pi', 1280], ['omp', 390]] as const) {
     expect(branch.agentId).toBe(connection.agentId)
     const definitions = (await server.getTasks()).tasks
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const records = page.getByRole('list', { name: '原生会话记录' })
     await expect(records.getByRole('listitem')).toHaveCount(2)

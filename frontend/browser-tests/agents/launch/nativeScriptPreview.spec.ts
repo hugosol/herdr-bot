@@ -111,6 +111,8 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     }
     const [success, failure] = await Promise.all([launch('success'), launch('failure')])
     await page.goto(endpoint)
+    const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
+    await consoleTab.click()
     async function select(agent: { name: string }) {
       await page.getByRole('tab', { name: agent.name, exact: true }).click()
       return page.getByRole('tabpanel', { name: agent.name, exact: true })
@@ -183,10 +185,12 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await expect(returned.getByRole('button', { name: '显示工具详情', exact: true })).toBeVisible()
     await expect(successPreviews[0]).toBeHidden()
     await page.reload()
+    await consoleTab.click()
     await expectOutput(await openPreviews(await select(success)), '执行已结束', lastLines('success', 'partial-done'))
 
     const [silent, crash, terminated] = await Promise.all([launch('silent'), launch('crash'), launch('terminated')])
     await page.reload()
+    await consoleTab.click()
     const silentPanel = await select(silent)
     await expect(silentPanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
     for (const preview of await openPreviews(silentPanel)) await expect(preview).toContainText('无已保存的输出预览')
@@ -199,6 +203,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await expectOutput(crashPreviews, '正在跟踪', `${marker}crash-last-saved`)
     await server.restart()
     await page.reload()
+    await consoleTab.click()
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     async function history(agent: { name: string }) {
       await page.getByRole('button', { name: agent.name, exact: true }).click()

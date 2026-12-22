@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { showMapNodes, showMapDirectory } from '../../support/ui'
+import { showMapNodes, showMapDirectory, clickMainTab } from '../../support/ui'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
@@ -15,14 +15,13 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
   test(`P31 P32 delivered examples follow the guide at ${viewport.width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
     async function openBotDirectory() {
-      await page.getByTestId('tab-bot').click()
+      await clickMainTab(page, 'bot')
       const back = page.getByRole('button', { name: '← 返回 Bot 列表', exact: true })
       if (viewport.width <= 1100 && await back.isVisible()) await back.click()
     }
     server = await startServer({ separateCwd: true, herdr: {} })
     await page.goto(server.baseURL)
-    if (viewport.width === 390) await page.getByRole('button', { name: '展开导航' }).click()
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await expect(page.getByTestId('scheduler-empty')).toBeVisible()
     await expect(page.getByTestId('scheduler-bot-empty')).toBeVisible()
     expect(fs.readdirSync(path.join(server.cwd, 'meta-data/workflow-maps'))).toEqual([])
@@ -41,8 +40,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     for (const name of ['weather-capability.json', 'quota-capability.json', 'summary-capability.json']) fs.copyFileSync(path.join(examples, 'bots', name), path.join(root, 'capabilities', name))
     await server.restart()
     await page.goto(server.baseURL)
-    if (viewport.width === 390) await page.getByRole('button', { name: '展开导航' }).click()
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await expect(page.getByTestId('scheduler-map-list').locator('[data-map-file]')).toHaveText(['另一张出行计划（人工示例）', '出行准备核对（人工示例）'])
     await page.getByRole('button', { name: '出行准备核对（人工示例）', exact: true }).click()
     const nodes = page.getByRole('region', { name: '节点列表', exact: true })
@@ -73,7 +71,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       const bot = page.getByRole('region', { name: 'Bot 预览', exact: true })
       await expect(bot.getByRole('heading', { name: botName, exact: true })).toBeVisible()
       await expect(bot).toContainText('执行目标：未绑定')
-      await page.getByTestId('tab-scheduler').click()
+      await clickMainTab(page, 'scheduler')
     }
     await page.screenshot({ path: testInfo.outputPath('graph.png'), fullPage: true })
     await showMapNodes(page).then(() => nodes.getByRole('button', { name: '上海出行天气 A', exact: true }).click())
@@ -86,7 +84,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await bot.getByRole('button', { name: 'input_rule', exact: true }).click()
     await expect(bot.getByRole('region', { name: 'input_rule', exact: true })).toHaveText('指定城市、计划出行日期与偏好。')
     await page.screenshot({ path: testInfo.outputPath('details.png'), fullPage: true })
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await showMapDirectory(page).then(() => page.getByRole('button', { name: '另一张出行计划（人工示例）', exact: true }).click())
     await showMapNodes(page).then(() => nodes.getByRole('button', { name: '广州出行天气 E', exact: true }).click())
     await expect(details.getByTestId('node-input')).toHaveText('城市：广州\n日期：2026-11-03')
@@ -97,13 +95,13 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const updatedWeatherGuide = '# 最新天气指引\n<不执行查询>\n  保留原始缩进与 **文本**。'
     const weather = JSON.parse(fs.readFileSync(file, 'utf8'))
     fs.writeFileSync(file, JSON.stringify({ ...weather, name: '更新后的目的地天气摘要', input_rule: updatedWeatherGuide }))
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     await showMapDirectory(page).then(() => page.getByRole('button', { name: '刷新全部', exact: true }).click())
     await showMapNodes(page).then(() => nodes.getByRole('button', { name: '广州出行天气 E', exact: true }).click())
     await openBotDirectory()
     await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: / · destination-weather$/, exact: true }).click()
     await expect(bot.getByRole('heading', { name: '更新后的目的地天气摘要', exact: true })).toBeVisible()
-    await page.getByTestId('tab-scheduler').click()
+    await clickMainTab(page, 'scheduler')
     fs.copyFileSync(path.join(examples, 'maps/another-trip.json'), path.join(root, 'plans/new-copy.json'))
     await showMapDirectory(page).then(() => page.getByRole('button', { name: '刷新全部', exact: true }).click())
     await expect(page.getByTestId('scheduler-map-list').locator('[data-map-file="new-copy.json"]')).toHaveText('另一张出行计划（人工示例）')

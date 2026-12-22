@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { startServer, type E2EServer } from '../../support/support'
 import { blockHistoryWrites, historySnapshot } from '../../support/history'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -28,7 +29,7 @@ for (const width of [1280, 390]) {
       return (await response.json()).sessions[0].memo
     }
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const row = page.getByRole('row').filter({ hasText: 'Shared memo agent' })
     await row.getByRole('button', { name: '新增备忘' }).click()
@@ -80,7 +81,7 @@ for (const width of [1280, 390]) {
     await row.getByRole('button', { name: '取消', exact: true }).click()
     expect(await readMemo()).toBe(memo)
     await page.reload()
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(row.locator('.history-memo__text')).toHaveText(memo)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -90,7 +91,7 @@ for (const width of [1280, 390]) {
     try {
       const other = await device.newPage()
       await other.goto(server.baseURL)
-      await other.getByRole('tab', { name: 'agent', exact: true }).click()
+      await clickMainTab(other, 'agent')
       await other.getByRole('button', { name: '查看 Agent 历史' }).click()
       const shared = other.getByRole('row').filter({ hasText: 'Shared memo agent' })
       await expect(shared.locator('.history-memo__text')).toHaveText(memo)
@@ -100,7 +101,7 @@ for (const width of [1280, 390]) {
       await expect(shared.getByRole('textbox')).toHaveCount(0)
       expect(await readMemo()).toBe('')
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'agent', exact: true }).click()
+      await clickMainTab(page, 'agent')
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       await row.getByRole('button', { name: '编辑备忘' }).click()
       await expect(editor).toHaveValue('')

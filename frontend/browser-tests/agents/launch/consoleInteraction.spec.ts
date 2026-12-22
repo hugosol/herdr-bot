@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, type Locator, type Request, test } from '@playwright/test'
+import { expect, type Locator, type Page, type Request, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost, selectAgentOption } from '../../support/ui'
 
@@ -13,6 +13,10 @@ const B = 'Beta fixed draft'
 const FOLLOW_UP = 'Alpha second question'
 const FIXTURE_KEY = 'owned-browser-interaction-key'
 const OTHER_AGENTS = ['Gamma', 'Delta', 'Epsilon', 'Zeta']
+
+function consoleTab(page: Page) {
+  return page.getByRole('tab', { name: 'console', exact: true })
+}
 
 function chunk(content: string, stop = false) {
   const delta = stop ? {} : { role: 'assistant', content }
@@ -91,6 +95,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       }
 
       await page.goto(server.baseURL)
+      await consoleTab(page).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.locator('summary').click()
       await expect(history.getByText(original.agentId, { exact: true })).toBeVisible()
@@ -99,6 +104,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await page.reload()
+      await consoleTab(page).click()
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       const text = 'Persisted browser question'
@@ -138,6 +144,7 @@ test('console:history_resume opens persisted history, restores the same conversa
 
       await server.restart()
       await page.goto(server.baseURL)
+      await consoleTab(page).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await history.getByRole('button', { name, exact: true }).click()
       await expect(history.getByText('Committed browser answer.')).toBeVisible()
@@ -248,6 +255,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
+      await consoleTab(page).click()
       const title = (name: string) => `[${name}] owned-browser-parallel · Parallel`
       const tab = (name: string) => page.getByRole('tab', { name: title(name), exact: true })
       const panel = (name: string) => page.getByRole('tabpanel', { name: title(name), exact: true })
@@ -334,6 +342,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
         const touch = await mobile.newPage()
         touch.on('request', recordFocus)
         await touch.goto(server.baseURL)
+        await consoleTab(touch).tap()
         await touch.getByRole('button', { name: '切换会话' }).tap()
         await touch.getByRole('tab', { name: title('Alpha'), exact: true }).tap()
         const alpha = touch.getByRole('tabpanel', { name: title('Alpha'), exact: true })
@@ -484,6 +493,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
           await testInfo.attach(stage, { path: output, contentType: 'image/png' })
         }
         await current.goto(relay.baseURL)
+        await consoleTab(current).click()
         await current.getByRole('button', { name: '发起 Agent' }).click()
         const dialog = current.getByTestId('agent-launch-dialog')
         await selectAgentOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
@@ -512,6 +522,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         expect(await nativeInputs()).toEqual([initial])
 
         await current.reload()
+        await consoleTab(current).click()
         await expect(panel().getByText(initial, { exact: true })).toBeVisible()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expectRun()
@@ -562,6 +573,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         await current.close()
         current = await context.newPage()
         await current.goto(relay.baseURL)
+        await consoleTab(current).click()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expect(panel().getByText(toolReply)).toBeVisible()
         await expectTool()

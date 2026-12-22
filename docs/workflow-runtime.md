@@ -8,7 +8,7 @@
 
 ### 从 workflow 查看子 Run
 
-workflow 的全部 Run 列表将根 Run 与子 Run 并列列出；Run 名称、Map 标题和 node 标题都不是导航身份。打开父 Run 后，当前节点的“当前执行事实”内以该 execution 保存的 `childRunId` 提供“查看子 Run”；展开“旧执行历史”后，每条旧 execution 使用自身保存的 `childRunId`，retry 后不会改指最新 child。目标仍是独立的 `#workflow/{id}` Run 详情，可手动“刷新 Run”并返回全部 Run。整页刷新沿用主界面默认进入 Console 的规则，再进入 workflow 并从列表选择相同 ID 即可重读原现场，不创建新 Run；这里不提供嵌套树或额外双向导航。
+workflow 的全部 Run 列表将根 Run 与子 Run 并列列出；Run 名称、Map 标题和 node 标题都不是导航身份。打开父 Run 后，当前节点的“当前执行事实”内以该 execution 保存的 `childRunId` 提供“查看子 Run”；展开“旧执行历史”后，每条旧 execution 使用自身保存的 `childRunId`，retry 后不会改指最新 child。目标仍是独立的 `#workflow/{id}` Run 详情，可手动“刷新 Run”并返回全部 Run。整页刷新默认进入 Task，再进入 workflow 并从列表选择相同 ID 即可重读原现场，不创建新 Run；这里不提供嵌套树或额外双向导航。
 
 执行未保存 `childRunId` 时明确显示未保存关联，不从当前 Bot 的 `map_file`、名称或 Agent 猜测子 Run。目标记录缺失或不可读时，详情查询显示公开读取错误，不跳转到同名 Run、不修复记录，也不重新发起 Run／dispatch。查看、刷新和浏览器导航只读取保存事实，不恢复 Run 管理资格。
 
@@ -30,7 +30,7 @@ workflow 仅在该入口可见且浏览器文档可见时轮询，默认在上�
 
 图来自**本 Run 的冻结 Map**。副本缺失、不可解析或 node 标识集合无法与 Run 一一对应时，不回退到原 Map，也不画图；保存的要求、状态、执行、报告与 Agent 关联仍可独立查看。显示名称不可读时沿用保存标识；Bot 和 Task 的目录名称不属于历史快照。
 
-首次打开 Run 链接、切换入口后返回、手动刷新只读取事实。浏览器整页刷新遵守[页面导航](usage.md#页面导航)规则回到 Console，保留 URL 指定的导航布局；重新进入 workflow 查看记录不会重新启动 Run。本次要求不可编辑；详情中的 Run/node 状态不是 Agent 在线或轮次状态。没有启动进度页、状态操作按钮或日志浏览器。需要核实、修复、恢复跟踪或交接时，请向已关联管理者 Agent 表达意图；报告本身不完成 node，普通 Agent Resume 不接管旧 Run。管理者、当前执行与默认折叠的「旧执行历史」保留真实 Agent 关联并提供 Resume；旧报告单独显示执行 ID、来源 Agent、正文与时间，不混入当前执行适用报告。旧报告的来源 Agent 也可独立 Resume。无执行或 Agent 关联时只说明缺失，不创建执行。
+首次打开 Run 链接、切换入口后返回、手动刷新只读取事实。浏览器整页刷新遵守[页面导航](usage.md#页面导航)规则回到 Task，布局取决于浏览器可用宽度；重新进入 workflow 查看记录不会重新启动 Run。本次要求不可编辑；详情中的 Run/node 状态不是 Agent 在线或轮次状态。没有启动进度页、状态操作按钮或日志浏览器。需要核实、修复、恢复跟踪或交接时，请向已关联管理者 Agent 表达意图；报告本身不完成 node，普通 Agent Resume 不接管旧 Run。管理者、当前执行与默认折叠的「旧执行历史」保留真实 Agent 关联并提供 Resume；旧报告单独显示执行 ID、来源 Agent、正文与时间，不混入当前执行适用报告。旧报告的来源 Agent 也可独立 Resume。无执行或 Agent 关联时只说明缺失，不创建执行。
 
 ## 记录及配置
 

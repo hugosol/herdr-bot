@@ -75,7 +75,6 @@
   width: 25px;
   height: 25px;
   flex: none;
-  border: 1px solid currentColor;
 }
 
 /* Desktop rail */
@@ -160,7 +159,7 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .layout-nav-icon { width: 24px; height: 24px; border: 0; transition: transform 200ms ease-out; }
+  .layout-nav-icon { width: 24px; height: 24px; transition: transform 200ms ease-out; }
   .layout-nav-item[aria-selected='true'] .layout-nav-icon { transform: scale(1.2); }
   @media (hover: hover) {
     .layout-nav-item:hover .layout-nav-icon { transform: scale(1.2); }
@@ -193,7 +192,7 @@ html:has(.app-layout[data-drawer]), .app-layout[data-drawer]:has(.panel--console
   }
   .layout-nav-item { min-height: 44px; padding: 10px 12px; font-size: 15px; }
   .layout-nav-item:focus-visible { outline-offset: -3px; outline-color: currentColor; }
-  .layout-nav-icon { width: 20px; height: 20px; border: 0; }
+  .layout-nav-icon { width: 20px; height: 20px; }
 }
 .app-layout[data-drawer='closing'] {
   .layout-nav { animation: drawer-out 160ms ease-in both; }

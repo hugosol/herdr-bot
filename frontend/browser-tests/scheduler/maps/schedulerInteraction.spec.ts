@@ -73,16 +73,18 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await page.setViewportSize({ width: 390, height: 844 })
   const running = await prepare()
   await page.goto(running.baseURL)
-  await page.getByRole('button', { name: '展开导航' }).press('Enter')
-  await page.getByTestId('tab-scheduler').click()
   // Bound traversal by the actual controls, not an incidental fixed Tab count.
   const tabTo = async (target: Locator, reverse = false) => {
+    await expect(target).toBeVisible()
     const controls = await page.locator('button, input, summary, [tabindex="0"]').count()
     for (let count = 0; count <= controls && !(await target.evaluate(el => el === document.activeElement)); count++) {
       await page.keyboard.press(reverse ? 'Shift+Tab' : 'Tab')
     }
     await expect(target).toBeFocused()
   }
+  const menu = page.getByRole('button', { name: '展开导航' })
+  await tabTo(page.getByTestId('tab-scheduler'))
+  await page.keyboard.press('Enter')
   const file = page.getByRole('button', { name: '并行、汇合与独立工作', exact: true })
   await tabTo(file)
   await expect(file).toBeFocused()
@@ -104,6 +106,8 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await expect(details.getByRole('heading', { name: '准备乙', exact: true })).toBeVisible()
   await expect(details.getByText('B', { exact: true })).toBeVisible()
   await expect(details.getByTestId('node-input')).toContainText('北京')
+  await tabTo(menu)
+  await page.keyboard.press('Enter')
   await tabTo(page.getByTestId('tab-bot'))
   await page.keyboard.press('Enter')
   const botRow = page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true })
@@ -117,6 +121,8 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await expect(bot.getByRole('region', { name: 'input_rule', exact: true })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('narrow-bot-details.png'), fullPage: true })
+  await tabTo(menu)
+  await page.keyboard.press('Enter')
   await tabTo(page.getByTestId('tab-scheduler'))
   await page.keyboard.press('Space')
   await expect(bot).toHaveCount(0)
@@ -217,7 +223,6 @@ test.describe('touch node access', () => {
   test('narrow screen touch opens node and bot details', async ({ page }, testInfo) => {
     const running = await prepare()
     await page.goto(running.baseURL)
-    await page.getByRole('button', { name: '展开导航' }).tap()
     await page.getByTestId('tab-scheduler').tap()
     await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).tap()
     const nodes = page.getByRole('region', { name: '节点列表', exact: true })
@@ -226,6 +231,7 @@ test.describe('touch node access', () => {
     await node.tap()
     const details = page.getByRole('region', { name: 'node 详情', exact: true })
     await expect(details.getByTestId('node-input')).toContainText('上海')
+    await page.getByRole('button', { name: '展开导航' }).tap()
     await page.getByTestId('tab-bot').tap()
     await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).tap()
     await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByText('共享核对能力', { exact: true })).toBeVisible()

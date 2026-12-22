@@ -427,7 +427,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       if (action === 'keyboard-tab') {
         await page.getByTestId('tab-scheduler').focus()
         await page.keyboard.press('Home')
-      } else if (action === 'tab') await page.getByTestId('tab-tasks').click()
+      } else if (action === 'tab') await page.getByTestId('tab-console').click()
       else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#agent/history/' + encodeURIComponent(id) }, agentId)
       else if (action === 'server') await page.getByTestId('server-button').click()
       else if (action === 'list') await destination.click()
@@ -451,8 +451,8 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(destination).toHaveAttribute('aria-pressed', 'true')
       await expect(listing).toBeVisible()
     }
-    else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
     else if (action === 'hash') {
       await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
       await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')

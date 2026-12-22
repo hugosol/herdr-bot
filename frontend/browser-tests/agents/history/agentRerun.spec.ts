@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import path from 'node:path'
-import { selectAgentOption } from '../../support/ui'
+import { clickMainTab, selectAgentOption } from '../../support/ui'
 import { registerAgent, startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
@@ -91,7 +91,7 @@ test('Rerun without launch metadata opens the shared dialog for manual completio
   const saved = await request('/api/tasks', taskInput)
   await registerAgent(server, 'external-rerun', { harness: 'omp', cwd: root, sessionName: 'External Agent' })
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await page.getByRole('row').filter({ hasText: 'External Agent' }).getByRole('button', { name: 'Rerun', exact: true }).click()
   const dialog = page.getByTestId('agent-launch-dialog')

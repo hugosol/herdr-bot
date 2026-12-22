@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { registerAgent, startServer, type E2EServer } from '../../support/support'
 import { historyAgent, seedHistory } from '../../support/history'
+import { clickMainTab } from '../../support/ui'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
@@ -19,7 +20,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     seedHistory(server, [historyAgent({ sessionId: 'history-unknown-full-session-id-not-a-prefix', harness: 'unknown', firstRecordedAt: 1 })])
     await registerAgent(server, 'history-long-full-id', { cwd: longPath, sessionName: longName, harness: 'omp', model: 'SECRET-MODEL', sessionFile: 'C:/private/native.jsonl' })
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'agent', exact: true }).click()
+    await clickMainTab(page, 'agent')
     await expect(page.getByTestId('session-board')).toBeVisible()
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     const history = page.getByRole('region', { name: 'Agent 历史' })
@@ -91,7 +92,7 @@ test('durable history survives refresh, browser closure and backend restart for 
     await page.getByRole('button', { name: '查看 Agent 历史' }).click()
     await expect(page.getByRole('row').filter({ hasText: 'Durable one' })).toBeVisible()
     await page.reload()
-    await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: 'agent', exact: true }).click()
     await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Agent 历史' })).toHaveCount(0)
@@ -105,8 +106,8 @@ test('durable history survives refresh, browser closure and backend restart for 
     const url = server.baseURL
     test.info().annotations.push({ type: 'independent browser read', description: url })
     await reopened.goto(url)
-    await expect(reopened.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await reopened.getByRole('tab', { name: 'agent', exact: true }).click()
+    await expect(reopened.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await clickMainTab(reopened, 'agent')
     await expect(reopened.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     await expect(reopened.getByTestId('session-card')).toHaveCount(0)
     await reopened.getByRole('button', { name: '查看 Agent 历史' }).click()
@@ -118,8 +119,8 @@ test('durable history survives refresh, browser closure and backend restart for 
     expect(readback.status()).toBe(200)
     expect(await readback.json()).toEqual(first)
     await reopened.reload()
-    await expect(reopened.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
-    await reopened.getByRole('tab', { name: 'agent', exact: true }).click()
+    await expect(reopened.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await clickMainTab(reopened, 'agent')
     await expect(reopened.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
     expect(await fetch(`${server.baseURL}/api/agents/history`).then((response) => response.json())).toEqual(first)
   } finally { await mobile.close() }

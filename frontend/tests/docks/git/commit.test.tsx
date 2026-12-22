@@ -484,8 +484,8 @@ describe('经审查复核的整仓 Commit', () => {
 
     first.unmount()
     render(<App />)
-    // 整页打开默认回到 Console；没有自动提交请求。
-    expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    // 整页打开默认回到 Task；没有自动提交请求。
+    expect(screen.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
     expect(requests.commits).toHaveLength(1)
     pendingCommit!(
       jsonResponse(200, {

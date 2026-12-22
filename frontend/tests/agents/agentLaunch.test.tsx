@@ -868,6 +868,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
     render(<App />)
+    const beforeDialog = calls.length
     const dialog = await openDialog(user, 0)
     const title = within(dialog).getByRole('textbox', { name: '快捷标题' })
     const preview = within(dialog).getByTestId('agent-name-preview')
@@ -896,7 +897,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
     expect(title).toBeDisabled()
     expect(calls.filter((call) => call.url === '/api/agents/preview')).toHaveLength(3)
-    expect(calls.filter((call) => call.url === '/api/tasks')).toHaveLength(1)
+    expect(calls.slice(beforeDialog).filter((call) => call.url === '/api/tasks')).toHaveLength(1)
   })
 
   it('AH19 接受后分别呈现正在启动与正在提交，两者确认后才显示成功并保留在弹窗', async () => {

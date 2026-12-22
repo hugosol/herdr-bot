@@ -4,6 +4,7 @@ import { act } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 import type { SessionFeed, SessionFeedSnapshot, SessionView } from '../../src/sessions/sessionFeed'
 import { NO_SHUTDOWN, type ShutdownView } from '../../src/server/shutdown/shutdownView'
 
@@ -46,9 +47,8 @@ function recordingFetch(reply: (url: string, body: string | null) => Promise<Res
   const calls: RecordedCall[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
-      return jsonResponse(200, { agents: [] })
-    }
+    const catalog = emptyTaskCatalog(input, init)
+    if (catalog) return catalog
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, body })
     return reply(url, body)

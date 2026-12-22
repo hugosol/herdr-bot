@@ -36,7 +36,7 @@ test('browses configured Trigger definitions without changing files or executing
     })
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'dock', exact: true }).click()
+    await page.getByRole('tab', { name: 'bot', exact: true }).click()
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })

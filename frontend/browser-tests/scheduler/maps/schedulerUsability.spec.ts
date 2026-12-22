@@ -67,8 +67,15 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     fs.writeFileSync(path.join(bots, 'broken.json'), '{ invalid JSON')
     await page.goto(server.baseURL)
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    if (size === 'narrow') await activate(page, button('展开导航'))
-    await activate(page, page.getByTestId('tab-scheduler'))
+    async function switchDefinition(name: 'bot' | 'scheduler') {
+      const tab = page.getByRole('tab', { name, exact: true })
+      if (size === 'narrow') {
+        await activate(page, button('展开导航'))
+        await expect(tab).toBeInViewport({ ratio: 1 })
+      }
+      await activate(page, tab)
+    }
+    await activate(page, page.getByRole('tab', { name: 'scheduler', exact: true }))
     await fitted(page)
     const problems = page.getByRole('region', { name: 'Bot 问题', exact: true })
     await expect(problems).toContainText('broken.json')
@@ -76,7 +83,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await activate(page, button('出行准备核对（人工示例）'))
     const selected = page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '上海出行天气 A', exact: true })
     await activate(page, selected)
-    await activate(page, page.getByTestId('tab-bot'))
+    await switchDefinition('bot')
     await activate(page, page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '目的地天气摘要 · destination-weather', exact: true }))
     const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
     await expect(preview).toContainText('destination-weather')
@@ -92,7 +99,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await type(page, botJSON, JSON.stringify({ ...weather, description: '人工核对新版天气说明，不执行查询。', input_rule: editedGuide }, null, 2))
     await activate(page, button('保存 Bot'))
     await expect(preview).toContainText('人工核对新版天气说明，不执行查询。')
-    await activate(page, page.getByTestId('tab-scheduler'))
+    await switchDefinition('scheduler')
     const details = page.getByRole('region', { name: 'node 详情', exact: true })
     await expect(details.getByRole('heading', { name: '上海出行天气', exact: true })).toBeVisible()
     await expect(details.getByText('A', { exact: true })).toBeVisible()
@@ -157,7 +164,7 @@ for (const [size, width, height] of [['desktop', 1280, 900], ['narrow', 390, 844
     await activate(page, button('保存 node'))
     await expect(details.getByRole('heading', { name: '冲突后重新保存', exact: true })).toBeVisible()
     await expect(details.getByText('keyboard-node', { exact: true })).toBeVisible()
-    await activate(page, page.getByTestId('tab-bot'))
+    await switchDefinition('bot')
     await activate(page, button('新增 Bot'))
     await type(page, botID, 'keyboard-bot')
     const capability = { name: '键盘核对能力', when: '人工核对时。', description: '只作静态说明。', input_rule: JSON.stringify({ inputs: { city: '城市名称。' }, outputs: { summary: '说明文本。' } }), output_rule: '' }

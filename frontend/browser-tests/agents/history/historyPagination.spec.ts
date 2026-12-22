@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { appendFileSync } from 'node:fs'
 import { postAsAgent, registerAgent, startServer, type E2EServer } from '../../support/support'
 import { blockHistoryReads, historyAgent, seedConsoleHistory } from '../../support/history'
+import { clickMainTab } from '../../support/ui'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -40,7 +41,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     try {
       const page = await context.newPage()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'agent', exact: true }).click()
+      await clickMainTab(page, 'agent')
       await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       await names(page, range(123, 74))
@@ -149,7 +150,9 @@ for (const width of [1280, 390]) {
     })
     await page.setViewportSize({ width, height: 844 })
     await page.goto(server.baseURL)
-    await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+    const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
+    await consoleTab.click()
+    await expect(consoleTab).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     const history = page.getByRole('region', { name: 'Console 历史' })
     const search = history.getByRole('searchbox', { name: '查找历史' })
@@ -226,7 +229,7 @@ test('history follows membership changes without polling and reopens with fresh 
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
   await page.reload()
-  await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: 'agent', exact: true }).click()
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Agent 历史' })).toHaveCount(0)

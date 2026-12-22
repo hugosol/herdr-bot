@@ -39,6 +39,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     return Response.json({}, { status: 404 })
   }))
   render(<App />)
+  fireEvent.click(screen.getByRole('tab', { name: 'console' }))
   return userEvent.setup()
 }
 
