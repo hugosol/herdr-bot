@@ -24,8 +24,6 @@
 
 示例使用未登记的稳定 ID `example/travel`，不是目录。仅浏览无需登记；实际启动前显式将该 ID 登记到本机已有目录，另一台机器可为同一 ID 登记不同目录。Map 不保存本机绑定；Run 启动时冻结所需绑定。直接 File 输入使用 `{"id":"source","type":"file","dock_id":"example/travel","path":"inputs/source.txt"}`，其中 path 是以 `/` 分隔的相对路径，省略 dock_id 时使用管理者 Dock，不使用 node Dock。
 
-更新旧定义前先停止服务并备份。显式为本机目录指定稳定 Dock ID，把绝对文件引用改成选定 Dock 内的相对路径；有多个候选根时不猜，也不改写历史 Run 或 Agent。仅浏览示例不用登记 Dock。
-
 ## 在隔离目录运行
 
 以下 PowerShell 从**仓库根目录**执行；先按根 [README](../../README.cn.md#构建与运行) 安装依赖。所有可变数据均写入新建临时目录，不使用用户的 Task、Dock、Map 或 Bot。不将样例自动安装到用户数据。

@@ -89,7 +89,7 @@ Extract `pi-argonauts-<version>-windows-x64.zip` into an empty folder. Double-cl
 
 Install Node.js separately. We recommend an LTS release. Below `toolchain.node.minimum_version`, Pi-Argonauts warns and tries to run. Missing capabilities such as native TypeScript support can still prevent startup. The release includes pi-durable and its npm dependencies. For terminal sessions, install Pi or OMP and set up Pi-Babel with Bun. OMP and script Bots also need Bun at runtime. Direct doesn't need Herdr. App needs `herdr-app` and `hc`, TUI needs `herdr`, and Git operations need Git.
 
-Stop all writers and back up the installation and runtime data. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. When switching from the previous name, follow the [upgrade guide](./docs/GETTING-STARTED.md#升级并保留数据) to migrate the version 4 database and Dock references offline with Python 3.11 or later. Maintainers should also follow the [repository rename guide](./docs/rename-repositories.md).
+Stop all writers and back up the installation and runtime data. Use only `pi-argonauts-<version>-windows-x64-update.zip` to replace product files. It preserves `config.toml`, `meta-data/` and `.data/`. See [how to upgrade and preserve your data](./docs/GETTING-STARTED.md#升级并保留数据).
 
 ### Build on Windows
 
@@ -126,10 +126,6 @@ npm --prefix pi-durable run build
 
 ### Configure the source checkout
 
-For an existing deployment, [check the data formats before upgrading](./docs/usage.md#升级前检查). Startup never imports legacy JSON history.
-
-If the old checkout used `config.local.toml`, stop the service, back up the file and rename it to `config.toml` before starting the new version. If both files exist, compare them and merge your settings instead of overwriting either file.
-
 From the repository root, run:
 
 ```powershell
@@ -146,7 +142,7 @@ Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from 
 | Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [Pi-Babel](https://github.com/hugosol/pi-babel) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
 | Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs` in Pi-Babel. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
-Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App. If you still use `[core.herdr]`, record your choice and commands under `core.agent_host` before upgrading.
+Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App.
 
 - **Direct**: set `active = 'direct'` for standalone Pi or OMP terminals without Herdr.
 - **App**: set `active = 'app'`. Install `herdr-app` and its matching core CLI, `hc`. Open a Space named `bot-playground`.

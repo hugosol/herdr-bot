@@ -150,9 +150,7 @@ node 的 `input` 是业务指示文本；`input_rule`、`output_rule` 是静态�
 
 读取、编辑及保存保持数组和来源字段；scheduler 显示静态规则，workflow 区分冻结定义、已保存执行规则、实际输入和实际报告输出。
 
-### 输入来源字段切换
-
-输入规则只接受 `run_file_ref`、`source_node_ref`、`node_output_ref`，不兼容旧来源字段 `input_id`、`node_id`、`output_id`。更新当前使用的 Map、客户端及 agent 指引后再发起新 Run。
+输入规则的来源字段只接受 `run_file_ref`、`source_node_ref` 和 `node_output_ref`。
 
 ### 成果批准设置
 
@@ -202,7 +200,7 @@ HTTP 对应 `POST /api/scheduler/maps/{filename}/preflight`，请求接受 `mana
 
 ## 目录与定义管理
 
-进入 scheduler 读取服务所在电脑的目录，与当前 Dock 无关。Map 与共享 Bot 属于定义数据，允许纳入 Git，UI 编辑会修改对应文件；node 内保存稳定 Dock ID，由运行所在 server 解析成本机目录。旧 `.data` 定义在启动时一次性迁入，冲突拒绝且保留旧源，详见 [定义布局升级](../../docs/usage.md#从旧定义布局升级)。配置可独立省略：
+进入 scheduler 读取服务所在电脑的目录，与当前 Dock 无关。Map 与共享 Bot 属于定义数据，允许纳入 Git，UI 编辑会修改对应文件；node 内保存稳定 Dock ID，由运行所在 server 解析成本机目录。配置可独立省略：
 
 ```toml
 [scheduler]

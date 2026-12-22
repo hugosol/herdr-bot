@@ -496,7 +496,7 @@ fn startup_refuses_unmigrated_history_even_when_the_new_database_exists() {
     let new = data.join("pi-argonauts.db");
     fs::write(&old, b"original history").unwrap();
     let diagnostic = startup_failure(root.path());
-    assert!(diagnostic.contains("migrate-pi-argonauts.py"), "{diagnostic}");
+    assert!(diagnostic.contains("herdr-bot.db") && diagnostic.contains("core.roots.data"), "{diagnostic}");
     assert!(!new.exists());
     common::seed_history(&data, json!({"agents": [], "sessions": []}));
     let before = fs::read(&new).unwrap();
@@ -529,7 +529,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     rejected();
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
     let diagnostic = rejected();
-    assert!(diagnostic.contains("7865239f") && diagnostic.contains("docs/usage.md"), "{diagnostic}");
+    assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
     fs::remove_file(&database).unwrap();
     common::seed_history(&data, json!({
         "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]

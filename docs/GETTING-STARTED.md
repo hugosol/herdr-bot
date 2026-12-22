@@ -157,23 +157,9 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 
 ## 升级并保留数据
 
-**已有安装只使用升级包。** 安装包会带入一套新的定义，不能直接覆盖用户的 `meta-data/`。以下步骤适用于从旧项目名切换到 Pi-Argonauts。已经完成更名的安装不必重复迁移。
+**已有安装只使用 `pi-argonauts-<版本>-windows-x64-update.zip`。** 安装包包含初始定义，直接覆盖会替换你的 `meta-data/`。
 
-1. 关闭旧页面，停止服务和其他写入进程。备份完整安装目录、配置、定义和另行设置的运行数据根。按[自定义终端宿主](#自定义终端宿主)把内置入口上的定制另存到独立文件。
-2. 确认数据库结构版本为 4，配置、Task 和 Dock 已使用当前格式。更早的安装先在独立副本中按源码提交 `7865239f` 的 `docs/usage.md` 完成旧升级，版本 1 数据库须先用提交 `75dc3d07` 的工具升到版本 2。当前升级包不再提供旧工具。
-3. 将旧程序和旧产品默认配置移出安装目录，保留备份。将 `pi-argonauts-<版本>-windows-x64-update.zip` 解压到安装目录，覆盖同名产品文件。不要覆盖 `config.toml` 或把旧主配置直接复制成 `pi-argonauts.toml`。核对自定义路径，尤其是 `core.roots.data`。升级包不含本机配置、定义、运行数据和自定义宿主。
-4. 保持停服。在安装根目录的 PowerShell 中用 Python 3.11 或更高版本预览迁移。`--root` 指向安装根目录，不是数据库所在目录。
-
-```powershell
-python scripts/migrate-pi-argonauts.py --root .
-```
-
-5. 核对数据根、待改文件和两个项目的 Dock 绑定。如有冲突，先查明每份数据的来源，解决后重新预览。确认无误后执行以下命令。脚本会把原库与待改文件备份到实际运行数据根的 `pre-adr0035-<随机后缀>/` 中。再次预览应无待改项。
-
-```powershell
-python scripts/migrate-pi-argonauts.py --root . --apply
-python scripts/migrate-pi-argonauts.py --root .
-```
-
-6. 确认原库已迁移为 `pi-argonauts.db`。数据库结构仍为版本 4，历史工作目录不改写。服务启动不自动迁移，也不会把旧库当作备用库。若未找到新旧任一数据库，服务会创建空库，不能把空库当作迁移成功。
-7. 同步更新 Pi-Babel、启动命令、环境变量、书签与防火墙规则。使用 chief 或 Map 时，同时更新 pi-durable 宿主和 `durable-workflow.mjs`。仅支持原生 Workflow deployment v4，旧 Console 记录会保留，不保证可以恢复。启动 `pi-argonauts.exe` 后检查 **Config**、Task、Dock 及历史。局域网地址改用 `pi-argonauts.local`。需要回退时停服，保留切换后的新增数据，再从备份恢复配套程序、配置、定义及运行数据。
+1. 停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。
+2. 将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml`。
+3. 核对 `core.roots.data` 指向原来的运行数据目录。若目录内没有 `pi-argonauts.db`，服务会新建空库。使用 chief 或 Map 时，同步更新配套的 Pi-Babel 和 `durable-workflow.mjs`。
+4. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。

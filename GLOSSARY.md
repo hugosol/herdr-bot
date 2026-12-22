@@ -634,6 +634,10 @@ _Avoid_: Zone, Workspace, 工作区, 仓库
 可跨 server 共用的 Dock 身份，不随本机目录或仓库来源改变；它不是目录地址，也不保证不同 server 上的文件内容相同。
 _Avoid_: 本机路径, GitHub 仓库地址
 
+**Dock 显示名**:
+Dock ID 的最后一个非空段。例如，`hugosol/pi-babel` 的显示名是 `pi-babel`。不同 Dock 可以同名，区分它们要看完整的 Dock ID。
+_Avoid_: 目录名, 仓库名
+
 **Dock 本机绑定**:
 某个 server 上 Dock ID 与一个本地目录的对应关系；不同 ID 可以指向同一目录，不因此获得文件隔离。
 _Avoid_: 文件同步, 仓库克隆

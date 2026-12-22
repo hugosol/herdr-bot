@@ -49,9 +49,9 @@ workflow_poll_interval_seconds = 5
 
 普通相对目录在服务启动时按服务配置文件所在目录解析一次；上例的命名根来自顶层 `local_file` 指定的本机配置，详见 [本机根目录](../meta-data/docs/usage.md#本机根目录与解析规则)。向 Agent 提供绝对路径，不按 Agent 的 dock/cwd 重新推导。默认 Run 根为 `.data/workflow-runs`，默认 `run_instructions` 为 `meta-data/docs/workflow-runtime.md`，均相对服务配置目录，不依赖编译机器目录。修改根后须重启。
 
-### 删除原 Map 与旧 Run 归档
+### 删除原 Map
 
-删除原 Map 不触及 Run 目录、已保存的父子引用或 `map.json`。旧格式切换时，应在核实在途效果并停服后，按实际配置将旧 Run 整个目录移到在线 `run_directory` 之外；保留所有原始文件，供离线查看。归档不会进入新版列表或管理关联，不用当前定义补造副本、成果或可接管的身份。服务不自动执行此操作。
+删除原 Map 不触及 Run 目录、已保存的父子引用或 `map.json`。
 
 ### 损坏记录与 Windows 文件协调
 

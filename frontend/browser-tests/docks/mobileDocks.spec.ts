@@ -47,23 +47,23 @@ test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口
 test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', async ({ page }) => {
   server = await startServer()
   dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts ui docks '))
-  const first = path.join(dockRoot, 'one', 'alpha')
-  const second = path.join(dockRoot, 'two', 'alpha')
+  const first = path.join(dockRoot, 'one', 'checkout')
+  const second = path.join(dockRoot, 'two', 'checkout')
   fs.mkdirSync(first, { recursive: true })
   fs.mkdirSync(second, { recursive: true })
   execFileSync('git', ['init', first], { stdio: 'ignore' })
   fs.writeFileSync(path.join(first, 'untracked.txt'), 'pending\n', 'utf8')
 
-  await jsonPost(server.baseURL, '/api/docks', { id: 'test/first', path: first })
-  await jsonPost(server.baseURL, '/api/docks', { id: 'test/second', path: second })
+  await jsonPost(server.baseURL, '/api/docks', { id: 'one/alpha', path: first })
+  await jsonPost(server.baseURL, '/api/docks', { id: 'two/alpha', path: second })
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(server.baseURL)
   await page.getByTestId('tab-files').click()
   await expect(page.getByTestId('dock-list')).toBeVisible()
 
-  const firstRow = dockRowFor(page, 'test/first')
-  const secondRow = dockRowFor(page, 'test/second')
+  const firstRow = dockRowFor(page, 'one/alpha')
+  const secondRow = dockRowFor(page, 'two/alpha')
   await expect(firstRow).toHaveCount(1)
   await expect(secondRow).toHaveCount(1)
   await expect(firstRow.locator('.dock-item__name')).toHaveText('alpha')
@@ -82,6 +82,9 @@ test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', asy
   await page.setViewportSize({ width: 320, height: 720 })
   await expect(firstRow.getByTestId('open-dock')).toBeVisible()
   await expectNoHorizontalOverflow(page)
+  await firstRow.getByTestId('open-dock').click()
+  await expect(page.getByTestId('dock-browser').getByRole('heading', { name: 'alpha', exact: true })).toBeVisible()
+  await expect(page.getByTestId('browser-dock')).toHaveText(first)
 })
 
 function comparisonRepo() {

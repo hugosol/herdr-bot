@@ -37,19 +37,19 @@ Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map
 
 ## Agent 显示编号与身份
 
-使用 Task 发起时，名称统一为 `[Task 名称] dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] Pi-Argonauts · a7f3c2`，与登记目录无关。快捷标题只替换末尾的编号。自动发起不设快捷标题；Map 管理者等原本独立命名的场景不变。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
+使用 Task 发起时，名称统一为 `[Task 名称] Dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] pi-argonauts · a7f3c2`，与登记目录无关。快捷标题只替换末尾的编号。自动发起不设快捷标题；Map 管理者等原本独立命名的场景不变。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
 
 手动发起时，将预览返回的 `agentNo` 原样提交，确保显示名称与预览一致。`POST /api/agents` 和 `GET /api/agents/{launchId}` 的响应都用 `launchId` 标识本次发起。用它查询进度，不要把它当作 `agentId`。`agentId` 标识持久的 Agent，供历史、chief 和 Run 关联使用。Resume 和消息投递仍针对具体 Session。
 
-旧 Task 和 Trigger 配置请在停服并备份后[离线迁移](../../docs/usage.md#升级前检查)。已有的发起名称、历史身份和原生会话记录不重写。
+已有的发起名称、历史身份和原生会话记录不重写。
 
 ## 本机 AgentHost 选择
 
-首次启动后，两版都修改 `pi-argonauts.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。没有 `[core.herdr]` 和 `[core.agent_host]` 时也默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
+首次启动后，两版都修改 `pi-argonauts.toml` 旁的 `config.toml`。发布版预选 Direct，源码版预选 App。未配置终端宿主时默认使用 Direct。`agent-host` 目录位于 `core.roots.project` 下，未设置该路径根时放在主配置文件旁。Direct 为 Pi 和 OMP 打开独立的 Windows 交互终端，无需 Herdr。退出面板不会关闭这些终端。Direct 不提供窗口定位或自动关闭。
 
 Direct 使用公共的 `core.node` 依赖，默认从服务的 `PATH` 查找 `node`。通过 npm 全局安装所用的 `@earendil-works/pi-coding-agent` 或 `@oh-my-pi/pi-coding-agent`，将安装前缀加入 PATH；也支持公共 Node 所在目录下的 `node_modules`。OMP 还需要 PATH 中的 `bun.exe` 或 npm 全局安装的 Bun。服务启动时使用的环境需能找到这些程序。仅使用可信的绝对 PATH 目录。
 
-已有部署升级前请将 `[core.herdr]` 的选择、命令和工作区显式写入 `core.agent_host`，避免被新版共享默认值取代。要同时指定公共 Node 和宿主，在 `config.toml` 中按下例填写。入口覆盖只写 `type` 和对应字段。要改用 `PATH` 中的命令，将下例的 `type` 和 `entry` 两行替换成 `type = 'command'` 和 `command = 'node-dev'`，不要保留 `entry`。
+要同时指定公共 Node 和宿主，在 `config.toml` 中按下例填写。入口覆盖只写 `type` 和对应字段。要改用 `PATH` 中的命令，将下例的 `type` 和 `entry` 两行替换成 `type = 'command'` 和 `command = 'node-dev'`，不要保留 `entry`。
 
 ```toml
 [environment.core.node.executable]
@@ -104,7 +104,7 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## pi-durable 的本机认证
 
-裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`，升级前请先[迁移历史目录](../../docs/usage.md#升级前检查)。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
+裸连 Agent 使用公共 Node.js 入口和 `[core.agent.pi-durable]` 的 `auth_file`，原生对话保存在 `core.roots.data` 下的 `pi-durable-native/`。Console 历史目录与普通 Agent 共用 `pi-argonauts.db`。默认认证文件路径引用 Pi 数据目录，不要求安装 Pi CLI。要指定 Node.js，在 `config.toml` 中按[上例](#本机-agenthost-选择)覆盖入口。路径遵循上文的本机 TOML 覆盖、相对路径和 `${core.roots.*}` 引用规则。发布版已含 `lib/pi-durable.mjs`，无需为它安装 npm 依赖。源码版按[构建与运行](../../README.cn.md#构建与运行)生成 `pi-durable/dist/cli.mjs`。构建和测试以 `pi-argonauts.toml` 的 `toolchain.node.version` 为基准，两种布局的运行时均遵循[公共 Node.js 版本策略](#本机-agenthost-选择)。
 
 `auth_file` 指向现有 Pi `auth.json`，按 provider 保存带 `key` 的 `api_key` 或 OAuth (`access`、`refresh`、`expires`，毫秒时间戳) 记录；不要把密钥粘贴进服务 TOML。OAuth 刷新由 Pi 锁定并写回同一文件，因此配置 OAuth 时服务需能更新该文件，并在同一目录取得锁。各 Agent 共享这份凭据，不复制 token。若所选模型使用自定义 Pi `models.json`，从认证文件所在目录读取。
 
@@ -586,9 +586,9 @@ Task 编辑第二步提供 **Suite（至多一个）** 单选，只提供当前 
 
 如果文件已被改动，保存返回 `409 suite-conflict`。不要直接用新摘要重送旧内容。重新读取当前文件，合并后再提交。摘要检查不锁定外部编辑器，多文件写入中途失败时须重新读取实际结果。
 
-### 当前交付定义与旧格式更新
+### 随附的 Suite
 
-以 [meta-data/suites/](../suites) 中的各包为准。旧版清单见[升级前检查](../../docs/usage.md#升级前检查)。常用 Suite 包括：
+以 [meta-data/suites/](../suites) 中的各包为准。常用 Suite 包括：
 
 | Suite ID | harness | 资源职责 |
 | --- | --- | --- |
@@ -745,7 +745,7 @@ Task 必须显式包含 `taskType: "normal"`、`"manager"` 或 `"chief"`；不�
 
 ## Task 配置与原生存储
 
-Task 预设和选项目录的位置见[定义数据与运行数据](../../docs#定义数据与运行数据)。旧部署按[定义布局升级](../../docs#从旧定义布局升级)切换。
+Task 预设和选项目录的位置见[定义数据与运行数据](#定义数据与运行数据)。
 
 Task 配置分为两组：
 
@@ -784,7 +784,7 @@ Task 配置分为两组：
 
 原生会话与 Agent 都只允许一个有效登记。本次接入使用独立 token；离线保留期暂停业务操作并阻止 Resume，匹配 token 的心跳可以恢复在线。注销成功、超期清除和后端重启撤销旧资格。已知原生会话重新接入或恢复时仍沿用原分组。消息投递和定位只核验唯一的当前在线登记和对应宿主目标；原登记失效、会话已切换或目标无法核实，都不会按名称、目录或历史顺序改选。
 
-不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Agent 历史存入运行目录下的 `pi-argonauts.db`。仍在使用旧历史 JSON 时，先做[升级前检查](../../docs/usage.md#升级前检查)。
+不增加存活进程账本，不保证后端重启后恢复旧运行状态。登记清除后旧进程可能仍存活，但旧 token 不能刷新、注销或操作新的登记。普通 Agent 历史存入运行目录下的 `pi-argonauts.db`。
 
 ## Agent 会话名称
 

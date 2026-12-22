@@ -1374,7 +1374,7 @@ export function DockBrowser({
 
   return (
     <section className="inspector browser" data-testid="dock-browser">
-      <InspectorHeading title={dockDisplayName(dock)} meta={<>
+      <InspectorHeading title={dockDisplayName(dockId)} meta={<>
         <code data-testid="browser-dock">{dock}</code>
         {gitStatus?.repository && (
           <span className="browser-branch" data-testid="browser-branch">

@@ -10,7 +10,7 @@
 
 ## 三仓同步切换
 
-`herdr-bot` 改为 `pi-argonauts`，`herdr-bot-tester` 改为 `pi-argonauts-tester`。`pi-pidgin` 保持独立项目名，同步更新与主项目的接入约定和测试。仓库原地更名，保留提交、Issue 和 PR。操作顺序见[手动更名指引](../rename-repositories.md)。
+`herdr-bot` 改为 `pi-argonauts`，`herdr-bot-tester` 改为 `pi-argonauts-tester`。`pi-pidgin` 保持独立项目名，同步更新与主项目的接入约定和测试。仓库原地更名，保留提交、Issue 和 PR。操作顺序见[手动更名指引](https://github.com/hugosol/pi-argonauts/blob/ecdf04a6fe28a0af434d693f33a86cfd6f350ea1/docs/rename-repositories.md)。
 
 | 用途 | 原标识 | 新标识 |
 | --- | --- | --- |

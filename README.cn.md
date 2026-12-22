@@ -89,7 +89,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 另装 Node.js，推荐使用 LTS 版本。低于 `toolchain.node.minimum_version` 时服务会警告并继续尝试运行，缺少原生 TypeScript 支持等能力时仍会报错。安装包已含 pi-durable 及其 npm 依赖。终端会话需另装 Pi 或 OMP，并用 Bun 准备 Pi-Babel。运行 OMP 和脚本型 Bot 也需要 Bun。Direct 不依赖 Herdr，App 需要 `herdr-app` 和 `hc`，TUI 需要 `herdr`。Git 操作需要安装 Git。
 
-升级前停服并备份安装目录和运行数据。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。从旧项目名升级时，按[升级指南](./docs/GETTING-STARTED.md#升级并保留数据)用 Python 3.11 或更高版本离线迁移版本 4 数据库和 Dock 引用。源码仓库维护者另见[仓库更名指引](./docs/rename-repositories.md)。
+升级前停服并备份安装目录和运行数据。只用 `pi-argonauts-<版本>-windows-x64-update.zip` 更新产品文件，保留 `config.toml`、`meta-data/` 和 `.data/`。详见[升级并保留数据](./docs/GETTING-STARTED.md#升级并保留数据)。
 
 ### 在 Windows 上编译
 
@@ -126,10 +126,6 @@ npm --prefix pi-durable run build
 
 ### 配置源码环境
 
-旧部署先做[升级前检查](./docs/usage.md#升级前检查)。服务启动不会自动导入旧历史 JSON。
-
-旧源码版使用 `config.local.toml` 时，停服备份后将它重命名为 `config.toml`。若目标已存在，先核对两份文件，不要覆盖。
-
 在仓库根目录执行：
 
 ```powershell
@@ -144,7 +140,7 @@ npm --prefix pi-durable run build
 | 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。获取 [Pi-Babel](https://github.com/hugosol/pi-babel)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.agent.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 后，在 Pi-Babel 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs`，将 `core.agent.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
-在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。仍在使用 `[core.herdr]` 的部署，请在升级前把宿主选择及命令显式写入 `core.agent_host`。
+在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。
 
 - **Direct**：设置 `active = 'direct'`。Pi 和 OMP 使用独立终端，不需要 Herdr。
 - **App**：设置 `active = 'app'`。安装 `herdr-app` 和配套的 core 命令行工具 `hc`，打开名为 `bot-playground` 的 Space。

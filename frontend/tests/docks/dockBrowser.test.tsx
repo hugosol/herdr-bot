@@ -500,6 +500,7 @@ describe('Dock 只读文件浏览', () => {
 
     await user.click(screen.getByTestId('tab-files'))
     expect(await screen.findByTestId('browser-dock')).toHaveTextContent(DOCK)
+    expect(screen.getByRole('heading', { name: 'dock' })).toBeVisible()
     expect(await screen.findByTestId('file-text')).toHaveTextContent('console.log(1)')
     expect(screen.getByTestId('entry:src/main.ts')).toBeVisible()
     expect(screen.getByTestId('browser-tree').scrollTop).toBe(123)

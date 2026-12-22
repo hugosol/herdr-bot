@@ -487,7 +487,7 @@ export function DocksPanel({
                     onClick={() => { listScroll.current = window.scrollY; setOpenDock(registration) }}
                   >
                     <span className="dock-item__identity">
-                      <span className="dock-item__name">{dockDisplayName(registration.path)}</span>
+                      <span className="dock-item__name">{dockDisplayName(registration.id)}</span>
                       <code>{registration.id}</code>
                       <span className="dock-item__path">{registration.path}</span>
                     </span>

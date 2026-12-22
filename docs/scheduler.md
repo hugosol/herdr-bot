@@ -10,11 +10,7 @@ Map 目录可按名称、文件名或组名搜索，并与分组筛选组合使�
 
 ## 定义职责与唯一格式
 
-只接受这一种命名字段格式，没有 `schema_version` 或运行时旧格式兼容。旧 Map 的 `input_requirements`／`input_files`、旧 node 的 `parameters`、旧 Bot 的 `use_when`、`plan_guide`、`node_guide`、`inputs`、`outputs`、`implementation` 都是未知字段，连同版本 1 也明确拒绝。上线前停止服务、备份旧文件，再由规划者改写为新格式：把业务参数整理成 `input` 原文，明确选择 `dock` ID。不能从旧业务参数猜测 Task／Dock 绑定。未转换的旧 Map／Bot 保留在配置定义目录之外；新版不会以旧字段或离线副本作为读取回退。不改写旧 Run 或 Agent 记录。
-
-### 输入来源字段切换
-
-本次切换不迁移旧 Run 的冻结 Map 或执行记录。升级前停止旧 Run 的管理和执行活动，并停止后端，将旧 Run 目录整体移到配置的 Run 根目录之外离线保留；不要删除业务产物、Agent 历史或只改冻结 Map 的部分字段。所有旧 Run，包括未结束的 Run，均退出在线使用，需要继续的工作从新版 Map 重新发起。归档不代表旧工作已经完成，也不会自动关闭已有 Agent。
+Map 和 Bot 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不使用 `schema_version`。业务指示写入 `input`，工作位置由 `dock` 指定。修改定义不会改写已启动 Run 的冻结 Map、执行记录或 Agent 历史。
 
 ### node 策略编辑
 
