@@ -78,9 +78,9 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
   function render({ lines, blocks, width, height, unusedY }: Scene, scope = '') {
     return <>
       <svg className="flow-lines" aria-hidden="true" width={width} height={height}>
-        {lines.map(({ path, work, file, boundary, joinsWork }, i) => {
+        {lines.map(({ path, work, file, boundary, entersFile }, i) => {
           const active = work ? activeWorks.has(work) : activePorts.get(boundary ?? scope)?.has(file) || (!selection.work && selection.file === file)
-          return <path key={i} d={path} data-active={active || undefined} data-muted={focused && !active || undefined} markerEnd={joinsWork ? undefined : `url(#${arrow})`} />
+          return <path key={i} d={path} data-active={active || undefined} data-muted={focused && !active || undefined} markerEnd={entersFile ? `url(#${arrow})` : undefined} />
         })}
       </svg>
       {unusedY !== undefined && <strong className="flow-unused" style={{ top: unusedY }}>未引用变量</strong>}
@@ -89,11 +89,16 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
         switch (item.kind) {
           case 'file': {
             const { file } = item
-            return <button type="button" key={file.key} style={style} className="flow-card" aria-label={`文件 ${file.id}`}
+            return <button type="button" key={file.key} style={style} className="work-option flow-card" aria-label={`文件 ${file.id}`}
               aria-pressed={selection.file === file.key} data-active={activeFiles.has(file.key) || undefined}
               data-locate={!selection.work && selection.file === file.key || undefined} onClick={() => choose(file.key)}>
-              <strong title={file.id}>{file.id}</strong>
-              {file.description && <span>{file.description}</span>}
+              <strong title={file.id}>
+                <svg aria-hidden="true" width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  <path d="M2 1h7l5 5v11H2z M9 1v5h5 M5 10h6 M5 13h4" />
+                </svg>
+                <span>{file.id}</span>
+              </strong>
+              {file.description && <span title={file.description}>{file.description}</span>}
               {file.badges.length > 0 && <small>{file.badges.join(' · ')}</small>}
             </button>
           }
@@ -104,7 +109,7 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
               data-active={active || undefined} data-muted={focused && !active || undefined} aria-pressed={selection.work === work.key}
               data-locate={selection.work === work.key || undefined}
               onClick={() => locate(work.key)} title={work.error || work.title}>
-              <strong style={{ bottom: height - axis + 5 }}>{work.title}</strong>
+              <strong style={{ bottom: height - axis + 8 }}>{work.title}</strong>
               <span aria-hidden="true" className="flow-handoff" style={{ top: axis }}
                 data-in={!work.inputs.length ? 'start' : inlets.length > 1 ? 'join' : undefined}
                 data-out={!work.outputs.length ? 'end' : next.length > 1 ? 'fork' : undefined} />
@@ -120,6 +125,9 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
             const message = child.error ?? (!child.map ? '正在读取子 Map…' : !child.map.variables.length ? '未声明文件变量' : '')
             return <section style={style} key={`group:${group.key}`} className="flow-group" aria-label={group.title} data-active={selected || undefined}>
               <header data-locate={selected || undefined}>
+                <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4">
+                  <path d="m1 6 8-4 8 4-8 4z M1 9.5l8 4 8-4 M1 13l8 4 8-4" />
+                </svg>
                 <strong title={child.file}>{group.title}</strong>
                 <button type="button" disabled={!child.map || !!child.error} aria-label={`进入 ${group.title}`} onClick={() => enter(group)}>进入 →</button>
               </header>
@@ -153,7 +161,7 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
       }}
       onLostPointerCapture={() => { drag.current = null }}>
       <svg width="0" height="0" aria-hidden="true"><defs>
-        <marker id={arrow} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <marker id={arrow} viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
           <path d="M0 0 L10 5 L0 10 z" fill="context-stroke" />
         </marker>
       </defs></svg>

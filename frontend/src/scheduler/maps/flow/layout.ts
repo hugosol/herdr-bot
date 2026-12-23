@@ -10,10 +10,10 @@ type Item =
   | { kind: 'port'; port: Port; side: 'in' | 'out' }
 type Block = Slot & { item: Item; rank: number; incoming: number; next: Block[] }
 type Link = { from: Block; to: Block; work?: string; file: string; start?: Anchor; end?: Anchor; via?: Slot[] }
-type Line = { path: string; work?: string; file: string; boundary?: string; joinsWork?: boolean }
+type Line = { path: string; work?: string; file: string; boundary?: string; entersFile?: boolean }
 export type Scene = { width: number; height: number; blocks: Block[]; lines: Line[]; unusedY?: number }
 
-const margin = 20, gap = 38, rowGap = 18, header = 48, fileWidth = 180
+const margin = 20, gap = 38, rowGap = 24, header = 48, fileWidth = 188
 const middle = (box: Anchor) => box.y + box.height / 2
 const axis = (slot: Slot) => slot.y + slot.axis
 const pinOffset = (slot: Slot, pin?: Anchor) => pin ? header + middle(pin) : slot.axis
@@ -29,8 +29,10 @@ function route({ from, to, start, end, via }: Link, lane: number) {
   let path = `M${x} ${y}`
   if (to.rank <= from.rank) return `${path} h16 V${lane} H${right - 16} V${bottom} h16`
   function curve(target: number, level: number) {
+    // Leave a straight landing for the arrow, even on a steep branch.
     const mid = (x + target) / 2
-    path += y === level ? ` H${target}` : ` C${mid} ${y} ${mid} ${level} ${target} ${level}`
+    if (y !== level) path += ` C${mid} ${y} ${mid} ${level} ${target - 10} ${level}`
+    path += ` H${target}`
     y = level
   }
   if (via) for (const step of via) {
@@ -131,7 +133,7 @@ function arrange(blocks: Block[], links: Link[], unused: Block[]): Scene {
     if (link.to.rank <= link.from.rank) height += 16
     const endpoint = link.end ? link.to.item : link.from.item
     const boundary = endpoint.kind === 'group' ? endpoint.group.key : undefined
-    return { path: route(link, height), work: link.work, file: link.file, boundary, joinsWork: link.to.item.kind === 'work' }
+    return { path: route(link, height), work: link.work, file: link.file, boundary, entersFile: link.to.item.kind === 'file' }
   })
   const scene: Scene = { width, height: height + margin, blocks, lines }
   if (unused.length) {
@@ -185,7 +187,7 @@ export function layout(flow: Flow): Scene {
     const { files, works } = scope(group?.key ?? '')
     for (const file of files) {
       const wrapped = file.badges.length > 1 && file.badges.join(' · ').length > 14
-      const height = (file.unused || (file.description && file.badges.length) ? 76 : 56) + (wrapped ? 16 : 0)
+      const height = (file.unused || (file.description && file.badges.length) ? 84 : 64) + (wrapped ? 16 : 0)
       terminals.set(file.key, add({ kind: 'file', file }, fileWidth, height, file.unused ? unused : blocks))
     }
     if (group) {
@@ -196,8 +198,8 @@ export function layout(flow: Flow): Scene {
       }
     }
     for (const work of works) {
-      const label = add({ kind: 'work', work }, work.error ? 202 : labelWidth(work.title), work.error ? 110 : 56)
-      label.axis = 46
+      const label = add({ kind: 'work', work }, work.error ? 202 : labelWidth(work.title), work.error ? 116 : 62)
+      label.axis = 50
       for (const file of new Set(work.inputs.map(p => p.key))) connect({ from: terminals.get(file)!, to: label, work: work.key, file })
       for (const file of new Set(work.outputs.map(p => p.key))) connect({ from: label, to: terminals.get(file)!, work: work.key, file })
     }
