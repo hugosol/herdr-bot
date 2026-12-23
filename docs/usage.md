@@ -284,6 +284,12 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ## Suite 管理与权威定义
 
+在 **Suite** 按名称、ID 搜索或按宿主筛选。桌面默认打开第一个 Suite，手机先选列表项。点能力区块展开明细，点“收起”返回概览。切换 Suite 时保留展开项，目标宿主不支持该能力时返回概览。技能来源数不等于宿主实际发现的技能数。列表下方的“固定扩展”按宿主展示 Task 固定扩展，不计入 Suite 的扩展。
+
+“配置说明”只读展示包内已有的 `setup.toml` 和 `setup.md`，优先显示 TOML。检查配置只检查已保存的资源入口，不启动服务；本机依赖检测见 **Config**。
+
+创建时先填写 ID、名称和宿主，再展开需要配置的区块。在编辑模式中，各区块共用一份草稿。原生文件直接编辑完整 JSON，只有主动格式化才重新排版；清空已有文件后保存会删除该文件。点“保存 Suite”统一提交。若提示文件已被其他人修改，先复制需要保留的草稿，刷新页面读取最新内容后再合并。配置错误的包从列表末尾进入原文修复。
+
 ### 复制一个 Suite 到另一台机器
 
 先审查扩展、脚本、服务命令及 `env`、`headers`、URL 中的敏感值。只复制选定的 `<id>/` 到目标的 `[suites].directory` 下，不覆盖已有同名目录。保留目录名才能沿用已有引用。若要独立副本，复制时换用未占用的 ID。
@@ -305,7 +311,7 @@ TUI 的 Task 固定扩展向对应 Pane 报告 agent 状态；App 的 OMP／Pi �
 
 ### Task 单 Suite 选择与删除影响
 
-在 Suite 编辑器选择删除，先核对两组 Task。包内 Task 会随包删除，即使它选择了其他 Suite。包外引用该 Suite 的 Task 留在原处，使用前需要改选 Suite 或恢复原包。如果清单不完整，先检查提示的来源文件。取消不会写入；确认后不会自动修复 Task 或 Bot 引用。
+在 Suite 只读页选择“删除 Suite”，先核对两组 Task。包内 Task 会随包删除，即使它选择了其他 Suite。包外引用该 Suite 的 Task 留在原处，使用前需要改选 Suite 或恢复原包。如果清单不完整，先检查提示的来源文件。取消不会写入；确认后不会自动修复 Task 或 Bot 引用。
 
 产品定向入口为 `cargo test --manifest-path backend/Cargo.toml --test suites --test suite_references`，页面用例见 `suites.spec.ts` 和 `suiteReferences.spec.ts`。隔离配置见[测试指引](agents/testing.md)。这些检查证明定义和引用管理，不证明原生资源消费。
 

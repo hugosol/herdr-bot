@@ -84,6 +84,8 @@ test('mobile menu preserves the current draft and closes on Escape, backdrop or 
   await toggle.click()
   await page.getByRole('tab', { name: 'suite' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Suite' })).toBeVisible()
+  await expect(page.getByLabel('搜索 Suite', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '固定扩展', exact: true })).toBeInViewport()
   await toggle.click()
   await page.getByRole('tab', { name: 'trigger' }).click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')

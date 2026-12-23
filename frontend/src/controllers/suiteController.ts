@@ -131,6 +131,17 @@ export async function readSuite(id: string): Promise<SuitePackage> {
   return { id, files }
 }
 
+export type SuiteSetup = Partial<Record<'setup.toml' | 'setup.md', string>>
+
+export async function readSuiteSetup(id: string): Promise<SuiteSetup> {
+  const { files } = await request('GET', `/${encodeURIComponent(id)}/setup`)
+  if (!isObject(files) || Object.entries(files).some(([name, text]) =>
+    (name !== 'setup.toml' && name !== 'setup.md') || typeof text !== 'string')) {
+    throw new Error('Suite 配置说明响应无效。')
+  }
+  return files
+}
+
 export async function checkSuite(id: string): Promise<{ warnings: string[] }> {
   const { warnings } = await request('POST', `/${encodeURIComponent(id)}/check`)
   if (!isStringArray(warnings)) throw new Error('Suite 检查响应无效。')

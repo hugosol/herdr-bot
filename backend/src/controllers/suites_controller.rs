@@ -17,6 +17,10 @@ pub(crate) async fn get(State(state): State<AppState>, Path(id): Path<String>) -
     response(state.suites.editor(id))
 }
 
+pub(crate) async fn setup(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    response(state.suites.setup(&id))
+}
+
 pub(crate) async fn create(State(state): State<AppState>, SuiteInput(edit): SuiteInput) -> Response {
     response(suites::listing(&state, CatalogAction::Save(None, edit)))
 }

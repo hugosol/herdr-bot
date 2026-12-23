@@ -32,7 +32,7 @@ function Impact({ preview: { removed, retained, unreadable } }: { preview: Suite
   </>
 }
 
-export function SuiteRemoval({ id, dirty, onRemoved }: { id: string; dirty: boolean; onRemoved: (result: SuiteList) => void }) {
+export function SuiteRemoval({ id, disabled, onRemoved }: { id: string; disabled: boolean; onRemoved: (result: SuiteList) => void }) {
   const [state, setState] = useState<Removal | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const open = state !== null
@@ -76,14 +76,12 @@ export function SuiteRemoval({ id, dirty, onRemoved }: { id: string; dirty: bool
   }
 
   return <div className="suites-danger">
-    <p className="scope-note">删除前可查看受影响的 Task。</p>
-    <NierButton variant="danger" aria-haspopup="dialog" onClick={preview}>删除 Suite</NierButton>
+    <NierButton variant="danger" disabled={disabled} aria-haspopup="dialog" onClick={preview}>删除 Suite</NierButton>
     {state && <dialog className="dock-dialog nier-dialog suites-removal" ref={dialog} aria-labelledby="suite-removal-title"
       aria-describedby="suite-removal-summary" onCancel={event => { event.preventDefault(); cancel() }}>
       <h2 id="suite-removal-title">删除 Suite「{id}」？</h2>
       <div className="suites-removal-body" tabIndex={state.kind === 'ready' ? 0 : undefined}>
         <p id="suite-removal-summary">将删除包内的 suite.json、原生配置、tasks.json、setup.toml 和 setup.md。其他文件保留。
-          {dirty && <strong> 未保存的修改将丢失。</strong>}
         </p>
         {state.kind === 'loading' && <p role="status">正在读取关联 Task…</p>}
         {state.kind === 'error' && <div role="alert" className="suites-alert">{state.message}</div>}

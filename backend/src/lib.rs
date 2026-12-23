@@ -425,6 +425,7 @@ pub fn try_prepared_app(
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
+        .route("/api/suites/{id}/setup", get(controllers::suites_controller::setup))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
         .route("/api/suites/{id}/check", axum::routing::post(controllers::suites_controller::check))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))

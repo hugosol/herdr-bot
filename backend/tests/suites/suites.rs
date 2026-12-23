@@ -88,6 +88,33 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
 }
 
 #[tokio::test]
+async fn setup_returns_only_existing_setup_text_and_requires_a_suite() {
+    let root = TempDir::new("Suite setup documents");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    let path = "/api/suites/tools/setup";
+    fs::write(package.join("private.md"), "not a setup file").unwrap();
+    let editor = get(&server, "/api/suites/tools").await;
+    assert_eq!(get(&server, path).await, json!({"files":{}}));
+    assert!(!package.join("setup.toml").exists());
+    assert!(!package.join("setup.md").exists());
+
+    fs::write(package.join("setup.toml"), "").unwrap();
+    assert_eq!(get(&server, path).await, json!({"files":{"setup.toml":""}}));
+    let toml = "# 待修复\r\n[broken\r\n";
+    let markdown = "初始化  \r\n\t保留缩进\r\n";
+    fs::write(package.join("setup.toml"), toml).unwrap();
+    fs::write(package.join("setup.md"), markdown).unwrap();
+    assert_eq!(get(&server, path).await, json!({"files":{"setup.toml":toml,"setup.md":markdown}}));
+    assert_eq!(get(&server, "/api/suites/tools").await, editor);
+
+    fs::remove_file(package.join("suite.json")).unwrap();
+    api(&server, "GET", path, None, 404).await;
+    api(&server, "GET", "/api/suites/bad.id/setup", None, 400).await;
+}
+
+#[tokio::test]
 async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files() {
     let root = TempDir::new("raw native documents");
     let config = config(&root);
@@ -171,6 +198,10 @@ async fn removal_rejects_non_regular_managed_paths_before_deleting_any_files() {
         let dir = package.join(blocked);
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("keep"), "private").unwrap();
+        if *blocked != "tasks.json" {
+            let error = api(&server, "GET", &format!("{path}/setup"), None, 400).await;
+            assert_eq!(error["code"], "invalid-suite");
+        }
         let deletion = json!({"revision":preview["revision"].as_str().unwrap()});
         let error = api(&server, "DELETE", &path, Some(deletion), 400).await;
         assert_eq!(error["code"], "invalid-suite");
@@ -274,7 +305,7 @@ async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
     }
     assert_eq!(get(&server, path).await, before);
     let mut escape = json!({"id":"Plain_1-pi", "files":{}});
-    for file in ["../suite.json", "other.txt", "private.json", "sub/suite.json"] {
+    for file in ["../suite.json", "other.txt", "private.json", "sub/suite.json", "setup.toml", "setup.md"] {
         escape["files"] = json!({(file):{"text":"{}","hash":null}});
         api(&server, "PUT", path, Some(escape.clone()), 400).await;
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkSuite, readSuite, readSuiteRemoval, suiteRequest, type Suite } from '../../src/controllers/suiteController'
+import { checkSuite, readSuite, readSuiteRemoval, readSuiteSetup, suiteRequest, type Suite } from '../../src/controllers/suiteController'
 
 const omp = {
   id: 'tools-pi', name: '源入口工具', harness: 'omp',
@@ -43,6 +43,15 @@ describe('Suite package HTTP responses', () => {
   ])('rejects incomplete or obsolete Suite responses: %j', async response => {
     respond(response)
     await expect(suiteRequest()).rejects.toThrow()
+  })
+
+  it('distinguishes an absent declaration from an empty one and rejects non-document data', async () => {
+    respond({ files: { 'setup.md': '' } })
+    expect(await readSuiteSetup('docs')).toEqual({ 'setup.md': '' })
+    respond({ files: { 'setup.toml': null } })
+    await expect(readSuiteSetup('docs')).rejects.toThrow()
+    respond({ files: { 'tasks.json': '{}' } })
+    await expect(readSuiteSetup('docs')).rejects.toThrow()
   })
 
   const origin = { id: 'same', name: 'Task', path: 'tools/tasks.json', index: 0 }
