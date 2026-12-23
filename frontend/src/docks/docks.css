@@ -43,7 +43,40 @@
 .dock-item__placeholder { display: flex; gap: 8px; }
 .dock-item__placeholder::before, .dock-item__placeholder::after { width: 32px; height: 22px; }
 .dock-list { padding: 0; margin: 0; list-style: none; }
-.dock-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 20px; border-top: var(--nier-panel-edge); }
+.dock-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; border-top: var(--nier-panel-edge); }
+.dock-item:has(.dock-item__handle) { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.dock-item__handle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nier-control-radius);
+  background: transparent;
+  color: var(--nier-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.dock-item__handle::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 -7px, 0 7px, 7px 0, 7px -7px, 7px 7px;
+  transform: translateX(-3.5px);
+}
+.dock-item__handle:disabled { cursor: default; opacity: .45; touch-action: auto; }
+.dock-item__handle:enabled:is(:hover, :focus-visible) { color: var(--nier-ink); background: var(--nier-control); }
+.dock-item__handle:enabled:active { cursor: grabbing; color: var(--nier-raised); background: var(--nier-ink); }
+.dock-list .dock-item[data-highlighted] { background: var(--nier-positive-bg); box-shadow: inset 4px 0 var(--nier-positive); }
+.dock-list .dock-item[data-drop] { position: relative; background: var(--nier-info-bg); }
+.dock-item[data-drop]::after { content: ''; position: absolute; inset-inline: 0; border-top: 3px solid var(--nier-info); pointer-events: none; }
+.dock-item[data-drop='before']::after { top: 0; }
+.dock-item[data-drop='after']::after { bottom: 0; }
 .dock-item__open {
   display: flex;
   align-items: center;
@@ -122,15 +155,36 @@
 .docks--register .dock-modal--native .nier-dialog { width: 100%; max-height: none; border: 0; box-shadow: none; }
 .docks--register .dock-modal--native .nier-dialog p:not([role='alert']) { margin: 0; font-size: 14px; line-height: 1.55; color: var(--nier-muted); }
 .docks--register .dock-modal--native .nier-dialog .dock-form__label { margin-top: 6px; }
-.docks--register > .dock-modal--native.nier-sheet .dock-dialog__actions { margin-top: 8px; padding-top: 16px; border-top: var(--nier-panel-edge); }
+.docks--register > .dock-modal--native.nier-sheet .dock-dialog__actions { flex-wrap: wrap; margin-top: 8px; padding-top: 16px; border-top: var(--nier-panel-edge); }
+.dock-dialog .dock-feedback .nier-button { display: flex; margin-top: 8px; overflow-wrap: anywhere; }
+.dock-preview {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  padding: 12px;
+  border-radius: var(--nier-inset-radius);
+  background: var(--nier-surface);
+  font-size: 14px;
+  color: var(--nier-muted);
+}
+.dock-preview output { color: var(--nier-resource); font: 14px/1.55 var(--nier-code-font); overflow-wrap: anywhere; }
+@media (max-width: 460px) {
+  .docks--register .dock-dialog__actions:has(> :nth-child(3)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dock-dialog__actions > :nth-child(3) { grid-column: 1 / -1; }
+  .dock-preview { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 @media (max-width: 900px) {
   .dock-item__open { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px 12px; }
   .dock-item__open::before { align-self: start; margin-top: 5px; }
   .dock-item__status { grid-column: 2; max-width: none; justify-content: flex-start; }
 }
-@media (max-width: 650px) {
+@media (max-width: 800px) {
   .docks__search { width: 100%; gap: 8px; }
-  .dock-item { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .dock-item__actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dock-item__actions .nier-button { padding-inline: 6px; }
+  .dock-item { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .dock-item:has(.dock-item__handle) { grid-template-columns: 44px minmax(0, 1fr); }
+  .dock-item:has(.dock-item__handle) .dock-item__open { grid-template-columns: minmax(0, 1fr); }
+  .dock-item:has(.dock-item__handle) .dock-item__open::before { display: none; }
+  .dock-item:has(.dock-item__handle) .dock-item__status { grid-column: 1; }
+  .dock-item__actions { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: stretch; }
+  .dock-item__actions .nier-button { padding-inline: 4px; font-size: 13px; }
 }

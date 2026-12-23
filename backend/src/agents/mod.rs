@@ -585,6 +585,24 @@ impl AgentLaunches {
         handle
     }
 
+    pub(crate) async fn collect_pending_cwds(&self, cwds: &mut Vec<String>) {
+        let mut collect = |view: &AgentLaunch| {
+            if !view.stage.is_terminal() { cwds.push(view.dock.clone()); }
+        };
+        // The table retains finished jobs. Only keep handles we need to wait for.
+        let mut busy = Vec::new();
+        for job in self.jobs.lock().await.values() {
+            match job.try_lock() {
+                Ok(view) => collect(&view),
+                Err(_) => busy.push(Arc::clone(job)),
+            }
+        }
+        for job in busy {
+            let view = job.lock().await;
+            collect(&view);
+        }
+    }
+
     /// 读取一次创建当前的状态；未知标识是 `None`，不会被解释成成功或失败。
     pub async fn get(&self, id: &str) -> Option<AgentLaunch> {
         let handle = self.jobs.lock().await.get(id).cloned()?;

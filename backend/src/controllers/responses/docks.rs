@@ -9,7 +9,12 @@ impl IntoResponse for HttpError<DockError> {
     fn into_response(self) -> Response {
         let error = self.0;
     let status = match &error {
-        DockError::AlreadyRegistered => StatusCode::CONFLICT,
+        DockError::AlreadyRegistered(id) | DockError::DirectoryRegistered(id) => {
+            return (StatusCode::CONFLICT, axum::Json(serde_json::json!({
+                "code": error.code(), "message": error.message(), "existingId": id,
+            }))).into_response();
+        }
+        DockError::InvalidOrder => StatusCode::CONFLICT,
         DockError::NotRegistered => StatusCode::NOT_FOUND,
         DockError::Unreadable(_) | DockError::Corrupt(_) | DockError::WriteFailed(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
@@ -98,6 +103,24 @@ impl IntoResponse for HttpError<docks::OpenRootError> {
                 "open-root-failed",
                 format!("无法启动 Windows 资源管理器：{error}"),
             ),
+        }
+    }
+}
+
+impl IntoResponse for HttpError<docks::worktree::Error> {
+    fn into_response(self) -> Response {
+        use docks::worktree::Error;
+        match self.0 {
+            Error::Registry(error) => HttpError(error).into_response(),
+            Error::Create(error) => HttpError(error).into_response(),
+            Error::Git(error) => HttpError(error).into_response(),
+            Error::Blocked(message) => rejected_owned(StatusCode::CONFLICT, "worktree-blocked", message),
+            Error::TaskFailed => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR, "worktree-task-failed",
+                "Worktree 操作异常中断，请检查工作树和 Dock 登记状态。".to_string()),
+            Error::Registration { path, error } => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR, "dock-registration-failed",
+                format!("Worktree 已创建，但 Dock 登记失败。工作树和分支已保留：{path}；{}", error.message())),
+            Error::Unregistration { path, error } => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR, "dock-unregistration-failed",
+                format!("Worktree 已删除，但取消 Dock 登记失败：{path}；{}", error.message())),
         }
     }
 }

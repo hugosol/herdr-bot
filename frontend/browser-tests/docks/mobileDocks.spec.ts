@@ -11,6 +11,7 @@ import {
   expectNoHorizontalOverflow,
   jsonPost,
   dockRowFor,
+  swipe,
 } from '../support/ui'
 
 let server: E2EServer | null = null
@@ -85,6 +86,92 @@ test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', asy
   await firstRow.getByTestId('open-dock').click()
   await expect(page.getByTestId('dock-browser').getByRole('heading', { name: 'alpha', exact: true })).toBeVisible()
   await expect(page.getByTestId('browser-dock')).toHaveText(first)
+})
+
+test('工作树插在来源下方，拖动后发起列表沿用顺序，删除保留分支', async ({ page }, info) => {
+  server = await startServer()
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dock worktrees '))
+  const source = path.join(dockRoot, 'checkout')
+  fs.appendFileSync(server.localConfigPath, `\ndock_parent = '${dockRoot}'\n[docks]\ncreate_parent_directory = '\${core.roots.dock_parent}'\n`)
+  await server.restart()
+  execFileSync('git', ['init', '-q', source])
+  const git = (...args: string[]) => execFileSync('git', ['-C', source, ...args], { encoding: 'utf8' }).trim()
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'initial')
+  await jsonPost(server.baseURL, '/api/docks', { id: 'team/app', path: source })
+  await jsonPost(server.baseURL, '/api/docks', { id: 'other', path: server.cwd })
+  await page.goto(server.baseURL)
+  await page.getByTestId('tab-files').click()
+  const row = dockRowFor(page, 'team/app')
+  const names = page.locator('.dock-item__name')
+  await expect(dockRowFor(page, 'other').getByRole('button', { name: /创建 Worktree/ })).toHaveCount(0)
+  await row.getByRole('button', { name: /创建 Worktree/ }).click()
+  const create = page.getByRole('dialog', { name: '创建 Worktree' })
+  await create.getByLabel('新分支名称').fill('feature/login')
+  await page.screenshot({ path: info.outputPath('worktree-preview.png') })
+  await create.getByRole('button', { name: '创建 Worktree' }).click()
+  const linked = dockRowFor(page, 'team/app-feature-login')
+  await expect(linked).toHaveAttribute('data-highlighted', 'true')
+  await expect(names).toHaveText(['app', 'app-feature-login', 'other'])
+  const target = path.join(dockRoot, 'app-feature-login')
+  expect(fs.existsSync(path.join(target, '.git'))).toBe(true)
+  await expect(linked.getByRole('button', { name: /删除 Worktree/ })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expectNoHorizontalOverflow(page)
+  await page.screenshot({ path: info.outputPath('worktree-mobile.png'), fullPage: true })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.getByRole('searchbox').fill('app')
+  await expect(page.getByRole('button', { name: /^排序 / })).toHaveCount(0)
+  await page.getByRole('searchbox').clear()
+  await page.getByRole('button', { name: '排序 other' }).dragTo(row, { targetPosition: { x: 20, y: 5 } })
+  await expect(names).toHaveText(['other', 'app', 'app-feature-login'])
+  await row.getByTestId('dock-launch-agent').click()
+  await page.getByTestId('agent-dock').click()
+  const all = page.getByRole('group', { name: '全部 Dock' })
+  await expect(all.getByRole('option')).toHaveText(['other', 'team/app', 'team/app-feature-login'])
+  await page.reload()
+  await page.getByTestId('tab-files').click()
+  await expect(names).toHaveText(['other', 'app', 'app-feature-login'])
+  await linked.getByRole('button', { name: /删除 Worktree/ }).click()
+  const confirm = page.getByRole('dialog', { name: /删除 Worktree/ })
+  await expect(confirm).toContainText(target)
+  await expect(confirm.getByRole('button', { name: '仅取消登记' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('worktree-confirm.png') })
+  await confirm.getByRole('button', { name: '确认删除 Worktree' }).click()
+  await expect(names).toHaveText(['other', 'app'])
+  expect(fs.existsSync(target)).toBe(false)
+  expect(git('rev-parse', 'feature/login')).toBe(git('rev-parse', 'HEAD'))
+})
+
+test.describe('触摸排序', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('手机可拖动 Dock，重复登记可定位到原来的行', async ({ page }) => {
+    server = await startServer()
+    for (const id of ['one', 'two']) {
+      const directory = path.join(server.cwd, id)
+      fs.mkdirSync(directory)
+      await jsonPost(server.baseURL, '/api/docks', { id, path: directory })
+    }
+    await page.goto(server.baseURL)
+    await page.getByTestId('tab-files').tap()
+    const handle = page.getByRole('button', { name: '排序 two' })
+    await expect(handle).toBeVisible()
+    const first = (await dockRowFor(page, 'one').boundingBox())!
+    const box = (await handle.boundingBox())!
+    await swipe(handle, { y: first.y + 8 - box.y - box.height / 2 })
+    await expect(page.locator('.dock-item__name')).toHaveText(['two', 'one'])
+    await expect(handle).toBeFocused()
+    await page.getByTestId('register-open').tap()
+    await page.getByTestId('dock-id').fill('alias')
+    await page.getByTestId('dock-path').fill(path.join(server.cwd, 'one'))
+    await page.getByTestId('register-dock').tap()
+    await page.getByRole('button', { name: '定位已有 Dock one' }).tap()
+    await expect(dockRowFor(page, 'one')).toHaveAttribute('data-highlighted', 'true')
+    await handle.press('ArrowDown')
+    await expect(page.locator('.dock-item__name')).toHaveText(['one', 'two'])
+    await expect(handle).toBeFocused()
+    await expectNoHorizontalOverflow(page)
+  })
 })
 
 function comparisonRepo() {

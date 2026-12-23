@@ -499,6 +499,7 @@ mod tests {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok(GitSummary {
                 repository: true,
+                linked_worktree: false,
                 branch: Some("main".to_string()),
                 detached: false,
                 pending_count: 0,

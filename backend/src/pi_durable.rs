@@ -884,18 +884,33 @@ struct ActiveAgent<'a> {
     initial_input_failure: Option<&'a InputResult>,
 }
 
+impl View {
+    fn active(&self) -> bool {
+        match self.status {
+            Status::Ready | Status::Aborting | Status::Releasing | Status::ReleaseUnconfirmed => true,
+            Status::Failed => self.failure.as_ref().is_some_and(|failure| failure.exit_unconfirmed),
+            _ => false,
+        }
+    }
+}
+
+impl Runtime {
+    pub(crate) fn collect_occupied_cwds(&self, cwds: &mut Vec<String>) {
+        let agents = self.agents.lock().unwrap();
+        cwds.extend(agents.values().filter_map(|agent| {
+            let view = agent.status.borrow();
+            (view.status == Status::Starting || view.active()).then(|| agent.cwd.clone())
+        }));
+    }
+}
+
 async fn active_agents(State(state): State<AppState>) -> Response {
     #[derive(Serialize)]
     struct Listing<'a> { agents: Vec<ActiveAgent<'a>> }
     let registry = state.pi_durable.agents.lock().unwrap();
     let views: Vec<_> = registry.values().map(|agent| agent.status.borrow()).collect();
     let mut agents: Vec<_> = views.iter().filter_map(|view| {
-        let active = match view.status {
-            Status::Ready | Status::Aborting | Status::Releasing | Status::ReleaseUnconfirmed => true,
-            Status::Failed => view.failure.as_ref().is_some_and(|failure| failure.exit_unconfirmed),
-            _ => false,
-        };
-        if !active { return None; }
+        if !view.active() { return None; }
         Some(ActiveAgent {
             agent_id: &view.agent_id, run_id: &view.run_id, conversation_id: view.conversation_id?,
             name: &view.name, model: &view.model, thinking: view.thinking,

@@ -413,6 +413,11 @@ impl SessionsState {
         }
     }
 
+    pub(crate) async fn collect_registered_cwds(&self, cwds: &mut Vec<String>) {
+        let inner = self.inner.lock().await;
+        cwds.extend(inner.rows.values().map(|row| row.cwd.clone()));
+    }
+
     pub(crate) async fn check_occupancy(&self, agent_id: &str, kind: &str, session_id: &str, business: bool) -> Result<(), SessionEventError> {
         let inner = self.inner.lock().await;
         if inner.rows.values().any(|row| row.is_native(kind, session_id)) {

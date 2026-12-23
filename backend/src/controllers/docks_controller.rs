@@ -33,6 +33,47 @@ struct CreateDockRequest {
     name: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DockOrder {
+    ids: Vec<String>,
+}
+
+impl super::extractors::CommandAction for DockOrder {
+    const ACTION: &'static str = "调整 Dock 顺序";
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NewWorktree {
+    id: String,
+    branch: String,
+}
+
+impl super::extractors::CommandAction for NewWorktree {
+    const ACTION: &'static str = "创建 Worktree";
+}
+
+pub(crate) async fn reorder_docks(State(state): State<AppState>, input: CommandJson<DockOrder, DockOrder>) -> Response {
+    dock_list_response(&state, state.docks.reorder(input.value.ids))
+}
+
+pub(crate) async fn create_worktree(State(state): State<AppState>, input: CommandJson<NewWorktree, NewWorktree>) -> Response {
+    let NewWorktree { id, branch } = input.value;
+    worktree_response(state, id, docks::worktree::Action::Create { branch }).await
+}
+
+pub(crate) async fn delete_worktree(State(state): State<AppState>, input: DockPathRequest) -> Response {
+    worktree_response(state, input.id, docks::worktree::Action::Delete { confirmed_path: input.path }).await
+}
+
+async fn worktree_response(state: AppState, id: String, action: docks::worktree::Action) -> Response {
+    match docks::worktree::apply(&state, id, action).await {
+        Ok(docks) => dock_list_response(&state, Ok(docks)),
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
 /// “列出 Dock 登记”：读取后端持久保存的同一份列表，不经过任何页面缓存。
 pub(crate) async fn list_docks(State(state): State<AppState>) -> Response {
     dock_list_response(&state, state.docks.list().await)

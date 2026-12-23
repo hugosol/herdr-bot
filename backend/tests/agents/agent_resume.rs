@@ -638,8 +638,12 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
             std::fs::create_dir(&actual).unwrap();
             let docks = match scenario {
                 "default-dock" => json!([{"id":"default/bot-playground","path":actual}]),
-                "named-dock" => json!([{"id":"default/custom-name","path":root.path()},
-                    {"id":"bot-playground","path":root.path()}, {"id":"custom-name","path":actual}]),
+                "named-dock" => {
+                    let decoy = root.path().join("unselected playground");
+                    std::fs::create_dir(&decoy).unwrap();
+                    json!([{"id":"default/custom-name","path":root.path()},
+                        {"id":"bot-playground","path":decoy}, {"id":"custom-name","path":actual}])
+                }
                 _ => {
                     config.sessions.default_resume_directory = Some(actual.clone());
                     json!([{"id":name,"path":root.path()}])

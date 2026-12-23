@@ -639,7 +639,7 @@ Dock ID 的最后一个非空段。例如，`hugosol/pi-babel` 的显示名是 `
 _Avoid_: 目录名, 仓库名
 
 **Dock 本机绑定**:
-某个 server 上 Dock ID 与一个本地目录的对应关系；不同 ID 可以指向同一目录，不因此获得文件隔离。
+同一 server 上一个 Dock ID 与一个本地目录的[一对一关系](docs/adr/0037-unique-dock-directory-bindings.md)。同一目录只能登记为一个 Dock，同一 Git 仓库的不同工作树各有独立目录，可以分别登记。
 _Avoid_: 文件同步, 仓库克隆
 
 **提示词配置引用**:
@@ -647,8 +647,20 @@ _Avoid_: 文件同步, 仓库克隆
 _Avoid_: 独立提示词词典, Dock 本机绑定, 用户输入替换, 系统环境变量
 
 **Dock 登记列表**:
-同一 Pi-Argonauts 实例保存并由电脑与手机共享的 Dock 集合；取消登记不删除目录或文件。
+同一 Pi-Argonauts 实例保存的有序 Dock 列表，电脑与手机共享同一顺序。取消登记不删除目录或文件。
 _Avoid_: 本机收藏夹, 浏览器目录列表
+
+**来源 Dock**:
+创建 Git 关联工作树时提供起点的 Dock，它绑定到 Git 工作树根目录，起点是该工作树当前 HEAD 指向的提交。新工作树登记为独立的 Dock，初始位置紧跟来源 Dock，两者没有固定的父子关系。
+_Avoid_: 父 Dock, 主工作树, 默认 Dock
+
+**关联工作树 Dock**:
+本机绑定指向 Git 关联工作树根目录的 Dock，无论该工作树由 Pi-Argonauts 创建还是由用户另行登记。绑定到 Git 主工作树的 Dock 不属于此类。
+_Avoid_: 子 Dock, 临时 Dock, 由来源 Dock 创建的 Dock
+
+**删除 Worktree**:
+移除 Git 关联工作树及其目录，并取消对应的 Dock 登记。该操作保留 Git 分支，区别于只移除登记的「取消登记」。
+_Avoid_: 取消登记, 删除分支, 清空目录
 
 **Dock 创建父目录**:
 显式配置的服务器目录，新 Dock 只能作为它的直接子目录创建。

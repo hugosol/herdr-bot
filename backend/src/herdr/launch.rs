@@ -174,6 +174,15 @@ impl Launches {
         Self { pending: Mutex::new(HashMap::new()), clock: sessions.clock(), sessions }
     }
 
+    pub(crate) fn collect_pending_cwds(&self, cwds: &mut Vec<String>) {
+        let pending = self.pending.lock().unwrap();
+        cwds.extend(pending.values().filter_map(|launch| {
+            let state = launch.state.borrow();
+            if state.closed || state.failure.is_some() { return None; }
+            launch.cwd.clone()
+        }));
+    }
+
     pub(crate) fn begin_task(self: &Arc<Self>, kind: &'static str, cwd: Option<&str>, facts: TaskLaunch, role: LaunchRole, business: bool, events: Option<Arc<NativeEvents>>) -> Result<Launch, HerdrError> {
         self.track(kind, cwd, Origin::Task { facts: Arc::new(facts), role }, business, events)
     }

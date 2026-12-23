@@ -1,6 +1,6 @@
 //! Git Dock 状态：当前分支与待提交变更。
 //!
-//! 本模块只做**只读查询**：检测登记根自身是否是一个 Git 工作树根，读取当前分支，并用 Git 自己的
+//! 状态与概览只做**只读查询**：检测登记根自身是否是一个 Git 工作树根，读取当前分支，并用 Git 自己的
 //! 结果列出待提交变更。它不暂存、不提交、不修改配置，也不会为了展示而改变索引；`git status` 只以
 //! `--no-optional-locks` 运行，避免可选的索引缓存刷新。
 //!
@@ -24,6 +24,9 @@ pub(crate) mod status_cache;
 pub mod sync;
 #[cfg(windows)]
 mod windows_job;
+mod worktree;
+
+pub(crate) use worktree::{add_worktree, remove_worktree};
 
 use std::collections::HashSet;
 use std::fs;
@@ -120,6 +123,7 @@ pub struct GitStatus {
 pub struct DockSummary {
     pub path: String,
     pub repository: bool,
+    pub linked_worktree: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,6 +140,7 @@ pub struct DockSummary {
 #[serde(rename_all = "camelCase")]
 pub struct GitSummary {
     pub repository: bool,
+    pub linked_worktree: bool,
     pub branch: Option<String>,
     pub detached: bool,
     pub pending_count: usize,
@@ -149,6 +154,7 @@ fn summarize(path: String, timeout: Duration, sync_state: &SyncState) -> DockSum
         Ok(summary) => DockSummary {
             path,
             repository: summary.repository,
+            linked_worktree: summary.linked_worktree,
             branch: summary.branch,
             pending_count: summary.repository.then_some(summary.pending_count),
             conflict: summary.conflict,
@@ -158,6 +164,7 @@ fn summarize(path: String, timeout: Duration, sync_state: &SyncState) -> DockSum
         Err(error) => DockSummary {
             path,
             repository: false,
+            linked_worktree: false,
             branch: None,
             pending_count: None,
             conflict: false,
@@ -301,6 +308,7 @@ pub(crate) fn summary(
     let snapshot = GitSnapshot::read(&root, command, Inspection::Summary)?;
     Ok(GitSummary {
         repository: true,
+        linked_worktree: worktree::is_linked(&root, command)?,
         detached: snapshot.head.detached(),
         branch: snapshot.head.into_branch(),
         pending_count: snapshot.pending_count,
@@ -312,6 +320,7 @@ pub(crate) fn summary(
 fn plain_summary() -> GitSummary {
     GitSummary {
         repository: false,
+        linked_worktree: false,
         branch: None,
         detached: false,
         pending_count: 0,

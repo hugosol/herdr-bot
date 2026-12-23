@@ -320,7 +320,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 ### 跨 server 使用 Dock 与定义
 
-在每台 server 准备本地目录，再登记相同的稳定 ID。推荐使用 `namespace/name`，无仓库来源时可用 `default/bot-playground`。登记使用 `{ "id": "team/repository", "path": "D:/work/repository" }`。系统不按 Git remote 猜名称或克隆目录。每个 ID 在同一 server 只绑定一个目录，多个 ID 可共用目录。改绑时按 ID 取消登记再重新登记；不删除目录，只影响新 Run。Map 可在绑定未齐时保存，启动前要补齐，Run 历史不保证可跨 server 恢复。
+在每台 server 准备本地目录，再登记相同的稳定 ID。推荐使用 `namespace/name`，无仓库来源时可用 `default/bot-playground`。登记使用 `{ "id": "team/repository", "path": "D:/work/repository" }`。系统不按 Git remote 猜名称或克隆目录。同一 server 上每个 ID 只绑定一个目录，登记和改绑都不能占用其他 Dock 的目录。重复登记时可以定位已有 Dock。父目录和子目录可以分别登记。改绑时按 ID 取消登记再重新登记；不删除目录，只影响新 Run。Map 可在绑定未齐时保存，启动前要补齐，Run 历史不保证可跨 server 恢复。
 
 直接文件输入使用 Dock 内相对路径。省略 `dock_id` 时使用本次 Run 的 manager Dock，不是 node Dock；文件不自动同步。使用 [scheduler 文件规则](scheduler.md#文件输入与输出规则)声明直接文件、Run 输入或上游输出，按[统一文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](../../docs#提示词配置引用)，不要用词典代替 Dock 登记。
 
@@ -660,6 +660,20 @@ Agent 中每次 `read`、`write`、`edit` 或 `bash` 调用只显示一行，保
 阅读时链接会记录 Dock、文件及滚动位置，刷新或直接打开链接可恢复对应的位置。点同一 Dock 内的 HTML 链接可继续阅读，浏览器后退可回到上一份文档；单纯滚动不增加历史记录。退出后清除链接中的阅读参数，保留 `layout` 等其他参数和本地进度。折叠内容按文档默认状态展示，文档或布局变化后，滚动位置不保证对应原来的文字。
 
 文件读取失败、Dock 已取消登记或服务暂时不可用时，页面保留恢复目标并显示错误。可点击“重试”，或“返回 Dock”放弃恢复；Dock 已不存在时返回 Dock 列表。阅读模式仍只展示静态 HTML，不开放脚本权限。
+
+## Dock 排序与 Git 工作树
+
+在 dock 入口拖动行首的排序手柄即可调整顺序。搜索时先清空搜索框再排序。电脑与手机共享同一份顺序，「发起 Agent」中的「全部 Dock」也按此顺序显示，顶部「最近使用」仍然单独列出。普通新增和登记的 Dock 排在末尾。
+
+在绑定到 Git 工作树根目录的 Dock 上选择「创建 Worktree」，输入新分支名称并核对预览。新分支从该工作树当前的 HEAD 创建，不带入未提交的修改。服务端在配置的 Dock 创建父目录 `core.roots.dock_parent` 下创建工作树。未配置父目录时不能创建。
+
+例如，从 `team/app` 创建 `feature/login` 分支，新 Dock ID 是 `team/app-feature-login`，目录名是 `app-feature-login`。分支名中的 `/` 只在生成 ID 和目录名时替换为 `-`。分支、Dock ID 或目标目录已存在时不会复用或覆盖。如果工作树已创建但登记失败，分支和工作树会保留，错误提示会列出路径。
+
+新 Dock 紧跟来源 Dock，列表会定位并短暂高亮它。连续创建时最新的排在最前。每个 Dock 都可以独立移动，也可以从关联工作树继续创建新的工作树。
+
+**删除前请备份要保留的文件。** 对于 Git 关联工作树，选择「删除 Worktree」并核对完整路径。确认删除会移除整个工作树目录，包括 Git 忽略的 `.env` 等文件，再取消 Dock 登记。Git 分支保留。选择「仅取消登记」则保留目录和工作树。普通目录和 Git 主工作树只能取消登记。
+
+如果有未提交修改、未跟踪文件、工作树锁、正在使用该目录的 Agent，或工作树内还有其他 Dock，服务会拒绝删除。先处理相应问题，再重新操作。
 
 ## 从 Dock 或 Task 发起 Agent
 

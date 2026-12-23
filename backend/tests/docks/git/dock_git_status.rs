@@ -5,6 +5,8 @@
 
 #[path = "../../common/mod.rs"]
 mod common;
+#[path = "worktree.rs"]
+mod worktree;
 
 use std::fs;
 use std::path::Path;
