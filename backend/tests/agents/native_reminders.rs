@@ -1,5 +1,5 @@
 //! P47/P48 control-seam evidence only: launch over public Agent HTTP, observe
-//! the selected native CLI and post the independent connect-bot state stream.
+//! the selected native CLI and post the independent connect-argo state stream.
 //! The fixture neither reports native state nor plays audio; real native state
 //! and sound policy belong to the installed-host acceptance scenarios.
 

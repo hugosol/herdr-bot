@@ -264,7 +264,7 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     assert!(args.contains(&json!("--no-skills")));
     assert!(!fixture.path().join(".data/suites").exists());
     assert!(args.windows(4).any(|args| args == ["--model", "openai-codex/gpt-6.1-sol", "--thinking", "high"]));
-    for expected in [extension, crate::common::test_metadata_file().with_file_name("omp-connect-bot.ts")] {
+    for expected in [extension, crate::common::test_metadata_file().with_file_name("omp-connect-argo.ts")] {
         assert_eq!(args.windows(2).filter(|args| args[0] == "--extension" && args[1] == json!(expected)).count(), 1, "{args:?}");
     }
     let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);

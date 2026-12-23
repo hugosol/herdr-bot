@@ -32,11 +32,11 @@ pub(crate) struct Destination<'a> {
 
 async fn start(
     host: Arc<dyn AgentHost>, destination: &Destination<'_>, args: &[String], launch: &Launch,
-    connect_bot_entrypoint: &str,
+    connect_argo_entrypoint: &str,
 ) -> LaunchResult {
     let result = host.launch(LaunchRequest {
         cwd: destination.cwd, title: destination.title,
-        kind: destination.kind, args, bootstrap: launch.bootstrap(connect_bot_entrypoint),
+        kind: destination.kind, args, bootstrap: launch.bootstrap(connect_argo_entrypoint),
         on_bound: Box::new(|proof| {
             launch.bind_proof(proof);
             Box::pin(ready(()))
@@ -69,10 +69,10 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     host: Arc<dyn AgentHost>, launches: &Arc<Launches>, destination: Destination<'_>, preset: &ResolvedPreset,
     task: &Task, selection: LaunchSelection<'_>, progress: impl FnOnce(HarnessStartOutcome) -> F + Send,
 ) -> Result<StartedTask, TaskStartError> {
-    let connect_bot = preset.env.extensions.iter().find(|extension| extension.is_connect_bot())
+    let connect_argo = preset.env.extensions.iter().find(|extension| extension.is_connect_argo())
         .and_then(|extension| extension.entrypoint.to_str())
         .ok_or_else(|| TaskStartError {
-            kind: TaskStartFailure::Start(StartError::Tab(HerdrError::NotStarted("缺少可用的 connect-bot 固定入口".into()))),
+            kind: TaskStartFailure::Start(StartError::Tab(HerdrError::NotStarted("缺少可用的 connect-argo 固定入口".into()))),
             admitted: None,
             effect: HarnessStartOutcome::NotStarted,
         })?;
@@ -101,7 +101,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     let failed = |kind, effect| {
         TaskStartError { kind, effect: launch.start_effect(effect), admitted: launch.admitted_session() }
     };
-    let effect = start(host, &destination, &args, &launch, connect_bot).await
+    let effect = start(host, &destination, &args, &launch, connect_argo).await
         .map_err(|(error, effect)| failed(TaskStartFailure::Start(error), effect))?;
     let deadline = launch.readiness_deadline();
     progress(launch.start_effect(effect)).await;
@@ -158,12 +158,12 @@ pub(crate) struct RestoreEnvironment {
     pub(crate) business: bool,
     pub(crate) chief: bool,
     pub(crate) args: Vec<String>,
-    pub(crate) connect_bot_entrypoint: String,
+    pub(crate) connect_argo_entrypoint: String,
 }
 
 pub(crate) async fn restore(
     host: Arc<dyn AgentHost>, launches: &Arc<Launches>, destination: Destination<'_>,
-    agent_id: &str, id: &str, load: &str, RestoreEnvironment { mut args, connect_bot_entrypoint, business, chief }: RestoreEnvironment,
+    agent_id: &str, id: &str, load: &str, RestoreEnvironment { mut args, connect_argo_entrypoint, business, chief }: RestoreEnvironment,
 ) -> Result<Restored, RestoreError> {
     let file = std::path::Path::new(load).is_absolute().then_some(load);
     let launch = launches.begin_restore(agent_id, destination.kind, destination.cwd, id, file, business, chief)
@@ -174,7 +174,7 @@ pub(crate) async fn restore(
     let failed = |kind, effect| RestoreError {
         kind, effect: launch.start_effect(effect),
     };
-    let effect = start(host, &destination, &args, &launch, &connect_bot_entrypoint).await
+    let effect = start(host, &destination, &args, &launch, &connect_argo_entrypoint).await
         .map_err(|(error, effect)| failed(RestoreFailure::Start(error), effect))?;
     let native = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
     let target = launch.target().filter(|target| target.supports_focus());

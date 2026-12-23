@@ -22,7 +22,7 @@
 | 管理者 Agent | 独占状态操作，先按 Map 输入要求读取与语义核实材料，在对话中澄清并确认 Run 输入就绪，再读取记录与材料判断交接，显式派发、完成、恢复或结束；不把报告、停轮、退出当完成，不强制持续续轮。不是业务 node。 |
 | 节点 Agent | 在定义 Dock 做工作，以 report 随时保存并通知进展、问题、失败或成果，必填 body 与 boolean canComplete，可选 outputs（id 与本机绝对地址 path）。成果交接时先主动 approve，再 report；批准与报告正交，报告不需要发送确认。自动模式主动批准，人工模式仅原生确认中的显式 Yes 批准。批准不制造报告、不通知 manager、不推进流程，也不冻结正文；管理者仍须显式 complete。 |
 | 后端 | 检查同机来源、有效 Agent 接入资格与 Run/执行归属、依赖和状态；串行同 Run 业务动作，保存当前事实与历史，提供报告和 collect。模型判断不能替代这些约束。 |
-| Herdr／Harness／toolkit | Herdr 托管原生 Agent 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 保留原生 Session 与请求取消边界，经共享 Agent 接入上下文取得业务身份及凭据；调用依赖有效 connect-bot 接入，不向模型暴露凭据。 |
+| Herdr／Harness／toolkit | Herdr 托管原生 Agent 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 保留原生 Session 与请求取消边界，经共享 Agent 接入上下文取得业务身份及凭据；调用依赖有效 connect-argo 接入，不向模型暴露凭据。 |
 | Run、workflow | 同一 Map 可有多个独立 Run。workflow 在待启动阶段展示可编辑副本的只读预览，保存发起参数，并提供校验和正式启动；开始执行后观察冻结定义与运行事实、定位或恢复已关联 Agent，并允许人类重命名 Run。不自动派发或接管历史执行。 |
 
 新启动 omp / pi 的文件可能尚未落盘（pi 在首次用户或助手消息出现后创建文件）；仅对官方引用、绝对标准原生路径、实际 NotFound 与已报告 cwd 的组合接受路径内身份，文件存在时仍以文件头为准。这是显式命名约定信任而非文件头验证；照常先关联再提交指示。仅凭可信历史保存的同一路径与 ID 可以定位未落盘当前 Agent，新进程恢复仍须确认原身份；身份冲突拒绝，不自动改绑、轮询或补关联旧 Run。见 [ADR 0014](adr/0014-unpersisted-omp-startup-identity.md)。
@@ -132,7 +132,7 @@ Run 预启动后处于待启动阶段，不生成节点执行事实；已开始�
 | P57 | 图区分待启动副本与冻结 Map；待启动副本损坏不隐藏准备信息，已开始执行后不消费候选修改；旧 Run 副本丢失或损坏不伪造历史图。 | [历史降级](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P58 | manager 角色随 manager Task 启用，node 角色随节点派发及关联 Resume 启用，不同 node cwd 下读取稳定配置。 | [部署检查](../meta-data/docs/workflow-runtime.md#角色归属与来源集成检查) |
 | P59 | 实际 Agent 通过公共 Prompt 获得角色指引，工具参数不暴露自报身份/归属。 | [角色矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵) |
-| P60 | 扩展经公共能力工作、支持取消；业务调用依赖有效 connect-bot 接入及后端角色授权，不依赖私有原生实现。 | [公共能力](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界) |
+| P60 | 扩展经公共能力工作、支持取消；业务调用依赖有效 connect-argo 接入及后端角色授权，不依赖私有原生实现。 | [公共能力](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界) |
 | P61 | 报告投递诊断含 Run/报告/目标/结果/原因，不重复正文；诊断失败不撤销/重投。 | [诊断](../meta-data/docs/workflow-runtime.md#节点报告与独立通知) |
 | P62 | 真实 A/B→C 中 C 确实读取两份指定材料，三产物符合启动前独立预期，不能用手改事实替代。 | [真实汇合](workflow-fan-in-acceptance.md) |
 | P63 | 前置交接后可继续收尾，manager 显式推进 complete/dispatch/finish；干预如实记录。 | [活动顺序](workflow-fan-in-acceptance.md#显式交接产物与活动顺序p6201p6301) |

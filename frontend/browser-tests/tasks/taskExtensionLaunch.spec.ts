@@ -56,8 +56,8 @@ test('两宿主固定集合准确显式启动，固定项不可取消，发起�
   const { root, dock, dockPath } = await setup()
   const ext = path.join(root, 'extensions')
   const cases = [
-    { harness: 'omp', entries: ['omp-herdr-agent-state.ts', 'omp-model-cost.ts', 'omp-connect-bot.ts'] },
-    { harness: 'pi', entries: ['pi-herdr-agent-state.ts', 'pi-model-cost.ts', 'pi-suite.ts', 'pi-connect-bot.ts'] },
+    { harness: 'omp', entries: ['omp-herdr-agent-state.ts', 'omp-model-cost.ts', 'omp-connect-argo.ts'] },
+    { harness: 'pi', entries: ['pi-herdr-agent-state.ts', 'pi-model-cost.ts', 'pi-suite.ts', 'pi-connect-argo.ts'] },
   ]
   // Harness settings are sentinels, never launch configuration output.
   const settings = ['.omp/config.yml', '.omp/config.yaml', '.omp/settings.json', '.pi/settings.json'].map(relative => path.join(dockPath, relative))
@@ -117,8 +117,8 @@ test('同进程相同已保存标识使用新入口且忽略未选缺失入口�
   await finish(await launchAgent(dock, saved.id))
   const starts = server!.herdrCalls().filter(call => call.kind === 'agent_start')
   const official = path.join(root, 'extensions', 'omp-herdr-agent-state.ts')
-  expect(starts[0].args).toEqual(['--no-extensions', '--extension', official, '--extension', oldFixed, '--extension', path.join(root, 'extensions', 'omp-connect-bot.ts')])
-  expect(starts[1].args).toEqual(['--no-extensions', '--extension', official, '--extension', freshFixed, '--extension', path.join(root, 'extensions', 'omp-connect-bot.ts')])
+  expect(starts[0].args).toEqual(['--no-extensions', '--extension', official, '--extension', oldFixed, '--extension', path.join(root, 'extensions', 'omp-connect-argo.ts')])
+  expect(starts[1].args).toEqual(['--no-extensions', '--extension', official, '--extension', freshFixed, '--extension', path.join(root, 'extensions', 'omp-connect-argo.ts')])
   expect(fs.readFileSync(server!.storageFile, 'utf8')).toBe(persistedBefore)
   expect((await server!.getTasks()).tasks[0]).toEqual(saved)
   expect(fs.existsSync(path.join(root, 'extension-executed'))).toBe(false)

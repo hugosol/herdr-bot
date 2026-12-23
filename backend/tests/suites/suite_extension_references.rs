@@ -110,7 +110,7 @@ fn no_selection_does_not_need_package_storage_or_output_directories() {
 }
 
 #[test]
-fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role() {
+fn connect_argo_loads_once_with_or_without_suite_for_each_host_and_execution_role() {
     use pi_argonauts::tasks::{Harness, catalog::ExecutionRole};
     let root = TempDir::new("fixed connect launch boundary");
     let directory = root.path().join("packages");
@@ -125,7 +125,7 @@ fn connect_bot_loads_once_with_or_without_suite_for_each_host_and_execution_role
             for role in [ExecutionRole::Standalone, ExecutionRole::Manager, ExecutionRole::Node] {
                 let mut preset = runtime.catalog().unwrap().resolve_for_role(&selected, role).unwrap();
                 preset.env.suite_args = runtime.prepare_environment(&selected, root.path()).unwrap();
-                let connect = preset.env.extensions.iter().find(|extension| extension.id == format!("{}-connect-bot", harness.label())).unwrap();
+                let connect = preset.env.extensions.iter().find(|extension| extension.id == format!("{}-connect-argo", harness.label())).unwrap();
                 let expected = connect.entrypoint.to_string_lossy().into_owned();
                 let args = pi_argonauts::agents::agent_launch_args(&preset.env, None);
                 assert_eq!(args.windows(2).filter(|pair| pair[0] == "--extension" && pair[1] == expected).count(), 1,

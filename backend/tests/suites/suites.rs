@@ -467,8 +467,8 @@ fn shared_metadata(root: &TempDir, config: &mut pi_argonauts::Config) -> String 
     let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
     let extensions = metadata["extensions"].as_array_mut().unwrap();
     extensions.retain(|extension| extension["kind"].as_str() == Some("fixed"));
-    let connect = extensions.iter_mut().find(|extension| extension["id"].as_str() == Some("pi-connect-bot")).unwrap();
-    connect["entrypoint"] = toml::Value::String("${features.suite.extensions.pi_extensions}/connect-bot.ts".into());
+    let connect = extensions.iter_mut().find(|extension| extension["id"].as_str() == Some("pi-connect-argo")).unwrap();
+    connect["entrypoint"] = toml::Value::String("${features.suite.extensions.pi_extensions}/connect-argo.ts".into());
     let raw = toml::to_string(&metadata).unwrap();
     fs::write(&config.tasks.metadata_file, &raw).unwrap();
     raw
@@ -483,7 +483,7 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     let listing = get(&server, "/api/suites").await;
     let fixed = listing["fixedExtensions"].as_array().unwrap();
     for host in ["omp", "pi"] {
-        for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
+        for (suffix, roles) in [("connect-argo", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
             let id = format!("{host}-{suffix}");
             let option = fixed.iter().find(|option| option["id"] == id).unwrap();
             assert_eq!(option["harness"], host);
@@ -491,8 +491,8 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
             assert_eq!(option["roles"], roles);
         }
     }
-    let connect = fixed.iter().find(|option| option["id"] == "pi-connect-bot").unwrap();
-    assert_eq!(Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-bot.ts"));
+    let connect = fixed.iter().find(|option| option["id"] == "pi-connect-argo").unwrap();
+    assert_eq!(Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-argo.ts"));
     let pi = json!({"name":"Tools", "harness":"pi","codemode":"on", "extensions":[
         "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"
     ]});
@@ -500,11 +500,11 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     assert_eq!(saved["fixedExtensions"], listing["fixedExtensions"]);
     assert_eq!(saved["suites"][0]["extensions"], pi["extensions"]);
     let raw = get(&server, "/api/suites/tools").await;
-    fs::write(&config.tasks.metadata_file, metadata.replace("connect-bot.ts", "replacement.ts")).unwrap();
+    fs::write(&config.tasks.metadata_file, metadata.replace("connect-argo.ts", "replacement.ts")).unwrap();
     let current = get(&server, "/api/suites").await;
     assert_eq!(current["suites"], saved["suites"]);
     assert_eq!(get(&server, "/api/suites/tools").await, raw);
-    assert!(current["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-bot" && Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
+    assert!(current["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-argo" && Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
     let tasks = get(&server, "/api/tasks").await;
     let fixed = tasks["options"]["extensions"].as_array().unwrap();
     assert!(!fixed.is_empty());
@@ -528,7 +528,7 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
     for damage in [
         "invalid TOML [".to_owned(),
         metadata.replace("${features.suite.extensions.pi_extensions}", "${}"),
-        metadata.replace("${features.suite.extensions.pi_extensions}/connect-bot.ts", ""),
+        metadata.replace("${features.suite.extensions.pi_extensions}/connect-argo.ts", ""),
     ] {
         fs::write(&config.tasks.metadata_file, damage).unwrap();
         for (method, url, body) in [

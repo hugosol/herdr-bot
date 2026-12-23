@@ -402,7 +402,7 @@ async fn p51_launch_only_terminal_binds_the_actual_process_without_a_target() {
         const other = await report(process.ppid);
         const owner = await report(process.pid);
         writeFileSync('observed.tmp', JSON.stringify({pid:process.pid, other, owner, arg:process.argv[2],
-            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.PI_ARGONAUTS_CONNECT_BOT_ENTRYPOINT)}));
+            tty:process.stdin.isTTY && process.stdout.isTTY, extension:process.argv.includes(process.env.PI_ARGONAUTS_CONNECT_ARGO_ENTRYPOINT)}));
         renameSync('observed.tmp', 'observed');
         setTimeout(() => process.exit(1), 10000);
         process.stdin.resume();

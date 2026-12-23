@@ -49,7 +49,7 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
     case 'start':
       return (launch.harnessStartOutcome === 'not_started'
         ? '请检查宿主配置与终端状态。'
-        : isAdmitted(launch) ? '请在原生终端继续。' : '请先检查终端和 connect-bot 扩展，避免重复启动。') +
+        : isAdmitted(launch) ? '请在原生终端继续。' : '请先检查终端和 connect-argo 扩展，避免重复启动。') +
         '初始指示尚未提交；不会自动重发。'
     case 'submit':
       if (launch.inputOutcome === 'rejected') return '接收端已拒绝初始指示，不会自动重发。'

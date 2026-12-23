@@ -86,7 +86,7 @@ test('OMP history Resume confirms identity and focus without input, and exposes 
   expect(server.herdrTabs()[0].cwd).toBe(cwd)
   const args = calls.find((c) => c.kind === 'agent_start')!.args as string[]
   expect(args.slice(-2)).toEqual(['--resume', native])
-  expect(args).toContain(path.join(path.dirname(server.configPath), 'extensions', 'omp-connect-bot.ts'))
+  expect(args).toContain(path.join(path.dirname(server.configPath), 'extensions', 'omp-connect-argo.ts'))
   for (const forbidden of ['--restore', '--model', '--thinking', 'BOT INITIAL MUST NEVER BE SUBMITTED']) expect(args).not.toContain(forbidden)
   await page.screenshot({ path: test.info().outputPath('omp-resume-confirmed.png'), fullPage: true })
 

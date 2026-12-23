@@ -64,7 +64,7 @@ for (const harness of ['pi', 'omp'] as const) {
       const result = await response.json()
       expect(result.outcome).toBe('restored')
       const status = row.getByRole('status')
-      const connect = path.join(root, 'extensions', `${harness}-connect-bot.ts`)
+      const connect = path.join(root, 'extensions', `${harness}-connect-argo.ts`)
       const args: string[] = []
       if (scenario === 'deleted') {
         args.push('--no-extensions')
@@ -123,8 +123,8 @@ for (const harness of ['pi', 'omp'] as const) {
       const { row, response } = await resumeOnPage(page, 'Source read error')
       if (requiredCatalogMissing) {
         expect(response.status()).toBe(502)
-        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-bot-unavailable' })
-        await expect(row.getByRole('alert')).toContainText('恢复失败，connect-bot 不可用。')
+        expect(await response.json()).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-argo-unavailable' })
+        await expect(row.getByRole('alert')).toContainText('恢复失败，connect-argo 不可用。')
         expect(server.herdrTabs()).toHaveLength(0)
         expect(server.herdrCalls().some(call => ['tab_create', 'agent_start', 'agent_prompt'].includes(String(call.kind)))).toBe(false)
         expect(historySnapshot(server)).toEqual(before)
@@ -156,7 +156,7 @@ for (const harness of ['pi', 'omp'] as const) {
         ? '原 Suite 不可用，已使用默认环境恢复。'
         : '无法读取来源 Task，已使用默认环境恢复。')
       expect(server.herdrTabs()).toHaveLength(1)
-      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--extension', path.join(root, 'extensions', `${harness}-connect-bot.ts`), harness === 'pi' ? '--session' : '--resume', native]])
+      expect(server.herdrCalls().filter(call => call.kind === 'agent_start').map(call => call.args)).toEqual([['--extension', path.join(root, 'extensions', `${harness}-connect-argo.ts`), harness === 'pi' ? '--session' : '--resume', native]])
       expect(server.herdrCalls().some(call => ['agent_prompt', 'agent_input'].includes(String(call.kind)))).toBe(false)
       expect(historySnapshot(server)).toEqual(before)
       expect(fs.readFileSync(mechanism.endsWith('unreadable') ? path.join(affected, 'preserve.txt') : affected, 'utf8')).toBe(mechanism.endsWith('unreadable') ? 'Do not repair' : damaged)

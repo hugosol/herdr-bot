@@ -80,7 +80,7 @@ async fn start_tui(config: &pi_argonauts::Config) -> TestServer {
 }
 fn assert_connect_only(start: &Value, kind: &str, reference: Value) {
     let catalog: toml::Value = toml::from_str(&std::fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
-    let id = format!("{kind}-connect-bot");
+    let id = format!("{kind}-connect-argo");
     let connect = catalog["extensions"].as_array().unwrap().iter().find(|entry| entry["id"].as_str() == Some(id.as_str())).unwrap();
     assert_eq!(start["args"], json!(["--extension", connect["entrypoint"].as_str().unwrap(),
         if kind == "pi" { "--session" } else { "--resume" }, reference]));
@@ -717,7 +717,7 @@ async fn app_resume_selects_only_the_current_hosts_space_and_directory() {
         let calls = app.calls();
         let tab = calls.iter().find(|call| call["kind"] == "tab.new").unwrap();
         let catalog = common::test_metadata_file();
-        let connect = catalog.with_file_name("pi-connect-bot.ts");
+        let connect = catalog.with_file_name("pi-connect-argo.ts");
         let argv = tab["request"]["args"].as_array().unwrap();
         assert!(argv[0].as_str().unwrap().contains("@earendil-works"));
         assert_eq!(argv[1..], [json!("--extension"), json!(connect), json!("--session"), json!("resume-native")]);
@@ -910,7 +910,7 @@ async fn app_resume_with_correlated_identity(harness: &str, scenario: &str) {
     let calls = app.calls();
     let argv = calls.iter().find(|c| c["kind"] == "tab.new").unwrap()["request"]["args"].as_array().unwrap();
     let native_args = &argv[1..];
-    let connect_name = format!("{harness}-connect-bot.ts");
+    let connect_name = format!("{harness}-connect-argo.ts");
     assert_eq!(native_args.iter().filter_map(Value::as_str).filter(|arg| arg.ends_with(&connect_name)).count(), 1);
     assert!(!native_args.iter().filter_map(Value::as_str).any(|arg| arg.ends_with("not-installed-tui-state.ts")));
     assert!(result["degradations"].as_array().unwrap().iter().all(|item| item["element"] != "extension"), "App must not validate TUI-only entries: {result}");

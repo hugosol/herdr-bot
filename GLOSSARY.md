@@ -4,7 +4,7 @@
 
 Task 是可复用的发起预设，Harness 是运行会话的宿主，Session 是原生会话。Dock 是由各 server 绑定本地目录的稳定工作位置。
 
-Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-bot 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。[Console](docs/adr/0034-rename-orchestrate-to-console.md) 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
+Dock 的命名见 [ADR 0033](docs/adr/0033-rename-zone-to-dock.md)。Agent 与 Harness 的命名见 [ADR 0032](docs/adr/0032-rename-chat-to-agent.md)。通过 connect-argo 接入的 Agent 沿用 [ADR 0022](docs/adr/0022-session-identity-and-fork-groups.md) 的会话分组规则。[Console](docs/adr/0034-rename-orchestrate-to-console.md) 中的 Agent 关联 pi-durable 的 conversation，沿用 [ADR 0031](docs/adr/0031-orchestrate-history-sqlite.md) 的独立历史目录。
 
 ## Task 与 Agent
 
@@ -85,11 +85,11 @@ _Avoid_: 加载型 Skill, Suite 技能来源, 固定 Skill
 _Avoid_: task launch config, 环境变量配置, 静态快照
 
 **Agent**:
-Pi-Argonauts 管理的持久对话身份。通过 connect-bot 接入时，一个 Agent 可包含多个原生会话，共享备忘和业务角色，但不保证包含完整的 fork 家族。
+Pi-Argonauts 管理的持久对话身份。通过 connect-argo 接入时，一个 Agent 可包含多个原生会话，共享备忘和业务角色，但不保证包含完整的 fork 家族。
 _Avoid_: Task, Harness, 一次发起, 单个原生会话, 会话登记, Herdr Tab, 进程
 
 **Agent ID**:
-标识一个 Agent 的持久身份。通过 connect-bot 接入时，同组原生会话共用一个 Agent ID，各自保留独立的原生身份。
+标识一个 Agent 的持久身份。通过 connect-argo 接入时，同组原生会话共用一个 Agent ID，各自保留独立的原生身份。
 _Avoid_: 发起 ID, Agent 显示编号, 原生会话 ID
 
 **Agent 显示编号**:
@@ -157,7 +157,7 @@ Task 会话环境中按宿主及执行角色适用、不由 Suite 选择决定�
 _Avoid_: 默认勾选扩展, 可选扩展, 默认发现扩展
 
 **Session（原生会话）**:
-Pi 或 OMP 的原生对话单元，具有独立的原生身份，是恢复、定位和消息投递的具体目标；在 connect-bot 路径下，一个会话至多属于一个 Agent，也可以尚未确定分组。是否上报到主界面不决定它是否存在。
+Pi 或 OMP 的原生对话单元，具有独立的原生身份，是恢复、定位和消息投递的具体目标；在 connect-argo 路径下，一个会话至多属于一个 Agent，也可以尚未确定分组。是否上报到主界面不决定它是否存在。
 _Avoid_: Agent, 会话登记, 连接, 进程, 客户端
 
 **会话显示名称**:
@@ -185,7 +185,7 @@ Pi-Argonauts 当前跟踪某个 Session 的记录；登记消失不表示对话�
 _Avoid_: Agent, 会话历史, 连接
 
 **Agent 历史（agent-history）**:
-通过 connect-bot 收录的原生会话及其 Agent 分组目录，尚未分组的会话单独列出。它独立于当前会话登记和 Console 历史目录，不包含原生对话正文。
+通过 connect-argo 收录的原生会话及其 Agent 分组目录，尚未分组的会话单独列出。它独立于当前会话登记和 Console 历史目录，不包含原生对话正文。
 _Avoid_: 离线会话列表, 已结束对话列表, 原生对话文件
 
 **Agent 会话记录**:
@@ -201,7 +201,7 @@ _Avoid_: 根会话名称, 最近接入会话, 默认恢复会话
 _Avoid_: Agent, 原生会话, 在线状态
 
 **Agent 接入资格**:
-一个原生会话当前与 Pi-Argonauts 交互的资格，不等于分组归属或 Agent 持有的业务角色。每个原生会话最多一份有效登记；普通接入可在同一 Agent 下并存，业务接入另受 Agent 级独占约束。离线保留暂停业务操作但保留原作用域的占用。裸连资格由其独立运行管理确认，不表示取得 connect-bot 的业务权限。
+一个原生会话当前与 Pi-Argonauts 交互的资格，不等于分组归属或 Agent 持有的业务角色。每个原生会话最多一份有效登记；普通接入可在同一 Agent 下并存，业务接入另受 Agent 级独占约束。离线保留暂停业务操作但保留原作用域的占用。裸连资格由其独立运行管理确认，不表示取得 connect-argo 的业务权限。
 _Avoid_: Agent 身份, chief 授权, 进程存活证明
 
 **普通接入**:
@@ -217,8 +217,8 @@ _Avoid_: Suite, 角色授权, Agent 管理入口
 _Avoid_: 普通登记, Agent 类型, 模型自报角色
 
 **裸连 Agent**:
-由 Pi-Argonauts 直接管理、不承担 chief 或 Map 管理职责的 pi-durable 对话，具有独立的原生对话和运行占用，不通过 connect-bot。它不采用 connect-bot 的会话分组生命周期。
-_Avoid_: connect-bot 断开后的会话, 手动重连, 未分组会话
+由 Pi-Argonauts 直接管理、不承担 chief 或 Map 管理职责的 pi-durable 对话，具有独立的原生对话和运行占用，不通过 connect-argo。它不采用 connect-argo 的会话分组生命周期。
+_Avoid_: connect-argo 断开后的会话, 手动重连, 未分组会话
 
 **durable 编排运行**:
 承载 chief 委派或 scheduler 直接发起的 Map 调用及其派生工作的持久运行记录，包含各管理会话及外部执行关联。它跨进程恢复，不等于一次模型回答、一个进程或一张 Map 的单次调用。
@@ -274,7 +274,7 @@ _Avoid_: Dock, Git 工作树, 会话工作目录
 Pi-Argonauts 创建 Herdr Tab 时使用的名称。发起时取发起名称，恢复时取所选会话当时已知的显示名称，打开后不随会话改名而更新。
 _Avoid_: 原生会话名称, Agent 分组显示名称, Herdr Tab 标识
 
-**connect-bot**:
+**connect-argo**:
 独立于 herdr 的原生会话接入机制，不要求会话由 herdr 创建或托管；裸连 Agent 不通过它接入。原生身份切换结束旧接入并申请新资格，同一原生会话重新接入复用已有分组，不因连接中断而创建新 Agent。
 _Avoid_: herdr, Pi-Argonauts
 
@@ -765,7 +765,7 @@ _Avoid_: 完成, 结束, 空闲
 _Avoid_: 在线, 待机
 
 **已接入**:
-connect-bot 扩展当前正在推送该会话的状态，与主界面按上报有效期判断的“在线”不同。
+connect-argo 扩展当前正在推送该会话的状态，与主界面按上报有效期判断的“在线”不同。
 _Avoid_: 已连接, 已启用, 在线
 
 ## 固定操作与关机

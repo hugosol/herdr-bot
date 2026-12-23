@@ -12,7 +12,7 @@ const pi = {
 const list = {
   suites: [omp, pi],
   errors: [{ id: 'broken', message: 'mcp.json 无效' }],
-  fixedExtensions: [{ id: 'pi-connect-bot', label: '连接 Bot', harness: 'pi', kind: 'fixed', entrypoint: '/fixed/connect.ts', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }],
+  fixedExtensions: [{ id: 'pi-connect-argo', label: '连接 Bot', harness: 'pi', kind: 'fixed', entrypoint: '/fixed/connect.ts', roles: ['standalone', 'manager', 'node', 'chief', 'chief-delegated'] }],
 }
 
 function respond(body: unknown, status = 200) {

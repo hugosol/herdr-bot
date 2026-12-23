@@ -16,7 +16,7 @@ fn config(root: &TempDir, herdr: &HerdrFixture) -> pi_argonauts::Config {
     config.tasks.metadata_file = root.path().join("catalog.toml");
     let integration = root.path().join("required-pi.ts");
     std::fs::write(&integration, "// Controlled mandatory integration entrypoint").unwrap();
-    std::fs::write(&config.tasks.metadata_file, format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n", integration.display())).unwrap();
+    std::fs::write(&config.tasks.metadata_file, format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'pi-connect-argo'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n", integration.display())).unwrap();
     config
 }
 async fn start(config: &pi_argonauts::Config) -> TestServer {

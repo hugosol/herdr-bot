@@ -44,11 +44,11 @@ harness = 'omp'
 kind = 'fixed'
 entrypoint = '${fixed}'
 [[extensions]]
-id = 'omp-connect-bot'
-label = 'connect-bot'
+id = 'omp-connect-argo'
+label = 'connect-argo'
 harness = 'omp'
 kind = 'fixed'
-entrypoint = '${path.join(root, 'extensions', 'omp-connect-bot.ts')}'
+entrypoint = '${path.join(root, 'extensions', 'omp-connect-argo.ts')}'
 [[extensions]]
 id = 'pi-cost'
 label = 'Pi 固定费用'
@@ -322,7 +322,7 @@ for (const fault of ['损坏', '移走']) {
       expect(args.slice(0, 4)).toEqual(['--model', 'repaired-provider/second-model', '--thinking', 'medium'])
       const root = path.dirname(server.metadataFile)
       expect(args.slice(4)).toEqual(['--no-extensions', '--extension', path.join(root, 'repaired-cost.ts'),
-        '--extension', path.join(root, 'extensions', 'omp-connect-bot.ts')])
+        '--extension', path.join(root, 'extensions', 'omp-connect-argo.ts')])
     }
     expect(server.baseURL).toBe(originalURL)
     await screenshot(creator, info, 'metadata-repaired-launch-success')

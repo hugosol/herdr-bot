@@ -470,7 +470,7 @@ async fn each_harness_keeps_its_native_storage_selection_without_allocating_dire
         assert_eq!(args[0], "--no-extensions", "不得覆盖 harness 原生存储选择：{args:?}");
         assert!(args[1..].chunks(2).all(|pair| pair.len() == 2 && pair[0] == "--extension"),
             "默认Task只显式选择扩展：{args:?}");
-        let expected = format!("{}-connect-bot.ts", start["agent_kind"].as_str().unwrap());
+        let expected = format!("{}-connect-argo.ts", start["agent_kind"].as_str().unwrap());
         assert_eq!(args[1..].chunks_exact(2).filter(|pair| {
             Path::new(&pair[1]).file_name().and_then(|name| name.to_str()) == Some(expected.as_str())
         }).count(), 1, "{args:?}");

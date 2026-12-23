@@ -18,7 +18,7 @@ export function launchReceiver(directory: string): Parameters<typeof startLoopba
       const { token, target, agentId, sessionId } = JSON.parse(record)
       const key = createHash('sha256').update(token).digest()
       const open = createDecipheriv('aes-256-gcm', key, nonce)
-      open.setAAD(Buffer.from('connect-bot/input/v1'))
+      open.setAAD(Buffer.from('connect-argo/input/v1'))
       open.setAuthTag(packet.subarray(-16))
       let plain: Buffer
       try { plain = Buffer.concat([open.update(packet.subarray(12, -16)), open.final()]) }
@@ -37,7 +37,7 @@ export function launchReceiver(directory: string): Parameters<typeof startLoopba
       const result = settings.reject_input ? { status: 'rejected', reason: settings.reject_input } : { status: 'submitted' }
       const iv = randomBytes(12)
       const seal = createCipheriv('aes-256-gcm', key, iv)
-      seal.setAAD(Buffer.concat([Buffer.from('connect-bot/result/v1'), nonce]))
+      seal.setAAD(Buffer.concat([Buffer.from('connect-argo/result/v1'), nonce]))
       response.writeHead(200, { 'content-type': 'application/octet-stream' })
       response.end(Buffer.concat([iv, seal.update(JSON.stringify(result)), seal.final(), seal.getAuthTag()]))
       return

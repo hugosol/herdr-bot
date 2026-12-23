@@ -11,7 +11,7 @@ use crate::{Config, config::{AgentHostConfig, NodeStartupError}, node::resolve_n
 use super::{
     HerdrError, NativeSession, herdr_host::{AgentHost, HarnessStartOutcome, AgentTarget, LaunchProof,
         LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError},
-    launch::{CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
+    launch::{CONNECT_ARGO_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
 
 mod process;
@@ -339,7 +339,7 @@ impl AgentHost for Worker {
                 "harness":request.kind, "args":request.args, "cwd":request.cwd, "title":request.title,
                 "env":{
                     (LAUNCH_ID_ENV):bootstrap.launch_id,
-                    (CONNECT_BOT_ENTRYPOINT_ENV):bootstrap.connect_bot_entrypoint,
+                    (CONNECT_ARGO_ENTRYPOINT_ENV):bootstrap.connect_argo_entrypoint,
                 },
             });
             let entry = |key| self.settings.roots.environment_entry(key)

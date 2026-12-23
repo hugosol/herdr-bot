@@ -91,7 +91,7 @@ create_parent_directory = '${core.roots.dock_parent}'
 [scheduler]
 map_directory = '${core.roots.meta_data}/workflow-maps'
 bot_directory = '${core.roots.meta_data}/bots'
-# collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-bot 的短上报预算独立。
+# collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-argo 的短上报预算独立。
 # 角色调用方的公共 HTTP timeoutMs 必须大于此值 × 1000（默认建议 5460000ms）。
 # collect_wait_seconds = 5400
 # workflow 仅可见时在每轮查询完成后等待此间隔；默认 5 秒，正整数秒（最大 4294967295）。

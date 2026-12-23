@@ -12,7 +12,7 @@
 //!   `fail_tab_close` 拒绝命令，`tab_close_confirmation_required` 返回结构化额外确认错误）
 //! - `invocations.jsonl` 记录每次进程启动的完整参数，包含未支持的命令，供核对无确认绕过。
 //! - `agent start NAME --kind KIND --pane ID --timeout MS [-- ARGS...]`
-//! - 拒绝并记录退役的终端输入命令；初始指示仅由独立的 connect-bot 接收端处理。
+//! - 拒绝并记录退役的终端输入命令；初始指示仅由独立的 connect-argo 接收端处理。
 //! - `agent get TARGET`（精确目标的官方原生引用；缺省尚不可得）
 //! - `agent list`（`behavior.agents` 预置已有目标；可拒绝查询或返回错误／非 JSON）
 //! - `agent focus PANE`（返回官方 `agent_info` 形状，并写入 `focused.json`；可拒绝或不确认焦点）
@@ -696,7 +696,7 @@ fn pane_process_info(args: &[String]) {
 }
 
 // Retain an explicit tripwire for forbidden terminal delivery, not a second
-// implementation of the connect-bot receiver or its failure scenarios.
+// implementation of the connect-argo receiver or its failure scenarios.
 fn reject_terminal_input(kind: &str) -> ! {
     record("calls.jsonl", json!({"kind":kind}));
     fail("unsupported_command", "terminal input is not a host operation")

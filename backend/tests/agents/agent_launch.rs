@@ -1143,8 +1143,8 @@ async fn ah07_app_launch_uses_task_environment_and_selected_terminal_without_tui
             }}));
         }
         let paths = argv[1..].iter().filter_map(Value::as_str).filter_map(|s| Path::new(s).file_name()?.to_str()).collect::<Vec<_>>();
-        let connect_bot = format!("{harness}-connect-bot.ts");
-        assert_eq!(paths.iter().filter(|name| **name == connect_bot.as_str()).count(), 1, "{paths:?}");
+        let connect_argo = format!("{harness}-connect-argo.ts");
+        assert_eq!(paths.iter().filter(|name| **name == connect_argo.as_str()).count(), 1, "{paths:?}");
         assert!(paths.contains(&format!("{harness}-model-cost.ts").as_str()), "{paths:?}");
         assert!(!paths.iter().any(|name| name.contains("herdr-agent-state") || name.contains("not-installed")));
         let session = format!("app-native-{harness}");
@@ -1928,7 +1928,7 @@ async fn launch_boundary_keeps_started_when_host_cannot_ready_agent() {
 }
 
 // S2: after authenticated admission and readiness, losing terminal control
-// cannot disable the independent connect-bot receiver or reroute the input.
+// cannot disable the independent connect-argo receiver or reroute the input.
 #[tokio::test(flavor = "multi_thread")]
 async fn admitted_task_delivers_once_when_the_launch_terminal_becomes_unavailable() {
     let inputs = input_fixture("lost terminal control").await;

@@ -14,7 +14,7 @@ pub(crate) struct Claim {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     pub phase: String,
-    // A durable claim cannot be exercised by a connect-bot registration.
+    // A durable claim cannot be exercised by a connect-argo registration.
     #[serde(skip)]
     pub durable: bool,
 }

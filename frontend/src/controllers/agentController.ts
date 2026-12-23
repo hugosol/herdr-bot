@@ -730,7 +730,7 @@ export async function resumeAgent(record: NativeRecordSelector): Promise<AgentRe
   const admission = admitted ? 'Agent 已接入' : start === 'not_started' ? '未接入'
     : 'admissionTimedOut' in body && body.admissionTimedOut === true ? 'Agent 接入超时' : 'Agent 接入未确认'
   const stages = start === 'started' || start === 'not_started' || start === 'unknown'
-    ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-bot 扩展。' : ''}` : undefined
+    ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-argo 扩展。' : ''}` : undefined
   return { failed: !response.ok || outcome !== 'restored', message: body.message, stages }
 }
 

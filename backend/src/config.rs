@@ -305,7 +305,7 @@ pub struct SchedulerConfig {
     pub workflow_poll_interval_seconds: std::num::NonZeroU32,
 }
 
-/// Backend collect deadline, independent of connect-bot's reporting budget.
+/// Backend collect deadline, independent of connect-argo's reporting budget.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(try_from = "u64")]
 pub struct CollectWaitSeconds(u64);

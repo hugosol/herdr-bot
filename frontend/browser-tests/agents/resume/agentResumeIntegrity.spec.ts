@@ -33,8 +33,8 @@ async function prepare(harness: 'omp' | 'pi', policy: Policy): Promise<Scenario>
   const optional = path.join(cwd, 'optional.ts')
   fs.writeFileSync(fixed, "throw new Error('do not import fixture')\n")
   fs.writeFileSync(optional, "throw new Error('do not import fixture')\n")
-  const connect = path.join(root, 'extensions', `${harness}-connect-bot.ts`)
-  fs.writeFileSync(server.metadataFile, `skills = []\n[[harnesses]]\nid = '${harness}'\nlabel = '${harness}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'optional'\nlabel = 'Secondary fixed marker'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${optional}'\n[[extensions]]\nid = '${harness}-connect-bot'\nlabel = 'connect-bot'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${connect}'\n`)
+  const connect = path.join(root, 'extensions', `${harness}-connect-argo.ts`)
+  fs.writeFileSync(server.metadataFile, `skills = []\n[[harnesses]]\nid = '${harness}'\nlabel = '${harness}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'optional'\nlabel = 'Secondary fixed marker'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${optional}'\n[[extensions]]\nid = '${harness}-connect-argo'\nlabel = 'connect-argo'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${connect}'\n`)
   const id = `${harness}-integrity-history`
   const native = path.join(cwd, 'original.jsonl')
   fs.writeFileSync(native, `${JSON.stringify({ type: 'session', version: 3, id, cwd })}\n`)
@@ -97,7 +97,7 @@ for (const harness of ['pi', 'omp'] as const) {
       const status = row.getByRole('status')
 
       await expect(status).toContainText(policy === 'filtered' ? '以下扩展未加载：Secondary fixed marker' : '默认环境')
-      await expect(status).not.toContainText(/w-target|w-fallback|仍关闭扩展自动发现|connect-bot/)
+      await expect(status).not.toContainText(/w-target|w-fallback|仍关闭扩展自动发现|connect-argo/)
       expect(server!.herdrTabs().at(-1)!.workspace).toBe('w-fallback')
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_start')).toHaveLength(1)
@@ -199,7 +199,7 @@ for (const harness of ['pi', 'omp'] as const) {
 }
 
 // P20: hold the real start boundary to prove concurrent rejection, then verify
-// that an unconfirmed terminal cannot bypass the required connect-bot setup.
+// that an unconfirmed terminal cannot bypass the required connect-argo setup.
 for (const harness of ['pi', 'omp'] as const) {
   for (const policy of ['filtered', 'discovery'] as const) {
     test(`${harness} ${policy} rejects overlapping requests and cannot navigate an unconfirmed target as a Resume`, async ({ page }, info) => {
@@ -245,8 +245,8 @@ for (const harness of ['pi', 'omp'] as const) {
       const retry = await clickResume(page, row)
       const failure = await retry.json()
       expect(retry.status()).toBe(502)
-      expect(failure).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-bot-unavailable' })
-      await expect(row.getByRole('alert')).toContainText('恢复失败，connect-bot 不可用。')
+      expect(failure).toMatchObject({ outcome: 'failed', stage: 'settings', code: 'connect-argo-unavailable' })
+      await expect(row.getByRole('alert')).toContainText('恢复失败，connect-argo 不可用。')
       await expect(row.getByRole('status')).toHaveCount(0)
       const calls = server!.herdrCalls().slice(offset)
       expect(calls.filter(c => c.kind === 'agent_list')).toHaveLength(0)

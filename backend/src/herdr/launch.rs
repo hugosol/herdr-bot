@@ -11,12 +11,12 @@ use tokio::sync::watch;
 use super::{AgentTarget, HerdrError, LaunchVerificationError, NativeSession, OwnerEvidence, herdr_host::LaunchProof, identity::native_error};
 
 pub(crate) const LAUNCH_ID_ENV: &str = "PI_ARGONAUTS_LAUNCH_ID";
-pub(super) const CONNECT_BOT_ENTRYPOINT_ENV: &str = "PI_ARGONAUTS_CONNECT_BOT_ENTRYPOINT";
+pub(super) const CONNECT_ARGO_ENTRYPOINT_ENV: &str = "PI_ARGONAUTS_CONNECT_ARGO_ENTRYPOINT";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Bootstrap<'a> {
     pub(super) launch_id: &'a str,
-    pub(super) connect_bot_entrypoint: &'a str,
+    pub(super) connect_argo_entrypoint: &'a str,
 }
 
 pub(crate) fn same_launch_path(left: &str, right: &str) -> bool {
@@ -424,8 +424,8 @@ impl Launch {
         }
     }
 
-    pub(crate) fn bootstrap<'a>(&'a self, connect_bot_entrypoint: &'a str) -> Bootstrap<'a> {
-        Bootstrap { launch_id: &self.id, connect_bot_entrypoint }
+    pub(crate) fn bootstrap<'a>(&'a self, connect_argo_entrypoint: &'a str) -> Bootstrap<'a> {
+        Bootstrap { launch_id: &self.id, connect_argo_entrypoint }
     }
 
     pub(crate) fn bind_proof(&self, proof: Arc<dyn LaunchProof>) {

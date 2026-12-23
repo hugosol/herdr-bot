@@ -48,7 +48,7 @@ Once you've allowed LAN access, open `http://pi-argonauts.local:18787/` or use t
 | Primitive | What you control |
 | --- | --- |
 | Task | Choose a harness, model, instructions, initial skill and optional Suite. You can launch multiple Agents with one Task. |
-| Agent | A conversation with a persistent identity. Through `connect-bot`, one Agent can group multiple native sessions. Choose a specific session to resume. |
+| Agent | A conversation with a persistent identity. Through `connect-argo`, one Agent can group multiple native sessions. Choose a specific session to resume. |
 | Harness | The software that runs an Agent. Choose Pi, OMP or pi-durable to match the Task. |
 | Suite | Which skills, MCP servers and extensions to load for Pi or OMP. Each Suite targets one of the two. |
 | Dock | Where to work. Register a local directory, manage its Git repository and use it as the session's working directory. |
@@ -139,7 +139,7 @@ Open [Config](http://127.0.0.1:18787/). First launch creates `config.toml` from 
 | To use | Set up |
 | --- | --- |
 | Console in the browser | `auth_file` defaults to `${core.agent.harnesses.pi}/auth.json`. Check that it points to your existing [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证). A plain conversation doesn't require Herdr. |
-| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [Pi-Babel](https://github.com/hugosol/pi-babel) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-bot`. Choose a host below. |
+| Pi or OMP in a terminal | Install and sign in to Pi or OMP. Point the matching entry in `core.agent.harnesses` at its data directory and `core.agent.toolkit` at a [Pi-Babel](https://github.com/hugosol/pi-babel) checkout with dependencies installed via `bun install --frozen-lockfile`. It provides `connect-argo`. Choose a host below. |
 | Chief or Maps | Configure pi-durable, then run `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs` in Pi-Babel. Set `core.agent.pi-durable.native_workflow.module` to the [built module](./docs/usage.md#console-中的-chief-与-map-编排). Pi and OMP steps need their terminal host. Script Bots need Bun on `PATH`. |
 
 Select a [terminal host](./docs/usage.md#选择-herdr-宿主) in `[core.agent_host]`. The source checkout defaults to App.

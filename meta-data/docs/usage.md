@@ -2,7 +2,7 @@
 
 > **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
 
-本文描述当前实现。connect-bot 的 session 身份、fork 分组和输入就绪新契约见 [ADR 0022](../../docs/adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现；不能将下文的旧重连、切换规则当作新方案。pi-durable 行为不变。
+本文描述当前实现。connect-argo 的 session 身份、fork 分组和输入就绪新契约见 [ADR 0022](../../docs/adr/0022-session-identity-and-fork-groups.md)，已接受但尚未实现；不能将下文的旧重连、切换规则当作新方案。pi-durable 行为不变。
 
 ## 本机根目录与解析规则
 
@@ -199,7 +199,7 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"agent","agent_id":"<完整 Agent ID>"},"input":"原文"}`。固定目标使用精确 Agent ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
 
-当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Agent ID 指向活动 pi-durable chief 时也使用该输入接口；其他 Agent 通过 connect-bot 投递，手动接入也可接收。优先选择该 Agent 的业务接入；没有业务接入时，必须只有一个普通接入。选中的会话离线或不可投递时，不会改送其他会话或转交终端。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
+当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Agent ID 指向活动 pi-durable chief 时也使用该输入接口；其他 Agent 通过 connect-argo 投递，手动接入也可接收。优先选择该 Agent 的业务接入；没有业务接入时，必须只有一个普通接入。选中的会话离线或不可投递时，不会改送其他会话或转交终端。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
 
 只有确定没有当前 chief 才是 `ChiefAbsent`；离线、发起／恢复中、占位或查询失败都不是不存在。后端重启清空当前 chief；新建或明确 Resume chief 前，投递结果为 `ChiefAbsent`，已有降级规则可据此发起新的 chief。降级动作使用自己的输入，不重放未送达的主动作消息。
 
@@ -276,7 +276,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 ## Chief 报告保存与通知
 
-角色工具请求必须携带当前接入的 `x-argo-agent-id` 与 `Authorization: Bearer <token>`，正文的 `agentId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-bot、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
+角色工具请求必须携带当前接入的 `x-argo-agent-id` 与 `Authorization: Bearer <token>`，正文的 `agentId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-argo、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
 
 `omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Agent 装配对应入口；pi-durable Map 管理者使用原生模块接收报告，不再加载 `manager-chat`。普通独立 Agent 和内部节点不加载 chief-report。内部节点用 `report` 向本 Run 的 pi-durable manager 交接。
 
@@ -291,7 +291,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 - **Task 委派**：用 `outputs` 提交文件绑定。每个 ID 必须属于委派时确认的 `outputRule`，且不可重复；地址必须是合法、可读的文件。`success` 必须交齐，`failure`／`blocked` 可省略文件或仅登记有效的部分成果。
 - **Map 委派**：不在报告中填写文件地址。成功报告需要交付本次约定的文件时，后端从已显式结束的关联 Run 的 `mapOutput.files` 读取所需同名子集，拒绝报告覆盖地址。Map 自己仍须交齐全部公开文件才能 finish。未结束时可无文件报告失败／受阻；无文件要求的成功报告也不以 finish 为前提。报告不结束 Run、不自动推进，也不增加 `canComplete` 或进度分类。
 
-后端先将报告保存至运行目录下的 `session-history.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-bot 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
+后端先将报告保存至运行目录下的 `session-history.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-argo 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
 
 当前 chief 明确查看原报告时，`notification` 单独显示最近一次记录的通知结果。没有记录时为 `null`；记录损坏时提示结果不确定，仍可查看原报告。提交或人工重发返回的 `diagnostic.recorded=false` 表示本次通知结果未能保存，不影响报告及接收确认。
 
@@ -421,7 +421,7 @@ pi-durable manager 使用原生模块；pi/omp 只保留 node-agent。没有实�
 
 Suite 页面统一展示全局只读的 **Task 固定扩展**，各 Suite 的扩展则按宿主逐行配置入口路径，不提供可选扩展勾选目录。固定区按 OMP／Pi 分组，展示名称、当前解析后的入口路径和适用执行角色；无需先选择某个 Suite 即可查看。Task 编辑页不再重复展示固定列表，仍保留 Suite 选择器。这只是展示位置迁移：未选择 Suite 的 Task 仍按既有宿主／角色规则加载固定扩展，固定区不是某个 Suite 的专属配置，也不表示扩展已运行或连接成功。
 
-`connect-bot` 已加入两宿主的固定扩展，分别使用 `${core.agent.toolkit}/entrypoints/omp-auto/connect-bot.ts` 和 `${core.agent.toolkit}/entrypoints/pi-auto/connect-bot.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Agent、manager 与 workflow node，不新增角色例外。Pi-Argonauts 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Agent 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-bot off` 退出管理；随后手动接入新建 Agent，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Agent，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
+`connect-argo` 已加入两宿主的固定扩展，分别使用 `${core.agent.toolkit}/entrypoints/omp-auto/connect-argo.ts` 和 `${core.agent.toolkit}/entrypoints/pi-auto/connect-argo.ts`；不再是 Suite 可选项。它与其他无角色限定的固定扩展一样适用于普通独立 Agent、manager 与 workflow node，不新增角色例外。Pi-Argonauts 发起和 Resume 必须加载并启用此集成，收到有效登记回执才是已接入；来源 Task 或 Suite 降级也不能省略。原生回退、fork、`/new` 或切换历史会话保持 Agent 身份和本次接入，追加主会话记录，不收录 subagent。可用 `/connect-argo off` 退出管理；随后手动接入新建 Agent，不继承旧 chief 或 Run 权限。历史 Resume 沿用选中 Agent，获取新接入凭据。失败不会自动重试，不要同时加载 manual 和 auto 两个入口。
 
 在 **suite** 创建或打开一个 Suite。ID 和宿主保存后不能更改。显示名称可以修改，也可以重名，页面单独标出宿主。重命名只改 `name`，不要移动原目录。分享前见[复制一个 Suite 到另一台机器](../../docs/usage.md#复制一个-suite-到另一台机器)。
 
@@ -683,7 +683,7 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 名称预览与发起请求均接受可选 `harness` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。发起请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。手动发起可提交可选的 `quickTitle`，`expectedName` 应为替换后的完整预览名称。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Agent 的覆盖值。
 
-手动发起、Rerun、Trigger 与委派只指定 Dock，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。Pi 和 OMP 发起时均须确认原生身份、接入和输入就绪，包括“仅启动”和没有初始指示的情况。仅在需要发送时，后端才向本次会话的 connect-bot 提交一次初始指示，不操作终端。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
+手动发起、Rerun、Trigger 与委派只指定 Dock，不选择 Herdr 的展示位置。App 和 TUI 按工作目录末级名称匹配唯一容器；无法取名或确认同名容器不存在时使用 所选实现的 `config.workspace_name` 配置的唯一默认容器。目标歧义、畸形清单或查询失败不会触发兜底。实际位置请在所选宿主中查看。Pi 和 OMP 发起时均须确认原生身份、接入和输入就绪，包括“仅启动”和没有初始指示的情况。仅在需要发送时，后端才向本次会话的 connect-argo 提交一次初始指示，不操作终端。显式选择的初始 Skill 交由宿主按用户输入解析，即使它未列在模型的技能清单中。普通文本即使以斜杠开头也不作为命令执行。投递结果不代表 Skill 执行结果。`inputSubmitted: true` 只表示已发起原生调用，不表示模型已读或完成；初始化也不改变会话的在线状态或关机监听。
 
 排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。可按 Harness、Suite、发起模式和结果分别比较。
 
@@ -691,9 +691,9 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 丢失启动回执时，若已独立确认受管接入，仍可照常投递，不会重新启动。原本支持的定位或关闭因此不可用时，当前会话会提示受影响的操作；宿主本身不提供这些操作不算故障。
 
-启动未确认时先核实终端，避免重复启动。已启动但接入超时时，请检查终端和 connect-bot 扩展；没有登记就不会出现当前会话卡片。已接入后，未提交、接收端明确拒绝和投递结果未知会分别显示在发起结果和当前会话处。回执丢失或无法确认时，初始指示可能已发送。即使没有观察到工作状态或刷新页面，也不会自动重发。会话和历史保留，可在原生终端检查并继续。在线仅上报的会话不接收输入；定位失败或原终端控制失效不等于会话已结束。
+启动未确认时先核实终端，避免重复启动。已启动但接入超时时，请检查终端和 connect-argo 扩展；没有登记就不会出现当前会话卡片。已接入后，未提交、接收端明确拒绝和投递结果未知会分别显示在发起结果和当前会话处。回执丢失或无法确认时，初始指示可能已发送。即使没有观察到工作状态或刷新页面，也不会自动重发。会话和历史保留，可在原生终端检查并继续。在线仅上报的会话不接收输入；定位失败或原终端控制失效不等于会话已结束。
 
-App 的已保留启动归属用于核实当前定位目标；它不再作为 Resume 的进程存活门禁。Agent 的 connect-bot 登记尚未清除时拒绝 Resume，清除后允许恢复，不推断旧进程一定退出。原目标核验失败仍不能伪称定位成功，不删除 Agent 历史。
+App 的已保留启动归属用于核实当前定位目标；它不再作为 Resume 的进程存活门禁。Agent 的 connect-argo 登记尚未清除时拒绝 Resume，清除后允许恢复，不推断旧进程一定退出。原目标核验失败仍不能伪称定位成功，不删除 Agent 历史。
 
 ## chief bot 入口
 
@@ -790,7 +790,7 @@ Task 配置分为两组：
 
 当前会话卡片和历史中的原生记录都优先显示 Pi 或 OMP 的原生名称，其次是本次发起名称，两者都没有时显示原生会话 ID。历史列表的“名称”列显示 Agent 发起时确认的标题。OMP 自动生成标题、手动改名、fork 或 Resume 都不会改变 Agent 名称。没有保存标题或发起名称的手动接入 Agent，才使用组内首次收录时间最晚的会话名称，时间相同时取最后收录的一条。
 
-connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变化。清空原生名称会恢复显示发起名称或原生会话 ID；读取失败保留上次已知名称。Pi-Argonauts 不改写原生名称。Herdr Tab 只在创建时命名：新发起用发起名称，Resume 用所选会话上次同步的显示名称，打开后不跟随改名。
+connect-argo 在登记时读取原生名称，之后每 10 秒随心跳检查变化。清空原生名称会恢复显示发起名称或原生会话 ID；读取失败保留上次已知名称。Pi-Argonauts 不改写原生名称。Herdr Tab 只在创建时命名：新发起用发起名称，Resume 用所选会话上次同步的显示名称，打开后不跟随改名。
 
 ## 历史 Agent Retro
 
@@ -818,10 +818,10 @@ connect-bot 在登记时读取原生名称，之后每 10 秒随心跳检查变�
 
 有发起选项记录时，新进程使用记录中的 harness、Suite、model、thinking 及适用角色配置，不因来源 Task 修改或删除而改选。Suite 按已记录的 ID 加载当前定义；选项记录不冻结扩展、技能或工具文件。即使原生对话中切换过模型，恢复仍重新应用发起时的 model、thinking；`default` 不生成显式覆盖参数。记录中的初始消息、Skill 和输入框原文不会重放。所选 Suite 不可用时明确失败，不改用 Task 的 Suite 或静默回退。
 
-没有发起选项记录的旧 Agent 沿用原恢复逻辑，读取来源 Task 的最新环境；来源缺失或环境降级时仍必须加载 connect-bot，其余资源可使用 Harness 原生默认发现。不会用当前 Task 补造历史发起选项。无法加载必需集成时启动前报错；已启动但接入未确认则显示部分结果，不自动再次启动。修改 Task 不会重新配置已经运行的 Agent。
+没有发起选项记录的旧 Agent 沿用原恢复逻辑，读取来源 Task 的最新环境；来源缺失或环境降级时仍必须加载 connect-argo，其余资源可使用 Harness 原生默认发现。不会用当前 Task 补造历史发起选项。无法加载必需集成时启动前报错；已启动但接入未确认则显示部分结果，不自动再次启动。修改 Task 不会重新配置已经运行的 Agent。
 
 历史记录支持多行纯文本备忘，电脑与手机共享；备忘不会发送给 agent 或修改原生聊天记录。
 
-App 的运行目标关联仅保存在本次 Pi-Argonauts 服务器内存中。发起 Agent（包括 Run／chief 发起）与 Resume 共用启动及身份核验流程；取得可靠原生身份后保留目标关联，不以初始输入提交成功为前提。这些关联用于当前目标定位，不替代 connect-bot 登记占用。Resume 由登记是否清除决定能否启动，不保证唯一存活进程；登记清除或后端重启后旧进程可能仍存在，但旧接入凭据已失效。
+App 的运行目标关联仅保存在本次 Pi-Argonauts 服务器内存中。发起 Agent（包括 Run／chief 发起）与 Resume 共用启动及身份核验流程；取得可靠原生身份后保留目标关联，不以初始输入提交成功为前提。这些关联用于当前目标定位，不替代 connect-argo 登记占用。Resume 由登记是否清除决定能否启动，不保证唯一存活进程；登记清除或后端重启后旧进程可能仍存在，但旧接入凭据已失效。
 
 Resume 提示只显示恢复结果、降级影响及必要操作，不显示终端内部 ID 或启动名称。若页面显示“恢复结果未确认”，先在 Herdr 中检查会话，避免重复启动；服务不会自动清理或重试。未取得原生身份的启动不保留待确认记录；来源 Task 缺失不能绕过必需接入要求。这些情况下再次手动 Resume 可能另建 Tab／进程加载同一 Agent，并不意味着创建了不同的原生 Agent。此机制不保证发现服务器运行前或外部启动的所有 Agent，也不能仅凭终端存活证明同进程切换原生会话后的当前身份。

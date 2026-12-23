@@ -339,14 +339,14 @@ async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
             .filter(|call| call["kind"] == "agent_start")
             .collect();
         assert_eq!(starts.len(), 2);
-        let connect_entry = common::test_metadata_file().with_file_name("omp-connect-bot.ts");
+        let connect_entry = common::test_metadata_file().with_file_name("omp-connect-argo.ts");
         for start in starts {
             let args = start["args"].as_array().unwrap();
             assert_eq!(args[0], "--no-extensions");
             let connect_count = args.windows(2).filter(|pair| {
                 pair[0] == "--extension" && pair[1].as_str().map(Path::new) == Some(connect_entry.as_path())
             }).count();
-            assert_eq!(connect_count, 1, "managed OMP startup must load connect-bot exactly once");
+            assert_eq!(connect_count, 1, "managed OMP startup must load connect-argo exactly once");
         }
         assert!(!root.path().join("bot-sessions").exists());
         assert_eq!(native_snapshot(&native), before, "P25: old main and sidecars unchanged");

@@ -69,7 +69,7 @@ struct SelectedEnvironment {
 
 struct PlannedEnvironment {
     selected: Option<SelectedEnvironment>,
-    connect_bot_entrypoint: String,
+    connect_argo_entrypoint: String,
     chief: bool,
 }
 
@@ -87,9 +87,9 @@ impl PlannedEnvironment {
                 let thinking = options.map(|options| options.trigger.thinking.as_str()).filter(|value| *value != "default");
                 super::agent_args(&env, model, thinking)
             }
-            None => vec!["--extension".into(), self.connect_bot_entrypoint.clone()],
+            None => vec!["--extension".into(), self.connect_argo_entrypoint.clone()],
         };
-        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_bot_entrypoint: self.connect_bot_entrypoint })
+        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_argo_entrypoint: self.connect_argo_entrypoint })
     }
 }
 
@@ -299,7 +299,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         // entrypoint restore the selected runtime directory before Suite hooks.
         let args = &mut environment.args;
         if let Some(index) = args.windows(2).position(|pair| pair[0] == "--extension"
-            && crate::docks::same_path(&pair[1], &environment.connect_bot_entrypoint)) {
+            && crate::docks::same_path(&pair[1], &environment.connect_argo_entrypoint)) {
             args[..index + 2].rotate_right(2);
         }
         args.push(format!("--cwd={cwd}"));
@@ -379,12 +379,12 @@ mod degradation {
 
         fn fallback_environment(&mut self, notice: &'static str, reason: String, harness: Harness, associated_scope: Option<ExtensionScope>, entrypoint: &str) -> PlannedEnvironment {
             self.record("extensions", reason,
-                "保持 harness 原生默认扩展发现，并显式加载必需的 connect-bot；不装配来源 Task 的其他扩展或 Suite 资源。".into(),
+                "保持 harness 原生默认扩展发现，并显式加载必需的 connect-argo；不装配来源 Task 的其他扩展或 Suite 资源。".into(),
                 Some(Notice::DefaultEnvironment(notice)));
             for id in associated_scope.into_iter().flat_map(|scope| scope.required_ids(harness)) {
                 self.record("extension", format!("当前恢复未装配角色扩展「{id}」。"), "使用默认环境，不装配此角色扩展。".into(), None);
             }
-            PlannedEnvironment { selected: None, chief: false, connect_bot_entrypoint: entrypoint.to_owned() }
+            PlannedEnvironment { selected: None, chief: false, connect_argo_entrypoint: entrypoint.to_owned() }
         }
 
         pub(super) async fn environment_args(&mut self, state: &AppState, selected: EnvironmentSelection<'_>, kind: &str, source: &SourceTask) -> EnvironmentPlan {
@@ -392,10 +392,10 @@ mod degradation {
             if selected.launch_options.as_ref().is_some_and(|options| options.harness != harness) {
                 return Err(("launch-harness-mismatch", "发起时的 harness 类型与所选历史不一致；尚未恢复。".into()));
             }
-            let catalog = state.tasks.catalog().map_err(|error| ("connect-bot-unavailable", error.message()))?;
-            let connect = catalog.connect_bot(harness).map_err(|error| ("connect-bot-unavailable", error.message()))?;
-            connect.check_entrypoint().map_err(|error| ("connect-bot-unavailable", error))?;
-            let entrypoint = connect.entrypoint.to_str().ok_or(("connect-bot-unavailable", "connect-bot 入口不是 UTF-8 路径。".to_owned()))?;
+            let catalog = state.tasks.catalog().map_err(|error| ("connect-argo-unavailable", error.message()))?;
+            let connect = catalog.connect_argo(harness).map_err(|error| ("connect-argo-unavailable", error.message()))?;
+            connect.check_entrypoint().map_err(|error| ("connect-argo-unavailable", error))?;
+            let entrypoint = connect.entrypoint.to_str().ok_or(("connect-argo-unavailable", "connect-argo 入口不是 UTF-8 路径。".to_owned()))?;
             if matches!(source, Some(Ok(task)) if task.harness != harness) {
                 return Err(("task-harness-mismatch", "来源 Task 的 harness 类型与所选历史不一致；尚未恢复。".into()));
             }
@@ -486,7 +486,7 @@ mod degradation {
             let env = self.environment(&catalog, harness, scope, &state.herdr);
             Ok(PlannedEnvironment {
                 selected: Some(SelectedEnvironment { harness, suite, env }),
-                chief: false, connect_bot_entrypoint: entrypoint.to_owned(),
+                chief: false, connect_argo_entrypoint: entrypoint.to_owned(),
             })
         }
 
@@ -504,7 +504,7 @@ mod degradation {
                     .cloned().collect(),
             };
             crate::herdr::native_status::select_host(herdr, &mut env);
-            env.extensions.retain_mut(|extension| extension.is_connect_bot() || match extension.check_entrypoint() {
+            env.extensions.retain_mut(|extension| extension.is_connect_argo() || match extension.check_entrypoint() {
                 Ok(()) => true,
                 Err(reason) => {
                     self.skip_extension(std::mem::take(&mut extension.label), reason);
@@ -598,13 +598,13 @@ mod degradation {
                 (_, "execution-association-invalid" | "agent-role-conflict") => "恢复失败，会话角色与执行记录不一致。".into(),
                 (_, "launch-harness-mismatch") => "恢复失败，会话的 Harness 类型与发起记录不一致。".into(),
                 (_, "task-harness-mismatch") => "恢复失败，会话的 Harness 类型与来源 Task 不一致。".into(),
-                ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
+                ("settings", "connect-argo-unavailable") => format!("恢复失败，connect-argo 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
                 ("workspace", _) => format!("恢复失败，{detail}").into(),
                 ("tab", _) => "恢复失败，无法创建终端。".into(),
                 ("start", _) if self.start == Some(crate::agents::HarnessStartOutcome::Started) =>
-                    "harness 已启动但未就绪。请检查终端和 connect-bot 扩展，避免重复启动。".into(),
+                    "harness 已启动但未就绪。请检查终端和 connect-argo 扩展，避免重复启动。".into(),
                 ("start", _) => "恢复失败，无法启动 Harness。".into(),
                 ("confirm", "native-session-mismatch") => "恢复失败，实际会话与所选记录不一致。".into(),
                 _ => "恢复失败，无法验证实际会话。".into(),

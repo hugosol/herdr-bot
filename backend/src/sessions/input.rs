@@ -1,4 +1,4 @@
-//! Direct connect-bot input. The port is routing information, not proof of
+//! Direct connect-argo input. The port is routing information, not proof of
 //! ownership: only the current registration can read the input or acknowledge it.
 use std::{net::{Ipv4Addr, SocketAddrV4}, time::Duration};
 
@@ -135,7 +135,7 @@ impl SessionsState {
         serde_json::to_writer(&mut envelope, &Message { agent_id: &agent_id, harness: &harness, session_id: &session_id, input })
             .map_err(|_| Rejected)?;
         let Envelope(mut body) = envelope;
-        let tag = cipher.encrypt_in_place_detached((&nonce).into(), b"connect-bot/input/v1", &mut body[12..])
+        let tag = cipher.encrypt_in_place_detached((&nonce).into(), b"connect-argo/input/v1", &mut body[12..])
             .map_err(|_| Rejected)?;
         body.extend_from_slice(&tag);
         let request = Request::post("/input").header("host", address.to_string())
@@ -164,7 +164,7 @@ impl SessionsState {
             _ = connection => receive.await,
         }?;
         let (iv, ciphertext) = bytes.split_at_checked(12).ok_or(Unknown)?;
-        let aad = [b"connect-bot/result/v1".as_slice(), &nonce].concat();
+        let aad = [b"connect-argo/result/v1".as_slice(), &nonce].concat();
         let plain = cipher.decrypt(iv.into(), Payload { msg: ciphertext, aad: &aad }).map_err(|_| Unknown)?;
         let mut receipt = serde_json::from_slice(&plain).map_err(|_| Unknown)?;
         if let Receipt::Rejected { reason } = &mut receipt {

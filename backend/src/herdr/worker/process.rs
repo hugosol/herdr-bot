@@ -10,7 +10,7 @@ use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::{
 }};
 use crate::{
     herdr::{HerdrError, NativeSession, herdr_host::{LaunchProof, LaunchVerificationError, OwnerEvidence},
-        launch::{Bootstrap, CONNECT_BOT_ENTRYPOINT_ENV, LAUNCH_ID_ENV}},
+        launch::{Bootstrap, CONNECT_ARGO_ENTRYPOINT_ENV, LAUNCH_ID_ENV}},
     windows_owned_runtime::{push_arg, wide_z},
 };
 
@@ -55,7 +55,7 @@ impl Terminal {
         };
         let mut env = std::env::vars_os().collect::<Vec<_>>();
         for (name, value) in [(LAUNCH_ID_ENV, bootstrap.launch_id),
-            (CONNECT_BOT_ENTRYPOINT_ENV, bootstrap.connect_bot_entrypoint)] {
+            (CONNECT_ARGO_ENTRYPOINT_ENV, bootstrap.connect_argo_entrypoint)] {
             env.retain(|(key, _)| !key.eq_ignore_ascii_case(name));
             env.push((name.into(), value.into()));
         }

@@ -448,15 +448,15 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn connect_bot(&self, harness: Harness) -> Result<&ExtensionOption, TaskError> {
-        self.extensions.iter().find(|extension| extension.harness == harness && extension.is_connect_bot())
-            .ok_or_else(|| TaskError::Metadata(format!("缺少 {} 的必需 connect-bot 固定扩展。", harness.label())))
+    pub(crate) fn connect_argo(&self, harness: Harness) -> Result<&ExtensionOption, TaskError> {
+        self.extensions.iter().find(|extension| extension.harness == harness && extension.is_connect_argo())
+            .ok_or_else(|| TaskError::Metadata(format!("缺少 {} 的必需 connect-argo 固定扩展。", harness.label())))
     }
 
     /// Resolve only the current session environment. Trigger choices may have
     /// become invalid since the Task was saved and are deliberately not consulted.
     fn resolve_env(&self, harness: Harness, scope: ExtensionScope) -> Result<ResolvedEnvConfig, TaskError> {
-        self.connect_bot(harness)?;
+        self.connect_argo(harness)?;
         for id in scope.required_ids(harness) {
             if !self.extensions.iter().any(|extension| extension.id == id) {
                 return Err(TaskError::Metadata(format!("当前目录缺少必需的固定扩展「{id}」。")));
@@ -511,8 +511,8 @@ impl ResolvedEnvConfig {
 }
 
 impl ExtensionOption {
-    pub(crate) fn is_connect_bot(&self) -> bool {
-        matches!((self.harness, self.id.as_str()), (Harness::Omp, "omp-connect-bot") | (Harness::Pi, "pi-connect-bot"))
+    pub(crate) fn is_connect_argo(&self) -> bool {
+        matches!((self.harness, self.id.as_str()), (Harness::Omp, "omp-connect-argo") | (Harness::Pi, "pi-connect-argo"))
     }
 
     fn capability(&self) -> Option<(Harness, FixedCapability)> {

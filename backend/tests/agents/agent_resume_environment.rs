@@ -66,9 +66,9 @@ fn catalog(root: &Path, harness: &str, revision: &str, trigger: bool) {
     if trigger {
         text.push_str(&format!("[[models]]\nid = 'launch-model'\nlabel = 'Launch model'\nprovider_model = 'provider/launch-model'\nthinking = {{ {harness} = ['high'] }}\n[[skills]]\nid = 'launch-skill'\nlabel = 'Launch skill'\nnative_name = 'start-only'\n"));
     }
-    for id in ["fixed", "b", "connect-bot"] {
+    for id in ["fixed", "b", "connect-argo"] {
         let entry = root.join(format!("{harness}-{id}-{revision}.ts"));
-        let catalog_id = if id == "connect-bot" { format!("{harness}-connect-bot") } else { id.to_owned() };
+        let catalog_id = if id == "connect-argo" { format!("{harness}-connect-argo") } else { id.to_owned() };
         fs::write(&entry, "// Independent valid extension fixture; never execute at validation.\nexport default function () {}\n").unwrap();
         text.push_str(&format!("[[extensions]]\nid = '{catalog_id}'\nlabel = '{id}'\nharness = '{harness}'\nkind = 'fixed'\nentrypoint = '{}'\n",entry.display()));
     }
@@ -160,7 +160,7 @@ fn assert_suite_args(harness: &str, args: &[Value], suite: &Path, root: &Path, r
     }
     expected.extend([json!("--extension"), json!(root.join(format!("{harness}-fixed-{revision}.ts"))),
         json!("--extension"), json!(root.join(format!("{harness}-b-{revision}.ts"))),
-        json!("--extension"), json!(root.join(format!("{harness}-connect-bot-{revision}.ts")))]);
+        json!("--extension"), json!(root.join(format!("{harness}-connect-argo-{revision}.ts")))]);
     assert_eq!(args, expected);
 }
 
@@ -372,7 +372,7 @@ async fn manual_harness_and_suite_overrides_survive_switch_and_restart() {
     assert_eq!(started["agent_kind"], "pi");
     assert_eq!(started["args"], expected_args("pi", json!(["--model","provider/launch-model","--thinking","high",
         "--no-extensions","--extension",root.path().join("pi-fixed-effective.ts"),"--extension",root.path().join("pi-b-effective.ts"),
-        "--extension",root.path().join("pi-connect-bot-effective.ts"),"--session",file])));
+        "--extension",root.path().join("pi-connect-argo-effective.ts"),"--session",file])));
     assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input" || call["kind"] == "agent_input"));
     assert_eq!(common::history_snapshot(&data_directory), before);
 }
@@ -465,11 +465,11 @@ async fn entrypoint_case(harness: &str, broken: &str, failure: &str) {
     let valid = if broken == "fixed" { "b" } else { "fixed" };
     let calls = herdr.calls();
     let resumed = &calls[before..];
-    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-{valid}-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-bot-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
+    assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-{valid}-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-argo-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
     assert!(!resumed.iter().any(|c| c["kind"] == "connect_input" || c["kind"] == "agent_input"));
 }
 
-// Both optional files disappear, but connect-bot stays in the launch command.
+// Both optional files disappear, but connect-argo stays in the launch command.
 // Native readiness without its registration cannot confirm Resume.
 #[tokio::test]
 async fn connect_only_explicit_environment_still_requires_admission() {
@@ -524,7 +524,7 @@ async fn connect_only_explicit_environment_still_requires_admission() {
         }
         let calls = herdr.calls();
         let resumed = &calls[before..];
-        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-connect-bot-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
+        assert_eq!(resumed.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"], expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-connect-argo-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
         assert!(!resumed.iter().any(|c| ["agent_prompt","agent_input","agent_focus"].contains(&c["kind"].as_str().unwrap())));
     }
 }
@@ -564,7 +564,7 @@ async fn invalid_model_or_initial_skill_does_not_block_environment_restoration()
             let calls = herdr.calls();
             let calls = &calls[offset..];
             assert!(!calls.iter().any(|c| c["kind"] == "connect_input"));
-            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-fixed-valid.ts")),"--extension",root.path().join(format!("{harness}-b-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-bot-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
+            assert_eq!(calls.iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],expected_args(harness, json!(["--model","provider/launch-model","--thinking","high","--no-extensions","--extension",root.path().join(format!("{harness}-fixed-valid.ts")),"--extension",root.path().join(format!("{harness}-b-valid.ts")),"--extension",root.path().join(format!("{harness}-connect-argo-valid.ts")),if harness == "omp" {"--resume"} else {"--session"},file])));
             let preview = post(&panel,"/api/agents/preview",json!({"dock":dock,"taskId":id})).await;
             let before = herdr.calls().len();
             let rejected = post_json_over_tcp(panel.addr,"/api/agents",&json!({"dock":dock,"taskId":id,"agentNo":preview["agentNo"],"input":"must not start"}).to_string()).await;
@@ -664,7 +664,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
                     expected.extend([json!("--extension"), json!(root.path().join(item))]);
                 }
             }
-            expected.extend([json!("--extension"), json!(root.path().join("omp-connect-bot-merge.ts")), json!("--resume"), json!(file)]);
+            expected.extend([json!("--extension"), json!(root.path().join("omp-connect-argo-merge.ts")), json!("--resume"), json!(file)]);
             assert_eq!(start["args"], json!(expected));
             assert_eq!(herdr.agent_registration(id).agent_id, agent.agent_id);
             assert!(!calls[offset..].iter().any(|call| call["kind"] == "connect_input"));
@@ -679,7 +679,7 @@ async fn intake_orders_and_concurrent_writes_preserve_each_agents_source_time_an
 // mandatory connection without guessing a source from the title or cwd.
 #[tokio::test]
 // AH20: missing launch options preserve mandatory admission on legacy fallback.
-async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing() {
+async fn missing_source_and_deleted_task_load_only_connect_argo_without_guessing() {
     for harness in ["pi", "omp"] {
         for scenario in ["migrated", "external", "deleted"] {
             let root = TempDir::new("native discovery");
@@ -725,10 +725,10 @@ async fn missing_source_and_deleted_task_load_only_connect_bot_without_guessing(
             let degradation = &result["degradations"][0];
             assert_eq!(degradation["element"], "extensions");
             assert!(degradation["reason"].as_str().unwrap().contains(if scenario == "deleted" { "已删除" } else { "缺少来源 Task" }), "{result}");
-            assert!(degradation["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
+            assert!(degradation["strategy"].as_str().unwrap().contains("connect-argo"), "{result}");
             let calls = herdr.calls();
             assert_eq!(calls[offset..].iter().find(|c| c["kind"] == "agent_start").unwrap()["args"],
-                json!(["--extension",root.path().join(format!("{harness}-connect-bot-discovery.ts")),
+                json!(["--extension",root.path().join(format!("{harness}-connect-argo-discovery.ts")),
                     if harness == "omp" { "--resume" } else { "--session" }, file]), "{harness}/{scenario}");
             assert!(!calls[offset..].iter().any(|c| c["kind"] == "connect_input"));
             assert_eq!(common::history_snapshot(&data_directory), before);
@@ -923,7 +923,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
             }
             let agent = herdr.agent_registration(id);
             unregister(&panel, &agent).await;
-            let connect = root.path().join(format!("{harness}-connect-bot-failures.ts"));
+            let connect = root.path().join(format!("{harness}-connect-argo-failures.ts"));
             let affected = match mechanism {
                 "connect-missing-file" => connect.clone(),
                 "suite-invalid" | "suite-invalid-legacy" => suites.join(&suite_id).join("suite.json"),
@@ -937,7 +937,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 }
                 "connect-missing-entry" => {
                     let raw = fs::read_to_string(&affected).unwrap();
-                    Some(raw.replace(&format!("id = '{harness}-connect-bot'"), "id = 'not-the-required-connection'"))
+                    Some(raw.replace(&format!("id = '{harness}-connect-argo'"), "id = 'not-the-required-connection'"))
                 }
                 mechanism if mechanism.ends_with("unreadable") => {
                     fs::remove_file(&affected).unwrap();
@@ -960,7 +960,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                 let (code, message) = if mechanism == "suite-invalid" {
                     ("task-suite-invalid", "恢复失败，Suite 不可用。")
                 } else {
-                    ("connect-bot-unavailable", "恢复失败，connect-bot 不可用。")
+                    ("connect-argo-unavailable", "恢复失败，connect-argo 不可用。")
                 };
                 assert_eq!(result["code"], code);
                 assert!(result["message"].as_str().unwrap().starts_with(message), "{result}");
@@ -982,7 +982,7 @@ async fn resume_distinguishes_snapshot_failures_from_legacy_degradation() {
                     assert_eq!(warning["element"], "extensions");
                     let reason = warning["reason"].as_str().unwrap();
                     assert!(reason.contains(source) && reason.contains(expected_reason), "{result}");
-                    assert!(warning["strategy"].as_str().unwrap().contains("connect-bot"), "{result}");
+                    assert!(warning["strategy"].as_str().unwrap().contains("connect-argo"), "{result}");
                     json!(["--extension",connect,flag,file])
                 } else {
                     assert_eq!(result["degradations"], json!([]));

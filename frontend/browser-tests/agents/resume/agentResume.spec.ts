@@ -193,7 +193,7 @@ for (const [harness, tier, reason] of [
     expect(tab.argv).toContain(actual)
     const args = calls.find(c => c.kind === 'agent_start')!.args as string[]
     expect(args.slice(-2)).toEqual([harness === 'pi' ? '--session' : '--resume', native])
-    expect(args).toContain(path.join(root, 'extensions', `${harness}-connect-bot.ts`))
+    expect(args).toContain(path.join(root, 'extensions', `${harness}-connect-argo.ts`))
     expect(calls.some(c => c.kind === 'agent_prompt')).toBe(false)
     expect(historySnapshot(server)).toEqual(before)
     expect(fs.readFileSync(native, 'utf8')).toBe(nativeBytes)

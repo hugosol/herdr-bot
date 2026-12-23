@@ -663,7 +663,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
         let entry = extension.entrypoint.to_string_lossy();
         let mut canonical = None;
         if args.windows(2).any(|pair| pair[0] == "--extension" && (
-            crate::docks::same_path(&pair[1], &entry) || extension.is_connect_bot() && canonical
+            crate::docks::same_path(&pair[1], &entry) || extension.is_connect_argo() && canonical
                 .get_or_insert_with(|| extension.entrypoint.canonicalize().ok()).as_ref()
                 .is_some_and(|path| Path::new(&pair[1]).canonicalize().is_ok_and(|candidate| &candidate == path))
         )) { continue; }
@@ -799,7 +799,7 @@ pub(crate) async fn run_launch(
             HerdrError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
             _ => error.message(),
         };
-        let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-bot 扩展。");
+        let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-argo 扩展。");
         started.warn_initial_input(&message).await;
         record_failure(job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
             stage: FailureStage::Start, code: error.code().into(), message,
@@ -954,7 +954,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOu
         }
         FailureStage::Tab => format!("{base} 新建 Tab 被拒绝；本次没有继续启动 harness。"),
         FailureStage::Start if matches!(error, HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)) => {
-            format!("{base} Agent 接入超时，初始指示未提交。请先检查终端和 connect-bot 扩展，避免重复启动。")
+            format!("{base} Agent 接入超时，初始指示未提交。请先检查终端和 connect-argo 扩展，避免重复启动。")
         }
         FailureStage::Start => {
             let launch = match effect {
@@ -964,7 +964,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOu
             };
             format!("{base} {launch}，没有提交初始指示。")
         }
-        FailureStage::Submit => unreachable!("initial input is delivered by connect-bot"),
+        FailureStage::Submit => unreachable!("initial input is delivered by connect-argo"),
     }
 }
 

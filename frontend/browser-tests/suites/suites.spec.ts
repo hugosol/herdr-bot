@@ -23,8 +23,8 @@ test('P3 creates, edits and deletes only managed files in one Suite package', as
   await expect(fixed.getByRole('checkbox')).toHaveCount(0)
   const catalog = await (await page.request.get(endpoint)).json()
   expect(catalog).toEqual({ suites: [], errors: [], fixedExtensions: expect.arrayContaining([
-    expect.objectContaining({ id: 'omp-connect-bot', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
-    expect.objectContaining({ id: 'pi-connect-bot', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
+    expect.objectContaining({ id: 'omp-connect-argo', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
+    expect.objectContaining({ id: 'pi-connect-argo', kind: 'fixed', roles: ['standalone', 'node', 'chief-delegated'] }),
   ]) })
   const roles = { standalone: '普通独立Agent', manager: '管理者', node: 'workflow节点', chief: '需求分流者', 'chief-delegated': 'chief 直接委派的 Agent' }
   for (const extension of catalog.fixedExtensions as { id: string; label: string; harness: string; entrypoint: string; roles: (keyof typeof roles)[] }[]) {

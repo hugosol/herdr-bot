@@ -317,7 +317,7 @@ export function SessionsPanel({ feed }: { feed: SessionFeed }) {
       {snapshot.sessions.length === 0 ? (
         <div className="nier-sheet nier-empty" data-testid="sessions-empty">
           <strong>面板已就绪，尚无会话接入</strong>
-          <p>在 harness 里执行 <code>/connect-bot</code> 后，会话会出现在这里。</p>
+          <p>在 harness 里执行 <code>/connect-argo</code> 后，会话会出现在这里。</p>
         </div>
       ) : (
         <>

@@ -139,11 +139,11 @@ harness = 'omp'
 kind = 'fixed'
 entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/node-agent.ts'
 [[extensions]]
-id = 'omp-connect-bot'
-label = 'connect-bot'
+id = 'omp-connect-argo'
+label = 'connect-argo'
 harness = 'omp'
 kind = 'fixed'
-entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/connect-bot.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/connect-argo.ts'
 
 [[extensions]]
 id = 'pi-herdr-agent-state'
@@ -170,9 +170,9 @@ harness = 'pi'
 kind = 'fixed'
 entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/node-agent.ts'
 [[extensions]]
-id = 'pi-connect-bot'
-label = 'connect-bot'
+id = 'pi-connect-argo'
+label = 'connect-argo'
 harness = 'pi'
 kind = 'fixed'
-entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/connect-bot.ts'
+entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/connect-argo.ts'
 

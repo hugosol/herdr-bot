@@ -107,7 +107,7 @@ names and files under its [native discovery rules](adr/0024-portable-suite-packa
 The product passes extension and skill paths directly. It does not copy the
 sources, create links or expand package manifests.
 
-Exclude live access records from the owned Toolkit copy. Redirect connect-bot
+Exclude live access records from the owned Toolkit copy. Redirect connect-argo
 and workflow traffic to the loopback backend. Point the package's MCP command
 at a controlled external server and use the real native MCP manager. This does
 not test the real

@@ -48,7 +48,7 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 | 原语 | 你可以决定什么 |
 | --- | --- |
 | Task | 选择 Harness、模型、固定指示、初始 Skill 和可选的 Suite。同一个 Task 可以反复使用，每次发起一个新的 Agent。 |
-| Agent | 有持久身份的对话。通过 `connect-bot` 接入时，一个 Agent 可包含多个原生会话。恢复时选择具体会话。 |
+| Agent | 有持久身份的对话。通过 `connect-argo` 接入时，一个 Agent 可包含多个原生会话。恢复时选择具体会话。 |
 | Harness | 运行 Agent 的程序。根据 Task 的用途选择 Pi、OMP 或 pi-durable。 |
 | Suite | 会话加载哪些 Skill、MCP 服务和扩展。每套工具集只适用于 Pi 或 OMP 其中一种。 |
 | Dock | 在哪里工作。登记本机目录，管理其中的 Git 仓库，发起会话时用它作为工作目录。 |
@@ -137,7 +137,7 @@ npm --prefix pi-durable run build
 | 你想做什么 | 需要准备什么 |
 | --- | --- |
 | 在 Console 里直接对话 | `auth_file` 默认是 `${core.agent.harnesses.pi}/auth.json`，请确认它指向已有的 [Pi `auth.json`](./meta-data/docs/usage.md#pi-durable-的本机认证)。普通对话不依赖 Herdr。 |
-| 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。获取 [Pi-Babel](https://github.com/hugosol/pi-babel)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.agent.toolkit` 指向该目录。它提供 `connect-bot` 扩展。再按下方说明选择终端宿主。 |
+| 在终端里运行 Pi 或 OMP | 安装并登录要用的 Harness，在 `core.agent.harnesses` 下填好对应目录。获取 [Pi-Babel](https://github.com/hugosol/pi-babel)，在其根目录执行 `bun install --frozen-lockfile`，将 `core.agent.toolkit` 指向该目录。它提供 `connect-argo` 扩展。再按下方说明选择终端宿主。 |
 | 使用 chief 或 Map | 配好 pi-durable 后，在 Pi-Babel 根目录执行 `bun run build:native-workflow -- --outfile C:/deployment/pi-babel/native/durable-workflow.mjs`，将 `core.agent.pi-durable.native_workflow.module` 指向[构建出的模块](./docs/usage.md#console-中的-chief-与-map-编排)。Pi 和 OMP 节点仍需要终端宿主。脚本 Bot 需要 `PATH` 中有 Bun。 |
 
 在 `[core.agent_host]` 中选择[终端宿主](./docs/usage.md#选择-herdr-宿主)。源码版默认使用 App。

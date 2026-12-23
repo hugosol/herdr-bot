@@ -530,7 +530,7 @@ mod launch {
         }));
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
         let original = json!({"name":"Fixture", "harness":"pi-durable", "model":"gpt-6.2-sol"});
-        for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {
+        for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-argo"]))] {
             let mut task = original.clone();
             task[field] = value.clone();
             let response = post_json_over_tcp(server.addr(), "/api/tasks", &task.to_string()).await;
@@ -598,7 +598,7 @@ mod launch {
             task("durable-worker", "pi-durable", "normal", "gpt-6.2-sol")
         ]}).to_string()).unwrap();
         for relative in ["owned-omp/extensions/herdr-omp-agent-state.ts", "owned-toolkit/entrypoints/omp/model-cost.ts",
-            "owned-toolkit/entrypoints/omp-auto/manager-agent.ts", "owned-toolkit/entrypoints/omp-auto/connect-bot.ts"] {
+            "owned-toolkit/entrypoints/omp-auto/manager-agent.ts", "owned-toolkit/entrypoints/omp-auto/connect-argo.ts"] {
             let path = fixture.path(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "export default function() {};").unwrap();
