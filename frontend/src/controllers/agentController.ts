@@ -329,6 +329,7 @@ export type ConsoleWorkflow = {
     callId: string
     parentCallId?: string
     mapTitle: string
+    mapName?: string
     conversationId?: number
     status: 'active' | 'finished' | 'cancelled'
     bindings?: WorkflowFiles
@@ -447,6 +448,7 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
   if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
   const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
   return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
+    (call.mapName === undefined || isString(call.mapName)) &&
     isNullableString(call.parentCallId) && ['active', 'finished', 'cancelled'].includes(call.status) &&
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
     isOptionalWorkflowFiles(call.bindings) && isOptionalWorkflowFiles(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&

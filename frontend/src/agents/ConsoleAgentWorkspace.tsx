@@ -5,6 +5,7 @@ import { useIsMobile } from '../app/viewport'
 import './console-agent.css'
 import { NativeMapApproval } from './NativeMapApproval'
 import { isMapTextInputs, type MapTextInputs } from '../controllers/workflowController'
+import { listMaps } from '../controllers/schedulerController'
 import { OperationConfirmation } from './OperationConfirmation'
 import { ConsoleRail, useConsoleRails } from './ConsoleRail'
 import { directTasks, type FailureLocation, managerBranches, SessionTree } from './SessionTree'
@@ -626,6 +627,18 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
   const [showTools, setShowTools] = useState(false)
   const selected = agents.find(agent => agent.agentId === selectedId)
   const selectedConversation = selected && (views[selected.runId]?.focusedConversationId ?? selected.conversationId)
+  const [mapTitles, setMapTitles] = useState<Record<string, string>>({})
+  // Scheduler, nested Maps and older snapshots can carry only the file ID.
+  const missingTitle = active && selected && views[selected.runId]?.snapshot?.workflow?.calls.find(call =>
+    !call.mapName && /\.json$/i.test(call.mapTitle) && !Object.hasOwn(mapTitles, call.mapTitle))?.mapTitle
+  useEffect(() => {
+    if (!missingTitle) return
+    const controller = new AbortController()
+    void listMaps(controller.signal).then(({ titles }) => {
+      if (!controller.signal.aborted) setMapTitles(previous => ({ ...previous, [missingTitle]: '', ...titles }))
+    }, () => { /* The executed Map remains readable when its catalog is unavailable. */ })
+    return () => controller.abort()
+  }, [missingTitle])
   useLayoutEffect(() => setShowTools(false), [active, selected?.runId, selectedConversation])
   const mobile = useIsMobile()
 
@@ -830,7 +843,8 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
       const selectedCall = atRoot ? root : calls.find(call => call.conversationId === focusedConversationId)
       const tasks = atRoot ? directTasks(transcript?.tools, agent.conversationId) : view.tasks
       const showTree = calls.length > (root ? 1 : 0) || Boolean(tasks?.size)
-      const navigation = calls.length || showTree ? managerBranches(calls, root) : undefined
+      const navigation = calls.length || showTree ? managerBranches(calls, root, mapTitles) : undefined
+      const conversationTitle = selectedCall ? navigation!.branches.get(selectedCall.callId)!.mapName : agent.name
       const inspected = view.inspectedCallId ? navigation?.branches.get(view.inspectedCallId)?.call : undefined
       const detailCall = inspected ?? selectedCall
       const panelId = 'console-details-' + agent.agentId
@@ -897,7 +911,7 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
         <div className="console-reader">
         <header className="console-conversation-header">
           <div className="console-conversation-heading">
-            <h2 title={selectedCall?.mapTitle ?? agent.name}>{selectedCall?.mapTitle ?? agent.name}</h2>
+            <h2 title={conversationTitle}>{conversationTitle}</h2>
             <p data-kind={feedback?.kind}>{feedback?.text ?? (snapshot ? '等待输入' : '正在连接…')}</p>
             <p className="console-model-settings"><span>{!mobile && '模型：'}{agent.model}</span><span>{mobile ? '思考 ' : '思考强度：'}{agent.thinking}</span></p>
           </div>

@@ -324,14 +324,14 @@ export function createNativeWorkflow(sdk, context, options) {
     editable.nodes = { replacement: editable.nodes.worker }
     fs.writeFileSync(innerPath, JSON.stringify(editable))
     const tree = page.getByRole('region', { name: '会话树' })
-    const root = tree.getByRole('button', { name: '根 conversation' })
+    const root = tree.getByRole('button', { name: 'conversation', exact: true })
     const details = page.getByRole('region', { name: '执行详情' })
     const toggle = page.getByRole('button', { name: '会话树', exact: true })
     const drawer = page.getByRole('dialog', { name: '编排详情' })
     const back = drawer.getByRole('button', { name: '返回会话树' })
     const close = drawer.getByRole('button', { name: '关闭', exact: true })
-    const outerManager = tree.getByRole('button', { name: 'Map manager outer.json', exact: true })
-    const innerManager = tree.getByRole('button', { name: 'Map manager inner.json', exact: true })
+    const outerManager = tree.getByRole('button', { name: 'Map manager Outer', exact: true })
+    const innerManager = tree.getByRole('button', { name: 'Map manager Nested', exact: true })
     if (touch) {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       await toggle.tap()
@@ -339,8 +339,12 @@ export function createNativeWorkflow(sdk, context, options) {
     }
     await expect(root).toHaveAttribute('aria-current', 'true')
     await expect(details).toHaveCount(0)
-    await expect(innerManager).toBeVisible()
-    await expect(innerManager).toContainText('Nested')
+    const parentName = outerManager.getByText('Outer', { exact: true })
+    await expect(parentName).toBeVisible()
+    await expect(tree).not.toContainText('Native handoff manager')
+    const nestedName = innerManager.getByText('Nested', { exact: true })
+    await expect(nestedName).toBeVisible()
+    expect((await nestedName.boundingBox())!.x).toBeGreaterThan((await parentName.boundingBox())!.x)
     await page.screenshot({ path: info.outputPath('07-chief-tree.png') })
     const inspect = page.getByRole('button', { name: '执行详情', exact: true })
     await activate(outerManager, touch)
@@ -348,14 +352,14 @@ export function createNativeWorkflow(sdk, context, options) {
       await expect(drawer).toBeHidden()
       await inspect.tap()
     }
-    await expect(details.getByRole('heading', { name: 'outer.json · 已结束' })).toBeVisible()
+    await expect(details.getByRole('heading', { name: 'Outer · 已结束' })).toBeVisible()
     await expect(details.getByLabel('节点 Nested nested 已交接', { exact: true })).toBeVisible()
     if (touch) {
       await expect(tree).toBeHidden()
       await close.tap()
       await expect(drawer).toBeHidden()
       await inspect.tap()
-      await expect(details.getByRole('heading', { name: 'outer.json · 已结束' })).toBeVisible()
+      await expect(details.getByRole('heading', { name: 'Outer · 已结束' })).toBeVisible()
       await back.tap()
       await expect(details).toBeHidden()
     }
@@ -365,7 +369,7 @@ export function createNativeWorkflow(sdk, context, options) {
       await expect(drawer).toBeHidden()
       await inspect.tap()
     }
-    await expect(details.getByRole('heading', { name: 'inner.json · 已结束' })).toBeVisible()
+    await expect(details.getByRole('heading', { name: 'Inner · 已结束' })).toBeVisible()
     if (touch) await expect(drawer.getByRole('button', { name: '切换至半屏' })).toBeVisible()
     await activate(details.getByText('调用信息', { exact: true }), touch)
     await expect(details.getByRole('list', { name: '变量绑定' })).toContainText(`delivery：${artifact}`)

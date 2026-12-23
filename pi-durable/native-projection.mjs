@@ -21,11 +21,14 @@ export function nativeDelegationPlan({ delegation, ...plan }) {
   return plan;
 }
 
+function delegationPreview(message) {
+  return message.startsWith(DELEGATION_V1) ? JSON.parse(message.slice(DELEGATION_V1.length)) : { message };
+}
+
 function confirmation({ id, tool, target, plan }, { calls }) {
   const view = { confirmationId: id, expiresAt: null, replaySafe: true };
   if (tool === 'chief_delegate') {
-    const { message, delegation } = plan.message.startsWith(DELEGATION_V1)
-      ? JSON.parse(plan.message.slice(DELEGATION_V1.length)) : { message: plan.message };
+    const { message, delegation } = delegationPreview(plan.message);
     const result = { ...view, title: plan.title, message, delegation };
     if (plan.kind === 'map') {
       result.form = { inputs: plan.inputs?.filter(input => input.mode === 'text'), parameters: plan.parameters };
@@ -50,10 +53,10 @@ function projectExecution({ kind, conversationId, agentId, pid }) {
     ...(agentId === undefined ? {} : { agentId }), ...(pid === undefined ? {} : { pid }) };
 }
 
-function projectCall(call, { calls, roles }) {
+function projectCall(call, { calls, roles }, mapName) {
   return {
     callId: call.id, parentCallId: roles[call.conversationId]?.parent?.callId,
-    mapTitle: call.map, conversationId: call.conversationId, status: call.status, outputs: call.outputs, bindings: call.bindings,
+    mapTitle: call.map, mapName, conversationId: call.conversationId, status: call.status, outputs: call.outputs, bindings: call.bindings,
     nodes: Object.keys(call.definition.nodes).map(nodeId => {
       const definition = call.definition.nodes[nodeId];
       const frozenTitle = definition.target?.title;
@@ -91,6 +94,7 @@ export function observeNativeWorkflow(harness, workflow, encode, write, options 
   let stopped = false;
   let previous;
   const pendingTasks = new Set();
+  const mapNames = new Map();
   const { liveDoc, context, rootConversationId } = options;
   const phaseKind = liveDoc?.definition?.kind;
   const loaded = new Set(rootConversationId === undefined ? [] : [rootConversationId]);
@@ -125,13 +129,20 @@ export function observeNativeWorkflow(harness, workflow, encode, write, options 
           pendingTasks.clear();
           for (const approval of Object.values(snapshot.approvals)) {
             if (approval.status === 'pending') pendingTasks.add(approval.taskId);
+            if (approval.tool !== 'chief_delegate' || approval.status !== 'approved' || approval.plan.kind !== 'map') continue;
+            // Chief calls carry the originating tool task ID. Only use the reviewed name for that exact Map.
+            const id = 'chief:' + approval.taskId;
+            const call = snapshot.calls[id];
+            if (!call || mapNames.has(id)) continue;
+            const { delegation } = delegationPreview(approval.plan.message);
+            mapNames.set(id, delegation?.mapFile === call.map ? delegation.mapName.trim() || undefined : undefined);
           }
           const pending = pendingTasks.size ? await workflow.pendingApprovals() : [];
           const projectedPhases = phaseKind === undefined || context === undefined ? undefined : await projectPhases(snapshot);
           if (dirty || stopped) continue;
           const next = encode({
             type: 'nativeProjection',
-            calls: Object.values(snapshot.calls).map(call => projectCall(call, snapshot)),
+            calls: Object.values(snapshot.calls).map(call => projectCall(call, snapshot, mapNames.get(call.id))),
             confirmations: pending.filter(({ taskId }) => pendingTasks.has(taskId)).map(item => confirmation(item, snapshot)),
             ...(projectedPhases === undefined ? {} : { phases: projectedPhases }),
           });

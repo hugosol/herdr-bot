@@ -132,7 +132,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     const transcript = page.getByRole('region', { name: '对话阅读区' })
     await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     await delegation.click()
-    await expect(tree.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).toHaveAttribute('aria-current', 'true')
     await expect(page.getByRole('region', { name: '执行详情' })).toHaveCount(0)
     await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     let workerId = ''

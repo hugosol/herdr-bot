@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConsoleNodeExecution, ConsoleWorkflow } from '../controllers/agentController'
-import { callStatusLabel, duplicateTitles, type Branch, type FailureLocation } from './SessionTree'
+import { callStatusLabel, duplicateTitles, InspectIcon, type Branch, type FailureLocation } from './SessionTree'
 import { ScriptOutput } from './ScriptOutput'
 import './map-details.css'
 
@@ -32,14 +32,12 @@ function statusGroup(status: NodeStatus): StatusGroup {
 }
 
 function MapOverview({ call }: { call: WorkflowCall }) {
-  const { nodes, mapTitle } = call
-  const status = callStatusLabel(call.status)
+  const { nodes } = call
   const counts = { completed: 0, running: 0, succeeded: 0, failed: 0, pending: 0, unknown: 0 }
   for (const node of nodes) counts[statusGroup(node.status)]++
   return <div className="map-overview">
-    <h3 aria-label={`${mapTitle} · ${status}`}>{mapTitle}</h3>
     <div className="map-progress">
-      <span data-call-status={call.status}>{status}</span>
+      <span data-call-status={call.status}>{callStatusLabel(call.status)}</span>
       <strong>{counts.completed} / {nodes.length} 已交接</strong>
     </div>
     {nodes.length > 0 && <>
@@ -93,7 +91,7 @@ type SeenFailures = Map<string, string | undefined>
 type Reading = { top: number; expanded: Set<string>; seen: SeenFailures }
 
 function NodeDetails({ node, duplicate, seen, location, saved, child }: {
-  node: WorkflowNode; duplicate: boolean; seen: SeenFailures; location?: FailureLocation; saved?: Reading; child?: WorkflowCall
+  node: WorkflowNode; duplicate: boolean; seen: SeenFailures; location?: FailureLocation; saved?: Reading; child?: Branch
 }) {
   const { nodeId, status, execution, approved, collected, latestReportBody, outputs, attemptId } = node
   const name = nodeName(node)
@@ -123,7 +121,7 @@ function NodeDetails({ node, duplicate, seen, location, saved, child }: {
       <WorkflowFiles files={node.files} title="派发输入" />
       <div className="map-executor">
         <strong>执行者</strong> {execution ? executionLabels[execution.kind] : status === 'pending' ? '尚未派发' : '未记录'}
-        {child && ` · ${child.mapTitle}`}
+        {child && ` · ${child.mapName}`}
       </div>
       {expanded && execution?.kind === 'script' && attemptId && <ScriptOutput attemptId={attemptId} known node />}
       {latestReportBody && <div className="map-report"><strong>最新报告</strong><p>{latestReportBody}</p></div>}
@@ -185,13 +183,19 @@ function CallDetails({ call, readings, branches, disabled, detached, onInspect, 
     }
   }
 
-  const branch = branches.get(call.callId)
-  const parent = branch?.parent
+  const branch = branches.get(call.callId)!
+  const { parent, mapName: title } = branch
   const duplicates = duplicateTitles(call.nodes, nodeName)
   return <section ref={viewport} className="console-map-details" aria-label="执行详情" data-detached={detached || undefined}>
-    {parent && <button type="button" className="map-navigation" {...navigation(parent)}>
-      <span aria-hidden="true">‹ </span>返回父 Manager
-    </button>}
+    <header className="map-heading">
+      {parent && <button type="button" className="map-navigation" {...navigation(parent)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m7 3-5 5 5 5M2 8h12" /></svg>
+        返回父 Manager
+      </button>}
+      <h3 aria-label={`${title} · ${callStatusLabel(call.status)}`}>
+        {detached && <InspectIcon />}{title}
+      </h3>
+    </header>
     <MapOverview call={call} />
     <WorkflowFiles files={call.outputs} title="交付成果" />
     <div className="map-node-heading">
@@ -200,8 +204,8 @@ function CallDetails({ call, readings, branches, disabled, detached, onInspect, 
         <summary>调用信息</summary>
         <p className="map-notice">会话空闲不表示流程结束。外部节点不会随内部取消自动停止。</p>
         <dl>
-          <dt>Map</dt><dd>{call.mapTitle}</dd>
-          {branch?.source && <>
+          <dt>Map</dt><dd>{title}</dd>
+          {branch.source && <>
             {branch.source.title && <><dt>节点</dt><dd>{branch.source.title}</dd></>}
             <dt>nodeId</dt><dd>{branch.source.nodeId}</dd>
           </>}
@@ -212,12 +216,12 @@ function CallDetails({ call, readings, branches, disabled, detached, onInspect, 
       </details>
     </div>
     {call.nodes.map(node => {
-      const child = node.attemptId ? branches.get(node.attemptId)?.call : undefined
+      const child = node.attemptId ? branches.get(node.attemptId) : undefined
       return <div className="map-node-row" key={node.nodeId}>
         <NodeDetails node={node} duplicate={duplicates.has(nodeName(node))} seen={seen} saved={saved} child={child}
           location={location?.callId === call.callId && location.nodeId === node.nodeId ? location : undefined} />
-        {child && <button type="button" className="map-navigation" aria-label={`进入子 Map ${child.mapTitle}`}
-          title={`进入子 Map ${child.mapTitle}`} {...navigation(child)}><span aria-hidden="true">↗</span></button>}
+        {child && <button type="button" className="map-navigation" aria-label={`进入子 Map ${child.mapName}`}
+          title={`进入子 Map ${child.mapName}`} {...navigation(child.call)}><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M4 12 12 4M4 4h8v8" /></svg></button>}
       </div>
     })}
   </section>

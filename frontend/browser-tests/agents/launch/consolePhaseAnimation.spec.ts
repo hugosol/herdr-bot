@@ -121,10 +121,10 @@ test('console:phase locates the first failed branch only on request and keeps a 
     await expect(branch).toHaveAttribute('aria-expanded', 'true')
     await expect(target).not.toHaveAttribute('aria-current')
     await expect(details).toHaveAttribute('data-detached', 'true')
-    await expect(tree.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).toHaveAttribute('aria-current', 'true')
     await expect(target).toBeInViewport()
     expect(focusBodies).toEqual([])
-    await expect(tree.getByRole('button', { name: '根 conversation' })).toContainText('2 失败')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).toContainText('2 失败')
     for (const name of ['构建', '构建检查', '发布', '发布检查']) {
       await expect(tree.getByRole('button', { name: `Map manager ${name}`, exact: true })).toContainText('1 失败')
     }
@@ -159,7 +159,7 @@ test('console:phase conversation edges animate only while generating or using to
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'console', exact: true }).click()
     const tree = page.getByRole('region', { name: '会话树' })
-    const root = tree.getByRole('button', { name: '根 conversation' })
+    const root = tree.getByRole('button', { name: 'conversation', exact: true })
     const running = tree.getByRole('button', { name: 'Map manager 运行流程' })
     const waiting = tree.getByRole('button', { name: 'Map manager 等待流程' })
     await expect(running).toHaveAttribute('data-phase', 'tools')

@@ -170,6 +170,11 @@ else process.exit(97);
       expect.objectContaining({ nodeId: 'W2', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'registered_dock', path: expect.any(String) }] }),
       expect.objectContaining({ nodeId: 'W3', status: 'completed' }),
     ] })])
+    const title = 'GitHub 仓库拉取与探索'
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+    const details = page.getByRole('region', { name: '执行详情' })
+    await expect(details.getByRole('heading', { name: title + ' · 已结束' })).toBeVisible()
+    await expect(details).not.toContainText(map)
     const endAgentId = fixtureAgentId(server, sessionId)
     expect(endAgentId).not.toBe('')
     const calls = server.herdrCalls()

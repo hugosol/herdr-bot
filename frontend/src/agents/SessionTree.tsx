@@ -29,7 +29,7 @@ export function directTasks(tools: ConsoleTool[] | undefined, rootId: number) {
 
 export type FailureLocation = { callId: string; nodeId: string; attemptId?: string; ancestors: Set<string> }
 type WorkflowNode = WorkflowCall['nodes'][number]
-export type Branch = { call: WorkflowCall; parent?: WorkflowCall; source?: WorkflowNode; children: Branch[]; failures: number }
+export type Branch = { call: WorkflowCall; mapName: string; parent?: WorkflowCall; source?: WorkflowNode; children: Branch[]; failures: number }
 
 export function duplicateTitles<T>(items: T[], title: (item: T) => string) {
   const seen = new Set<string>()
@@ -42,17 +42,25 @@ export function duplicateTitles<T>(items: T[], title: (item: T) => string) {
   return duplicates
 }
 
-function branchName({ source, call }: Branch) {
-  return source?.title?.trim() || source?.nodeId || call.mapTitle
+function branchName({ source, mapName }: Branch) {
+  return source?.title?.trim() || mapName
+}
+
+export function InspectIcon() {
+  return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
 }
 
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
-export function managerBranches(calls: WorkflowCall[], root?: WorkflowCall) {
+export function managerBranches(calls: WorkflowCall[], root: WorkflowCall | undefined, titles: Record<string, string>) {
   const branches = new Map<string, Branch>()
   const dispatchParents = new Map<string, { parent: Branch; node: WorkflowNode }>()
   for (const call of calls) {
-    const branch: Branch = { call, children: [], failures: 0 }
+    const mapName = call.mapName?.trim() || (Object.hasOwn(titles, call.mapTitle) && titles[call.mapTitle].trim()) || call.mapTitle.replace(/\.json$/i, '')
+    const branch: Branch = { call, mapName, children: [], failures: 0 }
     branches.set(call.callId, branch)
     for (const node of call.nodes) {
       if (node.attemptId) dispatchParents.set(node.attemptId, { parent: branch, node })
@@ -108,9 +116,11 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
   tasks?: Map<string, string>
 }) {
   const [expanded, setExpanded] = useState(true)
-  const label = root ? '根 conversation' : `Map manager ${call!.mapTitle}`
+  const current = conversationId === focus.focusedConversationId
+  const preview = !current && call && focus.inspectedCallId === call.callId
+  const label = root ? title : `Map manager ${title}`
   const fullName = disambiguator ? `${title} · ${disambiguator}` : title
-  const branchLabel = `${call?.mapTitle ?? title} 的分支`
+  const branchLabel = `${title} 的分支`
   const duplicates = children.length > 1 ? duplicateTitles(children, branchName) : undefined
   const live = conversationId === undefined ? undefined : focus.phases.get(conversationId)
   const terminal = call && call.status !== 'active'
@@ -121,15 +131,14 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
   }, [focus.location, root, call?.callId])
   const hasChildren = children.length > 0 || Boolean(tasks?.size)
   return <li aria-label={label}>
-    <div className="console-tree-item">
+    <div className="console-tree-item" data-preview={preview || undefined}>
       {hasChildren && <button type="button" className="console-tree-disclosure" aria-expanded={expanded}
-        aria-label={branchLabel} onClick={() => setExpanded(!expanded)}>{expanded ? '▾' : '▸'}</button>}
+        aria-label={branchLabel} onClick={() => setExpanded(!expanded)}><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m6 4 4 4-4 4" /></svg></button>}
       <button type="button" className="console-tree-row console-tree-edge" aria-label={label}
         title={fullName} aria-description={fullName}
-        data-located={located || undefined} aria-current={conversationId === focus.focusedConversationId ? 'true' : undefined} data-phase={phase}
+        data-located={located || undefined} aria-current={current ? 'true' : undefined} data-phase={phase}
         disabled={focus.disabled || conversationId === undefined}
         onClick={() => { if (conversationId !== undefined) focus.onFocus(conversationId) }}>
-        {root && <span className="console-tree-kind">根</span>}
         <strong>{title}</strong>
         {disambiguator && <span className="console-node-id">{disambiguator}</span>}
         {failures > 0 && <span className="console-failure-count">{failures} 失败</span>}
@@ -140,9 +149,7 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
       {call && <button type="button" className="console-tree-inspect" aria-label={`查看执行详情：${fullName}`}
         aria-pressed={focus.inspectedCallId === call.callId} title={`查看执行详情：${fullName}`}
         onClick={() => focus.onInspect(call.callId)}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-          <path d="M5 6h1m4 0h9M5 12h1m4 0h9M5 18h1m4 0h9" />
-        </svg>
+        <InspectIcon />
       </button>}
     </div>
     {hasChildren && <ol aria-label={branchLabel} hidden={!expanded}>
@@ -171,7 +178,7 @@ export function SessionTree({ agent, branches, root, tasks, phases, failures, ..
   }, [focus.location])
   return <section ref={tree} className="console-session-tree" aria-label="会话树">
     <ol>
-      <TreeItem root failures={failures} title={root?.mapTitle ?? agent.name} call={root} conversationId={agent.conversationId}
+      <TreeItem root failures={failures} title="conversation" call={root} conversationId={agent.conversationId}
         tasks={tasks} focus={{ ...focus, phases: phaseById }}>{branches}</TreeItem>
     </ol>
   </section>

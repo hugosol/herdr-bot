@@ -252,6 +252,19 @@ test('serialized chief previews restore only public delegation data without chan
   ]);
 });
 
+test('chief Manager names follow the approved invocation, not its Task, siblings or a changed Map target', async () => {
+  const calls = {}, approvals = {};
+  for (const [taskId, mapName, mapFile] of [[1, '设计评审', 'shared.json'], [2, '发布检查', 'shared.json'], [3, '原调用', 'old.json']]) {
+    const id = 'chief:' + taskId;
+    calls[id] = invocation(id, taskId + 1, definition('review', 'report'));
+    const { message } = nativeDelegationPlan({ kind: 'map', message: 'preview', definition: { variables: [], inputs: [] },
+      delegation: { kind: 'map', managerTaskName: 'Manager Task', mapFile, mapName } });
+    approvals['approval:' + taskId] = { tool: 'chief_delegate', status: 'approved', taskId, plan: { kind: 'map', message } };
+  }
+  const frame = await project({ calls, roles: {}, approvals });
+  assert.deepEqual(frame.calls.map(call => call.mapName ?? call.mapTitle), ['设计评审', '发布检查', 'shared.json']);
+});
+
 test('legacy chief Task and Map approvals still show their business previews before launch', { timeout: 1000 }, async () => {
   const inputs = [{ id: 'github_url', mode: 'text', required: true, description: 'GitHub URL' }];
   const parameters = { github_url: 'https://github.com/example/repo' };

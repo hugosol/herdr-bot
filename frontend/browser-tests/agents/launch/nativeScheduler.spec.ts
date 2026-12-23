@@ -187,8 +187,8 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const report = await postWorkflowFixture(server, '/api/workflow/node/report', { agentId, body: reportBody, canComplete: true, outputs })
     expect(report.ok, await report.text()).toBe(true)
     const tree = page.getByRole('region', { name: '会话树' })
-    const rootEdge = tree.getByRole('button', { name: '根 conversation', exact: true })
-    const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
+    const rootEdge = tree.getByRole('button', { name: 'conversation', exact: true })
+    const childEdge = tree.getByRole('button', { name: 'Map manager Gather results', exact: true })
     const transcript = page.getByRole('list', { name: '对话正文' })
     const details = page.getByRole('region', { name: '执行详情' })
     const nested = details.getByLabel('节点 Gather results nested 已交接', { exact: true })
@@ -197,12 +197,13 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const dispatch = transcript.locator('summary').filter({ hasText: /dispatch.*done/ })
     async function observeCompletedRoot() {
       await expect(rootEdge).toHaveAttribute('aria-current', 'true')
-      await expect(rootEdge).toContainText('根')
+      await expect(rootEdge.getByText('conversation', { exact: true })).toBeVisible()
+      await expect(rootEdge).not.toContainText(mapTitle)
       await expect(rootEdge).toContainText('已结束')
       await expect(childEdge.getByText('Gather results', { exact: true })).toBeVisible()
       await expect(childEdge).toContainText('已结束')
       await expect(tree.getByText(/nested|worker|Prepare file/)).toHaveCount(0)
-      await expect(details.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(details.getByRole('heading', { name: mapTitle + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toBeVisible()
       await expect(nested).toContainText('Gather results')
       await expect(worker).toHaveCount(0)
@@ -210,7 +211,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     async function observeCompletedChild() {
       await expect(childEdge).toHaveAttribute('aria-current', 'true')
       await expect(transcript).toContainText('"role":"manager and node"')
-      await expect(details.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(details.getByRole('heading', { name: 'Native scheduler child · 已结束', exact: true })).toBeVisible()
       await expect(nested).toHaveCount(0)
       await expect(worker).toContainText('Prepare file')
       await expect(worker).toContainText('已交接')
@@ -281,7 +282,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     // The native nested execution is represented by the child Map's edge, so the
     // retained root path is the root edge plus the child conversation edge.
     await expect(rootEdge).toBeVisible()
-    await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
+    await expect(tree.getByRole('listitem', { name: 'Map manager Gather results' })).toBeVisible()
     await showTools.click()
     await expect(dispatch).toBeVisible()
 
@@ -289,9 +290,9 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     // while the run lives, without falling back to the root body.
     await page.reload()
     await consoleTab.click()
-    await expect(tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true }))
+    await expect(tree.getByRole('button', { name: 'Map manager Gather results', exact: true }))
       .toHaveAttribute('aria-current', 'true')
-    await expect(tree.getByRole('button', { name: '根 conversation', exact: true })).not.toHaveAttribute('aria-current')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).not.toHaveAttribute('aria-current')
     await expect(transcript).toContainText('"role":"manager and node"')
     await expect(transcript).not.toContainText('"request":"' + requestText + '"')
 
@@ -318,7 +319,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       const inspect = page.getByRole('button', { name: '执行详情', exact: true })
       await inspect.tap()
-      await expect(drawer.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(drawer.getByRole('heading', { name: mapTitle + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toBeVisible()
       await expect(tree).toBeHidden()
       await page.screenshot({ path: info.outputPath('07-root.png') })
@@ -359,7 +360,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     })
     await nested.click()
     await details.getByText('调用信息', { exact: true }).click()
-    await details.getByRole('button', { name: '进入子 Map ' + childMap, exact: true }).click()
+    await details.getByRole('button', { name: '进入子 Map Native scheduler child', exact: true }).click()
     await expect(childEdge).toHaveAttribute('aria-current', 'true')
     await expect(composer).toHaveValue('')
 
