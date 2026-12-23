@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
-import { observeNativeWorkflow } from './native-projection.mjs';
+import { nativeDelegationPlan, observeNativeWorkflow } from './native-projection.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHostChannel, receiveNativeChiefReport } from './host-channel.mjs';
@@ -342,7 +342,7 @@ async function run() {
       launchScript: input => operation({ type: 'nativeLaunchScript', ...input }),
       awaitScript: input => operation({ type: 'nativeAwaitScript', ...input }),
       chiefDefinitions: args => operation({ type: 'nativeChiefDefinitions', args }),
-      prepareDelegation: args => operation({ type: 'nativePrepareDelegation', args }),
+      prepareDelegation: args => operation({ type: 'nativePrepareDelegation', args }).then(nativeDelegationPlan),
       authorizeChief: () => operation({ type: 'nativeAuthorizeChief' }),
       launchTask: input => operation({ type: 'nativeLaunchTask', ...input }),
       readChiefReport: input => operation({ type: 'nativeReadChiefReport', ...input }),

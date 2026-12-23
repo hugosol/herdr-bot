@@ -104,8 +104,9 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-DELEGATE-APPROVE')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
-    await expect(page.getByLabel('完整操作预览', { exact: true })).toContainText(args.input)
+    await expect(page.getByRole('dialog').getByText(args.input, { exact: true })).toBeVisible()
     const pending = (await (await page.request.get(agentUrl)).json()).confirmations[0]
+    expect(pending.delegation).toMatchObject({ kind: 'task', botId: args.botId, userInput: args.input })
     const edited = await page.request.put(server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
     expect(edited.ok(), await edited.text()).toBe(true)
     await page.screenshot({ path: info.outputPath('native-chief-task-approval.png'), fullPage: true })

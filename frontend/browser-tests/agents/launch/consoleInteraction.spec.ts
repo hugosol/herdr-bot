@@ -191,7 +191,7 @@ async function expectPlainAgent(agent: Locator) {
   const navigation = { name: /会话树|执行详情/, includeHidden: true }
   await expect(agent.getByRole('button', navigation)).toHaveCount(0)
   await expect(agent.getByRole('region', navigation)).toHaveCount(0)
-  await expect(agent.locator('.console-context')).toHaveCount(0)
+  await expect(agent.getByRole('separator', { name: '调整执行详情宽度' })).toHaveCount(0)
   await expect(agent.getByRole('dialog', { name: '编排详情', includeHidden: true })).toHaveCount(0)
 }
 

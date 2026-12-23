@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import type { MapApprovalForm } from '../controllers/agentController'
+import type { ConsoleDelegation, MapApprovalForm } from '../controllers/agentController'
 import type { MapTextInputs } from '../controllers/workflowController'
-import { MapTextFields } from '../workflow/launch/MapTextFields'
+import { GrowingText } from '../workflow/launch/LaunchParameters'
+import { ApprovalInputs, suppliedText } from './ApprovalInputs'
 import { OperationConfirmation } from './OperationConfirmation'
 
 type Props = {
   title: string
   message: string
+  delegation?: ConsoleDelegation
   form: MapApprovalForm
   initial?: MapTextInputs
   busy: boolean
@@ -17,27 +19,31 @@ type Props = {
   onDismiss: () => void
 }
 
-export function NativeMapApproval({ title, message, form, initial, busy, error, onDraft, onApprove, onReject, onDismiss }: Props) {
-  const [values, setValues] = useState(initial ?? form.parameters ?? {})
+export function NativeMapApproval({ title, message, delegation, form, initial, busy, error, onDraft, onApprove, onReject, onDismiss }: Props) {
+  const original = form.parameters ?? (delegation?.kind === 'map' ? delegation.parameters : undefined)
+  const [values, setValues] = useState<MapTextInputs>(initial ?? original ?? {})
   const [rejecting, setRejecting] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const changes = form.inputs?.reduce((count, { id }) =>
+    suppliedText(values, id) === suppliedText(original, id) ? count : count + 1, 0)
 
-  const rejectingActions = <>
-    <button type="button" disabled={busy} onClick={() => { setRejecting(false); setFeedback('') }}>返回</button>
-    <button type="button" disabled={busy} onClick={() => onReject(feedback)}>确认拒绝</button>
-  </>
-  const decidingActions = <>
-    <button type="button" disabled={busy} onClick={onDismiss}>关闭</button>
-    <button type="button" disabled={busy} onClick={() => setRejecting(true)}>拒绝本次操作</button>
-    <button type="button" disabled={busy} onClick={() => onApprove(values)}>批准本次操作</button>
-  </>
+  function change(id: string, text?: string) {
+    const next = text === undefined ? { ...values } : { ...values, [id]: text }
+    if (text === undefined) delete next[id]
+    setValues(next)
+    onDraft(next)
+  }
 
-  return <OperationConfirmation dismissOnEscape={false} title={title} message={message} expiresAt={null} busy={busy} error={error}
-    actions={rejecting ? rejectingActions : decidingActions} onApprove={() => onApprove(values)} onReject={() => setRejecting(true)} onDismiss={onDismiss}>
-    {!!form.inputs?.length && <p>批准时以下方文本输入为准。未提供的输入使用默认值；缺少必需输入时由管理者补交。</p>}
-    <MapTextFields inputs={form.inputs ?? []} values={values} disabled={busy || rejecting} prefix="approval"
-      onChange={next => { setValues(next); onDraft(next) }} />
-    {rejecting && <label>拒绝反馈<textarea className="dock-form__input" rows={3} value={feedback} disabled={busy}
+  const rejectingActions = rejecting ? <>
+    <button className="nier-button" type="button" disabled={busy} onClick={() => { setRejecting(false); setFeedback('') }}>返回</button>
+    <button className="nier-button" data-variant="danger-confirm" type="button" disabled={busy} onClick={() => onReject(feedback)}>确认拒绝</button>
+  </> : undefined
+
+  return <OperationConfirmation dismissOnEscape={false} title={title} message={message} delegation={delegation}
+    expiresAt={null} busy={busy} error={error} changes={changes} actions={rejectingActions}
+    onApprove={() => onApprove(values)} onReject={() => setRejecting(true)} onDismiss={onDismiss}>
+    {rejecting && <label className="approval-feedback">拒绝反馈<GrowingText autoFocus rows={3} value={feedback} disabled={busy}
       onChange={event => setFeedback(event.target.value)} /></label>}
+    <ApprovalInputs delegation={delegation} editor={{ form, original, values, change, disabled: busy || rejecting }} />
   </OperationConfirmation>
 }

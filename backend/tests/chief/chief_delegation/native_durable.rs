@@ -201,6 +201,20 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert_eq!(plan["value"]["kind"], "task");
     assert_eq!(plan["value"]["title"], "确认 Bot 委派启动");
     assert!(plan["value"].get("definition").is_none());
+    let review = &plan["value"]["delegation"];
+    assert_eq!(review["kind"], "task");
+    assert_eq!(review["botId"], "brief-bot");
+    assert_eq!(review["botName"], "Brief analyst");
+    assert_eq!(review["taskId"], f.worker["id"]);
+    assert_eq!(review["taskName"], "worker");
+    assert_eq!(review["dockId"], "work-dock");
+    assert_eq!(review["dockSource"], "chief");
+    assert_eq!(review["userInput"], args()["input"]);
+    assert_eq!(review["materials"], args()["materials"]);
+    assert_eq!(review["outputRule"], json!([]));
+    assert_eq!(fs::canonicalize(review["files"][0]["path"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(f.root.path().join("materials/brief.txt")).unwrap());
+    assert!(!review.to_string().contains("Worker preset"));
     let mut task = f.worker.clone();
     let task_id = task.as_object_mut().unwrap().remove("id").unwrap();
     task["prompt"] = "Read and preserve the revised Task instruction.".into();
@@ -466,6 +480,12 @@ async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     let plan = &prepared["value"];
     assert_eq!(plan["kind"], "map");
     assert_eq!(plan["request"], "Approved manager request");
+    assert_eq!(plan["delegation"], json!({
+        "kind":"map","botId":"chief-map","botName":"Chief map Bot","mapFile":"chief.json","mapName":"Chief map",
+        "managerTaskId":manager["id"],"managerTaskName":"Map coordinator","managerSource":"chief",
+        "dockId":"material-dock","dockSource":"chief","cwd":plan["cwd"],"userInput":"Approved manager request",
+        "materials":[{"id":"brief","dockId":"material-dock","path":"brief.txt"}],"outputRule":[{"id":"proof"}]
+    }));
     assert_eq!(plan["instructions"], "Coordinate the approved work.");
     assert_eq!(plan["thinkingLevel"], "high");
     assert_eq!(fs::canonicalize(plan["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(f.root.path().join("materials")).unwrap());
@@ -515,6 +535,12 @@ async fn native_chief_map_resolves_only_missing_root_launch_values() {
     assert_eq!(fallback["value"]["instructions"], "Default instructions.", "{fallback}");
     assert_eq!(fallback["value"]["managerTaskId"], default["id"]);
     assert_eq!(fallback["value"]["dockId"], "material-dock");
+    assert_eq!(fallback["value"]["delegation"]["managerSource"], "default");
+    assert_eq!(fallback["value"]["delegation"]["dockSource"], "default");
+    args["dockId"] = json!("material-dock");
+    let explicit_dock = chief.op("root-explicit-dock", prepare(&args)).await;
+    assert_eq!(explicit_dock["value"]["delegation"]["managerSource"], "default");
+    assert_eq!(explicit_dock["value"]["delegation"]["dockSource"], "chief");
     assert!(fallback["value"]["message"].as_str().unwrap().contains("material-dock"));
     assert_eq!(fs::canonicalize(fallback["value"]["cwd"].as_str().unwrap()).unwrap(),
         fs::canonicalize(f.root.path().join("materials")).unwrap());

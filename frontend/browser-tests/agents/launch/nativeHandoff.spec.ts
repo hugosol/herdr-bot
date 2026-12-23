@@ -349,7 +349,7 @@ export function createNativeWorkflow(sdk, context, options) {
       await inspect.tap()
     }
     await expect(details.getByRole('heading', { name: 'outer.json · 已结束' })).toBeVisible()
-    await expect(details.getByLabel('节点 Nested nested 已完成', { exact: true })).toBeVisible()
+    await expect(details.getByLabel('节点 Nested nested 已交接', { exact: true })).toBeVisible()
     if (touch) {
       await expect(tree).toBeHidden()
       await close.tap()
@@ -367,10 +367,11 @@ export function createNativeWorkflow(sdk, context, options) {
     }
     await expect(details.getByRole('heading', { name: 'inner.json · 已结束' })).toBeVisible()
     if (touch) await expect(drawer.getByRole('button', { name: '切换至半屏' })).toBeVisible()
+    await activate(details.getByText('调用信息', { exact: true }), touch)
     await expect(details.getByRole('list', { name: '变量绑定' })).toContainText(`delivery：${artifact}`)
-    await expect(details.getByRole('list', { name: '最终输出' })).toContainText(`result：${artifact}`)
+    await expect(details.getByRole('list', { name: '交付成果' })).toContainText(`result：${artifact}`)
     // The SDK-native leaf has no external target title. Its frozen ID survives the definition edit.
-    await activate(details.getByLabel('节点 worker 已完成', { exact: true }), touch)
+    await activate(details.getByLabel('节点 worker 已交接', { exact: true }), touch)
     const worker = details.getByRole('group', { name: '节点 worker 的详情' })
     await expect(worker).toContainText('人工批准')
     await expect(worker).toContainText('已收集')

@@ -1,12 +1,37 @@
 const NATIVE_WORKFLOW_DOCUMENT = 'durable-workflow.state';
+const DELEGATION_V1 = 'pi-argonauts:delegation:1\n';
+
+// The external workflow persists the approval message, not arbitrary host fields.
+// Keep the presentation together across resume, outside its executable plan schema.
+export function nativeDelegationPlan({ delegation, ...plan }) {
+  if (plan.kind === 'map') {
+    const { variables, inputs, inputBindings } = plan.definition;
+    const defaults = new Map();
+    for (const variable of variables) if (variable.default) defaults.set(variable.id, variable.default);
+    delegation.inputs = inputs.map(({ id, mode, required, description }) => {
+      const input = { id, mode, required, description };
+      const value = defaults.get(inputBindings[id]);
+      if (value) input.default = 'text' in value ? { text: value.text } : { path: value.path, dockId: value.dock_id };
+      return input;
+    });
+    delegation.files = plan.files ?? [];
+    delegation.parameters = plan.parameters ?? {};
+  }
+  plan.message = DELEGATION_V1 + JSON.stringify({ message: plan.message, delegation });
+  return plan;
+}
 
 function confirmation({ id, tool, target, plan }, { calls }) {
   const view = { confirmationId: id, expiresAt: null, replaySafe: true };
-  if (tool === 'chief_delegate') return { ...view, title: plan.title, message: plan.message,
-    ...(plan.kind === 'map' ? { form: {
-      ...(plan.inputs === undefined ? {} : { inputs: plan.inputs.filter(input => input.mode === 'text') }),
-      ...(plan.parameters === undefined ? {} : { parameters: plan.parameters }),
-    } } : {}) };
+  if (tool === 'chief_delegate') {
+    const { message, delegation } = plan.message.startsWith(DELEGATION_V1)
+      ? JSON.parse(plan.message.slice(DELEGATION_V1.length)) : { message: plan.message };
+    const result = { ...view, title: plan.title, message, delegation };
+    if (plan.kind === 'map') {
+      result.form = { inputs: plan.inputs?.filter(input => input.mode === 'text'), parameters: plan.parameters };
+    }
+    return result;
+  }
   const { callId, nodeId } = target.parent;
   const call = calls[callId];
   const node = call.nodes[nodeId];
@@ -30,10 +55,12 @@ function projectCall(call, { calls, roles }) {
     callId: call.id, parentCallId: roles[call.conversationId]?.parent?.callId,
     mapTitle: call.map, conversationId: call.conversationId, status: call.status, outputs: call.outputs, bindings: call.bindings,
     nodes: Object.keys(call.definition.nodes).map(nodeId => {
-      const frozenTitle = call.definition.nodes[nodeId].target?.title;
+      const definition = call.definition.nodes[nodeId];
+      const frozenTitle = definition.target?.title;
       const title = typeof frozenTitle === 'string' && frozenTitle.trim() ? frozenTitle : undefined;
+      const request = typeof definition.request === 'string' ? definition.request : undefined;
       const node = call.nodes[nodeId];
-      if (!node) return { nodeId, title, status: 'pending' };
+      if (!node) return { nodeId, title, request, status: 'pending' };
       const latest = call.reports[node.latestReportIndex];
       const report = latest?.attemptId === node.attemptId ? latest : undefined;
       // Only scripts send a single terminal receipt. Other reports can describe progress.
@@ -41,7 +68,7 @@ function projectCall(call, { calls, roles }) {
         : node.execution.kind === 'script' && report?.canComplete === false ? 'failed'
         : node.execution.kind === 'native' && calls[node.execution.childCallId]?.status === 'active' ? 'waiting-child' : 'launched';
       return {
-        nodeId, title, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
+        nodeId, title, request, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
         collected: node.collected, files: node.files, outputs: node.outputs, latestReportBody: report?.body,
       };
     }),

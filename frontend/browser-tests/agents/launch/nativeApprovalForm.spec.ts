@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
-import { expectDraftAfterDoubleEscape, selectAgentOption } from '../../support/ui'
+import { expectDialogInsideViewport, expectDraftAfterDoubleEscape, selectAgentOption } from '../../support/ui'
 import { registerMapWorker } from './nativeMapWorker'
 
 const agentsPath = '/api/agents/console'
@@ -29,7 +29,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
     const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
       function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'form-map', dockId: 'form-dock',
-        input: 'Owned form acceptance.', materials: [], managerTaskId, parameters: { request: 'original' } }) } }] }
+        input: 'Owned form acceptance.\nReview scope\nSource material\nDeliverables\nFinal checks', materials: [], managerTaskId, parameters: { request: 'original' } }) } }] }
       : { role: 'assistant', content: '已处理本次请求。' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-form', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
@@ -106,9 +106,28 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-FORM-CHIEF-2')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
-    const request = page.getByRole('textbox', { name: /文本输入 request/ })
+    const approval = page.getByRole('dialog', { name: '确认 Bot 委派启动' })
+    const botName = approval.locator('header').getByText('Form Map', { exact: true })
+    await expect(botName).toBeVisible()
+    await expect(approval.getByLabel('完整操作预览')).toBeHidden()
+    const request = approval.getByRole('textbox', { name: /文本输入 request/ })
+    await expect(request).toBeHidden()
+    await expect(approval.getByText('original', { exact: true })).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 680 })
+    await expect(approval).toHaveCSS('height', '680px')
+    await expectDialogInsideViewport(approval)
+    await approval.getByRole('button', { name: '展开全文 本次要求' }).click()
+    await expect(approval.getByRole('button', { name: '收起全文 本次要求' })).toBeVisible()
+    await approval.getByRole('button', { name: '编辑 request' }).click()
     await expect(request).toHaveValue('original')
     await request.fill('edited')
+    await page.setViewportSize({ width: 390, height: 340 })
+    await expect(approval).toHaveCSS('height', '340px')
+    await expectDialogInsideViewport(approval)
+    await expect(request).toBeInViewport()
+    await expect(botName).toBeInViewport()
+    await expect(approval.getByRole('button', { name: '批准本次操作' })).toBeInViewport()
+    await expect(approval.getByText('已修改 1 项')).toBeVisible()
     await expectDraftAfterDoubleEscape(request, 'edited')
     const confirming = page.waitForRequest(request => request.url() === agentUrl + '/confirm' && request.method() === 'POST')
     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()

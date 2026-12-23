@@ -191,8 +191,8 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
     const transcript = page.getByRole('list', { name: '对话正文' })
     const details = page.getByRole('region', { name: '执行详情' })
-    const nested = details.getByLabel('节点 Gather results nested 已完成', { exact: true })
-    const worker = details.getByLabel('节点 Prepare file worker 已完成', { exact: true })
+    const nested = details.getByLabel('节点 Gather results nested 已交接', { exact: true })
+    const worker = details.getByLabel('节点 Prepare file worker 已交接', { exact: true })
     const showTools = page.getByRole('button', { name: '显示工具详情', exact: true })
     const dispatch = transcript.locator('summary').filter({ hasText: /dispatch.*done/ })
     async function observeCompletedRoot() {
@@ -213,7 +213,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       await expect(details.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toHaveCount(0)
       await expect(worker).toContainText('Prepare file')
-      await expect(worker).toContainText('已完成')
+      await expect(worker).toContainText('已交接')
       await expect(showTools).toBeVisible()
       await expect(dispatch).toBeHidden()
       const historyBefore = historyReads.length
@@ -226,6 +226,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       await expect(workerDetails).toContainText('已收集')
       await expect(workerDetails.getByText(reportBody, { exact: true })).toBeVisible()
       await expect(workerDetails).toContainText('Task')
+      await workerDetails.getByText('技术详情', { exact: true }).click()
       await expect(workerDetails.getByText('worker', { exact: true })).toBeVisible()
       await expect(workerDetails.getByText('agentId', { exact: true })).toBeVisible()
       await expect(workerDetails.getByText(context!.agentId, { exact: true })).toBeVisible()

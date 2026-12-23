@@ -758,6 +758,10 @@ fn escaped(text: &str) -> String {
 pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: NativeArguments) -> Result<Value, Error> {
     let parameters = std::mem::take(&mut args.parameters);
     let mut request = args.request(agent_id);
+    // Keep provenance before validate_request fills omitted Map launch options.
+    let source = |id: &str| if id.trim().is_empty() { "default" } else { "chief" };
+    let dock_source = source(&request.dock_id);
+    let manager_source = source(request.manager_task_id.as_deref().unwrap_or_default());
     let target = validate_request(state, &mut request).await?;
     if target.map_file.is_none() && !parameters.is_empty() {
         return Err(rejected("delegation-parameters-unexpected", "Task 型委派不接受 parameters。"));
@@ -779,11 +783,17 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
             user_input: request.input, parameters: input.parameters.iter().map(|(id, value)| (id.clone(), value.clone())).collect(),
             materials: request.materials, output_rule: request.output_rule,
         };
-        let business = serde_json::to_string_pretty(&business).expect("business input serialization");
+        let preview = serde_json::to_string_pretty(&business).expect("business input serialization");
         let (provider, model_id) = config.model.split_once('/').ok_or_else(|| rejected("invalid-model", "管理者模型必须为 provider/model。"))?;
-        let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{business}",
+        let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{preview}",
             escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
         let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
+            "delegation":{
+                "kind":"map","botId":target.bot.id,"botName":target.bot.name,"mapFile":file,"mapName":checked.run.map.title,
+                "managerTaskId":checked.task.id,"managerTaskName":checked.task.name,"managerSource":manager_source,
+                "dockId":options.dock,"dockSource":dock_source,"cwd":config.cwd,
+                "userInput":business.user_input,"materials":business.materials,"outputRule":business.output_rule
+            },
             "definition":crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings),"request":input.input,
             "dockId":options.dock,"managerTaskId":options.manager_task_id,
             "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
@@ -791,14 +801,18 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
         if !input.files.is_empty() { plan["files"] = json!(input.files); }
         Ok(plan)
     } else {
-        task_preset(state, &target.task_id).await?;
+        let (task, _) = task_preset(state, &target.task_id).await?;
         let business = BusinessInputs {
             user_input: request.input, parameters: serde_json::Map::new(),
             materials: request.materials, output_rule: request.output_rule,
         };
-        let business = serde_json::to_string_pretty(&business).expect("business input serialization");
-        let message = format!("Bot：{bot}\n类型：Task型·发起对话\n执行位置：{location}\n\n业务输入：\n{business}");
-        Ok(json!({"kind":"task","title":title,"message":message}))
+        let preview = serde_json::to_string_pretty(&business).expect("business input serialization");
+        let message = format!("Bot：{bot}\n类型：Task型·发起对话\n执行位置：{location}\n\n业务输入：\n{preview}");
+        Ok(json!({"kind":"task","title":title,"message":message,"delegation":{
+            "kind":"task","botId":target.bot.id,"botName":target.bot.name,"taskId":task.id,"taskName":task.name,
+            "dockId":request.dock_id,"dockSource":dock_source,"cwd":target.cwd,
+            "userInput":business.user_input,"materials":business.materials,"files":target.materials,"outputRule":business.output_rule
+        }}))
     }
 }
 

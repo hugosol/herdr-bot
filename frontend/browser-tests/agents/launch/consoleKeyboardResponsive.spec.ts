@@ -124,7 +124,7 @@ test('console:390px keeps the session tree navigable without horizontal scrollin
     const child = tree.getByRole('button', { name: 'Map manager 子流程' })
     const waiting = tree.getByRole('button', { name: 'Map manager 等待流程' })
     const execution = dialog.getByRole('region', { name: '执行详情' })
-    const worker = execution.getByLabel('节点 worker 已完成')
+    const worker = execution.getByLabel('节点 worker 已交接')
     const external = execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动')
 
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -141,6 +141,8 @@ test('console:390px keeps the session tree navigable without horizontal scrollin
     // Tab reaches the conversation edges in tree order.
     await page.keyboard.press('Tab')
     await root.focus()
+    await page.keyboard.press('Tab')
+    await expect(tree.getByRole('button', { name: '查看执行详情：根流程' })).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(child).toBeFocused()
     await expect(child).toBeInViewport()
@@ -165,7 +167,10 @@ test('console:390px keeps the session tree navigable without horizontal scrollin
     await expect(child).toHaveAttribute('aria-current', 'true')
     await expect(child).toBeEnabled()
     await child.press('Tab')
+    await expect(tree.getByRole('button', { name: '查看执行详情：nested' })).toBeFocused()
+    await page.keyboard.press('Tab')
     await expect(waiting).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Shift+Tab')
     await expect(child).toBeFocused()
     await page.keyboard.press('Space')
@@ -180,6 +185,7 @@ test('console:390px keeps the session tree navigable without horizontal scrollin
     await expect(details).toBeVisible()
     await expect(worker).toBeFocused()
     await expect(details).toBeInViewport()
+    await details.getByText('技术详情').click()
     await expect(details.getByText('pi-durable-worker-agent-6ad4', { exact: true })).toBeVisible()
     await expectNoHorizontalOverflow(page)
     expect(await execution.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
@@ -206,6 +212,7 @@ test('console:390px keeps the session tree navigable without horizontal scrollin
     const externalDetails = execution.getByRole('group', { name: '节点 pi-durable-external-leaf-9b1c 的详情' })
     await expect(external).toBeFocused()
     await expect(externalDetails).toBeInViewport()
+    await externalDetails.getByText('技术详情').click()
     await expect(externalDetails.getByText('pi-durable-external-agent-0f7e2c41-9b1c', { exact: true })).toBeVisible()
     await external.press('Space')
     await expect(externalDetails).toBeHidden()
@@ -233,8 +240,8 @@ test.describe('console:mobile drawer', () => {
       const latest = transcript.getByText(transcripts['1'], { exact: true })
       const input = page.getByRole('textbox', { name: '消息' })
       await expect(latest).toBeInViewport({ ratio: 1 })
-      await expect(page.getByText(agent.name, { exact: true })).toBeHidden()
-      await page.getByRole('button', { name: '切换会话' }).tap()
+      await expect(page.getByRole('heading', { name: '根流程', exact: true })).toBeVisible()
+      await toggle.tap()
       await page.getByRole('tab', { name: agent.name }).tap()
       await expect(page.getByText(agent.model, { exact: true })).toBeInViewport()
       await expect(page.getByText('思考 medium')).toBeInViewport()
@@ -330,7 +337,7 @@ test.describe('console:mobile drawer', () => {
       const root = tree.getByRole('button', { name: '根 conversation' })
       const manager = tree.getByRole('button', { name: 'Map manager 子流程' })
       const execution = dialog.getByRole('region', { name: '执行详情' })
-      const worker = execution.getByLabel('节点 worker 已完成')
+      const worker = execution.getByLabel('节点 worker 已交接')
       const heightRatio = () => dialog.evaluate(element => element.getBoundingClientRect().height / window.innerHeight)
       const expand = dialog.getByRole('button', { name: '展开至全屏' })
       const shrink = dialog.getByRole('button', { name: '切换至半屏' })
@@ -433,10 +440,19 @@ test('console:desktop restores reading positions, disclosures and drafts across 
     const script = execution.getByRole('group', { name: '节点 collect-results 的详情' })
 
     await draft.fill('父流程未发送的草稿')
+    await tree.getByRole('button', { name: '查看执行详情：nested', exact: true }).click()
+    await expect(execution).toHaveAttribute('data-detached', 'true')
+    await expect(execution.getByLabel('节点 worker 已交接')).toBeVisible()
+    await expect(transcript).toContainText(transcripts['1'])
+    await expect(draft).toHaveValue('父流程未发送的草稿')
+    expect(focusBodies).toEqual([])
+    await tree.getByRole('button', { name: '根 conversation' }).click()
+    await expect(execution).not.toHaveAttribute('data-detached')
     await execution.getByText('调用信息', { exact: true }).click()
     await execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动').click()
     await expect(review.getByText(report, { exact: true })).toBeVisible()
     await execution.getByLabel('节点 collect-results 状态未知').click()
+    await script.getByText('技术详情').click()
     await expect(script.getByText('4242', { exact: true })).toBeVisible()
     const reading = await transcript.evaluate(element => {
       element.scrollTop = (element.scrollHeight - element.clientHeight) / 2
@@ -456,7 +472,7 @@ test('console:desktop restores reading positions, disclosures and drafts across 
     await expect(tree.getByRole('button', { name: 'Map manager 子流程' })).toHaveAttribute('aria-current', 'true')
     update(child)
     await expect(transcript).toContainText(transcripts['2'])
-    await expect(execution.getByLabel('节点 worker 已完成')).toBeVisible()
+    await expect(execution.getByLabel('节点 worker 已交接')).toBeVisible()
     await expect(draft).toHaveValue('')
     await draft.fill('子流程未发送的草稿')
     await page.getByRole('button', { name: '返回父 Manager', exact: true }).click()
@@ -485,14 +501,14 @@ test('console:desktop restores reading positions, disclosures and drafts across 
   }
 })
 
-test('console:desktop resizes independent reading panes and restores height after a collapsed reload', async ({ page }, info) => {
+test('console:desktop resizes independent reading panes and restores width after a collapsed reload', async ({ page }, info) => {
   const server = await startServer()
   try {
     const desktop = { width: 1440, height: 1100 }
     await page.setViewportSize(desktop)
     const report = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 项审查结果已核对。`).join('\n')
     const workflow = calls(report)
-    const managers = Array.from({ length: 16 }, (_, i) => ({ ...workflow.waitingCall,
+    const managers = Array.from({ length: 32 }, (_, i) => ({ ...workflow.waitingCall,
       callId: `review-${i + 1}`, mapTitle: `审查流程 ${i + 1}`, conversationId: i + 4 }))
     workflow.rootCall.nodes.unshift(...managers.map(({ callId, conversationId }) => ({
       nodeId: callId, status: 'launched', attemptId: callId, execution: { kind: 'native', conversationId },
@@ -507,18 +523,22 @@ test('console:desktop resizes independent reading panes and restores height afte
     const latest = transcript.getByText(transcripts['1'], { exact: true })
     const draft = conversation.getByRole('textbox')
     const send = conversation.getByRole('button', { name: '发送', exact: true })
-    const toggle = conversation.getByRole('button', { name: '会话树', exact: true })
-    const separator = conversation.getByRole('separator', { name: '调整编排区高度' })
-    const panelHeight = () => conversation.locator('.console-context').evaluate(element => Math.round(element.getBoundingClientRect().height))
-
-    await expect(separator).toHaveAttribute('aria-orientation', 'horizontal')
-    const initial = await panelHeight()
-    expect(initial).toBeLessThanOrEqual(Math.ceil(await conversation.evaluate(element => element.clientHeight) * 0.35))
+    const toggle = conversation.getByRole('button', { name: '执行详情', exact: true })
+    const separator = conversation.getByRole('separator', { name: '调整执行详情宽度' })
+    const panelWidth = () => execution.evaluate(element => Math.round(element.getBoundingClientRect().width))
+    const navigation = page.getByRole('complementary', { name: '打开的会话' })
+    const left = page.getByRole('separator', { name: '调整会话列表宽度' })
+    await expect(separator).toHaveAttribute('aria-orientation', 'vertical')
+    const initial = await panelWidth()
+    const leftWidth = await navigation.evaluate(element => element.clientWidth)
+    await left.press('ArrowRight')
+    await expect(navigation).toHaveJSProperty('clientWidth', leftWidth + 16)
+    await left.press('ArrowLeft')
     await execution.getByLabel('节点 pi-durable-external-leaf-9b1c 已启动').click()
     const fullReport = execution.getByText(report, { exact: true })
     await expect(fullReport).toBeVisible()
     await expect(latest).toBeInViewport()
-    const panes = [tree, execution, transcript]
+    const panes = [navigation, execution, transcript]
     for (const [index, pane] of panes.entries()) {
       const before = await Promise.all(panes.map(region => region.evaluate(element => element.scrollTop)))
       await pane.hover()
@@ -531,17 +551,17 @@ test('console:desktop resizes independent reading panes and restores height afte
     await expect(fullReport).toBeInViewport()
     await expect(conversation.getByRole('button', { name: '回到最新 ↓' })).toBeVisible()
 
-    await draft.fill('调整高度前的草稿')
+    await draft.fill('调整宽度前的草稿')
     const handle = (await separator.boundingBox())!
     const x = handle.x + handle.width / 2
     const y = handle.y + handle.height / 2
     await page.mouse.move(x, y)
     await page.mouse.down()
-    await page.mouse.move(x, y + 80, { steps: 8 })
+    await page.mouse.move(x - 80, y, { steps: 8 })
     await page.mouse.up()
     const resized = initial + 80
-    await expect.poll(panelHeight).toBe(resized)
-    await expect(draft).toHaveValue('调整高度前的草稿')
+    await expect.poll(panelWidth).toBe(resized)
+    await expect(draft).toHaveValue('调整宽度前的草稿')
     await expect(draft).toBeInViewport({ ratio: 1 })
     const screenshot = info.outputPath('05-resized.png')
     await page.screenshot({ path: screenshot })
@@ -549,24 +569,24 @@ test('console:desktop resizes independent reading panes and restores height afte
 
     await toggle.click()
     await expect(separator).toBeHidden()
-    await expect(draft).toHaveValue('调整高度前的草稿')
+    await expect(draft).toHaveValue('调整宽度前的草稿')
     await page.reload()
     await page.getByRole('tab', { name: 'console', exact: true }).click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await expect(tree).toBeHidden()
+    await expect(tree).toBeVisible()
     await expect(execution).toBeHidden()
     await expect(separator).toBeHidden()
     await toggle.click()
     await expect(tree).toBeInViewport()
     await expect(execution).toBeInViewport()
-    await expect.poll(panelHeight).toBe(resized)
-    await separator.press('ArrowUp')
-    await expect.poll(panelHeight).toBe(resized - 16)
-    await separator.press('ArrowDown')
-    await expect.poll(panelHeight).toBe(resized)
+    await expect.poll(panelWidth).toBe(resized)
+    await separator.press('ArrowRight')
+    await expect.poll(panelWidth).toBe(resized - 16)
+    await separator.press('ArrowLeft')
+    await expect.poll(panelWidth).toBe(resized)
 
-    await page.setViewportSize({ ...desktop, height: 680 })
-    await expect.poll(panelHeight).toBeLessThan(resized)
+    await page.setViewportSize({ width: 980, height: 680 })
+    await expect.poll(panelWidth).toBeLessThan(resized)
     await expect(latest).toBeInViewport({ ratio: 1 })
     await expect(draft).toBeInViewport({ ratio: 1 })
     const text = '缩小窗口后继续审查'
@@ -582,7 +602,7 @@ test('console:desktop resizes independent reading panes and restores height afte
     await expect(draft).toHaveValue('')
     expect(inputs).toEqual([expect.objectContaining({ runId, conversationId: 1, text })])
     await page.setViewportSize(desktop)
-    await expect.poll(panelHeight).toBe(resized)
+    await expect.poll(panelWidth).toBe(resized)
     await expect(latest).toBeInViewport({ ratio: 1 })
     await expect(draft).toBeInViewport({ ratio: 1 })
   } finally {
@@ -647,7 +667,7 @@ test('console:H1 evidence covers responsive widths, node and panel expansion, an
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(tree).toBeHidden()
-    await expect(execution).toBeHidden()
+    await expect(execution).toBeVisible()
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await expect(root).toHaveAttribute('aria-current', 'true')

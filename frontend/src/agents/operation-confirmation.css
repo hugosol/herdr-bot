@@ -1,0 +1,149 @@
+.operation-confirmation {
+  --approval-height: 100dvh;
+  --approval-top: 0px;
+  --approval-gutter: var(--nier-panel-pad);
+  --approval-rule: 1px solid color-mix(in srgb, var(--nier-line) 52%, transparent);
+  --approval-space: clamp(4px, calc(var(--approval-height) * .04 - 6px), 16px);
+  box-sizing: border-box;
+  inset-block: var(--approval-top) calc(100% - var(--approval-top) - var(--approval-height));
+  width: min(38rem, 100% - 24px);
+  max-width: none;
+  max-height: calc(var(--approval-height) - 24px);
+  padding: 0;
+  overflow: hidden;
+  border: var(--nier-panel-edge);
+  border-radius: var(--nier-panel-radius);
+  color: var(--nier-ink);
+  background: var(--nier-raised);
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.operation-confirmation::backdrop { background: rgb(35 34 30 / 48%); }
+.operation-confirmation[open] { display: flex; flex-direction: column; }
+.operation-confirmation[data-large] {
+  width: min(49rem, 100% - 48px);
+  height: min(52rem, var(--approval-height) - 48px);
+}
+.operation-confirmation > header, .operation-confirmation > footer {
+  flex: none;
+  padding: var(--approval-space) var(--approval-gutter);
+}
+.operation-confirmation > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-bottom: var(--approval-rule);
+}
+.operation-confirmation h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.operation-confirmation h2:has(+ .approval-bot) { color: var(--nier-muted); font-size: 13px; font-weight: 400; }
+.operation-confirmation > header .nier-button { grid-column: 2; grid-row: 1 / span 2; width: 44px; margin-right: -10px; font-size: 22px; line-height: 1; }
+.approval-bot { display: flex; align-items: center; gap: 12px; grid-column: 1; }
+.approval-bot strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; font-weight: 600; line-height: 1.45; }
+.approval-bot span { color: var(--nier-info); font-size: 14px; font-weight: 600; }
+.approval-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--approval-space) var(--approval-gutter);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+}
+.operation-confirmation p { margin: 0; }
+.operation-confirmation pre {
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.65 var(--nier-code-font);
+}
+.operation-confirmation [role="alert"] { color: var(--nier-negative); margin-bottom: 12px; }
+.approval-inputs > h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.approval-input { padding-block: 12px 16px; }
+.approval-input + .approval-input, .approval-more { border-top: var(--approval-rule); }
+.approval-input strong, .approval-feedback { font-size: 14px; font-weight: 600; }
+.approval-row, .approval-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
+.approval-row, .approval-note, .approval-more, .approval-file p { color: var(--nier-muted); font-size: 13px; }
+.approval-row strong { color: var(--nier-ink); }
+.approval-edit { margin-left: auto; }
+.approval-changed { font-size: 13px; color: var(--nier-warning); font-weight: 600; }
+.approval-input > .approval-note { display: block; margin-top: 4px; }
+.approval-input .approval-text { white-space: pre-wrap; margin-top: 4px; line-height: 1.7; }
+.approval-text:not([data-expanded]) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.approval-input button {
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--nier-info);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.approval-input button:disabled { color: var(--nier-muted); cursor: not-allowed; }
+.approval-input button:enabled:hover, .approval-scroll summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.approval-scroll textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  field-sizing: content;
+  resize: none;
+  min-height: 48px;
+  max-height: max(48px, var(--approval-height) * .42);
+  padding: 10px 12px;
+  border: var(--nier-control-edge);
+  border-radius: var(--nier-control-radius);
+  background: var(--nier-surface);
+  color: var(--nier-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.approval-feedback { display: block; margin-bottom: 16px; }
+.approval-feedback textarea { min-height: min(6.5rem, var(--approval-height) * .32); }
+.approval-scroll summary { cursor: pointer; padding-block: 10px; }
+.approval-file .approval-note { margin-left: 8px; }
+.approval-file p { white-space: pre-wrap; }
+.approval-more dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; margin: 0 0 14px; }
+.approval-more dd { margin: 0; color: var(--nier-ink); }
+.approval-more small { display: block; font-size: 13px; color: var(--nier-muted); }
+.operation-confirmation > footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: var(--approval-rule);
+}
+.operation-confirmation > footer span { margin-right: auto; font-size: 13px; }
+@media (max-width: 800px), (pointer: coarse) {
+  .approval-input button { min-height: 44px; min-width: 44px; }
+  .approval-scroll summary { padding-block: 12px; }
+}
+@media (max-width: 800px), (max-height: 500px) and (pointer: coarse) {
+  .operation-confirmation[data-large] {
+    width: 100%;
+    height: var(--approval-height);
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .operation-confirmation[data-large] > header { padding-top: max(env(safe-area-inset-top), var(--approval-space)); }
+  .operation-confirmation[data-large] > footer { padding-bottom: max(env(safe-area-inset-bottom), var(--approval-space)); }
+  .operation-confirmation > footer .nier-button { padding-inline: 8px; }
+}
+@media (max-width: 360px) {
+  .operation-confirmation { --approval-gutter: 12px; }
+  .operation-confirmation > footer { gap: 4px; }
+  .operation-confirmation > footer .nier-button { padding-inline: 4px; }
+}

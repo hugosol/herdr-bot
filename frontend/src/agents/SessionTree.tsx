@@ -89,6 +89,8 @@ export function managerBranches(calls: WorkflowCall[], root?: WorkflowCall) {
 type FocusProps = {
   location?: FailureLocation
   focusedConversationId: number
+  inspectedCallId?: string
+  onInspect: (callId: string) => void
   disabled: boolean
   onFocus: (conversationId: number) => void
   phases: Map<number, ConsolePhase>
@@ -135,6 +137,13 @@ function TreeItem({ title, disambiguator, call, conversationId, children, root =
         {conversationId === undefined && <span className="console-tree-status">{call?.status === 'active' ? '正在建立会话' : '会话不可用'}</span>}
         <ConversationPhase phase={phase} />
       </button>
+      {call && <button type="button" className="console-tree-inspect" aria-label={`查看执行详情：${fullName}`}
+        aria-pressed={focus.inspectedCallId === call.callId} title={`查看执行详情：${fullName}`}
+        onClick={() => focus.onInspect(call.callId)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+          <path d="M5 6h1m4 0h9M5 12h1m4 0h9M5 18h1m4 0h9" />
+        </svg>
+      </button>}
     </div>
     {hasChildren && <ol aria-label={branchLabel} hidden={!expanded}>
       {children.map(branch => <TreeItem key={branch.call.callId} title={branchName(branch)} call={branch.call}
@@ -161,7 +170,6 @@ export function SessionTree({ agent, branches, root, tasks, phases, failures, ..
     if (focus.location) tree.current?.querySelector('[data-located]')?.scrollIntoView?.({ block: 'nearest' })
   }, [focus.location])
   return <section ref={tree} className="console-session-tree" aria-label="会话树">
-    <h3>会话树</h3>
     <ol>
       <TreeItem root failures={failures} title={root?.mapTitle ?? agent.name} call={root} conversationId={agent.conversationId}
         tasks={tasks} focus={{ ...focus, phases: phaseById }}>{branches}</TreeItem>

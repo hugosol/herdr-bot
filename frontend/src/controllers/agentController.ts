@@ -278,14 +278,41 @@ export type MapApprovalForm = {
   parameters?: MapTextInputs
 }
 
+type WorkflowFiles = { id: string; path: string; dockId?: string }[]
+type DelegationSource = 'chief' | 'default'
+type DelegationInput = Pick<MapFileInput, 'id' | 'mode' | 'required' | 'description'> & {
+  default?: { text: string } | { path: string; dockId?: string }
+}
+
+// The original delegation, not the editable form draft or an authorization payload.
+export type ConsoleDelegation = {
+  botId: string
+  botName: string
+  dockId: string
+  dockSource: DelegationSource
+  cwd: string
+  userInput: string
+  materials: { id: string; path: string; dockId: string }[]
+  files: WorkflowFiles
+  outputRule: { id: string }[]
+} & ({ kind: 'task'; taskId: string; taskName: string } | {
+  kind: 'map'
+  mapName: string
+  mapFile: string
+  managerTaskId: string
+  managerTaskName: string
+  managerSource: DelegationSource
+  parameters: MapTextInputs
+  inputs: DelegationInput[]
+})
+
 export type ConsoleConfirmation = {
   confirmationId: string
   title: string
   message: string
   form?: MapApprovalForm
+  delegation?: ConsoleDelegation
 } & ({ expiresAt: number; replaySafe?: never } | { expiresAt: null; replaySafe: true })
-
-type WorkflowFiles = { id: string; path: string; dockId?: string }[]
 
 export type ConsoleNodeExecution =
   | { kind: 'native'; conversationId: number }
@@ -309,6 +336,7 @@ export type ConsoleWorkflow = {
     nodes: {
       nodeId: string
       title?: string
+      request?: string
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
       execution?: ConsoleNodeExecution
@@ -423,6 +451,7 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
     isOptionalWorkflowFiles(call.bindings) && isOptionalWorkflowFiles(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
       isString(node.nodeId) && (node.title === undefined || isString(node.title)) &&
+      (node.request === undefined || isString(node.request)) &&
       isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
       (node.execution === undefined || isNodeExecution(node.execution)) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
@@ -431,9 +460,36 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
       (node.latestReportBody === undefined || isString(node.latestReportBody))))
 }
 
+function isDelegationInput(value: unknown): value is DelegationInput {
+  if (!value || typeof value !== 'object') return false
+  const { id, mode, required, description, default: initial } = value as Record<string, unknown>
+  if (!isString(id) || (mode !== 'file' && mode !== 'text') || typeof required !== 'boolean' ||
+    (description !== undefined && !isString(description))) return false
+  if (initial === undefined) return true
+  if (!initial || typeof initial !== 'object') return false
+  if ('text' in initial) return isString(initial.text) && !('path' in initial)
+  return 'path' in initial && isString(initial.path) && (!('dockId' in initial) || isString(initial.dockId))
+}
+
+function isConsoleDelegation(value: unknown): value is ConsoleDelegation {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  if (!isString(item.botId) || !isString(item.botName) || !isString(item.dockId) || !isString(item.cwd) ||
+    (item.dockSource !== 'chief' && item.dockSource !== 'default') || !isString(item.userInput) ||
+    !Array.isArray(item.materials) || !item.materials.every(file => file && isString(file.id) && isString(file.path) && isString(file.dockId)) ||
+    item.files === undefined || !isOptionalWorkflowFiles(item.files) || !Array.isArray(item.outputRule) ||
+    !item.outputRule.every(output => output && isString(output.id))) return false
+  if (item.kind === 'task') return isString(item.taskId) && isString(item.taskName)
+  return item.kind === 'map' && isString(item.mapName) && isString(item.mapFile) &&
+    isString(item.managerTaskId) && isString(item.managerTaskName) && (item.managerSource === 'chief' || item.managerSource === 'default') &&
+    isMapTextInputs(item.parameters) && Array.isArray(item.inputs) && item.inputs.every(isDelegationInput)
+}
+
 function isConsoleConfirmation(value: unknown): value is ConsoleConfirmation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
+  if (item.delegation !== undefined && (!isConsoleDelegation(item.delegation) ||
+    (item.delegation.kind === 'map') !== (item.form !== undefined))) return false
   if (item.form !== undefined) {
     if (!item.form || typeof item.form !== 'object') return false
     const form = item.form as Record<string, unknown>
