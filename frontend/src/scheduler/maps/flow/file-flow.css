@@ -1,0 +1,55 @@
+.file-flow { min-width: 0; grid-column: 1 / -1; padding: 0 16px 20px; overflow-wrap: anywhere; }
+.file-flow nav, .flow-toolbar, .flow-details header, .flow-group header { display: flex; align-items: center; gap: 8px; }
+.file-flow nav, .flow-toolbar { flex-wrap: wrap; margin: 8px 0; }
+.file-flow nav small { margin-left: 8px; color: var(--scheduler-muted); }
+.file-flow nav button { color: var(--scheduler-accent); border: 0; padding-inline: 4px; text-decoration: underline; }
+.flow-toolbar > span { margin-right: auto; color: var(--scheduler-muted); font-size: 13px; }
+.flow-toolbar output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
+.flow-toolbar button { min-width: 44px; }
+.flow-notice { padding: 8px 12px; background: var(--nier-info-bg); }
+.flow-notice[role="alert"], .flow-message[role="alert"] { background: var(--nier-warning-bg); color: var(--scheduler-warning); }
+.flow-viewport { position: relative; height: clamp(340px, 42vh, 520px); overflow: clip; touch-action: none; user-select: none; cursor: grab; background-color: var(--scheduler-ground); background-image: radial-gradient(var(--scheduler-line) .9px, transparent 1px); background-size: 18px 18px; }
+.flow-viewport:active { cursor: grabbing; }
+.flow-scene, .flow-lines { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
+.flow-lines { pointer-events: none; fill: none; stroke: var(--scheduler-muted); stroke-width: 2; }
+.flow-lines path[data-active] { stroke: var(--scheduler-accent); stroke-width: 3; }
+.flow-lines path[data-muted] { opacity: .23; }
+.flow-scene :is(.flow-group, .flow-card, .flow-work, .flow-pin, .flow-unused) { position: absolute; }
+.flow-scene button.flow-card { display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--scheduler-surface); padding: 10px 12px; border-top: 3px solid var(--nier-resource); }
+.flow-card strong, .flow-card span, .flow-card small, .flow-work strong, .flow-work small, .flow-pin { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.flow-card strong { font: 700 15px/20px var(--nier-code-font); -webkit-line-clamp: 1; }
+.flow-card span { font-size: 13px; line-height: 18px; color: var(--scheduler-muted); }
+.flow-card small { margin-top: auto; color: var(--scheduler-accent); font-size: 12px; line-height: 16px; -webkit-line-clamp: 3; }
+.flow-scene button.flow-work { background: var(--scheduler-raised); border-color: var(--scheduler-muted); padding: 6px; font-size: 14px; line-height: 20px; }
+.flow-work strong { text-wrap: balance; }
+.flow-work small { color: var(--scheduler-warning); -webkit-line-clamp: 3; }
+.flow-work[data-muted] { opacity: .55; }
+.flow-work[data-start]::before, .flow-work[data-end]::after { content: ''; position: absolute; top: calc(50% - 5px); width: 10px; height: 10px; background: currentColor; }
+.flow-work[data-start]::before { left: -18px; border-radius: 50%; }
+.flow-work[data-end]::after { right: -18px; }
+.flow-scene button[data-active], .flow-pin[data-active] { border-color: var(--scheduler-accent); background: var(--nier-info-bg); }
+.flow-scene button[data-active][aria-pressed="true"] { outline: 3px solid var(--scheduler-accent); outline-offset: 1px; }
+.flow-group { outline: 1px solid var(--scheduler-accent); background: var(--scheduler-surface); }
+.flow-group header { height: 52px; background: var(--nier-info-bg); padding: 4px 12px; justify-content: space-between; color: var(--scheduler-accent); }
+.flow-group header strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flow-group header button { flex: none; }
+.flow-interior { position: relative; }
+.flow-pin { text-align: center; padding: 4px; border: 1px dashed var(--scheduler-muted); font: 13px/18px var(--nier-code-font); }
+.flow-message { position: absolute; width: 100%; text-align: center; padding: 8px; }
+.flow-unused { left: 24px; right: 24px; border-top: 1px dashed var(--scheduler-muted); color: var(--scheduler-muted); padding-top: 6px; }
+.flow-reading { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; margin-top: 16px; }
+.flow-list, .flow-details { max-height: clamp(260px, 42vh, 440px); overflow: auto; overscroll-behavior: contain; }
+.flow-reading h4 { margin: 0; font-size: 16px; }
+.flow-list h4 { padding: 10px 0; }
+.flow-list button, .flow-relations button { display: grid; text-align: left; width: 100%; gap: 4px; margin-bottom: 4px; }
+.flow-list small, .flow-meta, .flow-list h4 span { color: var(--scheduler-muted); font-size: 13px; }
+.flow-details { background: var(--scheduler-raised); padding: 16px; }
+.flow-details header { justify-content: space-between; }
+.flow-details header button { flex: none; }
+.flow-details p { margin: 8px 0; }
+.flow-relations { margin-top: 14px; }
+.flow-relations button { display: flex; justify-content: space-between; background: var(--scheduler-surface); margin-top: 6px; }
+@media (max-width: 680px) {
+  .flow-reading { grid-template-columns: minmax(0, 1fr); }
+  .flow-toolbar > span { flex-basis: 100%; }
+}

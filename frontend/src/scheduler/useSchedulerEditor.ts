@@ -4,7 +4,7 @@ import { listBots, loadBotDraft, saveBot, checkBotDelete, deleteBot, updateBotGr
 import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeDockProblem, parseDefinitionJson, type WorkflowMap, type MapCatalog, type NodeDock } from '../controllers/schedulerController'
 
 type Listing = { kind: 'loading' } | ({ kind: 'ready' } & MapCatalog) | { kind: 'error'; message: string }
-type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap } | { kind: 'error'; message: string }
+type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap; generation: number } | { kind: 'error'; message: string }
 type Bots = { kind: 'loading' } | ({ kind: 'ready' } & BotCatalog) | { kind: 'error'; message: string }
 type Draft = { kind: 'Bot' | 'node'; create: boolean; id: string; content: string; revision: BotRevision | null; initialId: string; initialContent: string; file: string | null; settings: NodeSettingsValue | null; initialSettings: NodeSettingsValue | null }
 function dockChanged(dock: NodeDock | undefined, initial: NodeDock | undefined) {
@@ -42,7 +42,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
   function applyMap(map: WorkflowMap) {
     const selected = current.current.selectedId
     const removed = selected !== null && !Object.hasOwn(map.nodes, selected)
-    update({ preview: { kind: 'ready', map }, ...(removed ? { selectedId: null, returnProblem: `来源 node ${selected} 已移除，原选择已失效。` } : {}) })
+    update({ preview: { kind: 'ready', map, generation: request.current.generation }, ...(removed ? { selectedId: null, returnProblem: `来源 node ${selected} 已移除，原选择已失效。` } : {}) })
   }
   async function refresh(includeListing = true, saved = false, reuseBots = false) {
     if (!enabled.current) return
@@ -248,7 +248,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       if (kind === 'bots' && bots.kind === 'ready') update({ bots: { ...bots, bots: bots.bots.map(bot => bot.id === id ? { ...bot, group } : bot) } })
       if (kind === 'maps') {
         if (listing.kind === 'ready') { const groups = { ...listing.groups }; if (group === null) delete groups[id]; else groups[id] = group; update({ listing: { ...listing, groups } }) }
-        if (file === id && preview?.kind === 'ready') update({ preview: { ...preview, map: { ...preview.map, group } } })
+        if (file === id && preview?.kind === 'ready') applyMap({ ...preview.map, group })
       }
     })
     if (current.current.editError) throw new Error(current.current.editError)

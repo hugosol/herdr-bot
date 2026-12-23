@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { GroupOptions } from '../../app/entityGroups'
 import type { BotRevision } from '../../controllers/botController'
 import { useRunLaunchCatalog } from '../../workflow/launch/RunLaunchFields'
@@ -10,25 +10,35 @@ const fields = [
   { name: 'outputs', label: '公开输出', example: '{"result":"document"}', help: '每个公开名都必须交付。原地修改时，输出可指向输入使用的同一变量。' },
 ] as const
 
-export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClose: () => void; onSaved: () => void }) {
-  const [text, setText] = useState({ variables: '', inputs: '', outputs: '' })
+const emptyRules = { variables: '', inputs: '', outputs: '', manager: '', dock: '' }
+
+export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
+  file: string; onClose: () => void; onSaved: () => void; draftState?: Ref<{ dirty: boolean; busy: boolean }>
+}) {
+  const [initial, setInitial] = useState(emptyRules)
+  const [text, setText] = useState(emptyRules)
   const [revision, setRevision] = useState<BotRevision | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [manager, setManager] = useState('')
-  const [dock, setDock] = useState('')
+  const { manager, dock } = text
+  useImperativeHandle(draftState, () => ({
+    dirty: manager !== initial.manager || dock !== initial.dock || fields.some(({ name }) => text[name] !== initial[name]),
+    busy,
+  }), [text, initial, busy])
   const catalog = useRunLaunchCatalog(true, 0)
   useEffect(() => {
     let cancelled = false
     void loadMapRules(file).then(draft => {
       if (!cancelled) {
-        setText({
+        const values = {
           variables: JSON.stringify(draft.variables, null, 2),
           inputs: JSON.stringify(draft.inputs ?? {}, null, 2),
           outputs: JSON.stringify(draft.outputs ?? {}, null, 2),
-        })
-        setManager(draft.default_manager_task_id ?? '')
-        setDock(draft.default_dock ?? '')
+          manager: draft.default_manager_task_id ?? '',
+          dock: draft.default_dock ?? '',
+        }
+        setInitial(values)
+        setText(values)
         setRevision(draft.revision)
       }
     }, failure => { if (!cancelled) setError(failure instanceof Error ? failure.message : '公开规则读取失败。') })
@@ -58,12 +68,12 @@ export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClo
     <p>每个变量只取一个来源：公开输入、默认值或节点成果。公开输入可以使用同种方式的默认值。保存后可用「检查」核对引用与依赖。</p>
     <fieldset className="scheduler-rule-fieldset" disabled={!revision || busy || catalog.loading}>
       <legend>Map 发起默认值</legend>
-      <label>默认管理者 Task<select value={manager} onChange={event => setManager(event.target.value)}>
+      <label>默认管理者 Task<select value={manager} onChange={event => setText({ ...text, manager: event.target.value })}>
         <option value="">无默认管理者 Task</option>
         {manager && !catalog.tasks.some(task => task.id === manager) && <option value={manager} disabled>{manager}（不可用）</option>}
         <GroupOptions items={catalog.tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
       </select></label>
-      <label>默认发起 Dock<select value={dock} onChange={event => setDock(event.target.value)}>
+      <label>默认发起 Dock<select value={dock} onChange={event => setText({ ...text, dock: event.target.value })}>
         <option value="">无默认发起 Dock</option>
         {dock && !catalog.docks.some(item => item.id === dock) && <option value={dock} disabled>{dock}（不可用）</option>}
         {catalog.docks.map(item => <option key={item.id} value={item.id}>{item.id} · {item.path}</option>)}

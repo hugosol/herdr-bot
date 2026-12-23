@@ -6,6 +6,7 @@ import { VisibilityFilter, WorkbenchHeading } from '../app/Workbench'
 import { useSchedulerEditor } from './useSchedulerEditor'
 import { MapCheck } from './maps/MapCheck'
 import { MapGraph } from './maps/MapGraph'
+import { FileFlow } from './maps/flow/FileFlow'
 import { orderedMapNodeIds } from './maps/mapNodeOrder'
 import { MapNodeDetails } from './maps/MapNodeDetails'
 import { BotPreview } from './bots/BotPreview'
@@ -19,6 +20,9 @@ import { loadBotDraft, saveBot, type Bot } from '../controllers/botController'
 import { loadMapTitle, mapFileInputs, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
+
+type MapTab = { kind: 'nodes'; retainedFlow?: number } | { kind: 'flow' }
+type DraftState = { dirty: boolean; busy: boolean }
 
 export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onDocks, navigationRequest, onNavigateTask, onConsoleLaunched }: { onConsoleLaunched: (agent: ConsoleAgent) => void; navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onDocks: () => void }) {
   const botView = view === 'bot'
@@ -54,6 +58,10 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     if (current()) refreshAll()
   }
 
+  const [mapTab, setMapTab] = useState<MapTab>({ kind: 'nodes' })
+  const flowView = mapTab.kind === 'flow'
+  const mapTitle = useRef<DraftState>(null)
+  const mapRules = useRef<DraftState>(null)
   const [launchOpen, setLaunchOpen] = useState(false)
   const [rulesOpen, setRulesOpen] = useState(false)
   const [taskLookup, setTaskLookup] = useState<TaskResult | null>(null)
@@ -152,6 +160,20 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     }
   }
 
+  function selectMapTab(next: MapTab['kind']) {
+    if (next === mapTab.kind || preview?.kind !== 'ready') return
+    if (next === 'flow') {
+      if (mapTitle.current?.busy || mapRules.current?.busy) return
+      if ((mapTitle.current?.dirty || mapRules.current?.dirty) && !window.confirm('放弃尚未保存的 Map 修改？')) return
+      if (!abandonDraft()) return
+      setRulesOpen(false)
+      setMapTab({ kind: 'flow' })
+    } else {
+      setMapTab({ kind: 'nodes', retainedFlow: preview.generation })
+    }
+    document.getElementById(`scheduler-tab-${next}`)?.focus()
+  }
+
   function selectFile(name: string) {
     if (editorState.selectFile(name)) { setLaunchOpen(false); setRulesOpen(false); setDirectoryOpen(false) }
   }
@@ -224,7 +246,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
 
   const refreshButton = <NierButton variant="quiet" disabled={busy || editingBusy} onClick={refreshAll}>刷新全部</NierButton>
 
-  return <section ref={schedulerRoot} className={`workbench scheduler${!botView ? ' scheduler-workspace' : ''}`} aria-label={botView ? 'Bot 目录' : 'Map 目录'} data-node-open={selectedId !== null || draft?.kind === 'node' ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
+  return <section ref={schedulerRoot} className={`workbench scheduler${!botView ? ' scheduler-workspace' : ''}`} aria-label={botView ? 'Bot 目录' : 'Map 目录'} data-node-open={!flowView && (selectedId !== null || draft?.kind === 'node') ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
     {botView ? <WorkbenchHeading title="Bot" headingRef={botHeading} description="管理共享 Bot 的执行目标与输入输出规则。">
       {!draft && <NierButton variant={botDetailOpen ? 'secondary' : 'primary'} disabled={editingBusy} onClick={() => void beginEdit(null)}>新增 Bot</NierButton>}
       {refreshButton}
@@ -308,7 +330,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       <div className="scheduler-main">
         {editError && <p role="alert">{editError}</p>}
         {draft?.kind === 'node' && !map && editor}
-        {file !== null && <div className="work-actions scheduler-map-actions" role="group" aria-label="Map 操作">
+        {file !== null && <div hidden={flowView && !!map} className="work-actions scheduler-map-actions" role="group" aria-label="Map 操作">
           {!draft && <NierButton variant="primary" className="scheduler-execution-button" aria-expanded={launchOpen} aria-controls="scheduler-run-launch" disabled={editingBusy || rulesOpen} onClick={() => { setLaunchOpen(true); setRulesOpen(false) }}>开始</NierButton>}
           {map && <GroupButton name={map.title} group={map.group} names={listing.kind === 'ready' ? Object.values(listing.groups ?? {}) : []} disabled={editingBusy} onSave={group => changeGroup('maps', file, group)} />}
           {!draft && <>
@@ -320,9 +342,9 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           <NierButton variant="danger" className="work-delete" disabled={editingBusy || deletingMap} onClick={requestMapDeletion}>删除 Map</NierButton>
           </>}
         </div>}
-        {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onConsoleLaunched={onConsoleLaunched} declarations={map ? mapFileInputs(map) : undefined} requirements={map?.description}
-          defaultManagerTaskId={map?.default_manager_task_id} defaultDock={map?.default_dock} active={active && !botView && !draft}
+        {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} draftState={mapRules} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
+        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || flowView || draft !== null}><RunLaunchForm key={file} file={file} onConsoleLaunched={onConsoleLaunched} declarations={map ? mapFileInputs(map) : undefined} requirements={map?.description}
+          defaultManagerTaskId={map?.default_manager_task_id} defaultDock={map?.default_dock} active={active && !botView && !flowView && !draft}
           onClose={() => { setLaunchOpen(false); void returnToMap() }}
           onNode={(id) => { selectNode(id); void beginEdit(id, 'node') }}
           onBot={(id) => { openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}
@@ -330,16 +352,30 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
         {file === null && <div className="scheduler-placeholder"><h3>选择一个 Map</h3><p>从目录中选择文件，阅读节点定义与前置依赖。</p></div>}
         {preview?.kind === 'loading' && <p role="status" className="scheduler-placeholder">正在读取 Map……</p>}
         {preview?.kind === 'error' && <div className="scheduler-placeholder"><h3 className="scheduler-text">{file}</h3><p role="alert">{preview.message}</p><p>可选择其他 Map；修复文件后点击刷新全部。</p></div>}
-        {map && <section aria-label="Map 预览" className="scheduler-map-workbench">
+        {map && <section key={`preview:${file}`} aria-label="Map 预览" className="scheduler-map-workbench">
           <header className="scheduler-map-heading">
-            <div className="scheduler-map-identity"><p className="scheduler-filename">{file}</p><EditableTitle key={file} value={map.title} label="Map 显示名称" heading="h3" className="scheduler-text" active={active && !botView && !draft} disabled={editingBusy || draft !== null} onSave={renameMap} /></div>
+            <div className="scheduler-map-identity"><p className="scheduler-filename">{file}</p><EditableTitle key={file} value={map.title} label="Map 显示名称" heading="h3" className="scheduler-text" active={active && !botView && !draft} disabled={flowView || editingBusy || draft !== null} draftState={mapTitle} onSave={renameMap} /></div>
             {file && <div className="scheduler-map-association">{associatedBot(file)}</div>}
             <p className="scheduler-text scheduler-map-description">{map.description}</p>
             <span className="scheduler-badge">静态定义</span>
-            {!rulesOpen && <MapRulesSummary map={map} />}
           </header>
-          <MapGraph map={map} selectedId={selectedId} onSelect={selectNode} botProblems={botProblems} />
-          <div className="scheduler-reading">
+          <div className="scheduler-map-tabs" role="tablist" aria-label="Map 视图"
+            onMouseDown={event => {
+              // Keep the title input focused until the discard decision, before its blur cancels editing.
+              if (mapTitle.current?.dirty) event.preventDefault()
+            }}
+            onKeyDown={event => {
+              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+              event.preventDefault()
+              selectMapTab(event.key === 'Home' ? 'nodes' : event.key === 'End' ? 'flow' : flowView ? 'nodes' : 'flow')
+            }}>
+            {(['nodes', 'flow'] as const).map(tab => <button key={tab} type="button" role="tab" id={`scheduler-tab-${tab}`}
+              aria-selected={mapTab.kind === tab} aria-controls={`scheduler-panel-${tab}`} tabIndex={mapTab.kind === tab ? 0 : -1}
+              onClick={() => selectMapTab(tab)}>{tab === 'nodes' ? '节点视图' : '文件流转'}</button>)}
+          </div>
+          <div role="tabpanel" id="scheduler-panel-nodes" aria-labelledby="scheduler-tab-nodes" hidden={flowView} className="scheduler-reading">
+            {!rulesOpen && <MapRulesSummary map={map} />}
+            <MapGraph map={map} selectedId={selectedId} onSelect={selectNode} botProblems={botProblems} />
             <div className="scheduler-outline">
               <section aria-label="节点列表">
               <div className="scheduler-section-heading"><h4>节点与前置依赖</h4><span>{Object.keys(map.nodes).length} 个节点</span></div>
@@ -367,6 +403,11 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
                 <MapNodeDetails key={`${file}:${selectedId}`} map={map} nodeId={selectedId} onSelect={selectRelatedNode} catalog={bots.kind === 'ready' ? bots : undefined} />
               </> : <div className="scheduler-placeholder"><h4>选择一个节点</h4><p>查看本次输入、Dock ID 引用、前置依赖与共享 Bot。</p></div>}
             </aside>
+          </div>
+          <div role="tabpanel" id="scheduler-panel-flow" aria-labelledby="scheduler-tab-flow" hidden={!flowView}>
+            {preview?.kind === 'ready' && file && bots.kind === 'ready' && (mapTab.kind === 'flow' || mapTab.retainedFlow === preview.generation) &&
+              <FileFlow key={preview.generation} file={file} map={map} catalog={bots} />}
+            {bots.kind === 'error' && <p role="alert">共享 Bot 目录读取失败，无法显示文件流转。请刷新全部。</p>}
           </div>
         </section>}
       </div>

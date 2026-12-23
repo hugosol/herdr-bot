@@ -53,7 +53,9 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
     if (!viewport) return
     const measure = () => {
       const { width: measuredWidth, height: measuredHeight } = viewport.getBoundingClientRect()
-      if (measuredWidth > 0 && measuredHeight > 0) setSize({ width: measuredWidth, height: measuredHeight })
+      if (measuredWidth <= 0 || measuredHeight <= 0) return
+      setSize(previous => previous.width === measuredWidth && previous.height === measuredHeight
+        ? previous : { width: measuredWidth, height: measuredHeight })
     }
     measure()
     if (typeof ResizeObserver === 'undefined') {
@@ -66,9 +68,10 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
   }, [nodes.length === 0])
 
   // A new Map starts fitted. Resizing also restores an overview without moving focus.
-  useLayoutEffect(() => {
+  const fit = useCallback(() => {
     setView(constrain({ scale: fitScale, x: 0, y: 0 }, size, width, height))
-  }, [nodes, size, fitScale, width, height])
+  }, [size, fitScale, width, height])
+  useLayoutEffect(fit, [nodes, fit])
 
   const revealNode = useCallback((id: string) => {
     const node = byId.get(id)
@@ -93,7 +96,20 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
 
   if (nodes.length === 0) return <p className="scheduler-graph-empty">此 Map 没有 node。</p>
 
+  function zoom(factor: number) {
+    const scale = Math.max(fitScale, Math.min(2, view.scale * factor))
+    const ratio = scale / view.scale
+    setView(constrain({ scale, x: size.width / 2 + (view.x - size.width / 2) * ratio,
+      y: size.height / 2 + (view.y - size.height / 2) * ratio }, size, width, height))
+  }
+
   return <div className="scheduler-graph">
+    <div className="scheduler-graph-controls">
+      <button type="button" aria-label="缩小依赖图" disabled={view.scale <= fitScale} onClick={() => zoom(0.8)}>−</button>
+      <span>{Math.round(view.scale * 100)}%</span>
+      <button type="button" aria-label="放大依赖图" disabled={view.scale >= 2} onClick={() => zoom(1.25)}>+</button>
+      <button type="button" onClick={fit}>适应画布</button>
+    </div>
     <div className="scheduler-graph-viewport" ref={viewportRef} data-dragging={dragging || undefined}>
       <svg viewBox={`0 0 ${size.width} ${size.height}`} role="group" aria-label="Map 依赖图"
         onPointerDown={(event) => {
