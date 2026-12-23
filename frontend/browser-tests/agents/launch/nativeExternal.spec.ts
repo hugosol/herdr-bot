@@ -30,19 +30,18 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     const work = workText ? JSON.parse(workText.slice(workText.indexOf('\n') + 1)) : undefined
     const finished = users.some(text => text.startsWith('Workflow result:'))
     const count = messages.reduce((count, message) => count + (message.tool_calls?.length ?? 0), 0)
-    const outputs = [{ id: 'result', path: artifact }]
     const commands = work?.map === 'external-child.json' ? [
       { name: 'run', args: { action: 'dispatch', nodeId: 'worker' } },
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId: 'worker', reason: 'Accepted the original host result.' } },
-      { name: 'run', args: { action: 'finish', outputs } },
+      { name: 'run', args: { action: 'finish' } },
       { name: 'approve', args: {} },
       { name: 'report', args: { body: 'Native child Map delivered the external result.', can_complete: true } },
     ] : work ? [
       { name: 'run', args: { action: 'dispatch', nodeId: 'nested' } },
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId: 'nested', reason: 'Accepted the native nested handoff.' } },
-      { name: 'run', args: { action: 'finish', outputs } },
+      { name: 'run', args: { action: 'finish' } },
     ] : [{ name: 'chief_delegate', args: { botId: 'external-root', dockId: 'external-dock', input: 'Deliver the external node result.', materials: [], managerTaskId, output_rule: [{ id: 'result' }] } }]
     const command = finished ? undefined : commands[count]
     const delta = command ? { role: 'assistant', tool_calls: [{ index: 0, id: 'external-' + requests.length, type: 'function',
@@ -95,18 +94,18 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
       input_rule: '', output_rule: '', task_id: leaf.id }))
     fs.writeFileSync(path.join(bots, 'external-map.json'), JSON.stringify({ id: 'external-map', name: 'Native child Map', when: '', description: '',
       input_rule: '', output_rule: '', map_file: 'external-child.json' }))
-    fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', map_output_rule: { files: [{ id: 'result' }] },
-      nodes: { worker: { title: 'Original leaf', bot_id: 'external', input: 'EXTERNAL-WORK-INPUT', dock: 'external-dock',
-        blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
+    fs.writeFileSync(path.join(maps, 'external-child.json'), JSON.stringify({ title: 'External child', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
+      nodes: { worker: { title: 'Original leaf', bot_id: 'external', input_message: 'EXTERNAL-WORK-INPUT', dock: 'external-dock',
+        blocked_by: [], auto_approved: true, outputs: { result: 'delivery' } } } }))
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
     } })
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native external manager').id
-    fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', map_output_rule: { files: [{ id: 'result' }] },
-      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input: '', dock: 'external-dock',
-        blocked_by: [], auto_approved: true, output_rule: [{ id: 'result' }] } } }))
+    fs.writeFileSync(path.join(maps, 'external.json'), JSON.stringify({ title: 'External root', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
+      nodes: { nested: { title: 'Native child Map', bot_id: 'external-map', manager_task_id: managerTaskId, input_message: '', dock: 'external-dock',
+        blocked_by: [], auto_approved: true, outputs: { result: 'delivery' } } } }))
     const chiefReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native external chief', taskType: 'chief', harness: 'pi-durable', defaultDock: 'external-dock',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',

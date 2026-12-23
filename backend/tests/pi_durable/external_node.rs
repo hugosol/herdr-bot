@@ -6,6 +6,8 @@ use axum::{Json, Router, routing::post};
 
 #[path = "../common/input_receiver.rs"]
 mod input_receiver;
+#[path = "file_variables.rs"]
+mod file_variables;
 
 // Control the external workflow peer's checkpoint, not the backend. Replay its
 // operation with changed payloads to distinguish the launch from a new dispatch.
@@ -27,9 +29,12 @@ if (process.argv.includes('--map-launch')) {
     if (frame.operationId !== operationId) throw Error('unexpected operation response');
     return frame;
   }
-  const { target, request, outputs:expectedOutputs, end } = nativeMap.definition.nodes.work;
+  const { variables, inputBindings, nodes } = nativeMap.definition;
+  const { target, request, outputs:expectedOutputs, end } = nodes.work;
   const parent = { callId:receipt.callId, nodeId:'work', attemptId:'owned-attempt' };
-  const resolved = await call('resolve', {type:'nativeResolveNode', parent, map:nativeMap.map, target, request, dependencies:[]});
+  const prepared = await call('prepare', {type:'nativePrepareFiles', callId:receipt.callId, variables, inputBindings});
+  const files = Object.entries(nodes.work.inputBindings).map(([id, variable]) => ({...prepared.value.find(file => file.id === variable), id}));
+  const resolved = await call('resolve', {type:'nativeResolveNode', parent, map:nativeMap.map, target, request, files});
   const launch = {parent, request, expectedOutputs, end, input:resolved.value.input};
   const started = await call('start', {type:'nativeStartNode', ...launch});
   writeFileSync('started.json', JSON.stringify(started));
@@ -303,7 +308,8 @@ fn prepare(setup: &SchedulerFixture, host: &HerdrFixture, end: bool, skill: bool
     let mut map = setup.definition(WORK);
     map["nodes"]["work"]["end_node"] = json!(end);
     if skill { map["nodes"]["work"]["skill_args"] = json!(ARGS); }
-    map["nodes"]["work"]["input_rule"] = json!([{"type":"file","id":"evidence","path":"brief.txt"}]);
+    map["variables"] = json!([{"id":"source","default":{"path":"brief.txt"}}]);
+    map["nodes"]["work"]["inputs"] = json!({"evidence":"source"});
     fs::write(&setup.map, map.to_string()).unwrap();
 }
 

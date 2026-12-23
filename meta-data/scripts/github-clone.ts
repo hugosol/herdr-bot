@@ -10,7 +10,7 @@ type Context = {
   inputs?: FileBinding[];
   outputRule?: { id: string }[];
   proxy?: string | null;
-  host(operation: "read_json", args: { path: string }): Promise<unknown>;
+  host(operation: "read_text", args: { path: string }): Promise<string>;
   host(operation: "material", args: { id: string; document: unknown }): Promise<FileBinding>;
 };
 const TIMEOUT_MS = 600_000;
@@ -77,8 +77,7 @@ function proxyCloneEnv(proxy: CloneProxy, git: string, ssh: string, cwd: string,
     ...overrides,
   };
 }
-function repository(input: unknown) {
-  if (typeof input !== "string") reject("invalid-request", "github_url 必须是字符串。");
+function repository(input: string) {
   const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9_.-]+)$/.exec(input);
   if (!match || match[1].includes("--")) reject("invalid-url", "仅接受无查询、片段或子路径的 GitHub 仓库 HTTPS／SSH 地址。");
   const owner = match[1];
@@ -181,20 +180,19 @@ export default async function githubClone(context: Context) {
   };
   try {
     if (process.platform !== "win32") reject("unsupported-platform", "本脚本已实现的进程树终止契约仅支持 Windows 后端。");
-    if (!Array.isArray(context.inputs) || context.inputs.length !== 1 || context.inputs[0].id !== "clone_request" || !isAbsolute(context.inputs[0].path)) {
-      reject("invalid-input-bindings", "必须且只能绑定一个绝对地址输入 clone_request。");
+    const inputs = Array.isArray(context.inputs) ? context.inputs : undefined;
+    const url = inputs?.find(file => file.id === "github_url");
+    const directoryInput = inputs?.find(file => file.id === "parent_directory");
+    if (inputs?.length !== 2 || !url || !directoryInput || !isAbsolute(url.path) || !isAbsolute(directoryInput.path)) {
+      reject("invalid-input-bindings", "必须且只能绑定 github_url 和 parent_directory 两个 UTF-8 文本文件，均使用绝对地址。");
     }
     if (!Array.isArray(context.outputRule) || context.outputRule.length !== 1 || context.outputRule[0].id !== "cloned_repository") {
       reject("invalid-output-rules", "必须且只能声明输出 cloned_repository。");
     }
-    const request = await context.host("read_json", { path: context.inputs[0].path });
-    if (!request || typeof request !== "object" || Array.isArray(request) || Object.keys(request).length !== 2 || !("github_url" in request) || !("parent_directory" in request)) {
-      reject("invalid-request", "clone_request 仅接受 github_url 与 parent_directory 两个字段。");
-    }
-    const identity = repository(request.github_url);
+    const identity = repository(await context.host("read_text", { path: url.path }));
     const proxy = cloneProxy(context.proxy);
-    const parent = request.parent_directory;
-    if (typeof parent !== "string" || !isAbsolute(parent) || !/^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(parent) || /[\x00-\x1f]/.test(parent) || parent.startsWith("\\\\?\\") || parent.startsWith("\\\\.\\") || parent.split(/[\\/]/).some(part => part === "." || part === ".." || /[. ]$/.test(part)) || /:/.test(parent.slice(2))) {
+    const parent = await context.host("read_text", { path: directoryInput.path });
+    if (!isAbsolute(parent) || !/^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(parent) || /[\x00-\x1f]/.test(parent) || parent.startsWith("\\\\?\\") || parent.startsWith("\\\\.\\") || parent.split(/[\\/]/).some(part => part === "." || part === ".." || /[. ]$/.test(part)) || /:/.test(parent.slice(2))) {
       reject("invalid-parent", "parent_directory 必须是无设备前缀、路径穿越或歧义分量的绝对目录路径。");
     }
     stage = "preflight";

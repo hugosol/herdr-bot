@@ -40,7 +40,7 @@ export function createHostChannel(lines, send) {
           pending.delete(frame.operationId);
           if (frame.ok === true) operation.resolve(frame.value);
           else if (frame.ok === false && typeof frame.error?.message === 'string') {
-            operation.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code }));
+            operation.reject(Object.assign(new Error(frame.error.message), { code: frame.error.code, issues: frame.error.issues }));
           } else operation.reject(new Error('Invalid durable operation receipt'));
         } else {
           commands.push(frame);

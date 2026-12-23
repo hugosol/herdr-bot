@@ -93,7 +93,9 @@ async function existingDatabase({ expectedAgent, receiptOnly = false } = {}) {
     if (schema?.version !== CURRENT_SQLITE_SCHEMA_VERSION || !metadata) throw new StorageError('storage-incomplete');
     const native = init.nativeWorkflow || init.runtimeKind === 'native';
     const state = native ? await storedDocument(db, 'durable-workflow.state', undefined, 1) : undefined;
-    if (native && state && state.deployment?.version !== 4) throw new StorageError('workflow-incompatible');
+    if (native && state && state.deployment?.version !== 5 && !(readOnly && state.deployment?.version === 4)) {
+      throw new StorageError('workflow-incompatible');
+    }
     if (receiptOnly) return { db, state };
 
     const { conversationId: anchorId } = init;
@@ -331,6 +333,8 @@ async function run() {
     const operation = value => channel.operation(sdk.ROOT_CONVERSATION_ID, value);
     native = createNativeWorkflow(sdk, context, {
       loadMap: map => operation({ type: 'nativeLoadMap', map }),
+      prepareFiles: input => operation({ type: 'nativePrepareFiles', ...input }),
+      checkFiles: input => operation({ type: 'nativeCheckFiles', ...input }),
       resolveNode: input => operation({ type: 'nativeResolveNode', ...input }),
       startNode: input => operation({ type: 'nativeStartNode', ...input }),
       submitNode: input => operation({ type: 'nativeSubmitNode', ...input }),
@@ -528,9 +532,12 @@ async function run() {
             : action === 'approve' ? await native.approveNode(nodeAgentId, executionId, source)
             : await native.reportNode(nodeAgentId, report);
           await send({ type: 'nativeNodeResult', commandId, ok: true, value });
-        } catch {
-          await send({ type: 'nativeNodeResult', commandId, ok: false,
-            error: { code: 'native-node-refused', message: 'Native workflow refused this node operation' } });
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : '';
+          const rejection = /^(report-output-(?:unknown|duplicate)|file-unreadable):/.exec(message);
+          const error = rejection ? { code: rejection[1], message }
+            : { code: 'native-node-refused', message: 'Native workflow refused this node operation' };
+          await send({ type: 'nativeNodeResult', commandId, ok: false, error });
         }
         continue;
       }

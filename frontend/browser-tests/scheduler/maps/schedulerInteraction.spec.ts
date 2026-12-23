@@ -12,11 +12,11 @@ async function prepare() {
   const bots = path.join(server.cwd, 'meta-data', 'bots')
   fs.mkdirSync(maps, { recursive: true })
   fs.mkdirSync(bots, { recursive: true })
-  fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行、汇合与独立工作', description: 'A、B 汇合到 C；D 独立。', nodes: {
-    A: { title: '准备甲', bot_id: 'shared', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '准备乙', bot_id: 'shared', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
-    C: { title: '汇合', bot_id: 'shared', input: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
-    D: { title: '独立工作', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+  fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行、汇合与独立工作', description: 'A、B 汇合到 C；D 独立。', variables: [], nodes: {
+    A: { title: '准备甲', bot_id: 'shared', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '准备乙', bot_id: 'shared', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
+    C: { title: '汇合', bot_id: 'shared', input_message: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
+    D: { title: '独立工作', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   fs.writeFileSync(path.join(bots, 'shared.json'), JSON.stringify({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。', description: '只读能力说明。', input_rule: JSON.stringify({ inputs: { city: '目标城市。' }, outputs: { summary: '核对摘要。' } }), output_rule: '' }))
   return server
@@ -168,8 +168,8 @@ test('filtering to no matches preserves the current Map and selected node withou
 
 test('list graph and prerequisite navigation share selection and Map changes reset reading state', async ({ page }) => {
   const running = await prepare()
-  fs.writeFileSync(path.join(running.cwd, 'meta-data', 'workflow-maps', 'other.json'), JSON.stringify({ title: '另一计划', description: '', nodes: {
-    X: { title: '其他工作', bot_id: 'shared', input: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
+  fs.writeFileSync(path.join(running.cwd, 'meta-data', 'workflow-maps', 'other.json'), JSON.stringify({ title: '另一计划', description: '', variables: [], nodes: {
+    X: { title: '其他工作', bot_id: 'shared', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(running.baseURL)
   await page.getByTestId('tab-scheduler').click()

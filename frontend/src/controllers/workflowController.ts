@@ -1,12 +1,18 @@
 import type { ConsoleAgent } from './agentController'
 
+export type MapTextInputs = Record<string, string>
+
+export function isMapTextInputs(value: unknown): value is MapTextInputs {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.values(value).every(text => typeof text === 'string')
+}
+
 export type RunFileInput = { id: string; path: string }
 export type RunPreflightInput = {
   managerTaskId: string
   dock: string
   userInput: string
   fileInputs?: RunFileInput[]
-  parameters?: Record<string, Record<string, unknown>>
+  parameters?: MapTextInputs
 }
 export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'dock' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }

@@ -56,7 +56,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       { name: 'run', args: { action: 'dispatch', nodeId } },
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId, reason: 'Accept the collected file.' } },
-      { name: 'run', args: { action: 'finish', outputs } },
+      { name: 'run', args: { action: 'finish' } },
       ...(nodeId === 'worker' ? [
         { name: 'approve', args: {} },
         { name: 'report', args: { body: 'The child Map delivered the external result.', can_complete: true } },
@@ -125,9 +125,9 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
     }
     function writeMap(file: string, title: string, nodeId: string, nodeTitle: string, botId: string, input: string, managerTaskId?: string) {
-      fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', map_output_rule: { files: [{ id: 'result' }] },
-        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input, dock: 'scheduler-dock', blocked_by: [],
-          auto_approved: true, output_rule: [{ id: 'result' }], ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
+      fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
+        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input_message: input, dock: 'scheduler-dock', blocked_by: [],
+          auto_approved: true, outputs: { result: 'delivery' }, ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
     writeBot('scheduler-nested', { map_file: childMap })
     writeBot('scheduler-external', { task_id: leaf })

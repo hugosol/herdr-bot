@@ -2,7 +2,7 @@ import { useId } from 'react'
 import type { NodeDock } from '../../controllers/schedulerController'
 
 export type NodeSettingsValue = { dock: NodeDock; auto_approved: boolean; auto_close: boolean; end_node?: boolean }
-type Props = { value: NodeSettingsValue; script?: boolean; endNodeProblem?: string } & (
+type Props = { value: NodeSettingsValue; script?: boolean } & (
   { readOnly: true; disabled?: never; onChange?: never } |
   { readOnly?: false; disabled: boolean; onChange: (patch: Partial<NodeSettingsValue>) => void }
 )
@@ -14,9 +14,8 @@ export function NodeSettings(props: Props) {
   return <section aria-label="node 配置概览" className="scheduler-node-settings">
     <div className="scheduler-status-setting">
       <span className="scheduler-setting-label">end_node</span>
-      {props.readOnly ? <strong>{value.end_node ? '结束节点 · 交给用户' : '普通节点'}</strong> : <label className="scheduler-setting-choice"><input type="checkbox" aria-label="end_node" checked={value.end_node === true} disabled={props.disabled || (!value.end_node && !!props.endNodeProblem)} aria-describedby={`${id}-end-help`} onChange={event => props.onChange({ end_node: event.target.checked })} />结束节点 · 交给用户</label>}
-      <p id={`${id}-end-help`} className="scheduler-help">每个 Map 最多一个结束节点，只能绑定普通 normal Task 的 Bot（非 Map／脚本），且不能有后继。其他所有节点完成后才可派发；派发成功后由管理者显式结束 Run，不表示业务完成。无需节点报告或 complete，Agent 保持开放且可 Resume，不自动关闭。后端最终校验。</p>
-      {props.endNodeProblem && <p role="status">{props.endNodeProblem}；原配置保留，请显式修正。</p>}
+      {props.readOnly ? <strong>{value.end_node ? '结束节点 · 交给用户' : '普通节点'}</strong> : <label className="scheduler-setting-choice"><input type="checkbox" aria-label="end_node" checked={value.end_node === true} disabled={props.disabled} aria-describedby={`${id}-end-help`} onChange={event => props.onChange({ end_node: event.target.checked })} />结束节点 · 交给用户</label>}
+      <p id={`${id}-end-help`} className="scheduler-help">每个 Map 最多一个结束节点，只能绑定普通 normal Task 的 Bot（非 Map／脚本），不能有后继，也不能交付新成果。其他所有节点完成后才可派发；派发成功后由管理者显式结束 Run，不表示业务完成。无需节点报告或 complete，Agent 保持开放且可 Resume，不自动关闭。保存后可用「检查」核对。</p>
       {value.end_node && <p className="scheduler-help">成果批准／auto_close 对结束节点不适用；原值保留，取消结束节点后恢复显示。</p>}
     </div>
     {!value.end_node && <div className="scheduler-status-grid">
@@ -51,7 +50,7 @@ export function NodeSettings(props: Props) {
           <p id={`${id}-dock-help`} className="scheduler-help">填写稳定 ID，不是本机目录；保存 Map 无需先登记，启动 Run 时校验固定绑定。</p>
         </> : value.dock.input_id === undefined ? <p>dynamic · 不保存预设；每次执行必须显式指定已登记的 Dock。</p> : <>
           <label htmlFor={`${id}-dock-input`}>节点输入 ID</label><input id={`${id}-dock-input`} value={value.dock.input_id} aria-describedby={`${id}-dock-input-help`} disabled={props.disabled} onChange={event => props.onChange({ dock: { type: 'dynamic', input_id: event.target.value } })} />
-          <p id={`${id}-dock-input-help`} className="scheduler-help">填写本节点 input_rule 的 ID。派发时读取该输入 JSON 的 dock_id，不接受手动指定。</p>
+          <p id={`${id}-dock-input-help`} className="scheduler-help">填写本节点 inputs 中的输入名，不是变量 ID。派发时读取该输入文件中的 dock_id，不接受手动指定。</p>
         </>}
       </>}
     </div>

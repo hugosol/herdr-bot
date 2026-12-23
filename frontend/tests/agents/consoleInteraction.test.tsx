@@ -882,6 +882,33 @@ const nativeApproval = {
   confirmationId: 'native-delegate', title: '委派待审核', message: '将请求交给指定 Map', expiresAt: null, replaySafe: true,
 }
 
+it('preserves edited, empty and omitted Map inputs across chief approval dismissal', async () => {
+  const submissions: object[] = []
+  const user = openApp((url, init) => {
+    if (url !== base + '/alpha/confirm') return
+    const body = JSON.parse(String(init?.body))
+    submissions.push(body)
+    return Response.json({ agentId: alpha.agentId, ...body })
+  })
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, confirmations: [{ ...nativeApproval, form: {
+    inputs: [{ id: 'request', required: true }, { id: 'notes', required: false }, { id: 'omit', required: false }],
+    parameters: { request: 'old', omit: 'remove this' },
+  } }] })
+  const request = screen.getByRole('textbox', { name: /文本输入 request/ })
+  expect(request).toHaveValue('old')
+  await user.clear(request)
+  await user.type(request, ' 新要求{Enter}第二行 ')
+  await user.click(screen.getByRole('button', { name: '提供空文本 notes' }))
+  await user.click(screen.getByRole('button', { name: '不提供 omit' }))
+  await user.click(within(screen.getByRole('dialog', { name: nativeApproval.title })).getByRole('button', { name: '关闭' }))
+  await user.click(screen.getByRole('button', { name: '查看待审核操作：委派待审核' }))
+  expect(screen.getByRole('textbox', { name: /文本输入 request/ })).toHaveValue(' 新要求\n第二行 ')
+  await user.click(screen.getByRole('button', { name: '批准本次操作' }))
+  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'native-delegate', approved: true,
+    parameters: { request: ' 新要求\n第二行 ', notes: '' } }])
+})
+
 it('keeps native approval open-ended and lets Close and Escape dismiss it without refusing', async () => {
   const submissions: object[] = []
   const user = openApp((url, init) => {
@@ -1100,7 +1127,7 @@ it('shows all nine node states in frozen Map order, including undispatched nodes
   await user.click(rows[2])
   const pending = within(details).getByRole('group', { name: '节点 undispatched 的详情' })
   expect(pending).toBeVisible()
-  expect(pending).not.toHaveTextContent(/技术详情|批准|收集|输出文件/)
+  expect(pending).not.toHaveTextContent(/技术详情|批准|收集|派发输入|候选成果|节点成果/)
 })
 
 it('operates conversation branches and focus by keyboard and exposes node facts in one disclosure', async () => {
@@ -2485,14 +2512,18 @@ it.each([['finished', '已结束'], ['cancelled', '已取消']])('keeps the sele
   expect(rows()).toEqual(['节点 worker 已启动', '节点 audit 已完成'])
   emitSnapshot(alpha, { working: false, phases: [{ conversationId: 3, phase: 'tools' }],
     workflow: { calls: [parent, { ...child, status,
+    bindings: [{ id: 'document', path: 'C:\\owned\\result.txt', dockId: 'materials' }],
     outputs: [{ id: 'result', path: 'C:\\owned\\result.txt' }],
     nodes: [{ ...slow, status: 'completed', approved: 'manual', collected: true,
+      files: [{ id: 'source', path: 'C:\\owned\\result.txt' }],
       latestReportBody: '已写入交付文件。', outputs: [{ id: 'draft', path: 'C:\\owned\\draft.txt' }] }, audited] }] } })
   expect(rows()).toEqual(['节点 worker 已完成', '节点 audit 已完成'])
   expect(childCall.getByRole('heading', { name: `子流程 · ${label}` })).toBeVisible()
   expect(worker.getByText('人工批准', { exact: false })).toBeVisible()
   expect(worker.getByText('已收集', { exact: false })).toBeVisible()
   expect(worker.getByText('已写入交付文件。')).toBeVisible()
+  expect(childCall.getByRole('list', { name: '变量绑定' })).toHaveTextContent('document：C:\\owned\\result.txt · Dock：materials')
+  expect(worker.getByRole('list', { name: '派发输入' })).toHaveTextContent('source：C:\\owned\\result.txt')
   expect(worker.getByText('draft：C:\\owned\\draft.txt')).toBeVisible()
   expect(worker.queryByText('result：C:\\owned\\result.txt')).not.toBeInTheDocument()
   expect(childCall.getByText('result：C:\\owned\\result.txt')).toBeVisible()

@@ -27,8 +27,10 @@ test('selected creation Map is visible with only a textual business request', as
     expect(readMap.ok()).toBe(true)
     const definition = await readMap.json()
     expect(definition.title).toBe('创建map')
-    expect(definition.map_input_rule).toBeUndefined()
-    expect(definition.map_output_rule.files.map((file: { id: string }) => file.id)).toEqual(['created_map'])
+    expect(definition.inputs).toEqual({})
+    expect(definition.outputs).toEqual({ created_map: 'created_map' })
+    expect(definition.nodes.optimize_map.inputs.outline).toBe(definition.nodes.outline.outputs.outline)
+    expect(definition.nodes.optimize_map.blocked_by).toEqual(['generate_map'])
 
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()

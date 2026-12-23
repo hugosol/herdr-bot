@@ -5,8 +5,8 @@ import { MapGraph } from '../../src/scheduler/maps/MapGraph'
 import { map } from '../support/unorderedMap'
 
 it('distinguishes manual approval from automatic defaults and leaves end-node approval inapplicable', () => {
-  const ordinary = { title: 'Automatic', bot_id: '', input: '', dock: '', blocked_by: [] }
-  render(<MapGraph map={{ title: 'Approval', description: '', nodes: {
+  const ordinary = { title: 'Automatic', bot_id: '', input_message: '', dock: '', blocked_by: [] }
+  render(<MapGraph map={{ title: 'Approval', description: '', variables: [], nodes: {
     automatic: ordinary,
     manual: { ...ordinary, title: 'Manual', auto_approved: false },
     end: { ...ordinary, title: 'End', auto_approved: false, end_node: true },

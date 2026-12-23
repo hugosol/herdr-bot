@@ -21,7 +21,7 @@ W1 生成、W2 消费的 UTF-8 Markdown 需求交接文件，内容遵循「Bot 
 
 ## created_bot
 
-按同目录上一级 create-bot-v2.json 的 map_output_rule 中 created_bot 声明生成身份文件，指向本次实际创建的 Bot。身份文件用于定位，当前配置按该 ID 从服务读取。
+按交接要求生成 created_bot 身份文件，指向本次实际创建的 Bot。身份文件用于定位，当前配置按该 ID 从服务读取。
 
 ## 材料写入授权
 

@@ -38,11 +38,11 @@ function NodeCounts({ nodes }: { nodes: WorkflowNode[] }) {
   </>
 }
 
-function WorkflowOutputs({ outputs, title }: { outputs: WorkflowCall['outputs']; title: string }) {
-  if (!outputs?.length) return null
+function WorkflowFiles({ files, title }: { files: WorkflowCall['outputs']; title: string }) {
+  if (!files?.length) return null
   return <div className="map-outputs">
     <strong>{title}</strong>
-    <ul aria-label="输出">{outputs.map(output => <li key={output.id}>{output.id}：{output.path}</li>)}</ul>
+    <ul aria-label={title}>{files.map(file => <li key={file.id}>{file.id}：{file.path}{file.dockId && ` · Dock：${file.dockId}`}</li>)}</ul>
   </div>
 }
 
@@ -85,7 +85,8 @@ function NodeDetails({ node, duplicate, seen, location }: {
       </div>
       {expanded && execution?.kind === 'script' && attemptId && <ScriptOutput attemptId={attemptId} known node />}
       {latestReportBody && <div className="map-report"><strong>最新报告</strong><p>{latestReportBody}</p></div>}
-      <WorkflowOutputs outputs={outputs} title="输出文件" />
+      <WorkflowFiles files={node.files} title="派发输入" />
+      <WorkflowFiles files={outputs} title={status === 'completed' ? '节点成果' : '候选成果'} />
       <dl>
         {name !== nodeId && <><dt>nodeId</dt><dd>{nodeId}</dd></>}
         {attemptId && <><dt>attemptId</dt><dd>{attemptId}</dd></>}
@@ -159,6 +160,7 @@ function CallDetails({ call, readings, branches, disabled, onFocus, location }: 
         {call.parentCallId && <><dt>parentCallId</dt><dd>{call.parentCallId}</dd></>}
       </dl>
     </details>
+    <WorkflowFiles files={call.bindings} title="变量绑定" />
     {call.nodes.map(node => {
       const child = node.attemptId ? branches.get(node.attemptId)?.call : undefined
       return <div className="map-node-row" key={node.nodeId}>
@@ -171,6 +173,6 @@ function CallDetails({ call, readings, branches, disabled, onFocus, location }: 
         </button>}
       </div>
     })}
-    <WorkflowOutputs outputs={call.outputs} title="最终输出" />
+    <WorkflowFiles files={call.outputs} title="最终输出" />
   </section>
 }

@@ -2,6 +2,8 @@
 
 > **退役范围**：旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*`、`/api/workflow/runs*` 以及 `workflow_dispatch`／`workflow_start` 测试目标已删除。本页中这些命令和场景仅作历史参考，不再可执行；当前覆盖使用 `cargo test --test pi_durable`、`--test chief_delegation native_durable`、`--test chief_entry`、`--test tasks` 及 `frontend` 测试套件。
 
+旧版 Map 的来源规则、参数文件、全量输入确认和手填结束地址也只用于解释历史记录。下文凡依赖这些约定或已删除目标的验收步骤，都不能用于当前发布验收。当前 [Map 文件交接验收](../workflow-runtime.md#文件变量交接验收)使用独立临时目录和 pi-durable 管理者。核对定义、HTTP、文件和原生调用，不能把旧记录转换为新格式或重放业务。
+
 黑盒验收代码已迁至独立项目 `pi-argonauts-tester`。按所用 shell 设置 `$TESTER` 和 `$BOT`，分别指向验证项目与本次被测产品 worktree 的绝对路径。两个项目不必相邻。
 
 在 PowerShell 中，相对的 `CARGO_TARGET_DIR` 从 `$BOT` 解析。未设置时使用 `$BOT/backend/target`。
@@ -271,6 +273,8 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-trigger-native `
 
 ### Map Trigger 的管理者与 Run（H2／H6）
 
+> 下列组合针对退役的 Pi 和 OMP manager。当前 [Trigger 发起配置](../../meta-data/docs/usage.md#trigger-发起-map-run)使用 pi-durable manager。用 `file_inputs` 和 `parameters` 分别保存公开文件与文本输入，重载后核对实际派发文件。
+
 组合逐格执行：Herdr TUI × OMP、Herdr TUI × Pi、Herdr App/core × OMP、Herdr App/core × Pi。沿用 [H1](#启动-trigger-发起独立-task-agenth1) 的实际安装版本、隔离 HOME／agent 配置／历史、数值回环 provider 与所属进程清理要求。每格只操作独占宿主、后端、定义、目录和进程。选择不同轮次标记；没有对应原生证据的格保留未验证。
 
 1. 在本格创建管理者 Dock `trigger-map-work`、Task 默认 Dock `trigger-map-default`、材料 Dock `trigger-map-materials` 和备用 Dock `trigger-map-backup`；实际目录名与 Dock ID 对应。用宿主原生界面准备名称恰为 `trigger-map-work` 的本机 Workspace 或 Space。记录原生容器身份与布局；不把默认容器当作 Map 管理者位置。在材料 Dock 写 `brief.txt`，保留带格标记的原始字节。
@@ -492,7 +496,7 @@ cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch rust_crea
 
 ## 创建map 发布回归
 
-使用 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch selected_flow::` 检查发布定义与隔离执行；页面检查使用 `npm --prefix frontend run test:browser:build -- selectedFlow.spec.ts --workers=1`。这两层检查不证明真实模型行为或现场切换完成。
+检查 `plan_workflow.json` 的间接前置依赖。`optimize_map` 应能取得 `outline`，并原地修订 `generate_map` 交付的 `map`。核对同一实际地址和修改后的内容，确认不为这份文件建立第二个绑定。另核对 `handoff` 和 `created_map`，公开身份文件应由 `finish` 按名称交付。旧 `workflow_dispatch selected_flow::` 不属于当前入口。
 
 ## 创建流程夹具回归
 
@@ -620,7 +624,9 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-node-approval-fail
 
 ### 发布 V2 双宿主原生与页面专项（P34／P35 V2）
 
-以下是旧版嵌套 V2 的验收入口和取证口径，不适用于当前选择性迁移。旧父图 `create-task-v2.json` 未迁移，其当前接线不代表独立 `create-bot-v2.json` 的新接口；旧专项的源定义、材料和原生证据均不能证明当前 [V2 契约](../../meta-data/workflow-maps/create-bot-v2/materials.md)。当前 V2 须以独立图实际运行取证；父层专项需待上游迁移，核实明确提供的动态需求与新身份文件的消费。
+当前 [V2 契约](../../meta-data/workflow-maps/create-bot-v2/materials.md)须分别核对独立调用和父子调用。`create-bot-v2.json` 复用同一 `request` 文件并交付 `created_bot`。`create-task-v2.json` 和 `create-task-script-type.json` 各交付自己的身份文件，并选择子 Map 的 `created_bot`。核对实际文件、服务读回身份、子层 `finish` 和父层 `complete`，不能用旧专项的证据替代。
+
+以下命令、批准材料和取证口径只适用于旧版嵌套 V2。
 
 复现旧版时，从参与的 Pi-Argonauts worktree 根运行：
 
@@ -973,6 +979,8 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-workflow-nesting-f
 证据目录必须不存在，由 runner 独占创建；HOME/APPDATA/XDG/原生存储、命名 Herdr、定义和运行目录全部隔离，页面使用独立 Chrome profile，后端只绑定动态数值回环并关闭 mDNS。持续消费 stdout/stderr，正常与失败均停止并等待所属进程；原始错误与清理错误分别保留，清理失败仍非零。保留 browser 请求与确认截图、原始 HTTP/模型请求结果、原生历史、文件原字节、只读运行事实和逐项结论；删除带凭据的临时 models.json。专用 fail-closed CLI 回归：设置 `WORKFLOW_HANDOFF_TOOLKIT=$TOOLKIT_WT` 后运行 `python "$TESTER/scripts/accept-workflow-nesting-files.test.py"`；它不证明真实消费。
 
 ## 文件交接真实角色自动验收
+
+> 本节保留旧版角色工具和宿主的取证方法，不作为文件变量协议的执行入口。当前验收见[文件变量交接验收](../workflow-runtime.md#文件变量交接验收)。
 
 `python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-workflow-file-handoff --scenario roles` 是独立的跨仓入口，加载指定 toolkit worktree 的实际角色源码及当前 Pi-Argonauts worktree 构建的后端。它不使用确定响应服务替代真实业务模型，也不修改用户部署。当前真实模型链路仅支持 Windows / Herdr / **Pi** 和 OpenAI-compatible chat-completions 服务；结果不外推为 OMP 真实模型通过。参数保真、严格 report 校验和真实后端落盘另由入口内调用的 `tests/harness-dock/node-report-contract.test.ts` 同时覆盖 OMP/Pi；该 dock 使用受控 provider/Herdr，不能充当模型职责遵从证据。
 

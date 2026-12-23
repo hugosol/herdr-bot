@@ -24,6 +24,13 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     fs.mkdirSync(maps, { recursive: true })
     fs.mkdirSync(bots, { recursive: true })
     fs.copyFileSync(path.join(release, 'tasks.json'), server.storageFile)
+    const suite = 'codebase-exploration-omp'
+    const suiteRoot = path.join(path.dirname(server.configPath), 'meta-data', 'suites', suite)
+    fs.mkdirSync(suiteRoot, { recursive: true })
+    for (const file of ['suite.json', 'tasks.json']) {
+      fs.copyFileSync(path.join(release, 'suites', suite, file), path.join(suiteRoot, file))
+    }
+    await server.restart()
     fs.copyFileSync(path.join(release, 'workflow-maps', mapFile), path.join(maps, mapFile))
     for (const { file } of stages) fs.copyFileSync(path.join(release, 'bots', file), path.join(bots, file))
 
@@ -32,20 +39,17 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     const map = await response.json()
     record.maps = { [mapFile]: map }
     const shippedMap = JSON.parse(fs.readFileSync(path.join(release, 'workflow-maps', mapFile), 'utf8'))
-    // MapRule serializes an omitted description as an empty string.
-    shippedMap.map_output_rule.description ??= ''
     expect(map).toEqual(shippedMap)
-    expect(map.map_input_rule.files).toMatchObject([{ id: 'request', required: true }])
-    expect(map.map_output_rule.files).toMatchObject([{ id: 'created_bot' }])
+    expect(map.inputs).toEqual({ request: { variable: 'request', mode: 'file', required: true } })
+    expect(map.outputs).toEqual({ created_bot: 'created_bot' })
     expect(Object.keys(map.nodes).sort()).toEqual(stages.map(stage => stage.node))
-    const original = { type: 'run', id: 'request', run_file_ref: 'request' }
     expect(map.nodes.align_requirements).toMatchObject({
-      blocked_by: [], input_rule: [original], output_rule: [{ id: 'bot_requirements' }],
+      blocked_by: [], inputs: { request: 'request' }, outputs: { bot_requirements: 'bot_requirements' },
     })
     expect(map.nodes.design_and_create).toMatchObject({
       blocked_by: ['align_requirements'],
-      input_rule: [original, { type: 'node', id: 'bot_requirements', source_node_ref: 'align_requirements', node_output_ref: 'bot_requirements' }],
-      output_rule: [{ id: 'created_bot' }],
+      inputs: { request: 'request', bot_requirements: 'bot_requirements' },
+      outputs: { created_bot: 'created_bot' },
     })
 
     await page.goto(server.baseURL)
@@ -61,7 +65,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       expect(definition).toMatchObject({ bot_id: bot, auto_approved: false, end_node: false })
       await nodes.getByRole('button', { name: `${definition.title} ${node}`, exact: true }).click()
       await expect(details.getByText(bot, { exact: true })).toBeVisible()
-      for (const rule of ['input_rule', 'output_rule']) {
+      for (const rule of ['inputs', 'outputs']) {
         const region = details.getByRole('region', { name: rule, exact: true })
         expect(JSON.parse(await region.locator('pre').innerText())).toEqual(definition[rule])
       }

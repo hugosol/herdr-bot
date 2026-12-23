@@ -2,7 +2,7 @@
 
 创建 V1、修订 Bot 能力摘要及独立 Agent 共用本契约。先读“三种材料，直接交给消费者”，再按当前职责读取：基线生产者读“目标核实与基线生产”；编写者读“共同基线消费”和“四字段编写与表达优化”；优化者读“共同基线消费”和“表达优化”；保存者读“一次合法保存与失败核实”。要求文件时另读“文件与独立 Agent”。各阶段只执行自身步骤。
 
-指南面向规划者，不会自动注入执行 Agent；执行所需章节由 Task 或本次 input 明确指向，独立 Agent 同样适用。跨 Bot、Task、Map/node 与关联资料重整提示词前，读取[提示词信息归属与 DRY](prompt-information-ownership.md)。显式选择创建 V2 时使用 [V2 专用材料契约](../workflow-maps/create-bot-v2/materials.md)，不使用本页的 baseline／text／handoff 协议。
+指南面向规划者，不会自动注入执行 Agent；执行所需章节由 Task 或本次节点输入消息明确指向，独立 Agent 同样适用。跨 Bot、Task、Map/node 与关联资料重整提示词前，读取[提示词信息归属与 DRY](prompt-information-ownership.md)。显式选择创建 V2 时使用 [V2 专用材料契约](../workflow-maps/create-bot-v2/materials.md)，不使用本页的 baseline／text／handoff 协议。
 
 ## 创建分支 v1：可校验表示与空白创建
 
@@ -27,13 +27,13 @@ V1 request 不接受 `authorization`、`confirmation`、`approved` 或其他批�
 {"schema_version":1,"kind":"request","target":{"type":"task","task_id":"normal-1"},"bot":{"id":"review-bot","name":"审阅"},"requirements":"只读审阅","constraints":["不执行目标"],"non_goals":[],"resource_limits":[]}
 ```
 
-`target.configuration` 来自公开 GET 的完整 Task 或 Map，保留实际存在的可选字段及所有 node 规则，不以创建请求、摘要或空图代替。共享 Map 材料格式使用 `map_input_rule`／`map_output_rule`；不以旧顶层字段或内部节点推断公开接口。精确形状见 Schema 的 `task_configuration` 和 `map_configuration`。引用调查与预检仍用公开接口，不把全部间接依赖复制进 baseline。
+`target.configuration` 来自公开 GET 的完整 Task 或 Map，保留实际存在的可选字段及所有 node 规则，不以创建请求、摘要或空图代替。Map 快照保留 `variables`、公开 `inputs` 和 `outputs` 以及节点本地映射，不根据名称推断交付关系。精确形状见 Schema 的 `task_configuration` 和 `map_configuration`。引用调查与预检仍用公开接口，不把全部间接依赖复制进 baseline。
 
 创建前目标必须真实存在且类型正确；合法空白创建只新增 Bot 一次，唯一绑定与四字段为空不能由流程到达推断。创建后完整重读 Bot、真实 revision 与目标，核对后才交付 baseline。配置或材料失败时保存可得真实效果，不自动删除已创建对象。
 
 ### 脚本空白创建的材料落点与隔离实例
 
-`create-blank-bot.ts` 只接受命名 `request` 和可选参考 `materials` 输入；不沿参考内容寻找隐藏参数，也不从 node.input 补项。输出必须声明 `baseline` 和 `handoff`。材料实际新建在本 Run 的 `<manager dock>/.manager-dock/.workflow/<run ID>/<execution ID>/baseline.json` 与 `handoff.json`，沿用现有文件协调、祖先／junction 检查及 create-only 发布；不覆盖已有文件。仅完整读回成功的文件进入所属 execution 的报告 outputs，没有第二份输出登记表。
+`create-blank-bot.ts` 只接受命名 `request` 和可选参考 `materials` 输入；不沿参考内容寻找隐藏参数，也不从 `node.input_message` 补项。输出必须声明 `baseline` 和 `handoff`。材料实际新建在本 Run 的 `context.outputDirectory/baseline.json` 与 `handoff.json`，沿用现有文件协调、祖先／junction 检查及 create-only 发布；不覆盖已有文件。仅完整读回成功的文件进入所属 execution 的报告 outputs，没有第二份输出登记表。
 
 创建拒绝时核对原目录、配置与文件没有被改写，不生成成功材料。写后目标读回失败仍保留真实写入事实；已有同名材料或材料不可写时不覆盖，也不回滚已创建 Bot。复现入口见 [TypeScript 空白创建回归](../../docs/agents/testing.md#typescript-空白创建公开-http文件回归)。
 
@@ -42,16 +42,16 @@ V1 request 不接受 `authorization`、`confirmation`、`approved` 或其他批�
 - 字段 handoff 使用 `$defs.guide_handoff`：必填 kind=`handoff`、stage=`guide`、bot_id、target（无 configuration 的唯一定位）、field（when／description／input_rule／output_rule）、sources、constraints、unverified。它只供编写与表达优化说明来源及语义限制，不含批准凭据、正文、完整配置或 revision.original，不是保存的必需输入。
 - `sources` 是非空 `{binding_id,direction,role}` 数组；direction 是本次生产者的 input／output，role 是 request／materials／baseline／text／handoff，binding_id 是已声明的本地命名绑定 ID。同方向 ID 不重复。它只记来源／用途，消费者**不沿索引寻址**。编写者记 baseline 输入和最终 text 输出；优化者另记收到的 text／handoff，记录新的 text 输出。
 - V1 不生产或消费 `authorization`、`confirmation`、`approved`、`text_sha256`、`save_authorized` 或 `confirmation_evidence` 等人类批准凭据；未知字段直接拒绝，无旧输入兼容。成果批准属于本次 execution，与合法保存的数据一致性检查独立。修订与 V2 的业务确认和交付以各自契约为准，同样使用四字段 Bot 格式。
-- 最终保存只接受五个唯一命名输入：`baseline`、`when_text`、`description_text`、`input_rule_text`、`output_rule_text`。四份正文分别原样写入 Bot 的 when、description、input_rule、output_rule。命名绑定就是字段归属，不从文件名、正文语义、邻居文件、handoff 或 node.input 猜归属／生成正文；缺失、重复、未知绑定均拒绝，不接受旧式字段或额外交接。纯正文允许任意合法 UTF-8（含空串），保存端不猜测其业务语义。canComplete 或成果批准不替代业务数据正确性核对。
+- 最终保存只接受五个唯一命名输入：`baseline`、`when_text`、`description_text`、`input_rule_text`、`output_rule_text`。四份正文分别原样写入 Bot 的 when、description、input_rule、output_rule。命名绑定就是字段归属，不从文件名、正文语义、邻居文件、handoff 或 `node.input_message` 猜归属／生成正文；缺失、重复、未知绑定均拒绝，不接受旧式字段或额外交接。纯正文允许任意合法 UTF-8（含空串），保存端不猜测其业务语义。canComplete 或成果批准不替代业务数据正确性核对。
 - 保存时重读当前 Bot、revision 和完整目标，与同一 baseline 精确比较；保留所有非目标字段及唯一绑定。一次合法保存汇总四段原样 text，禁止分次保存、自动合并或绕过运行禁写。写后完整读回 Bot、真实新 revision 与未变目标；四字段须逐字等于最终 text，非目标须逐项等于 baseline。
 - `saved` 使用 `$defs.saved`：kind=`saved`，必填完整 bot、真实新 revision、完整 target（含 configuration），**不是**仅 Bot ID、响应摘要或候选。输出 ID 仍是 saved。
 - 创建／最终保存另交 `$defs.result_handoff`：kind=`handoff`，stage=`created`／`saved`，bot_id、target、sources、checks（bot_read_back=true、target_unchanged=true）、unverified（字符串数组）均必填。created 和 saved 阶段均不含 confirmation_evidence 或其他凭据。创建 sources 记 request 及实际参考；保存 sources 只记 baseline 和四份正文。输出 ID 仍是 handoff，不复制完整 Bot／Task／Map、baseline 或四段正文。失败和部分效果写入 execution.failure／报告，不伪造成功 checks 或成功材料。
 
 ### 合并保存的运行与部分生效边界
 
-`save-bot-guides.ts` 是用户可维护的 TS 业务脚本，不创建 Agent，也不调用通用替换者。材料在本 Run 的 `<manager dock>/.manager-dock/.workflow/<run ID>/<execution ID>/saved.json` 和 `handoff.json` 安全新建，使用与空白创建相同的文件协调、祖先／链接检查、create-only 发布和完整读回；仅实际可读文件登记到当前 execution 的 outputs。保存不消费字段 handoff，不要求批准凭据或正文批准 digest；其严格五项命名输入和真实 baseline／revision／目标检查不能由批准事实代替。
+`save-bot-guides.ts` 是用户可维护的 TS 业务脚本，不创建 Agent，也不调用通用替换者。材料在本 Run 的 `context.outputDirectory/saved.json` 和 `handoff.json` 安全新建，使用与空白创建相同的文件协调、祖先／链接检查、create-only 发布和完整读回；仅实际可读文件登记到当前 execution 的 outputs。保存不消费字段 handoff，不要求批准凭据或正文批准 digest；其严格五项命名输入和真实 baseline／revision／目标检查不能由批准事实代替。
 
-配置合法保存成功后，如果 saved 或 handoff 的新建／读回失败，报告 `canComplete=false`，保留 write／readBack 的实际结果、原错误和已成功的命名输出；不删除已保存配置、不覆盖碰撞材料，也不更新原 baseline。重跑仍使用原 baseline 时会因 revision 已变化而报 `revision-conflict`，即使四段正文相同。要继续需核实新的有效基线，并遵守运行时 fail／retry 的独立门禁。成功报告也只表示可交接，仍由 manager 经原工具 complete，再从显式 saved／handoff 输出 ID 安排下游。
+配置合法保存成功后，如果 saved 或 handoff 的新建／读回失败，报告 `canComplete=false`，保留 write／readBack 的实际结果、原错误和已成功的命名输出；不删除已保存配置、不覆盖碰撞材料，也不更新原 baseline。重跑仍使用原 baseline 时会因 revision 已变化而报 `revision-conflict`，即使四段正文相同。要继续需核实新的有效基线，并遵守运行时 fail／retry 的独立门禁。成功报告也只表示可交接，仍由 manager 经原工具 complete，一次性绑定 saved 和 handoff 对应的变量后，下游才能使用。
 
 ### 格式以外的校验与独立反例
 
@@ -84,7 +84,7 @@ JSON Schema 负责字段形状，不会访问服务、验证 revision.original �
 
 `baseline`、`text`、`handoff` 是材料角色，具体 input/output ID 由调用接口明确声明；多字段可用 `when_text` 等本地 ID 区分。handoff 不复制完整正文、Bot／Task／Map 配置或共同基线，不承担隐式寻址。其来源索引仅供追踪：消费者已取得所需材料，不沿索引寻找未声明文件。最终保存的完整对象另交付 `saved`，不塞入 handoff。
 
-workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线和所属 text／handoff，在 `node.input` 中说明字段、材料用途、授权及额外验收；`blocked_by` 只表达前置依赖。嵌套 Map 通过命名输入显式传入，不能借父 Agent 或依赖边继承材料。独立 Agent 直接提供这些材料的正文或可读绝对路径和用途；同一共同基线只提供一次，无须用户抄写完整配置。
+每个消费节点都在 `inputs` 中把本地名映射到共同基线和所属 text／handoff 的变量，在 `node.input_message` 中说明字段、材料用途、授权及额外验收；`blocked_by` 只表达前置依赖。嵌套 Map 通过命名输入显式传入，不能借父 Agent 或依赖边继承材料。独立 Agent 直接提供这些材料的正文或可读绝对路径和用途；同一共同基线只提供一次，无须用户抄写完整配置。
 
 编写者消费 baseline，交付 text＋handoff；创建案例的表达优化者消费同一 baseline、所属 text＋handoff，交付新 text＋handoff；修订案例由编写者在同一 Agent 内完成表达整理和确认，不额外安排表达优化。最终保存者消费同一 baseline 和四组最终 text＋handoff，原样汇总一次保存。正文调整使既有确认失效时，回到受影响语义的确认，不自行扩大意图。
 
@@ -95,7 +95,7 @@ workflow 的每个必要消费者都在 `input_rule` 中直接引用共同基线
 目标定位只需提供真实 Bot ID 或明确要绑定的目标（normal Task ID／Map 文件名）、本次业务需求和可选参考材料。核实者自行经公开接口读取完整配置，不要求用户代抄。Task 型与 Map 型目标二选一；不改绑、不改目标配置、不以能力描述代替已实现能力。
 
 1. 读取 `meta-data/docs/scheduler.md` 的 Bot 查询、编辑、revision 与保存契约，Task 型另读 `meta-data/docs/usage.md` 的 Task 规则；使用本次明确的服务位置。
-2. 读取完整 Bot 目录，处理影响目标判断的目录问题；已有 Bot 通过 `POST /api/scheduler/bots/edit` 获取完整 content 与真实 revision。Task 型读取 `GET /api/tasks/{URL编码ID}` 的 task，核实 normal、职责、输入输出及环境；Map 型读取 `GET /api/scheduler/maps/{URL编码文件名}`，核实完整定义、命名输入、节点能力、交付、资源及限制。Map 引用和指南不证明可运行，必要时继续只读调查相关定义。
+2. 读取完整 Bot 目录，处理影响目标判断的目录问题；已有 Bot 通过 `POST /api/scheduler/bots/edit` 获取完整 content 与真实 revision。Task 型读取 `GET /api/tasks/{URL编码ID}` 的 task，核实 normal、职责、输入输出及环境；Map 型读取 `GET /api/scheduler/maps/{URL编码文件名}`，核实完整定义、命名输入、节点能力、交付、资源及限制。Map 引用和指南不证明可运行，必要时通过获准访问的 `POST /api/scheduler/maps/{URL编码文件名}/check` 检查引用，再只读调查相关定义。
 3. 比较本次意图、授权、已有确认与真实目标；身份、目标类型、绑定、基线或职责冲突未解决时，集中澄清或阻塞。未知事实自行调查，业务取舍由用户确认。
 4. 创建空白 Bot 时，明确创建委托即授权；名称／ID 缺省按目标身份生成安全稳定值，冲突则停止。仅创建绑定该目标且四字段摘要严格为 `""` 的新 Bot，不复用或覆盖已有对象。完整读回 Bot，并重读目标确认未变，再以创建后的真实 revision 形成 baseline。
 5. 修订已有 Bot 时，以完整现状、真实 revision、目标配置和允许修订的四个字段范围形成单份 baseline；无需先修改 Task 或 Map。保持所有仍有效的确认、非目标、资源与权限限制。

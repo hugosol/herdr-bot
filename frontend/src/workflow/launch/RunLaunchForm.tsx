@@ -74,7 +74,8 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
   }
 
   function correction(issue: PreflightIssue) {
-    if (issue.target === 'run-input') return <button type="button" onClick={() => document.getElementById(`run-file-input-${issue.inputId}`)?.focus()}>修正文件输入 {issue.inputId}</button>
+    const input = issue.target === 'run-input' && declarations.find(item => item.id === issue.inputId)
+    if (input) return <button type="button" onClick={() => document.getElementById(`run-${input.mode}-input-${input.id}`)?.focus()}>修正{input.mode === 'file' ? '文件' : '文本'}输入 {input.id}</button>
     if (issue.taskId) return <>
       <button type="button" onClick={() => onTask(issue.taskId)}>修正 Task {issue.taskId}</button>
       {issue.botId && <button type="button" onClick={() => onBot(issue.botId!)}>修正 Bot {issue.botId}</button>}
@@ -97,10 +98,10 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
       else window.location.hash = `workflow/${encodeURIComponent(result.runId)}`
     }} />}
     <h3>发起 Map · {file}</h3>
-    <p>预启动只复制 Map 并保存当前选项，可留空。发起流程先显示确认预览，批准后自动预启动并执行；管理者按所选 Task 的 harness 启动。</p>
+    <p>校验和预览不会创建材料。未提供的输入使用默认值；缺少必需输入时，管理者须在派发相关节点前补交。</p>
     <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} docks={docks} loading={loading} busy={busy}
       requirements={requirements} prefix="run" manageTasks={() => onTask()} manageDocks={onDocks} />
-    <RunFileFields declarations={declarations} disabled={busy} prefix="run"
+    <RunFileFields declarations={declarations} disabled={busy} prefix="run" docks={docks} dockFor={() => input.dock}
       pathFor={id => input.fileInputs?.find(binding => binding.id === id)?.path ?? ''}
       onPath={(id, path) => change({ fileInputs: [
         ...(input.fileInputs ?? []).filter(binding => binding.id !== id),

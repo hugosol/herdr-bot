@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { registerMapWorker } from './nativeMapWorker'
 import { selectAgentOption } from '../../support/ui'
 
 const agentsPath = '/api/agents/console'
@@ -69,8 +70,8 @@ test('native candidate approval survives page and execution reopen without a sec
     fs.writeFileSync(path.join(bots, 'approval-map.json'), JSON.stringify({ id: 'approval-map', name: 'Approval Map', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'approval.json' }))
     fs.writeFileSync(path.join(maps, 'approval.json'), JSON.stringify({
-      title: 'Approval fixture', description: '', nodes: { worker: {
-        title: 'Unused worker', bot_id: 'not-loaded', input: '', dock: 'native-dock', blocked_by: [], auto_approved: false,
+      title: 'Approval fixture', description: '', variables: [], nodes: { worker: {
+        title: 'Unused worker', bot_id: 'native-fixture', input_message: '', dock: 'native-dock', blocked_by: [], auto_approved: false,
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -80,6 +81,7 @@ test('native candidate approval survives page and execution reopen without a sec
     await server.restart()
     const dockReply = await page.request.post(relay.baseURL + '/api/docks', { data: { id: 'native-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
+    await registerMapWorker(page.request, relay.baseURL, bots)
     const managerReply = await page.request.post(relay.baseURL + '/api/tasks', { data: {
       name: 'Native approval manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',

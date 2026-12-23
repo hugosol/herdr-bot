@@ -8,10 +8,10 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
 const normal = { id: 'normal', name: '正常能力说明', visible: true, when: '需要核对材料时', description: '仅整理差异，不执行工作', input_rule: JSON.stringify({ inputs: { source: '待核对的文本' }, outputs: { report: '差异报告说明' } }), output_rule: '' }
-const plan = { title: 'Bot 问题隔离计划', description: '', nodes: {
-  A: { title: '问题工作', bot_id: 'problem', input: JSON.stringify({ target: '原始参数' }), dock: 'unregistered-dock', blocked_by: [] },
-  B: { title: '正常工作', bot_id: 'normal', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] },
-  C: { title: '独立工作', bot_id: 'normal', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+const plan = { title: 'Bot 问题隔离计划', description: '', variables: [], nodes: {
+  A: { title: '问题工作', bot_id: 'problem', input_message: JSON.stringify({ target: '原始参数' }), dock: 'unregistered-dock', blocked_by: [] },
+  B: { title: '正常工作', bot_id: 'normal', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] },
+  C: { title: '独立工作', bot_id: 'normal', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
 } }
 
 async function prepare() {

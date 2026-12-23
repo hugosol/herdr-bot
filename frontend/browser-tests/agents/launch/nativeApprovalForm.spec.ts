@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { expectDraftAfterDoubleEscape, selectAgentOption } from '../../support/ui'
+import { registerMapWorker } from './nativeMapWorker'
 
 const agentsPath = '/api/agents/console'
 
@@ -28,7 +29,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     const delegate = lastUser !== -1 && !messages.slice(lastUser + 1).some(message => message.role === 'tool')
     const delta = delegate ? { role: 'assistant', tool_calls: [{ index: 0, id: 'delegate-' + captured.length, type: 'function',
       function: { name: 'chief_delegate', arguments: JSON.stringify({ botId: 'form-map', dockId: 'form-dock',
-        input: 'Owned form acceptance.', materials: [], managerTaskId, parameters: { request: { text: 'original' } } }) } }] }
+        input: 'Owned form acceptance.', materials: [], managerTaskId, parameters: { request: 'original' } }) } }] }
       : { role: 'assistant', content: '已处理本次请求。' }
     const frame = (value: object, reason: string | null) => 'data: ' + JSON.stringify({ id: 'native-form', object: 'chat.completion.chunk',
       created: 1, model: 'mechanical', choices: [{ index: 0, delta: value, finish_reason: reason }] }) + '\n\n'
@@ -51,10 +52,10 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     fs.writeFileSync(path.join(bots, 'form-map.json'), JSON.stringify({ id: 'form-map', name: 'Form Map', visible: true,
       when: '', description: '', input_rule: '', output_rule: '', map_file: 'form-map.json' }))
     fs.writeFileSync(path.join(maps, 'form-map.json'), JSON.stringify({
-      title: 'Form fixture', description: '', map_input_rule: { files: [{ id: 'request', required: true, parameters: 'json',
-        schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false } }] },
+      title: 'Form fixture', description: '', variables: [{ id: 'brief' }],
+      inputs: { request: { variable: 'brief', mode: 'text', required: true } },
       nodes: { worker: {
-        title: 'Unused worker', bot_id: 'not-loaded', input: '', dock: 'form-dock', blocked_by: [], auto_approved: false,
+        title: 'Unused worker', bot_id: 'native-fixture', input_message: '', inputs: { source: 'brief' }, dock: 'form-dock', blocked_by: [], auto_approved: false,
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -64,6 +65,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await server.restart()
     const dockReply = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'form-dock', path: dock } })
     expect(dockReply.ok(), await dockReply.text()).toBe(true)
+    await registerMapWorker(page.request, server.baseURL, bots)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native form manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
@@ -104,13 +106,20 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-FORM-CHIEF-2')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
-    await page.getByLabel('request text').fill('edited')
-    await expectDraftAfterDoubleEscape(page.getByLabel('request text'), 'edited')
+    const request = page.getByRole('textbox', { name: /文本输入 request/ })
+    await expect(request).toHaveValue('original')
+    await request.fill('edited')
+    await expectDraftAfterDoubleEscape(request, 'edited')
     const confirming = page.waitForRequest(request => request.url() === agentUrl + '/confirm' && request.method() === 'POST')
     await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
     const confirmation = await confirming
-    expect(confirmation.postDataJSON()).toMatchObject({ parameters: { request: { text: 'edited' } } })
+    expect(confirmation.postDataJSON()).toMatchObject({ parameters: { request: 'edited' } })
     await expect.poll(async () => (await (await page.request.get(agentUrl)).json()).confirmations).toEqual([])
+    await expect.poll(async () => {
+      const state = await (await page.request.get(agentUrl)).json()
+      const file = state.workflow.calls[0]?.bindings.find((binding: { id: string }) => binding.id === 'brief')
+      return file && fs.readFileSync(file.path, 'utf8')
+    }).toBe('edited')
   } finally {
     await server.cleanup()
     await provider.close()

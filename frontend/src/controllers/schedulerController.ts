@@ -1,13 +1,47 @@
 import type { BotRevision } from './botController'
 
-type MapFileRule = { id: string; description?: string }
-export type MapParameterProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
-export type MapParameterSchema = { type: 'object'; properties: Record<string, MapParameterProperty>; required?: string[]; additionalProperties?: boolean }
-export type MapFileInput = MapFileRule & { required: boolean; parameters?: 'json' | 'text'; schema?: MapParameterSchema }
-type MapRule<File> = { description?: string; files?: File[] }
+type MapVariable = {
+  id: string
+  description?: string
+  default?: { path: string; dock_id?: string } | { text: string }
+}
+type MapInput = { variable: string; mode: 'file' | 'text'; required: boolean }
+export type MapFileInput = MapInput & { id: string; description?: string }
 type MapLaunchDefaults = { default_manager_task_id?: string; default_dock?: string }
-type MapRules = MapLaunchDefaults & { map_input_rule?: MapRule<MapFileInput>; map_output_rule?: MapRule<MapFileRule> }
+type MapRules = MapLaunchDefaults & {
+  variables: MapVariable[]
+  inputs?: Record<string, MapInput>
+  outputs?: Record<string, string>
+}
 type MapRulesDraft = MapRules & { revision: BotRevision }
+export type NodeDock = string | { type: 'dynamic'; input_id?: string }
+export type MapNode = {
+  title: string
+  bot_id: string
+  manager_task_id?: string
+  input_message: string
+  skill_args?: string
+  inputs?: Record<string, string>
+  outputs?: Record<string, string>
+  dock: NodeDock
+  blocked_by: string[]
+  auto_approved?: boolean
+  auto_close?: boolean
+  end_node?: boolean
+}
+export type WorkflowMap = MapRules & {
+  group?: string | null
+  title: string
+  description: string
+  nodes: Record<string, MapNode>
+}
+
+export function mapFileInputs(map: WorkflowMap): MapFileInput[] {
+  const inputs = Object.entries(map.inputs ?? {})
+  if (!inputs.length) return []
+  const descriptions = new Map(map.variables.map(variable => [variable.id, variable.description]))
+  return inputs.map(([id, input]) => ({ id, ...input, description: descriptions.get(input.variable) }))
+}
 
 /** Only a membership-only write may advance an open draft's optimistic revision. */
 export function groupOnlyRevision(previous: BotRevision | null, next: BotRevision): boolean {
@@ -24,7 +58,27 @@ export function groupOnlyRevision(previous: BotRevision | null, next: BotRevisio
   } catch { return false }
 }
 
-async function writeDefinition(url: string, payload: unknown, valid: (value: unknown) => boolean, label: string): Promise<unknown> {
+// JSON.parse silently keeps the last binding. Check keys in the validated source
+// before switching to form mode or serializing a draft with its separate settings.
+export function parseDefinitionJson(source: string, label: string): unknown {
+  let value: unknown
+  try { value = JSON.parse(source) }
+  catch (error) { throw new Error(`${label} JSON 解析失败：${error instanceof Error ? error.message : '格式无效'}`) }
+  const objects: Set<string>[] = []
+  for (const [token, literal, colon] of source.matchAll(/("(?:[^"\\]|\\.)*")\s*(:?)|[{}]/g)) {
+    if (token === '{') objects.push(new Set())
+    else if (token === '}') objects.pop()
+    else if (colon) {
+      const keys = objects[objects.length - 1]
+      const name: string = JSON.parse(literal)
+      if (keys.has(name)) throw new Error(`${label} JSON 键重复：${name}`)
+      keys.add(name)
+    }
+  }
+  return value
+}
+
+async function writeDefinition<T>(url: string, payload: unknown, valid: (value: unknown) => value is T, label: string): Promise<T> {
   let response: Response
   let value: unknown
   try {
@@ -41,112 +95,111 @@ async function writeDefinition(url: string, payload: unknown, valid: (value: unk
   return value
 }
 
-function isInputRule(value: unknown): value is InputRule[] {
-  return Array.isArray(value) && new Set(value.map(rule => rule?.id)).size === value.length && value.every(rule =>
-    typeof rule === 'object' && rule !== null && !Array.isArray(rule) && typeof rule.id === 'string' &&
-    (rule.type === 'file' ? typeof rule.path === 'string' && (!('dock_id' in rule) || typeof rule.dock_id === 'string') && Object.keys(rule).every(key => ['id', 'type', 'path', 'dock_id'].includes(key))
-      : rule.type === 'run' ? typeof rule.run_file_ref === 'string' && Object.keys(rule).every(key => ['id', 'type', 'run_file_ref'].includes(key))
-      : rule.type === 'node' && typeof rule.source_node_ref === 'string' && typeof rule.node_output_ref === 'string' && Object.keys(rule).every(key => ['id', 'type', 'source_node_ref', 'node_output_ref'].includes(key))))
+function onlyFields<K extends string>(value: unknown, fields: readonly K[]): value is Partial<Record<K, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).every(key => fields.includes(key as K))
 }
 
-function isOutputRule(value: unknown): value is OutputRule[] {
-  return Array.isArray(value) && new Set(value.map(rule => rule?.id)).size === value.length && value.every(rule =>
-    typeof rule === 'object' && rule !== null && !Array.isArray(rule) && typeof rule.id === 'string' && Object.keys(rule).every(key => key === 'id'))
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.trim() === value
 }
 
-function isParameterSchema(value: unknown): value is MapParameterSchema {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const schema = value as Record<string, unknown>
-  if (Object.keys(schema).some(key => !['type', 'properties', 'required', 'additionalProperties'].includes(key))) return false
-  if (schema.type !== 'object' || !schema.properties || typeof schema.properties !== 'object' || Array.isArray(schema.properties)) return false
-  const properties = schema.properties as Record<string, unknown>
-  for (const [name, property] of Object.entries(properties)) {
-    if (!name.trim() || !property || typeof property !== 'object' || Array.isArray(property)) return false
-    const field = property as Record<string, unknown>
-    if (Object.keys(field).some(key => !['type', 'description', 'minLength'].includes(key))) return false
-    if (!['string', 'number', 'integer', 'boolean'].includes(String(field.type))) return false
-    if ('description' in field && typeof field.description !== 'string') return false
-    if ('minLength' in field && (typeof field.minLength !== 'number' || !Number.isSafeInteger(field.minLength) || field.minLength < 0 || field.type !== 'string')) return false
-  }
-  if ('required' in schema) {
-    if (!Array.isArray(schema.required) || !schema.required.every(item => typeof item === 'string' && item.trim().length > 0 && item in properties)) return false
-    if (new Set(schema.required).size !== schema.required.length) return false
-  }
-  return !('additionalProperties' in schema) || typeof schema.additionalProperties === 'boolean'
+function stringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(id => typeof id === 'string')
 }
 
-function isMapRule(value: unknown, input: boolean): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => key !== 'description' && key !== 'files')) return false
-  if ('description' in value && typeof value.description !== 'string') return false
-  if (!('files' in value)) return true
-  const files = value.files
-  const ids = new Set<string>()
-  return Array.isArray(files) && files.every(file => {
-    if (!file || typeof file !== 'object' || Array.isArray(file) || typeof file.id !== 'string' || !file.id.trim() || ids.has(file.id)) return false
-    ids.add(file.id)
-    return (!('description' in file) || typeof file.description === 'string') && (!input || typeof file.required === 'boolean') &&
-      (!('parameters' in file) || (input && (file.parameters === 'json' || file.parameters === 'text'))) &&
-      (!('schema' in file) || (input && file.parameters === 'json' && isParameterSchema(file.schema))) &&
-      Object.keys(file).every(key => key === 'id' || key === 'description' || (input && (key === 'required' || key === 'parameters' || key === 'schema')))
-  })
+function bindings(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.entries(value).every(([name, variable]) => isName(name) && isName(variable))
 }
 
-function hasValidMapRules(value: object): boolean {
-  return !('input_requirements' in value) && !('input_files' in value) &&
-    (!('default_manager_task_id' in value) || typeof value.default_manager_task_id === 'string') &&
-    (!('default_dock' in value) || typeof value.default_dock === 'string') &&
-    (!('map_input_rule' in value) || isMapRule(value.map_input_rule, true)) &&
-    (!('map_output_rule' in value) || isMapRule(value.map_output_rule, false))
+function isVariable(value: unknown): boolean {
+  if (!onlyFields(value, ['id', 'description', 'default']) || !isName(value.id) || ('description' in value && typeof value.description !== 'string')) return false
+  if (!('default' in value)) return true
+  const initial = value.default
+  if (onlyFields(initial, ['text'])) return typeof initial.text === 'string'
+  return onlyFields(initial, ['path', 'dock_id']) && typeof initial.path === 'string' && (!('dock_id' in initial) || typeof initial.dock_id === 'string')
 }
 
-export function nodeDockProblem(dock: unknown, inputRule: unknown): string | null {
+const ruleKeys = ['variables', 'inputs', 'outputs', 'default_manager_task_id', 'default_dock']
+function hasMapRules(value: Record<string, unknown>): boolean {
+  return Array.isArray(value.variables) && value.variables.every(isVariable) &&
+    (!('default_manager_task_id' in value) || isName(value.default_manager_task_id)) &&
+    (!('default_dock' in value) || isName(value.default_dock)) &&
+    (!('inputs' in value) || (typeof value.inputs === 'object' && value.inputs !== null && !Array.isArray(value.inputs) && Object.entries(value.inputs).every(([id, input]) =>
+      isName(id) && onlyFields(input, ['variable', 'mode', 'required']) && isName(input.variable) && (input.mode === 'file' || input.mode === 'text') &&
+      typeof input.required === 'boolean'))) &&
+    (!('outputs' in value) || bindings(value.outputs))
+}
+
+export function nodeDockProblem(dock: unknown): string | null {
   if (typeof dock === 'string') return null
-  if (typeof dock !== 'object' || dock === null || Array.isArray(dock) || !('type' in dock) || dock.type !== 'dynamic' || Object.keys(dock).some(key => key !== 'type' && key !== 'input_id')) {
+  if (!onlyFields(dock, ['type', 'input_id']) || dock.type !== 'dynamic') {
     return 'Dock 必须是固定 ID、手动动态 Dock 或输入驱动的动态 Dock。'
   }
-  if (!('input_id' in dock)) return null
-  const id = dock.input_id
-  if (typeof id !== 'string' || !id.trim()) return '请填写动态 Dock 的节点输入 ID。'
-  if (!Array.isArray(inputRule) || !inputRule.some(rule => rule && typeof rule === 'object' && rule.id === id)) {
-    return '动态 Dock 的节点输入 ID 必须存在于本节点的 input_rule。'
-  }
-  return null
+  return 'input_id' in dock && !isName(dock.input_id) ? '请填写动态 Dock 的节点输入 ID。' : null
 }
 
+const nodeKeys = ['title', 'bot_id', 'manager_task_id', 'input_message', 'skill_args', 'inputs', 'outputs', 'dock', 'blocked_by', 'auto_approved', 'auto_close', 'end_node']
+function isNode(node: unknown): boolean {
+  return onlyFields(node, nodeKeys) &&
+    typeof node.title === 'string' && typeof node.bot_id === 'string' && typeof node.input_message === 'string' &&
+    (!('manager_task_id' in node) || typeof node.manager_task_id === 'string') && (!('skill_args' in node) || typeof node.skill_args === 'string') &&
+    (!('inputs' in node) || bindings(node.inputs)) && (!('outputs' in node) || bindings(node.outputs)) &&
+    !nodeDockProblem(node.dock) && stringList(node.blocked_by) &&
+    ['auto_approved', 'auto_close', 'end_node'].every(key => !(key in node) || typeof node[key] === 'boolean')
+}
+
+const mapKeys = [...ruleKeys, 'title', 'group', 'description', 'nodes']
 function isMap(value: unknown): value is WorkflowMap {
-  return typeof value === 'object' && value !== null && (!('group' in value) || value.group == null || (typeof value.group === 'string' && value.group.length > 0 && value.group.trim() === value.group)) && 'title' in value && typeof value.title === 'string' &&
-    hasValidMapRules(value) &&
-    'description' in value && typeof value.description === 'string' && 'nodes' in value && typeof value.nodes === 'object' && value.nodes !== null && !Array.isArray(value.nodes) &&
-    Object.values(value.nodes).every(node => node && typeof node.title === 'string' && typeof node.bot_id === 'string' && typeof node.input === 'string' && (!('end_node' in node) || typeof node.end_node === 'boolean') && !('inputs' in node) && (!('input_rule' in node) || isInputRule(node.input_rule)) && (!('output_rule' in node) || isOutputRule(node.output_rule)) && !nodeDockProblem(node.dock, node.input_rule) && Array.isArray(node.blocked_by) && node.blocked_by.every((id: unknown) => typeof id === 'string'))
+  return onlyFields(value, mapKeys) && hasMapRules(value) &&
+    (!('group' in value) || isName(value.group)) && typeof value.title === 'string' && typeof value.description === 'string' &&
+    typeof value.nodes === 'object' && value.nodes !== null && !Array.isArray(value.nodes) &&
+    Object.entries(value.nodes).every(([name, node]) => isName(name) && isNode(node))
+}
+
+export type MapIssue = {
+  code: string
+  severity: 'error' | 'warning'
+  target: string
+  callChain?: string[]
+  message: string
+  suggestion?: string
+  file?: string
+  nodeId?: string
+  botId?: string
+  taskId?: string
+  inputId?: string
+  outputId?: string
+  variableId?: string
+  sources?: string[]
+}
+export type MapCheckResult = { valid: boolean; issues: MapIssue[] }
+
+function isMapIssue(issue: unknown): issue is MapIssue {
+  if (typeof issue !== 'object' || issue === null || Array.isArray(issue)) return false
+  const item = issue as Partial<MapIssue>
+  return (item.severity === 'error' || item.severity === 'warning') &&
+    typeof item.code === 'string' && typeof item.target === 'string' && (!('callChain' in item) || stringList(item.callChain)) &&
+    typeof item.message === 'string' && (!('suggestion' in item) || typeof item.suggestion === 'string') &&
+    (['file', 'nodeId', 'botId', 'taskId', 'inputId', 'outputId', 'variableId'] as const).every(key => !(key in item) || typeof item[key] === 'string') &&
+    (!('sources' in item) || stringList(item.sources))
+}
+
+export async function checkMap(file: string): Promise<MapCheckResult> {
+  const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/check`, { method: 'POST' })
+  const value = await response.json()
+  if (!response.ok) throw new Error(value?.message ?? `Map 检查失败：HTTP ${response.status}`)
+  if (typeof value?.valid !== 'boolean' || !Array.isArray(value.issues) || !value.issues.every(isMapIssue)) throw new Error('Map 检查响应无效。')
+  return value
 }
 
 function isCatalog(value: unknown): value is MapCatalog {
-  return typeof value === 'object' && value !== null && 'files' in value && Array.isArray(value.files) && value.files.every(name => typeof name === 'string') &&
-    (!('groups' in value) || (typeof value.groups === 'object' && value.groups !== null && !Array.isArray(value.groups) && Object.values(value.groups).every(group => typeof group === 'string' && group.length > 0 && group.trim() === group))) &&
+  return onlyFields(value, ['files', 'groups', 'titles']) && stringList(value.files) &&
+    (!('groups' in value) || (typeof value.groups === 'object' && value.groups !== null && !Array.isArray(value.groups) && Object.values(value.groups).every(isName))) &&
     (!('titles' in value) || (typeof value.titles === 'object' && value.titles !== null && !Array.isArray(value.titles) && Object.values(value.titles).every(title => typeof title === 'string')))
 }
 
 export async function deleteMap(file: string): Promise<MapCatalog> {
-  return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/delete`, {}, isCatalog, 'Map 删除') as MapCatalog
-}
-
-export type InputRule = { id: string; type: 'file'; path: string; dock_id?: string } | { id: string; type: 'node'; source_node_ref: string; node_output_ref: string } | { id: string; type: 'run'; run_file_ref: string }
-export type OutputRule = { id: string }
-
-export type NodeDock = string | { type: 'dynamic'; input_id?: never } | { type: 'dynamic'; input_id: string }
-
-export type MapNode = {
-  title: string
-  bot_id: string
-  manager_task_id?: string
-  input: string
-  input_rule?: InputRule[]
-  output_rule?: OutputRule[]
-  dock: NodeDock
-  blocked_by: string[]
-  auto_approved?: boolean
-  auto_close?: boolean
-  end_node?: boolean
+  return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/delete`, {}, isCatalog, 'Map 删除')
 }
 
 export async function loadNodeDraft(file: string, id: string | null): Promise<{ id: string; content: string; revision: BotRevision; create: boolean }> {
@@ -160,7 +213,7 @@ export async function loadNodeDraft(file: string, id: string | null): Promise<{ 
 }
 
 export async function saveNode(file: string, draft: { id: string; content: string; revision: BotRevision | null; create: boolean }): Promise<WorkflowMap> {
-  return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/save`, draft, isMap, 'node 保存') as WorkflowMap
+  return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/save`, draft, isMap, 'node 保存')
 }
 
 export async function checkNodeDeletion(file: string, id: string): Promise<{ id: string; revision: BotRevision }> {
@@ -173,19 +226,19 @@ export async function checkNodeDeletion(file: string, id: string): Promise<{ id:
 }
 
 export async function deleteNode(file: string, target: { id: string; revision: BotRevision }): Promise<WorkflowMap> {
-  return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/delete`, target, isMap, 'node 删除') as WorkflowMap
+  return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/nodes/delete`, target, isMap, 'node 删除')
 }
 
 export async function loadMapRules(file: string): Promise<MapRulesDraft> {
   const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`)
   const value = await response.json()
   if (!response.ok) throw new Error(value?.message ?? `Map 公开规则读取失败：HTTP ${response.status}`)
-  if (!value || typeof value !== 'object' || !hasValidMapRules(value) || typeof value.revision?.file !== 'string' || typeof value.revision?.original !== 'string') throw new Error('Map 公开规则响应无效。')
+  if (!value || !hasMapRules(value) || Object.keys(value).some(key => key !== 'revision' && !ruleKeys.includes(key)) || typeof value.revision?.file !== 'string' || typeof value.revision?.original !== 'string') throw new Error('Map 公开规则响应无效。')
   return value
 }
 
-export async function saveMapRules(file: string, draft: MapLaunchDefaults & { map_input_rule?: unknown; map_output_rule?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
-  return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`, draft, isMap, 'Map 公开规则保存') as WorkflowMap
+export async function saveMapRules(file: string, draft: MapLaunchDefaults & { variables: unknown; inputs?: unknown; outputs?: unknown; revision: BotRevision }): Promise<WorkflowMap> {
+  return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/inputs`, draft, isMap, 'Map 公开规则保存')
 }
 
 export async function loadMapTitle(file: string): Promise<{ title: string; revision: BotRevision }> {
@@ -197,14 +250,7 @@ export async function loadMapTitle(file: string): Promise<{ title: string; revis
 }
 
 export async function saveMapTitle(file: string, draft: { title: string; revision: BotRevision }): Promise<WorkflowMap> {
-  return await writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/title`, draft, isMap, 'Map 名称保存') as WorkflowMap
-}
-
-export type WorkflowMap = MapRules & {
-  group?: string | null
-  title: string
-  description: string
-  nodes: Record<string, MapNode>
+  return writeDefinition(`/api/scheduler/maps/${encodeURIComponent(file)}/title`, draft, isMap, 'Map 名称保存')
 }
 
 export async function loadMap(name: string, signal?: AbortSignal): Promise<WorkflowMap> {

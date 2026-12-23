@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { registerMapWorker } from './nativeMapWorker'
 import { activate, expectDialogInsideViewport, scrollToDialogAction, selectAgentOption } from '../../support/ui'
 
 type Observation = {
@@ -63,7 +64,7 @@ async function runHandoff(page: Page, info: TestInfo, mode: 'desktop' | 'recover
       { name: 'collect', args: {} },
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId: 'worker', reason: 'Accepted approved worker report.' } },
-      { name: 'run', args: { action: 'finish', outputs } },
+      { name: 'run', args: { action: 'finish' } },
       { name: 'approve', args: {} },
       { name: 'report', args: { body: 'Nested Map delivered the approved result.', can_complete: true } },
     ]
@@ -71,7 +72,7 @@ async function runHandoff(page: Page, info: TestInfo, mode: 'desktop' | 'recover
       { name: 'run', args: { action: 'dispatch', nodeId: 'nested' } },
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId: 'nested', reason: 'Accepted nested handoff.' } },
-      { name: 'run', args: { action: 'finish', outputs } },
+      { name: 'run', args: { action: 'finish' } },
     ]
     const resultReceived = users.some(text => text.startsWith('Workflow result:'))
     const command = resultReceived ? undefined : commands[count]
@@ -166,9 +167,9 @@ export function createNativeWorkflow(sdk, context, options) {
       id: 'inner', name: 'Inner Map', when: '', description: '', input_rule: '', output_rule: '', map_file: 'inner.json',
     }))
     fs.writeFileSync(path.join(maps, 'inner.json'), JSON.stringify({
-      title: 'Inner', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { worker: {
-        title: 'Native fixture leaf', bot_id: 'native-fixture', input: 'Write ' + artifact, dock: 'native-handoff',
-        blocked_by: [], auto_approved: false, output_rule: [{ id: 'result' }],
+      title: 'Inner', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' }, nodes: { worker: {
+        title: 'Native fixture leaf', bot_id: 'native-fixture', input_message: 'Write ' + artifact, dock: 'native-handoff',
+        blocked_by: [], auto_approved: false, outputs: { result: 'delivery' },
       } },
     }))
     fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "native-model"\nlabel = "Native tracer"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["off"] }\n')
@@ -178,6 +179,7 @@ export function createNativeWorkflow(sdk, context, options) {
     await server.restart()
     const registered = await page.request.post(server.baseURL + '/api/docks', { data: { id: 'native-handoff', path: dock } })
     expect(registered.ok(), await registered.text()).toBe(true)
+    await registerMapWorker(page.request, server.baseURL, bots)
     const managerReply = await page.request.post(server.baseURL + '/api/tasks', { data: {
       name: 'Native handoff manager', taskType: 'manager', harness: 'pi-durable',
       model: 'native-model', thinking: 'off', skill: null, prompt: '',
@@ -185,9 +187,9 @@ export function createNativeWorkflow(sdk, context, options) {
     expect(managerReply.ok(), await managerReply.text()).toBe(true)
     managerTaskId = (await managerReply.json()).tasks.find((task: { name: string }) => task.name === 'Native handoff manager').id
     fs.writeFileSync(path.join(maps, 'outer.json'), JSON.stringify({
-      title: 'Outer', description: '', map_output_rule: { files: [{ id: 'result' }] }, nodes: { nested: {
-        title: 'Nested', bot_id: 'inner', manager_task_id: managerTaskId, input: '', dock: 'native-handoff', blocked_by: [],
-        auto_approved: true, output_rule: [{ id: 'result' }],
+      title: 'Outer', description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' }, nodes: { nested: {
+        title: 'Nested', bot_id: 'inner', manager_task_id: managerTaskId, input_message: '', dock: 'native-handoff', blocked_by: [],
+        auto_approved: true, outputs: { result: 'delivery' },
       } },
     }))
     const task = await page.request.post(server.baseURL + '/api/tasks', { data: {
@@ -365,7 +367,10 @@ export function createNativeWorkflow(sdk, context, options) {
     }
     await expect(details.getByRole('heading', { name: 'inner.json · 已结束' })).toBeVisible()
     if (touch) await expect(drawer.getByRole('button', { name: '切换至半屏' })).toBeVisible()
-    await activate(details.getByLabel('节点 Native fixture leaf worker 已完成', { exact: true }), touch)
+    await expect(details.getByRole('list', { name: '变量绑定' })).toContainText(`delivery：${artifact}`)
+    await expect(details.getByRole('list', { name: '最终输出' })).toContainText(`result：${artifact}`)
+    // The SDK-native leaf has no external target title. Its frozen ID survives the definition edit.
+    await activate(details.getByLabel('节点 worker 已完成', { exact: true }), touch)
     const worker = details.getByRole('group', { name: '节点 worker 的详情' })
     await expect(worker).toContainText('人工批准')
     await expect(worker).toContainText('已收集')

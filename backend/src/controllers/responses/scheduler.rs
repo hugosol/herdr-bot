@@ -8,8 +8,8 @@ impl IntoResponse for HttpError<DirectoryError> {
         let error = self.0;
         let status = match error.code {
             "map-input-invalid" | "map-title-invalid" | "group-invalid" |
-            "node-map-input-unknown" | "node-map-output-unknown" => StatusCode::BAD_REQUEST,
-            "map-conflict" | "bot-conflict" | "script-policy-invalid" => StatusCode::CONFLICT,
+            "node-invalid" => StatusCode::BAD_REQUEST,
+            "map-conflict" | "bot-conflict" | "node-conflict" | "node-referenced" => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(serde_json::json!({"code": error.code, "message": error.message}))).into_response()

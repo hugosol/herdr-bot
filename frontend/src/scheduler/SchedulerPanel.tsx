@@ -4,6 +4,7 @@ import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { NierButton } from '../app/NierButton'
 import { VisibilityFilter, WorkbenchHeading } from '../app/Workbench'
 import { useSchedulerEditor } from './useSchedulerEditor'
+import { MapCheck } from './maps/MapCheck'
 import { MapGraph } from './maps/MapGraph'
 import { orderedMapNodeIds } from './maps/mapNodeOrder'
 import { MapNodeDetails } from './maps/MapNodeDetails'
@@ -15,7 +16,7 @@ import { MapRulesEditor, MapRulesSummary } from './maps/MapRulesEditor'
 import { EditableTitle } from '../app/EditableTitle'
 import { fetchTasks, type TaskResult } from '../controllers/taskController'
 import { loadBotDraft, saveBot, type Bot } from '../controllers/botController'
-import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
+import { loadMapTitle, mapFileInputs, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
 
@@ -211,7 +212,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     {draft.kind === 'Bot' && <label>Bot ID<input value={draft.id} readOnly={!draft.create} disabled={editingBusy} onChange={(event) => editDraft({ id: event.target.value })} /></label>}
     {draft.kind === 'node' && map && draft.settings && <MapNodeDetails key={`${draft.file}:${draft.initialId}`} map={map} nodeId={draft.id} catalog={bots.kind === 'ready' ? bots : undefined} onSelect={selectRelatedNode} edit={{ content: draft.content, settings: draft.settings, create: draft.create, disabled: editingBusy, onContentChange: content => editDraft({ content }), onSettingsChange: settings => editDraft({ settings }), onIdChange: id => editDraft({ id }) }} />}
     <details className="scheduler-format-help"><summary>字段格式与保存约束</summary><p>内容不含顶层 id；身份由独立 ID 决定。保存期间请勿用外部编辑器修改定义。</p>
-    <p>{draft.kind === 'node' ? 'node ID 独立填写；dock、auto_approved、auto_close 使用独立控件，不放入内容 JSON。其余字段保持原格式 JSON：必填 title、bot_id、字符串 input 和 blocked_by。可选 input_rule 数组填写 {id:"输入 ID",type:"file",path:"relative/file.txt",dock_id:"namespace/name"}（dock_id 可省略，默认使用本次 Run 的管理者 Dock，不使用 node dock；path 必须为 / 分隔的相对路径，不可越界） 或 {id:"输入 ID",type:"node",source_node_ref:"来源 ID",node_output_ref:"输出 ID"}，或 {id:"本地 ID",type:"run",run_file_ref:"本 Map 声明的输入 ID"}（仅本次 Run，不接受 run_id；未提供的可选项不生成地址）。实际文件在启动／派发时须存在且可读；output_rule 数组填写 {id:"输出 ID"}。各数组内 ID 唯一；输出 ID 不是文件名。调用子 Map 时，本地输入 ID 和所需输出 ID 必须由子 Map 公开规则同名声明；不填写子图内部 node 或输出 ID。输入引用不增加 blocked_by。允许暂未登记的 Bot 或 Dock；来源 node 和其声明的 output_rule ID 必须存在，同图依赖必须存在且无环。' : 'Bot 必须填写 name、when、description、input_rule、output_rule；四个说明字段允许空文本。可未绑定，或只填写 task_id（普通 normal Task）、map_file（Map 文件名）与 script（scripts 目录内相对 .ts 路径）之一，三者互斥。Map 型调用节点填写 manager_task_id（manager Task）；Bot 不固化 manager。脚本使用命名文件材料，node.input 可为空，不绑定普通 Task 或 manager Task；仅允许自动批准、成功后自动报告、无自动关闭。不复制 Task、Map 或 Agent。'} 不支持 schema_version 或旧格式字段。</p></details>
+    <p>{draft.kind === 'node' ? 'node ID 独立填写。dock、auto_approved、auto_close、end_node 使用独立控件。内容 JSON 必填 title、bot_id、input_message（字符串，可为空）和 blocked_by（前置节点 ID 数组）。inputs 把本地输入名映射到变量，例如 {"draft":"document"}。outputs 把新成果名映射到变量，例如 {"summary":"review_summary"}。原地修改无需再声明成果。子 Map 使用它的公开名。文件交接不改变 blocked_by。保存后可点击「检查」核对变量与依赖。' : 'Bot 必须填写 name、when、description、input_rule、output_rule；四个说明字段允许空文本。可未绑定，或只填写 task_id（普通 normal Task）、map_file（Map 文件名）与 script（scripts 目录内相对 .ts 路径）之一，三者互斥。Map 型调用节点填写 manager_task_id（manager Task）；Bot 不固化 manager。脚本使用命名文件材料，node.input_message 可为空，不绑定普通 Task 或 manager Task；仅允许自动批准、成功后自动报告、无自动关闭。不复制 Task、Map 或 Agent。'} 不支持 schema_version 或旧格式字段。</p></details>
     {draft.kind === 'Bot' && <BotTargetSelect content={draft.content} disabled={editingBusy} onChange={content => editDraft({ content })} />}
     {draft.kind === 'Bot' && <><label htmlFor="definition-content-json">Bot 内容 JSON</label><textarea id="definition-content-json" aria-label="Bot 内容 JSON" spellCheck={false} value={draft.content} disabled={editingBusy} onChange={(event) => editDraft({ content: event.target.value })} /></>}
     <div className="scheduler-actions work-actions">
@@ -311,15 +312,16 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
           {!draft && <NierButton variant="primary" className="scheduler-execution-button" aria-expanded={launchOpen} aria-controls="scheduler-run-launch" disabled={editingBusy || rulesOpen} onClick={() => { setLaunchOpen(true); setRulesOpen(false) }}>开始</NierButton>}
           {map && <GroupButton name={map.title} group={map.group} names={listing.kind === 'ready' ? Object.values(listing.groups ?? {}) : []} disabled={editingBusy} onSave={group => changeGroup('maps', file, group)} />}
           {!draft && <>
+          {!editingBusy && !rulesOpen && <MapCheck key={file} file={file} />}
           {map && <>
             <NierButton disabled={editingBusy} onClick={() => void beginEdit(null, 'node')}>新增 node</NierButton>
-            <NierButton disabled={editingBusy || rulesOpen} onClick={() => { setRulesOpen(true); setLaunchOpen(false) }}>编辑 Map 公开规则</NierButton>
+            <NierButton className="scheduler-rules-button" disabled={editingBusy || rulesOpen} onClick={() => { setRulesOpen(true); setLaunchOpen(false) }}>编辑 Map 公开规则</NierButton>
           </>}
           <NierButton variant="danger" className="work-delete" disabled={editingBusy || deletingMap} onClick={requestMapDeletion}>删除 Map</NierButton>
           </>}
         </div>}
         {rulesOpen && file && !botView && !draft && <MapRulesEditor key={file} file={file} onClose={() => setRulesOpen(false)} onSaved={() => { setRulesOpen(false); refreshAll() }} />}
-        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onConsoleLaunched={onConsoleLaunched} declarations={map?.map_input_rule?.files} requirements={map?.map_input_rule?.description}
+        {launchOpen && file && <div id="scheduler-run-launch" hidden={botView || draft !== null}><RunLaunchForm key={file} file={file} onConsoleLaunched={onConsoleLaunched} declarations={map ? mapFileInputs(map) : undefined} requirements={map?.description}
           defaultManagerTaskId={map?.default_manager_task_id} defaultDock={map?.default_dock} active={active && !botView && !draft}
           onClose={() => { setLaunchOpen(false); void returnToMap() }}
           onNode={(id) => { selectNode(id); void beginEdit(id, 'node') }}
@@ -334,7 +336,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
             {file && <div className="scheduler-map-association">{associatedBot(file)}</div>}
             <p className="scheduler-text scheduler-map-description">{map.description}</p>
             <span className="scheduler-badge">静态定义</span>
-            {!rulesOpen && <MapRulesSummary input={map.map_input_rule} output={map.map_output_rule} />}
+            {!rulesOpen && <MapRulesSummary map={map} />}
           </header>
           <MapGraph map={map} selectedId={selectedId} onSelect={selectNode} botProblems={botProblems} />
           <div className="scheduler-reading">
@@ -348,7 +350,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
                 <button type="button" className="work-option" ref={(element) => { if (element) nodeButtons.current.set(id, element); else nodeButtons.current.delete(id) }}
                   aria-label={`${node.title} ${id}`} aria-pressed={selectedId === id} onClick={() => selectNode(id)}>
                   <span className="scheduler-node-id">{id}</span><span className="scheduler-node-summary"><strong>{node.title}</strong>
-                    <span>{node.blocked_by.length === 0 ? '无前置依赖' : `前置：${node.blocked_by.map((parent) => `${map.nodes[parent].title} · ${parent}`).join('、')}`}</span>
+                    <span>{node.blocked_by.length === 0 ? '无前置依赖' : `前置：${node.blocked_by.map((parent) => Object.hasOwn(map.nodes, parent) ? `${map.nodes[parent].title} · ${parent}` : `${parent}（不存在）`).join('、')}`}</span>
                     <span>bot_id：{node.bot_id}</span>{botProblems[id] && <span className="scheduler-node-warning">{botProblems[id]}</span>}
                   </span><span aria-hidden="true">→</span>
                 </button>

@@ -29,7 +29,9 @@ Start a Pi or OMP session in Herdr App or Herdr TUI. Use **agent** to see which 
 
 ### Run a routine on demand or on a schedule
 
-Combine TypeScript scripts and agent sessions into a workflow you can launch in one go. The [GitHub repository exploration Map](./meta-data/workflow-maps/github-repository-exploration.json) uses scripts to make a shallow clone over SSH and register the directory. It then opens an OMP session in that repository so you can ask questions.
+Combine TypeScript scripts and agent sessions into a workflow you can launch in one go. The [GitHub repository exploration Map](./meta-data/workflow-maps/github-repository-exploration.json) uses scripts to make a shallow clone over SSH and register the directory. In **scheduler**, choose **检查** to check the Map and its child Maps without starting a run. Enter the GitHub URL (`github_url`) and parent directory (`parent_directory`) as separate text inputs. After the scripts finish, the Map opens an OMP session in the repository so you can ask questions.
+
+[Map variables](./meta-data/docs/scheduler.md#map-公开输入与输出规则) refer to files. Steps can use different local names for the same file. To edit it in place, pass it as an input. To keep the original, save a second file and report it as a new output.
 
 Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Bot or send a message at startup, at a specific time, or on a cron schedule. The included [startup rule](./meta-data/triggers.json) asks Pi to compare this month's GitHub Trending list with your local repositories. It lists what's missing without cloning anything. The example rules are off by default.
 

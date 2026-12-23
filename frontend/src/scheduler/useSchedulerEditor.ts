@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NodeSettingsValue } from './maps/NodeSettings'
 import { listBots, loadBotDraft, saveBot, checkBotDelete, deleteBot, updateBotGroup, type BotRevision, type BotCatalog } from '../controllers/botController'
-import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeDockProblem, type WorkflowMap, type MapCatalog, type NodeDock } from '../controllers/schedulerController'
+import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeDockProblem, parseDefinitionJson, type WorkflowMap, type MapCatalog, type NodeDock } from '../controllers/schedulerController'
 
 type Listing = { kind: 'loading' } | ({ kind: 'ready' } & MapCatalog) | { kind: 'error'; message: string }
 type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap } | { kind: 'error'; message: string }
@@ -11,7 +11,7 @@ function dockChanged(dock: NodeDock | undefined, initial: NodeDock | undefined) 
   if (typeof dock === 'string' || typeof initial === 'string') return dock !== initial
   return dock?.type !== initial?.type || dock?.input_id !== initial?.input_id
 }
-const draftChanged = (draft: Draft) => draft.id !== draft.initialId || draft.content !== draft.initialContent || dockChanged(draft.settings?.dock, draft.initialSettings?.dock) || draft.settings?.auto_approved !== draft.initialSettings?.auto_approved || draft.settings?.auto_close !== draft.initialSettings?.auto_close
+const draftChanged = (draft: Draft) => draft.id !== draft.initialId || draft.content !== draft.initialContent || dockChanged(draft.settings?.dock, draft.initialSettings?.dock) || draft.settings?.auto_approved !== draft.initialSettings?.auto_approved || draft.settings?.auto_close !== draft.initialSettings?.auto_close || draft.settings?.end_node !== draft.initialSettings?.end_node
 type State = { listing: Listing; bots: Bots; file: string | null; preview: Preview | null; selectedId: string | null; botId: string | null; draft: Draft | null; editingBusy: boolean; editError: string | null; returnProblem: string | null; deleteMapTarget: string | null; deletingMap: boolean; deleteMapError: string | null }
 const message = (error: unknown) => error instanceof Error ? error.message : '读取或修改失败。'
 
@@ -151,7 +151,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     const draft = current.current.draft
     if (!draft) return
     await operation(async valid => {
-      const value: unknown = JSON.parse(draft.content)
+      const value: unknown = draft.kind === 'node' ? parseDefinitionJson(draft.content, 'node') : JSON.parse(draft.content)
       if (typeof value === 'object' && value !== null && Object.hasOwn(value, 'id')) throw new Error(`请移除 ${draft.kind} 内容中的顶层 id；使用独立 ${draft.kind} ID。`)
       let content = draft.content
       if (draft.kind === 'node') {
@@ -159,7 +159,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
         for (const field of ['node_id', 'dock', 'auto_approved', 'auto_close', 'end_node']) {
           if (Object.hasOwn(value, field)) throw new Error(`请移除 node 内容 JSON 中的顶层 ${field}；使用独立控件。`)
         }
-        const dockProblem = nodeDockProblem(draft.settings?.dock, 'input_rule' in value ? value.input_rule : undefined)
+        const dockProblem = nodeDockProblem(draft.settings?.dock)
         if (dockProblem) throw new Error(dockProblem)
         content = JSON.stringify({ ...value, ...draft.settings })
       }

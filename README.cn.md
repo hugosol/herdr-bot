@@ -29,7 +29,9 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 ### 一键运行日常流程，或让它定时执行
 
-把 TypeScript 脚本和 Agent 会话编成固定流程，下次就能一次发起。[GitHub 仓库拉取与探索](./meta-data/workflow-maps/github-repository-exploration.json) 先用脚本通过 SSH 浅克隆仓库、登记目录，再在新仓库里打开一个 OMP 会话。接下来，你就可以直接问它代码是怎么工作的。
+把 TypeScript 脚本和 Agent 会话编成固定流程，下次就能一次发起。在 **scheduler** 选择 [GitHub 仓库拉取与探索](./meta-data/workflow-maps/github-repository-exploration.json)，点 **检查** 可以查看这张 Map 和子 Map 的问题，不会执行工作。发起时分别填写仓库地址 `github_url` 和父目录 `parent_directory`。脚本通过 SSH 浅克隆仓库并登记目录，随后在新仓库里打开 OMP 会话，供你提问。
+
+[Map 变量](./meta-data/docs/scheduler.md#map-公开输入与输出规则)引用文件。不同节点可用各自的名称接收同一份文件。原地修改时只需传入文件。要保留原稿，就另存一份并报告新成果。
 
 用 [Trigger](./meta-data/docs/usage.md#trigger-页面) 设置在服务启动时、指定时刻或按 cron 周期调用 Bot，也可以给会话发消息。仓库自带的[启动规则](./meta-data/triggers.json)会让 Pi 把当月 GitHub Trending 榜单和本地仓库做对比，只列出还没拉取的项目，不自动克隆。示例规则默认关闭。
 

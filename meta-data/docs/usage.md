@@ -15,7 +15,7 @@
 
 提示词词典已合并为提示词配置引用，不再使用独立文件。服务启动时合并 `pi-argonauts.toml` 与 `local_file` 指定的本机 TOML，程序和提示词共用这份已加载配置。项目路径直接引用 `${core.roots.project}`，仅供提示词使用的参考文字可写在本机文件的 `[core.values]`。`${core.values.api_url}` 由服务按实际监听地址和端口提供，不要手填。提示词引用不设置 Dock 执行目录，也不修改 Toolkit 扩展的连接配置。不要写入不应暴露给 agent 的密钥。
 
-- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
+- Task 固定 prompt、Bot 的 `when`、`description`、`input_rule`、`output_rule`、Map 的 `description` 和 node 的 `input_message` 保存 `${key}` 原文。引用已加载配置中的标量键，仅替换一次，不递归解释替换值。`$${key}` 输出字面量 `${key}`；临时输入、Run 本次要求、报告和 agent 产物不替换。修改配置后须重启。
 - agent 直接读定义仍会看到标签。只有替换前的 Task 固定 prompt 含未转义、完整闭合的 `${key}` 时，系统发起的 Agent（含流程派发）才收到配置读取说明，通过 `GET /api/config` 查询已加载值，不重新读取磁盘文件来猜测生效值。其他消息段、替换值、转义或未闭合标签不触发说明。系统不会改写原定义或自动注入 Bot 能力摘要。
 - 引用暂缺键时允许保存定义。发送时遇到未知标签、不可引用的表或数组会报告字段和标签并停止发送，不猜值。首次启动缺少本机文件时，服务按声明补缺。未填写的对话目录不影响无关功能。
 
@@ -33,7 +33,7 @@ map_directory = 'meta-data/workflow-maps'
 bot_directory = 'meta-data/bots'
 ```
 
-Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 Dock ID 与直接文件引用](../../docs#跨-server-使用-dock-与定义)，由执行 server 的本机登记解析。程序路径与提示词引用共用配置，Dock 绑定独立保存；共享定义不意味着同步文件或迁移历史。
+Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map 保存[稳定 Dock ID 与默认文件路径](#跨-server-使用-dock-与定义)，由执行 server 的本机登记解析。程序路径与提示词引用共用配置，Dock 绑定独立保存；共享定义不意味着同步文件或迁移历史。
 
 ## Agent 显示编号与身份
 
@@ -162,20 +162,23 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## Trigger 发起 Map Run
 
-Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填本次使用的 manager 类型 Task 的 `manager_task_id`，例如：
+Map 型 Bot 用 `map_file` 引用目标 Map。`call_bot` 的 `manager_task_id` 指定 pi-durable 管理者 Task，`dock_id` 指定管理者实际工作位置。以下动作对应 [scheduler 示例](scheduler.md#定义职责与唯一格式)。假设 `review-flow` 引用该 Map：
 
 ```json
 {
   "type": "call_bot",
   "bot_id": "review-flow",
   "manager_task_id": "review-manager",
-  "dock_id": "review-worktree",
-  "input": "根据 brief 执行本次流程。",
-  "file_inputs": [{ "id": "brief", "dock_id": "review-materials", "path": "brief.md" }]
+  "dock_id": "default/review",
+  "input": "只检查第二章。",
+  "file_inputs": [{"id":"brief", "dock_id":"review-materials", "path":"brief.md"}],
+  "parameters": {"priorities":"核对表格中的金额"}
 }
 ```
 
-`dock_id` 是管理者实际执行位置，不使用 Task 默认 Dock。材料 ID 必须由目标 Map 的 `map_input_rule.files` 声明，地址按各自的 Dock 解析；管理者检查和确认输入后才能派发。`manager_task_id` 只适用于 Map 型 Bot，必须引用 pi-durable manager Task。发起使用所选 Task 的模型、思考级别与固定指示，不改变 Map 或 Task 定义；不支持 Suite 或初始 Skill。服务须配置可加载的 pi-durable 原生 workflow 模块，缺少配置时拒绝发起，不回退到 pi/omp。
+`input` 是本次要求，不是节点的 `input_message`。按 Map 公开输入名填写各项。`file_inputs` 在每项指定的 Dock 下解析相对文件路径。`parameters` 的每个值是一段原文，不接受嵌套对象。未提供和填写空文本不同。无文件时使用 `[]`，没有文本输入时省略 `parameters`。编辑和保存只更新规则。触发时重新检查实际定义，正式接受后才生成文本文件。需要补交材料时见[管理者输入准备](workflow-runtime.md#管理者输入准备)。
+
+服务须配置可加载的 pi-durable 原生 workflow 模块，不回退到 Pi 或 OMP。发起沿用所选管理者的模型、思考级别与固定指示，不改变 Map 或 Task 定义。
 
 旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/agents/console/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
@@ -238,41 +241,46 @@ Map 型 Bot 使用其定义中的 `map_file` 绑定。`call_bot` 动作须另填
 
 脚本功能要求后端进程的 PATH 中已有 Bun；不下载、不安装、不捆绑运行时。脚本放在配置 Bot 目录的同级 scripts 目录，默认是 meta-data/scripts。用户手工编辑文件和 Bot 的 script 字段，不新增脚本管理 UI。
 
-例如在 meta-data/scripts/export-result.ts 中写入：
+例如，把下面的脚本保存为 `meta-data/scripts/export-result.ts`。它按节点本地名打开输入文件，把检查结果写到本次执行的材料目录，不覆盖原稿：
 
 ```ts
-import { join } from "node:path";
-
 export default async function (context) {
-  const path = join(context.dock, `result-${context.executionId}.txt`);
-  await Bun.write(path, context.input);
-  return { status: "success", outputs: [{ id: "result", path }] };
+  const source = context.inputs.find(file => file.id === "draft");
+  if (!source) return { status: "failure" };
+  const text = await context.host("read_text", { path: source.path });
+  const result = await context.host("material", {
+    id: "result",
+    document: { empty: text.length === 0 }
+  });
+  return { status: "success", outputs: [result] };
 }
 ```
 
-Bot 绑定 `"script": "export-result.ts"`，node 声明 `"output_rule": [{"id":"result"}]`。脚本默认导出函数，可同步或异步返回；最小结果是 `{status:"success"}` 或 `{status:"failure"}`。有文件交付时返回 `outputs:[{id,path}]`；path 为本机绝对路径。后端校验状态、ID 唯一且已声明、文件实际可读；成功必须交齐 output_rule，失败可以登记有效的部分输出。非零退出、异常或结果格式错误均不能报告成功。handoff、说明正文和 canComplete 不是通用脚本必填字段。
+Bot 绑定 `"script":"export-result.ts"`。Map 声明 `document` 和 `inspection` 两个变量。公开文件输入为 `document` 提供原稿。节点设置 `"inputs":{"draft":"document"}` 和 `"outputs":{"result":"inspection"}`。脚本只接触本地形参名，不需要变量名或来源节点。
 
-context 提供 runId、executionId、Dock（节点工作目录）、input（node.input 原文）、inputs（已解析命名地址）、outputRule、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
+默认导出函数可同步或异步返回。最小结果为 `{status:"success"}` 或 `{status:"failure"}`。有成果时返回 `outputs:[{id,path}]`，地址为本机绝对路径。宿主检查脚本正常退出、结果格式、名称无重复且均已声明、文件可读。成功必须交齐所有约定文件，缺交按 `missing-output` 处理，不追问或自动重跑。失败记录不代表撤销了业务写入。合法成功成果也只是候选，要等管理者 `complete` 后才可供下游使用。
+
+context 提供 runId、executionId、Dock（节点工作目录）、input（节点的 `input_message`）、inputs（已按本地名解析的文件地址，文本输入也是文件）、outputRule（本地成果名组成的 `{id}` 数组）、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
 
 Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `dock_id` 决定 Bun 的工作目录和 `context.dock`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Agent、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端单独记录启动和后续结果；开始执行就停止降级判断，失败不回滚部分效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
 `context.proxy` 是本机配置 `core.server.proxy` 的 URL 字符串，未配置或保留 `/*unset*/` 时为 `null`。显式配置无效时，脚本和 pi-durable 都会报告代理配置错误，不会改为直连。例如在 `[core.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
-当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。
+当前仅 `github-clone.ts` 将 `context.proxy` 用于 `git clone` 的 SSH 连接。它使用 PATH 或 Git for Windows 安装目录中的 `connect.exe` 建立代理隧道，先读取 SSH 的有效 HostName，保留 `github.com` 或 `ssh.github.com` 及 SSH 配置的端口，兼容 `ssh.github.com:443`。为避免连接工具的本地子网直连规则，其他 HostName（包括数值 IP）在创建目标目录前拒绝。保留现有 SSH 认证和主机信任检查，不修改用户 Git 或 SSH 配置。配置代理后，工具缺失、地址不受支持或连接失败均报告失败，不回退直连；省略配置则保留原有 SSH 行为。克隆后的本地 Git 核验不使用这个代理。 独立调用时也要提供两个命名文件，详见 [GitHub 仓库探索启动输入](workflow-runtime.md#github-仓库探索启动输入)。
 
 脚本是可信代码，不是沙箱：可以使用 Bun 的文件、网络和进程能力，拥有后端账户权限；外部程序和 npm 依赖需预先准备，执行时禁止 Bun 自动安装包。console 日志与结果协议分离。修改 Pi-Argonauts 系统定义应通过 context.host，而不是直接覆盖内部 JSON。
 
 两个发布业务脚本通过 host(operation,args) 复用宿主持久化：read_json({path})／parse_json({text}) 严格拒绝重复 JSON key，read_text({path}) 严格读取 UTF-8，target(唯一 Task／Map 定位) 读取完整目标，bot_read({id}) 返回 bot 与 revision，bot_save({id,content,revision}) 执行唯一绑定、活动定义保护和 revision 检查，material({id,document}) 安全新建并完整读回 JSON 材料。此处 content 不含顶层 id，revision 创建时为 null、修改时使用真实读回值。宿主操作失败会抛出带 code/message 的错误；它不是权限限制，也不是通用脚本的必经步骤。
 
-脚本 node 仅允许 `auto_approved:true`（省略时默认 true），不能配置人工批准；`auto_close` 只能 false，不能指定 manager Task。派发时本次 execution 的 `approved:false`、`approvalSource:null`；只有 Bun 正常退出、结果为合法 success 且全部输出校验通过后，才保存 `approved:true`、`approvalSource:"auto"` 并自动报告，不创建 Task／Agent／Session 或人工确认。失败保留真实部分效果和有效部分输出，不批准、不回滚、不自动重试。合法 fail／retry 保留旧执行，但新执行不继承旧批准或报告，须等待本次成功。
+脚本节点只允许 `auto_approved:true`，`auto_close` 只能为 false，不能指定管理者 Task。宿主在成功校验后记录批准并报告，不创建 Task、Agent、Session 或人工确认。失败不批准，不继承旧尝试的候选文件或批准。
 
 批准与报告不自动完成节点、派发下游或结束 Run，仍需 manager 显式 complete。报告保存或通知失败不撤销真实业务效果及已保存的执行事实，也不自动重投。不要在脚本返回后继续后台写入，返回值应代表本次业务已结束。
 
 ## 脚本空白 Bot 创建
 
-发布的 `create-blank-bot` 保留 Bot ID 与 Map 引用，绑定 `meta-data/scripts/create-blank-bot.ts`。旧空白创建来源 Task 已移除，历史 Agent 不改写，不承诺按已移除 Task 恢复环境。包装图的 `save_bot` 使用 `save-created-bot-guides`，绑定 `save-bot-guides.ts`；通用 `replace-text` 保留给修订和独立调用。保存只接收[创建 V1 的五项命名输入](business-materials.md#四字段正文可选业务说明与-saved)，不消费字段 handoff 或批准凭据。
+脚本 `create-blank-bot.ts` 接收本地输入 `request` 和可选 `materials`，交付 `baseline` 与 `handoff`。`input_message` 可为空，不用它补齐业务参数。请求文件的 JSON 格式、普通 Task 与 Map 目标范围见[业务材料](business-materials.md#request-与共同-baseline)。脚本成功会实际创建 Bot。用隔离目录验证，不要在在线定义上试跑。
 
-在真实 Map 的 node 中引用它，声明命名 `request` 输入及 `baseline`、`handoff` 输出；`node.input` 可为空，不是业务参数，成果批准模式 `auto_approved` 只能 true，自动关闭只能 false。request 的严格 JSON、普通 Task／Map 目标范围和执行数据约束见[业务材料](business-materials.md#request-与共同-baseline)。从现有 manager 发起 Run、准备输入并 dispatch 后，后台真实创建唯一绑定的四字段均为空字符串的 Bot，保存真实 revision 与完整配置材料，再按原报告／collect 流程交接。manager 显式 complete 前下游仍不准入，报告或执行结束都不自动派发。
+旧包装图已退役。`save-bot-guides.ts` 只接收[创建 V1 的五项命名输入](business-materials.md#四字段正文可选业务说明与-saved)，不消费字段 handoff 或批准凭据。当前随附的创建流程使用 [V2 材料契约](../workflow-maps/create-bot-v2/materials.md)。
 
 ## Chief 报告保存与通知
 
@@ -289,7 +297,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 `body.outputs` 是独立的文件成果数组 `[{id, path}]`，省略提交字段等同于空数组；保存和读回始终包含数组。ID 是本次委派的逻辑标识，路径是实际可读文件的本机绝对地址。文字 `deliverables` 不会被解析为文件或补齐约定。
 
 - **Task 委派**：用 `outputs` 提交文件绑定。每个 ID 必须属于委派时确认的 `outputRule`，且不可重复；地址必须是合法、可读的文件。`success` 必须交齐，`failure`／`blocked` 可省略文件或仅登记有效的部分成果。
-- **Map 委派**：不在报告中填写文件地址。成功报告需要交付本次约定的文件时，后端从已显式结束的关联 Run 的 `mapOutput.files` 读取所需同名子集，拒绝报告覆盖地址。Map 自己仍须交齐全部公开文件才能 finish。未结束时可无文件报告失败／受阻；无文件要求的成功报告也不以 finish 为前提。报告不结束 Run、不自动推进，也不增加 `canComplete` 或进度分类。
+- **Map 委派**：pi-durable 管理者在 `finish` 时按公开输出名交付所有文件，不在报告中重选地址。原生流程把结果返回给 chief。以下独立报告的通知与重发规则不能代替 Map 完成。
 
 后端先将报告保存至运行目录下的 `session-history.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-argo 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
 
@@ -322,7 +330,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 在每台 server 准备本地目录，再登记相同的稳定 ID。推荐使用 `namespace/name`，无仓库来源时可用 `default/bot-playground`。登记使用 `{ "id": "team/repository", "path": "D:/work/repository" }`。系统不按 Git remote 猜名称或克隆目录。同一 server 上每个 ID 只绑定一个目录，登记和改绑都不能占用其他 Dock 的目录。重复登记时可以定位已有 Dock。父目录和子目录可以分别登记。改绑时按 ID 取消登记再重新登记；不删除目录，只影响新 Run。Map 可在绑定未齐时保存，启动前要补齐，Run 历史不保证可跨 server 恢复。
 
-直接文件输入使用 Dock 内相对路径。省略 `dock_id` 时使用本次 Run 的 manager Dock，不是 node Dock；文件不自动同步。使用 [scheduler 文件规则](scheduler.md#文件输入与输出规则)声明直接文件、Run 输入或上游输出，按[统一文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](../../docs#提示词配置引用)，不要用词典代替 Dock 登记。
+默认文件使用 Dock 内相对路径。省略 `dock_id` 时使用本次调用的管理者 Dock，不是节点 Dock。文件不自动同步。按 [Map 公开接口](scheduler.md#map-公开输入与输出规则)声明输入、默认值和成果，再按[文件交接约定](workflow-runtime.md#统一文件交接约定)核实实际可读性。另按服务器配置[本机提示词词典](#提示词配置引用)，不要用词典代替 Dock 登记。
 
 ### chief 委派独立 Task Agent
 
@@ -339,16 +347,11 @@ Task 型 Bot 委派使用公开 HTTP：
 
 ### chief 按 Bot 委派 Map Run
 
-本节旧 HTTP Map 委派协议已由 pi-durable 原生 chief 操作取代；以下内容仅保留作历史参考，当前入口见 `docs/usage.md` 的 Console 中的 chief 与 Map 编排。
+使用 pi-durable 原生 chief 委派，不再通过旧的 HTTP Map 委派接口发起。让 chief 先核实向它开放的 Bot、目标 Map 的公开输入和交付要求。给出本次要求和管理者 Dock。按公开名分别提供已有文件或文本，不能把多个字段合成一个对象。例如[仓库探索](workflow-runtime.md#github-仓库探索启动输入)分别提供 `github_url` 和 `parent_directory`。
 
-- 预览请求明确提供 `agentId`、Map 型 `botId`、本次业务 `input`、manager 的 `dockId`、`managerTaskId` 和 `materials: [{id, dockId, path}]`。manager 必须是 manager 类型 Task，不能省略或从名称猜测；Task 型 Bot 则不接受 `managerTaskId`。材料 ID 对应目标 Map 的 `map_input_rule.files`。普通必需材料可以在启动管理者后准备；声明 `parameters: "json"` 或 `parameters: "text"` 的必需参数文件必须在预览前提供，以便用户核对实际参数。不接受未声明的材料 ID、非法／不可读的文件或格式无效的参数内容。文件解析及预检复用既有 Dock／Run 输入规则。`outputRule` 只接受 `map_output_rule.files` 的同名子集；没有请求的 Map 公开成果仍是该 Map 自己的必交项。
-- 确认框显示 Bot 名称、Map 型、manager Dock 与实际目录，以及 `facts.businessInputs`。其中 `userInput` 是本次要求，`parameters` 按参数文件 ID 包含真实 JSON 值或 UTF-8 原文，普通 `materials` 仅保留调用方提供的位置，`outputRule` 是本次输出要求；没有内容的可选区块省略。参数内容完整展示，不以参数文件路径、description 或模型摘要替代。例如 GitHub 仓库探索展示 `clone_request` 内的 `github_url`、`parent_directory` 和本次探索要求。
-- 后端仍保留完整 `facts.task`、`facts.map` 与 `facts.prompt` 用于核验，不将其全部放进确认框。参数文件类型由 Map 的输入声明确定，不按 Map 名称或文件扩展名推断。预览不创建 Run 或 Agent，必须取得本次原生批准。
-- 批准后提交仍只含 `{agentId, previewId}`。重新检查所选定义闭包及提示词词典解析后的业务含义、manager、内部 Task／Dock、材料绑定及材料当前字节；变化或失效返回 `409 delegation-preview-stale`，保留原因并要求重新预览确认，既不悄悄执行更新后的工作，也不重试启动。未关联的定义改动不要求重新确认。这个检查不冻结执行后的文件，之后的改动仍由实际执行者观察。
-- Map 提交复用既有 Run 发起协议，完成启动返回 `201` 的 Run detail（`id`、`run` 等），不是 Task 的 `202` Agent 轮询回执。通过 `GET /api/workflow/runs/{id}` 读取运行事实；启动失败保持既有 `500`、`startupError`／`readError` 和真实外部效果，不声称回滚。Run 记录初始化失败时不启动 manager。
-- 委派记录增加 `runId`，实际 manager 的 Agent 身份在业务输入投递前保存为 `agentId`；`launch` 是最后可靠保存的启动结果，Run detail 保留具体阶段与投递结果。记录、Run manager 和原生 Agent 可互相核对，报告／恢复消费者使用真实 `agentId` 查询关联。内部 node 不因此获得 chief 委派关联。
+在确认框核对目标、管理者、输入原文、文件位置和输出要求。预览不创建材料或执行工作。批准后仍会检查本次采用的定义和输入。批准失效时重新预览，结果不明时先核实原请求。管理者可按公开名为缺少的输入补交文件，不能改绑已提供的值。
 
-该 Run 是根 Run，没有虚构的父 Run／node／execution；manager Dock 不覆盖内部 node 各自的 Dock。业务原文保存在 `mapInput.runInput`，实际材料地址保存在 `mapInput.files`。发起成功不代表业务完成，不会替 manager 确认 `inputsReady`、派发内部节点、通过节点完成门禁或代替既有创建流程的阶段审批。恢复与后续报告仍使用原本的管理链；独立原生宿主／模型效果由对应跨仓验收证明。
+在 Console 的会话树中打开管理者，查看各节点的输入、报告、批准和交接。`finish` 才交付 Map 已绑定的公开输出。启动成功、管理者空闲或收到报告都不表示已完成。参见[原生编排](../../docs/usage.md#console-中的-chief-与-map-编排)。
 
 ### 随包 Task
 
@@ -378,34 +381,31 @@ Bot 列表支持同时按分组和名称、ID 或组名搜索。组没有成员�
 
 ### 预启动后修改本次 Map
 
-1. 在 scheduler 选中 Map，选择预启动。系统创建 Run ID 与本次 Map 副本后，跳转 workflow 详情，不启动管理者或节点。
-2. 根据详情中的副本路径，在外部编辑器修改并保存 Map。可以增删节点、修改依赖及其他 Map 字段；不要修改共享 Bot、Task、Suite 或子 Map 来表达本次临时变化。
-3. 返回详情并刷新，查看当前副本。文件损坏时先修正文件；页面不提供 Map 编辑器。
-4. 填写并保存管理者 Task、管理者 Dock、本次要求和文件输入。待启动期间可不完整，退出或重启服务后仍保留。
-5. 点击校验，处理格式、引用和发起参数错误。校验不会执行工作。
-6. 点击正式启动。系统重新校验当前副本与参数，通过后冻结并开始启动管理者。校验失败保留本次 Run，修改后可以再次提交。
+正式启动前要检查本次实际采用的定义。若发起入口已经准备了副本，修改副本后要重新校验副本及其输入，不能沿用来源 Map 的检查结果。已开始的调用沿用冻结定义，不随原图变化。
 
-直接发起自动连续执行预启动与正式启动，不停留等待编辑。chief、Trigger 与子 Run 同样经过最终副本校验；其自动准备若失败，详情只读展示，不能绕过原调用授权手动再启动。开始执行后不能再编辑发起参数；修改候选副本不会影响运行规则。启动已被接受后的失败可能已有外部效果，不退回待启动，不盲目重复启动。
+旧 workflow 页的预启动、待启动编辑和 `/api/workflow/runs*` 操作已退役。现在从 [scheduler](scheduler.md#从选中-map-校验启动配置) 预览并发起，在 Console 查看运行详情。
 
 ### 成果批准配置与运行事实
 
 在 scheduler 选中 Map 的普通 node，修改“成果批准 · auto_approved”：省略时默认自动，显式自动为 `true`，人工为 `false`。保存后可重开核对；设置与内容 JSON 分开，保存冲突或无效 JSON 保留草稿，不静默覆盖。图中自动模式为圆角矩形、人工为切角矩形；形状表达模式，不表示已经批准。脚本只能自动批准，冲突草稿须显式修正；结束节点显示批准不适用，保留原配置以便取消结束节点后恢复。
 
-在 workflow 中区分“冻结节点定义”和“当前执行事实”。修改原 Map 不会改动现有 Run 的定义或执行；retry 使用该 Run 副本中的批准模式，但不继承旧批准或报告。人工批准在节点 Agent 的原生确认中完成，不在浏览器审批。报告可随时发，与批准、交付和管理者显式完成独立。通知没到时先读 Run 中已保存的报告，不要盲目补发。完整门禁与通知协议见[运行说明](workflow-runtime.md)。
+在 Console 中区分冻结的批准模式和本次尝试的批准事实。节点可以先报告进度，分次补交或更正候选文件。更正不重置已有批准，批准不签署文件版本。管理者显式完成时才绑定成果。见[批准与报告](workflow-runtime.md#节点报告与独立通知)。
 
 ### 结束节点：交给用户继续
 
 在 scheduler 的 node 设置中标记 `end_node`，可将一个普通 Task 型末端节点设为结束节点。每张 Map 至多一个，不能是脚本型或 Map 型节点，也不能有后继。其余节点全部完成后才可发起；发起成功后，由 manager 显式结束 Run，不等待该 Agent 工作结束。
 
-workflow 显示“已交给用户”，而非把结束节点伪标为 completed。用户可打开或恢复该 Agent 继续任务；启动与恢复均不加载 node-agent，无需向 manager 报告，也不会因 Run 完成而自动关闭。节点业务输入和实际文件材料仍会传入。Run 的完成不是最终业务交付完成的证明。
+结束节点不声明输出，不能承担变量初始化。用户可打开或恢复该 Agent 继续任务；启动与恢复均不加载 node-agent，无需向 manager 报告，也不会因 Run 完成而自动关闭。节点业务输入和实际文件材料仍会传入。Run 的完成不是最终业务交付完成的证明。
 
 该 Map 作为子 Run 时仍遵守原有嵌套上报和父节点验收规则，不自动完成父节点。未标记结束节点的 Map 保持全部节点交接完成后才能 finish 的原规则。
 
 ### workflow 中的脚本执行
 
-workflow 分别显示脚本的业务结果、报告和节点状态。脚本报告成功仍需 manager 显式完成节点；失败可能已有部分效果，先核实再处理。历史根据保存的 execution 显示，不以当前 Bot 重建；旧 `rust_script` 只能读取。脚本执行没有 Agent 可恢复或关闭，真实 Task／Map Agent 仍可 Resume。查看和刷新不执行脚本。派发、失败和重跑规则见[运行说明](workflow-runtime.md)。
+在 Console 执行详情分别查看脚本结果、报告和节点状态。脚本报告成功仍需管理者显式完成节点。失败可能已有部分效果，先核实再处理。脚本没有可恢复或关闭的 Agent。查看和刷新不执行脚本。参见[脚本交接](workflow-runtime.md#无-agent-的执行与报告表示契约)。
 
 ### 完成后的 Tab 清理与诊断
+
+以下 Tab 清理和暂停说明只解释旧 workflow 的运行记录，不是当前原生管理者的操作入口。
 
 “完成后自动关闭”在派发时冻结，只有管理者合法完成节点后才尝试关闭关联的 Herdr Tab。关闭会终止 Tab 内的终端及相关进程，不删除 Agent 历史。
 
@@ -413,7 +413,7 @@ workflow 在当前执行事实中显示已保存的自动关闭失败；节点�
 
 ### 暂停或恢复 Map Run
 
-已经开始执行的 Run 在 workflow 中只读观察，没有暂停或恢复运行的按钮。要暂停新派发，请进入当前 Run 已关联的管理者 Agent 表达意图，由管理者的 pause 工具落实；暂停不退出已有节点 Agent，它们仍可报告及完成交接。处理后由管理者显式 resume 恢复派发资格，再单独选择 dispatch；resume 本身不启动工作。满足完成条件（普通工作节点全部 completed，结束节点如有则已成功发起）时，paused Run 也可直接 finish。普通 Agent 的 **Resume** 仅定位/恢复原生对话，不等于恢复 Run 派发或接管重启前的 Run。
+旧 workflow 的暂停和恢复派发与 Console 会话的 **Resume** 不同。已经开始执行的 Run 在 workflow 中只读观察，没有暂停或恢复运行的按钮。要暂停新派发，请进入当前 Run 已关联的管理者 Agent 表达意图，由管理者的 pause 工具落实；暂停不退出已有节点 Agent，它们仍可报告及完成交接。处理后由管理者显式 resume 恢复派发资格，再单独选择 dispatch；resume 本身不启动工作。满足完成条件（普通工作节点全部 completed，结束节点如有则已成功发起）时，paused Run 也可直接 finish。普通 Agent 的 **Resume** 仅定位/恢复原生对话，不等于恢复 Run 派发或接管重启前的 Run。
 
 pi-durable manager 使用原生模块；pi/omp 只保留 node-agent。没有实际角色入口时不要手填身份或编辑运行记录冒充执行。拒绝、重复调用与部分生效的解释见[暂停新执行与恢复派发资格](workflow-runtime.md#暂停新执行与恢复派发资格)。
 

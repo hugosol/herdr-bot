@@ -147,7 +147,9 @@ test('same-named invocations display their own frozen nodes and approval output 
   const second = invocation('second', 3, definition('replacement', 'after'));
   first.definition.nodes.original.target = { title: 'Original review' };
   second.definition.nodes.replacement.target = { title: 'Updated review' };
+  first.bindings = [{ id: 'working_doc', path: '/work/input.txt' }];
   first.nodes.original = {
+    files: [{ id: 'source', path: '/work/input.txt' }],
     attemptId: 'dispatch-first', execution: { kind: 'external', agentId: 'pi-leaf' },
     approved: null, decision: 'pending', collected: false, outputs: [{ id: 'before', path: '/work/before.txt' }],
   };
@@ -162,6 +164,9 @@ test('same-named invocations display their own frozen nodes and approval output 
   ]);
   assert.equal(frame.calls[0].nodes[0].status, 'launched');
   assert.equal(frame.calls[0].nodes[0].title, 'Original review');
+  assert.deepEqual(frame.calls[0].bindings, first.bindings);
+  assert.deepEqual(frame.calls[0].nodes[0].files, first.nodes.original.files);
+  assert.deepEqual(frame.calls[0].outputs, []);
   assert.equal(frame.calls[1].nodes[0].status, 'pending');
   assert.equal(frame.calls[1].nodes[0].title, 'Updated review');
   assert.equal(frame.confirmations[0].message, 'Map：shared.json (first)\n节点：original\n输出：before: /work/before.txt');
@@ -201,12 +206,11 @@ test('projects each dispatched node execution as a fact, including launches with
 });
 
 test('chief Task and Map approvals show their business previews before launch', { timeout: 1000 }, async () => {
-  const inputs = [{ id: 'clone_request', required: true,
-    schema: { type: 'object', properties: { github_url: { type: 'string' } }, required: ['github_url'], additionalProperties: false } }];
-  const parameters = { clone_request: { github_url: 'https://github.com/example/repo' } };
+  const inputs = [{ id: 'github_url', mode: 'text', required: true, description: 'GitHub URL' }];
+  const parameters = { github_url: 'https://github.com/example/repo' };
   const mapPlan = {
     kind: 'map', title: '确认 Bot 委派启动', message: 'Bot：Builder\nMap：Assembly\n管理者 Task：Coordinator',
-    inputs, parameters,
+    inputs: [...inputs, { id: 'policy', mode: 'file', required: false }], parameters,
   };
   const approvals = {
     'approval-task': {

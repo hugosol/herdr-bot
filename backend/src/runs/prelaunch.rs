@@ -15,17 +15,13 @@ pub(crate) enum Origin {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Preparation {
+pub(crate) struct Preparation<Options = preflight::RunPreflightRequest> {
     kind: PreparationKind,
     origin: Origin,
     pub(super) id: String,
-    pub(super) map: String,
+    map: String,
     created_at: u64,
-    pub(super) launch_options: preflight::RunPreflightRequest,
-}
-
-impl Preparation {
-
+    launch_options: Options,
 }
 
 pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory: &std::path::Path) -> Result<(), String> {
@@ -44,7 +40,7 @@ pub(super) fn create_run_directory(access: &crate::files::FileAccess, directory:
 
 pub(crate) async fn prepare(state: &AppState, map: String, launch_options: preflight::RunPreflightRequest, id: String, origin: Origin) -> Result<Preparation, RunError> {
     let source = preflight::read_source(state, &map).await.map_err(RunError::Preflight)?;
-    prepare_copy(state, map, launch_options, id, origin, source).await.map_err(|message| preparation_error(&message))
+    prepare_copy(state, map, launch_options, id, origin, source.into_bytes()).await.map_err(|message| preparation_error(&message))
 }
 
 pub(crate) async fn prepare_copy(state: &AppState, map: String, launch_options: preflight::RunPreflightRequest, id: String, origin: Origin, source: Vec<u8>) -> Result<Preparation, String> {
@@ -70,7 +66,7 @@ pub(crate) async fn prepare_copy(state: &AppState, map: String, launch_options: 
     Ok(preparation)
 }
 
-async fn read_prepared(state: &AppState, id: &str) -> Result<Preparation, RunError> {
+async fn read_prepared(state: &AppState, id: &str) -> Result<Preparation<serde_json::Value>, RunError> {
     match state.runs.read_saved(state, id).await {
         Ok(SavedRun::Prepared(preparation)) => Ok(preparation),
         Ok(SavedRun::Execution(_)) => Err(RunError::Conflict(serde_json::json!({
@@ -80,13 +76,17 @@ async fn read_prepared(state: &AppState, id: &str) -> Result<Preparation, RunErr
     }
 }
 
-pub(super) async fn manual_preparation(state: &AppState, id: &str) -> Result<Preparation, RunError> {
+pub(super) async fn manual_preparation(state: &AppState, id: &str) -> Result<(String, preflight::RunPreflightRequest), RunError> {
     let preparation = read_prepared(state, id).await?;
     if !matches!(preparation.origin, Origin::Scheduler) { return Err(automatic_conflict()); }
     if consumed_durable(state, id) {
         return Err(RunError::Conflict(serde_json::json!({"code":"run-already-started","message":"此预启动副本已提交给 durable manager。"})));
     }
-    Ok(preparation)
+    // History scans can read old preparations. Only a new submission needs current launch options.
+    let options = serde_json::from_value(preparation.launch_options).map_err(|error| RunError::PreparedRejected {
+        id: preparation.id, failure: preflight::PreflightFailure::one("run-input-invalid", "run-input", error.to_string()),
+    })?;
+    Ok((preparation.map, options))
 }
 
 pub(super) fn consumed_durable(state: &AppState, id: &str) -> bool { durable_marker(state, id).is_file() }
@@ -101,10 +101,10 @@ pub(super) async fn consume_durable(state: &AppState, id: &str, launch_id: &str)
 }
 
 
-pub(super) async fn check_current(state: &AppState, preparation: &Preparation, scope: launch::Scope) -> Result<launch::Checked, preflight::PreflightFailure> {
+async fn check_current(state: &AppState, preparation: &Preparation) -> Result<launch::Checked, preflight::PreflightFailure> {
     let source = state.runs.read_map_source(&Runs::map_path(state, &preparation.id)).await
-        .map_err(|message| preflight::PreflightFailure::map("run-map-read-failed", message))?;
-    launch::inspect(state, &preparation.map, Some(source), &preparation.launch_options, scope, None, &[]).await
+        .map_err(|message| preflight::PreflightFailure::unreadable(&preparation.map, message))?;
+    launch::inspect(state, &preparation.map, Some(source), &preparation.launch_options, None, &[]).await
 }
 
 pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) -> Result<RootLaunch, RunError> {
@@ -113,12 +113,12 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let id = preparation.id.clone();
         let lock = state.runs.operations.lock().await.entry(id.clone()).or_default().clone();
         let operation = lock.lock().await;
-        let checked = check_current(&state, &preparation, launch::Scope::Trigger).await
-            .map_err(|failure| RunError::PreparedRejected { id: id.clone(), failure })?;
-        let launch::Manager::Durable { config, input } = checked.manager;
+        let checked = check_current(&state, &preparation).await
+            .map_err(|failure| RunError::PreparedRejected { id, failure })?;
+        let launch::Checked { config, input, .. } = checked;
         let title = checked.run.naming.manager_title();
-        let map = preparation.map.clone();
-        let dock = preparation.launch_options.dock.clone();
+        let map = preparation.map;
+        let dock = preparation.launch_options.dock;
         let task = checked.task;
         let agent_id = crate::herdr::secure_id()
             .map_err(|cause| super::error(FailureKind::Failed, "console-trigger-id", &cause.to_string()))?;

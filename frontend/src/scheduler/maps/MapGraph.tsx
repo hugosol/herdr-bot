@@ -9,7 +9,7 @@ function positions(map: WorkflowMap, nodeHeight: number) {
   const levels = new Map<string, number>()
   const rows = new Map<number, number>()
   return orderedMapNodeIds(map).map((id) => {
-    const column = map.nodes[id].blocked_by.reduce((level, parent) => Math.max(level, levels.get(parent)! + 1), 0)
+    const column = map.nodes[id].blocked_by.reduce((level, parent) => Math.max(level, (levels.get(parent) ?? -1) + 1), 0)
     levels.set(id, column)
     const row = rows.get(column) ?? 0
     rows.set(column, row + 1)
@@ -124,13 +124,16 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
         </marker></defs>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
           {nodes.flatMap((target) => map.nodes[target.id].blocked_by.map((sourceId, index) => {
-            const source = byId.get(sourceId)!
+            const source = byId.get(sourceId)
+            if (!source) return null
             const x1 = source.x + nodeWidth, y1 = source.y + nodeHeight / 2, x2 = target.x, y2 = target.y + nodeHeight / 2
             const middle = (x1 + x2) / 2
             const related = sourceId === selectedId || target.id === selectedId
             return <path key={`${target.id}-${index}`} role="img" aria-label={`${sourceId} → ${target.id}`}
               className={`scheduler-graph-edge${related ? ' scheduler-graph-edge-related' : ''}`}
-              d={`M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`}
+              d={source.x < target.x
+                ? `M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`
+                : `M ${x1} ${y1} h 16 V ${target.y - 16} H ${x2 - 16} V ${y2} h 16`}
               markerEnd={`url(#${markerId})`} />
           }))}
           {nodes.map(({ id, x, y }) => <foreignObject key={id} x={x} y={y} width={nodeWidth} height={nodeHeight}>

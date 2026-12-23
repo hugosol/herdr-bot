@@ -86,7 +86,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     fs.writeFileSync(path.join(definitions, 'bots', 'preview.json'), JSON.stringify({ id: 'preview', name: 'Preview Script Bot',
       when: '', description: '', input_rule: '', output_rule: '', script: 'preview.ts' }))
     for (const mode of modes) fs.writeFileSync(path.join(definitions, 'workflow-maps', `${mode}.json`), JSON.stringify({
-      title: mapName(mode), description: '', nodes: { work: { title: 'Work', bot_id: 'preview', input: '', dock: 'preview-dock',
+      title: mapName(mode), description: '', variables: [], nodes: { work: { title: 'Work', bot_id: 'preview', input_message: '', dock: 'preview-dock',
         blocked_by: [], auto_approved: true } },
     }))
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))

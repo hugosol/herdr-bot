@@ -1,5 +1,7 @@
 //! The native runtime owns Map state. The host resolves definitions and adapts external executions.
+mod handoff;
 mod script;
+pub(crate) use handoff::{file_identity, map_definition};
 pub(super) use script::read_previews;
 
 use std::{collections::BTreeMap, io, path::{Path, PathBuf}, sync::Arc};
@@ -13,7 +15,7 @@ use super::{Agent, FileStore, INPUT_TIMEOUT, PiDurableConfig, Purpose as Runtime
 use crate::{
     AppState, chief, chief_delegation::{self, NativeArguments}, chief_reports, report_delivery::Notification,
     runs::{ApprovalSource, RunError, RunOutcome, RunResult, launch::{Binding, DurableInput}, preflight::check_input_file},
-    scheduler::{self, bots, maps::{self, InputRule, MapParameterFormat, NodeDock, OutputRule, ResolvedFile, WorkflowMap}},
+    scheduler::{self, bots, maps::{self, NodeDock, OutputRule, ResolvedFile}},
     tasks::{Harness, TaskType},
 };
 
@@ -22,10 +24,12 @@ pub(super) struct WireError {
     pub(super) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issues: Option<Value>,
 }
 
 impl WireError {
-    fn new(code: &str, message: impl ToString) -> Self { Self { message: message.to_string(), code: Some(code.into()) } }
+    fn new(code: &str, message: impl ToString) -> Self { Self { message: message.to_string(), code: Some(code.into()), issues: None } }
     fn invalid(message: impl ToString) -> Self { Self::new("console-operation-invalid", message) }
     fn storage(message: impl ToString) -> Self { Self::new("console-operation-storage", message) }
     fn launch(message: impl ToString) -> Self { Self::new("console-native-node-launch", message) }
@@ -45,7 +49,6 @@ struct Target {
     dock: NodeDock,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     dock_bindings: BTreeMap<String, String>,
-    input_rule: Vec<InputRule>,
     end_node: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     skill_args: Option<String>,
@@ -55,10 +58,6 @@ struct Target {
     script_policy: Option<script::Policy>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Dependency { node_id: String, outputs: Vec<ResolvedFile> }
-
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PreparedNode { task: PreparedTask, dock_id: String, cwd: String, files: Vec<Binding> }
@@ -67,10 +66,10 @@ struct PreparedNode { task: PreparedTask, dock_id: String, cwd: String, files: V
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 enum Operation {
     NativeLoadMap { map: String },
+    NativePrepareFiles(handoff::Preparation),
+    NativeCheckFiles { files: Vec<Binding>, unique: bool },
     NativeResolveNode {
-        parent: Parent, map: String, dock_id: Option<String>, target: Target, request: String, dependencies: Vec<Dependency>,
-        #[serde(default)]
-        parameters: BTreeMap<String, Value>,
+        parent: Parent, map: String, dock_id: Option<String>, target: Target, request: String,
         #[serde(default)]
         files: Vec<Binding>,
     },
@@ -113,62 +112,24 @@ fn present_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Optio
     String::deserialize(deserializer).map(Some)
 }
 
-pub(crate) fn map_definition(mut map: WorkflowMap, docks: &BTreeMap<String, String>) -> Value {
-    let inputs = map.map_input_rule.as_ref().into_iter().flat_map(|rule| &rule.files)
-        .filter(|file| file.parameters == Some(MapParameterFormat::Json))
-        .map(|file| {
-            let mut input = json!({"id": &file.id, "required": file.required});
-            if let Some(schema) = &file.schema { input["schema"] = json!(schema); }
-            input
-        })
-        .collect::<Vec<_>>();
-    let nodes: BTreeMap<_, _> = std::mem::take(&mut map.nodes).into_iter().map(|(id, node)| {
-        let node = node.0;
-        let end_node = node.end_node;
-        let auto_close = node.auto_close;
-        let outputs = node.output_rule.iter().map(|output| output.id.clone()).collect::<Vec<_>>();
-        let mut bindings = BTreeMap::new();
-        let mut formats = BTreeMap::new();
-        // Freeze only the directories referenced by this node. A dynamic dock
-        // is still resolved when its execution is dispatched.
-        let dock_bindings = node.dock.fixed().into_iter().chain(node.input_rule.iter().filter_map(|rule| match rule {
-            InputRule::File { dock_id: Some(id), .. } => Some(id.as_str()), _ => None,
-        })).filter_map(|id| docks.get_key_value(id)).map(|(id, path)| (id.clone(), path.clone())).collect();
-        let input_rule = node.input_rule.into_iter().filter_map(|rule| {
-            if let InputRule::Run { id, run_file_ref } = &rule
-                && let Some(format) = map.parameter_format(run_file_ref) {
-                formats.insert(id.clone(), format);
-                bindings.insert(id.clone(), run_file_ref.clone());
-                return None;
-            }
-            Some(rule)
-        }).collect();
-        let script_policy = (node.auto_approved && !node.auto_close && !end_node && node.manager_task_id.is_none())
-            .then_some(script::Policy { output_rule: node.output_rule, formats });
-        let target = Target { bot_id: node.bot_id, title: node.title, dock: node.dock, dock_bindings, input_rule, end_node,
-            skill_args: node.skill_args, manager_task_id: node.manager_task_id, script_policy };
-        let approval = if node.auto_approved { "auto" } else { "manual" };
-        let mut definition = json!({"approval":approval,"outputs":outputs,"dependsOn":node.blocked_by,"target":target});
-        if end_node { definition["end"] = json!(true); }
-        if auto_close && !end_node { definition["autoClose"] = json!(true); }
-        if !bindings.is_empty() { definition["parameterBindings"] = json!(bindings); }
-        if !node.input.is_empty() { definition["request"] = Value::String(node.input); }
-        (id, definition)
-    }).collect();
-    let outputs = map.map_output_rule.into_iter().flat_map(|rule| rule.files).map(|file| file.id).collect::<Vec<_>>();
-    let mut definition = json!({"limit":1,"outputs":outputs,"nodes":nodes});
-    if !inputs.is_empty() { definition["inputs"] = json!(inputs); }
-    definition
-}
-
-fn read_map(state: &AppState, map: &str) -> Result<WorkflowMap, WireError> {
-    FileStore.with(std::slice::from_ref(&state.map_directory), |access| maps::read_map(access, &state.map_directory, map))
-        .map_err(WireError::storage)?
-        .map_err(|e| WireError::invalid(format!("Map {map}: {}", e.message)))
+fn invalid_map(check: maps::check::CheckResult) -> WireError {
+    let detail = check.issues.iter().filter(|issue| issue.severity == "error")
+        .map(|issue| format!("{}: {}", issue.code, issue.message)).collect::<Vec<_>>().join("；");
+    WireError { issues: Some(json!(check.issues)), ..WireError::new("map-check-failed", detail) }
 }
 
 async fn load_map(state: &AppState, map: &str) -> NodeReply {
-    let definition = read_map(state, map)?;
+    let state_for_check = state.clone();
+    let name = map.to_owned();
+    let definition = tokio::task::spawn_blocking(move || {
+        let directory = &state_for_check.map_directory;
+        let definition = FileStore.with(std::slice::from_ref(directory), |access| maps::read_map(access, directory, &name))
+            .map_err(WireError::storage)?
+            .map_err(|error| invalid_map(maps::check::invalid_source(&name, error)))?;
+        let check = maps::check::inspect(&state_for_check, &name, &definition);
+        if !check.valid { return Err(invalid_map(check)); }
+        Ok(definition)
+    }).await.map_err(WireError::storage)??;
     let docks = state.docks.list().await.map_err(|error| WireError::invalid(error.message()))?;
     let bindings = docks.into_iter().map(|dock| (dock.id, dock.path)).collect();
     Ok(map_definition(definition, &bindings))
@@ -190,133 +151,31 @@ async fn close_node(state: &AppState, root: &Agent, parent: Parent, agent_id: &s
     Ok(json!({"closed":true}))
 }
 
-fn check_child_map_parameters(child: &WorkflowMap, map: &str, parameters: &BTreeMap<String, Value>) -> Result<(), WireError> {
-    let invalid = |message| WireError::new("native-node-parameters-invalid", message);
-    let declared = child.input_files();
-    for (id, value) in parameters {
-        let Some(input) = declared.iter().find(|input| input.id == *id) else {
-            return Err(invalid(format!("Child Map {map} does not declare parameter {id}")));
-        };
-        match input.parameters {
-            None => return Err(invalid(format!("Child Map {map} input {id} is a file, not a named parameter"))),
-            Some(MapParameterFormat::Text) if !value.is_string() => {
-                return Err(invalid(format!("Child Map {map} parameter {id} must be a string")));
-            }
-            Some(MapParameterFormat::Text) => {}
-            Some(MapParameterFormat::Json) => {
-                let Some(schema) = &input.schema else { continue };
-                let issues = maps::validate_parameter_value(schema, value);
-                if !issues.is_empty() {
-                    let details = issues.into_iter().map(|issue| if issue.path.is_empty() {
-                        issue.message
-                    } else {
-                        format!("{}: {}", issue.path, issue.message)
-                    }).collect::<Vec<_>>().join(" ");
-                    return Err(invalid(format!("Child Map {map} parameter {id} is invalid: {details}")));
-                }
-            }
-        }
-    }
-    for input in declared.iter().filter(|input| input.parameters.is_some() && input.required) {
-        if !parameters.contains_key(&input.id) {
-            return Err(invalid(format!("Child Map {map} requires parameter {}", input.id)));
-        }
-    }
-    Ok(())
-}
-
-fn check_child_map_files(child: &WorkflowMap, map: &str, files: &[Binding]) -> Result<(), WireError> {
-    let declared = child.input_files();
-    let mut seen = std::collections::BTreeSet::new();
-    for file in files {
-        if !seen.insert(file.id.as_str()) {
-            return Err(WireError::invalid(format!("Duplicate child Map input {}", file.id)));
-        }
-        let Some(input) = declared.iter().find(|input| input.id == file.id) else {
-            return Err(WireError::invalid(format!("Child Map {map} does not declare input {}", file.id)));
-        };
-        if input.parameters.is_some() {
-            return Err(WireError::invalid(format!("Child Map input {} is a named parameter, not a file", file.id)));
-        }
-    }
-    for input in declared.iter().filter(|input| input.parameters.is_none() && input.required) {
-        if !seen.contains(input.id.as_str()) {
-            return Err(WireError::invalid(format!("Child Map {map} requires file input {}", input.id)));
-        }
-    }
-    Ok(())
-}
-
 fn bound_root<'a>(bindings: &'a BTreeMap<String, String>, dock: &str) -> Result<&'a str, WireError> {
     bindings.get(dock).map(String::as_str).ok_or_else(|| WireError::invalid(format!("dock {dock} 没有固定目录")))
 }
 
-async fn node_files(state: &AppState, root: &Agent, invocation_dock: Option<&str>, bindings: &BTreeMap<String, String>, rules: Vec<InputRule>, dependencies: &[Dependency], invocation_files: &[Binding]) -> Result<Vec<Binding>, WireError> {
-    let mut invocation_cwd = None;
-    let mut files = Vec::with_capacity(rules.len());
-    for rule in rules {
-        let binding = match rule {
-            InputRule::File { id, path, dock_id } => {
-                let source = match dock_id.as_deref() {
-                    Some(dock) => bound_root(bindings, dock)?,
-                    None => {
-                        if invocation_cwd.is_none() {
-                            if let Some(dock) = invocation_dock {
-                                invocation_cwd = Some(scheduler::registered_dispatch_root(state, dock).await.map_err(WireError::invalid)?);
-                            }
-                        }
-                        invocation_cwd.as_deref().unwrap_or(&root.cwd)
-                    }
-                };
-                let path = crate::docks::browse::checked_file(source, &path).map_err(|e| WireError::invalid(e.message()))?;
-                Binding { id, path, dock_id: dock_id.or_else(|| Some(invocation_dock.unwrap_or(&root.launch.dock_id).to_owned())) }
-            }
-            InputRule::Node { id, source_node_ref, node_output_ref } => {
-                let output = dependencies.iter().find(|dep| dep.node_id == source_node_ref)
-                    .and_then(|dep| dep.outputs.iter().find(|output| output.id == node_output_ref))
-                    .ok_or_else(|| WireError::invalid(format!("Missing dependency output {source_node_ref}/{node_output_ref} for {id}")))?;
-                Binding { id, path: output.path.clone(), dock_id: None }
-            }
-            InputRule::Run { id, run_file_ref } => {
-                let source = invocation_files.iter().find(|file| file.id == run_file_ref)
-                    .ok_or_else(|| WireError::invalid(format!("Missing Map input {run_file_ref} for {id}")))?;
-                Binding { id, path: source.path.clone(), dock_id: source.dock_id.clone() }
-            }
-        };
-        check_input_file(&binding.path).map_err(WireError::invalid)?;
-        files.push(binding);
-    }
-    Ok(files)
-}
-
-async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&str>, target: Target, dependencies: Vec<Dependency>, parameters: BTreeMap<String, Value>, invocation_files: Vec<Binding>) -> NodeReply {
+async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&str>, target: Target, files: Vec<Binding>) -> NodeReply {
     let bot = bots::resolve_bot(&state.bot_directory, &target.bot_id).map_err(|e| WireError::invalid(e.message))?;
-    if bot.script.is_none() && bot.map_file.is_none() && !parameters.is_empty() {
-        return Err(WireError::new("native-node-parameters-unsupported", "Task Bot nodes do not accept named parameters"));
-    }
     if target.skill_args.is_some() && bot.task_id.is_none() {
         return Err(WireError::invalid("skill_args requires a Task Bot with an initial Skill"));
     }
     if target.end_node && (bot.script.is_some() || bot.map_file.is_some()) {
         return Err(WireError::invalid("End node target must be a normal Task Bot"));
     }
-    let files = node_files(state, root, invocation_dock, &target.dock_bindings, target.input_rule, &dependencies, &invocation_files).await?;
-    let dispatch_root = async || {
-        if let Some(id) = target.dock.fixed() {
-            let cwd = bound_root(&target.dock_bindings, id)?;
-            crate::docks::browse::checked_root(cwd).map_err(|error| WireError::invalid(error.message()))?;
-            Ok::<_, WireError>((id.to_owned(), cwd.to_owned()))
-        } else {
-            let id = invocation_dock.unwrap_or(&root.launch.dock_id);
-            Ok((id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?))
-        }
+    handoff::check_files(&files, false)?;
+    let (dock_id, cwd) = if let Some(id) = target.dock.input_id() {
+        let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::new("input-not-bound", id))?;
+        scheduler::input_dispatch_dock(state, &file.resolved()).await.map_err(WireError::invalid)?
+    } else if let Some(id) = target.dock.fixed() {
+        let cwd = bound_root(&target.dock_bindings, id)?;
+        crate::docks::browse::checked_root(cwd).map_err(|error| WireError::invalid(error.message()))?;
+        (id.to_owned(), cwd.to_owned())
+    } else {
+        let id = invocation_dock.unwrap_or(&root.launch.dock_id);
+        (id.to_owned(), scheduler::registered_dispatch_root(state, id).await.map_err(WireError::invalid)?)
     };
     if let Some(map) = bot.map_file {
-        // Missing or invalid child definitions are reported when the extension loads the Map.
-        if let Ok(child) = read_map(state, &map) {
-            check_child_map_files(&child, &map, &files)?;
-            check_child_map_parameters(&child, &map, &parameters)?;
-        }
         let manager_id = target.manager_task_id.as_deref().filter(|id| !id.trim().is_empty())
             .ok_or_else(|| WireError::new("native-manager-required", "Map 型 Bot 节点缺少 manager_task_id。"))?;
         let task = state.tasks.get(manager_id).await
@@ -324,25 +183,17 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&s
         if task.task_type != TaskType::Manager || task.harness != Harness::PiDurable {
             return Err(WireError::new("native-manager-incompatible", format!("Task {manager_id} 必须是 pi-durable manager。")));
         }
-        let (dock, cwd) = dispatch_root().await?;
         let manager = crate::runs::launch::durable_manager(state, &task, cwd.clone())
             .map_err(|error| WireError::new("native-manager-invalid", error.message()))?;
         let (provider, model_id) = manager.model.split_once('/')
             .filter(|(provider, model)| !provider.is_empty() && !model.is_empty())
             .ok_or_else(|| WireError::new("native-manager-invalid-model",
                 format!("manager Task {manager_id} 的模型 {} 不是 provider/model 格式。", manager.model)))?;
-        let mut resolved = json!({"kind":"map","map":map,"dockId":dock,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
+        let mut resolved = json!({"kind":"map","map":map,"dockId":dock_id,"cwd":cwd,"model":{"provider":provider,"modelId":model_id},
             "instructions":manager.prompt,"thinkingLevel":manager.thinking});
         if !files.is_empty() { resolved["files"] = json!(files); }
-        if !parameters.is_empty() { resolved["parameters"] = json!(parameters); }
         return Ok(resolved);
     }
-    let (dock_id, cwd) = if let Some(id) = target.dock.input_id() {
-        let file = files.iter().find(|file| file.id == id).ok_or_else(|| WireError::invalid(format!("Missing dock input {id}")))?;
-        scheduler::input_dispatch_dock(state, &file.resolved()).await.map_err(WireError::invalid)?
-    } else {
-        dispatch_root().await?
-    };
     if target.end_node {
         let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("End node Bot has no execution target"))?;
         let task = PreparedTask::resolve(state, task_id, &cwd, target.title, target.skill_args, Purpose::EndNode).await.map_err(WireError::invalid)?;
@@ -351,7 +202,7 @@ async fn resolve_node(state: &AppState, root: &Agent, invocation_dock: Option<&s
     if let Some(binding) = bot.script {
         let policy = target.script_policy.ok_or_else(|| WireError::invalid("Invalid Script Bot node policy"))?;
         let material_dock_id = invocation_dock.unwrap_or(&root.launch.dock_id);
-        let prepared = script::Prepared::new(binding, dock_id, material_dock_id.to_owned(), files, parameters, policy)?;
+        let prepared = script::Prepared::new(binding, dock_id, material_dock_id.to_owned(), files, policy);
         return Ok(json!({"kind":"script","input":prepared}));
     }
     let task_id = bot.task_id.as_deref().ok_or_else(|| WireError::invalid("Node Bot has no execution target"))?;
@@ -548,8 +399,10 @@ fn delegation_error(error: chief_delegation::Error) -> WireError {
         Error::Agent(error) => WireError::invalid(format!("{error:?}")),
         Error::Task(error) => WireError::new(error.code(), error.message()),
         Error::Directory(error) => WireError::new(error.code, error.message),
-        Error::Preflight(error) => WireError::new(
-            if error.has_code("needs-input") { "needs-input" } else { "run-preflight-rejected" }, error.message()),
+        Error::Preflight(error) => {
+            let rejection = WireError::new("run-preflight-rejected", error.message());
+            WireError { issues: Some(error.into_payload()["issues"].take()), ..rejection }
+        }
         Error::NotFound | Error::Stale(_) => unreachable!("ordinary delegation outcome in native Task operation"),
     }
 }
@@ -582,14 +435,24 @@ async fn definitions(state: &AppState, selection: DefinitionSelection) -> NodeRe
 }
 
 async fn operation(state: &AppState, root: &Agent, conversation_id: u64, request: Value) -> NodeReply {
-    if root.anchor() != Some(conversation_id) {
+    let operation: Operation = serde_json::from_value(request).map_err(WireError::invalid)?;
+    // Scheduler input files are prepared by openMap before the first ready receipt.
+    let opening = matches!(&operation, Operation::NativePrepareFiles(input)
+        if root.purpose == Some(RuntimePurpose::Manager) && root.resume_conversation.is_none()
+            && root.status.borrow().status == Status::Starting && input.is_launch(&root.id));
+    if !opening && root.anchor() != Some(conversation_id) {
         return Err(WireError::new("console-operation-forbidden", "Native operations require the runtime's root Conversation"));
     }
-    match serde_json::from_value(request).map_err(WireError::invalid)? {
+    match operation {
         Operation::NativeLoadMap { map } => load_map(state, &map).await,
-        Operation::NativeResolveNode { parent, map, dock_id, target, request, dependencies, parameters, files } => {
+        Operation::NativePrepareFiles(input) => input.prepare(state, root).await,
+        Operation::NativeCheckFiles { files, unique } => {
+            tokio::task::spawn_blocking(move || handoff::check_files(&files, unique)).await.map_err(WireError::storage)??;
+            Ok(Value::Null)
+        }
+        Operation::NativeResolveNode { parent, map, dock_id, target, request, files } => {
             let _ = (parent, map, request);
-            resolve_node(state, root, dock_id.as_deref(), target, dependencies, parameters, files).await
+            resolve_node(state, root, dock_id.as_deref(), target, files).await
         }
         Operation::NativeStartNode { parent, input, request, expected_outputs, end } => start_node(state, root, parent, input, request, expected_outputs, end).await,
         Operation::NativeSubmitNode { parent, agent_id, .. } => submit_node(state, root, parent, agent_id).await,
@@ -762,8 +625,7 @@ async fn node_request(state: &AppState, agent_id: &str, action: NodeAction<'_>) 
             }
             NodeAction::Report { body, can_complete, outputs } => {
                 for file in outputs {
-                    if !Path::new(&file.path).is_absolute() { return Err(WireError::invalid("Output requires an absolute path")); }
-                    check_input_file(&file.path).map_err(WireError::invalid)?;
+                    check_input_file(&file.path).map_err(|error| WireError::new("file-unreadable", format!("{}: {error}", file.id)))?;
                 }
                 let report_id = identity(&(agent_id, body, can_complete, outputs));
                 let receipt = ask_node(&root, agent_id, json!({"action":"report","report":{
@@ -780,7 +642,7 @@ async fn node_request(state: &AppState, agent_id: &str, action: NodeAction<'_>) 
                     Ok(false) => Notification::not_attempted("同一份报告不重复通知管理会话。"),
                     Err(_) => Notification::not_attempted("未能确认本次报告的通知资格；报告已保存。"),
                 };
-                Ok(json!({"saved":true,"report":{
+                Ok(json!({"saved":true,"received":receipt["received"],"missing":receipt["missing"],"report":{
                     "id":report_id,"type":"report","runId":parent.call_id,"nodeId":parent.node_id,"executionId":parent.attempt_id,
                     "from":{"agentId":agent_id},"body":body,"canComplete":can_complete,"outputs":outputs,
                 },"notification":notification,"guidance":"Report saved; the manager must still collect and complete it."}))
@@ -807,17 +669,17 @@ mod tests {
     use super::*;
 
     fn definition(node: Value) -> Value {
-        let map: WorkflowMap = serde_json::from_value(json!({"title":"M","description":"","nodes":{"n":node}})).unwrap();
+        let map: maps::WorkflowMap = serde_json::from_value(json!({"title":"M","description":"","variables":[],"nodes":{"n":node}})).unwrap();
         map_definition(map, &BTreeMap::new())
     }
 
     #[test]
     fn auto_close_projects_only_for_ordinary_nodes() {
-        let ordinary = definition(json!({"bot_id":"b","title":"t","input":"","dock":"z","blocked_by":[],"auto_close":true}));
+        let ordinary = definition(json!({"bot_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[],"auto_close":true}));
         assert_eq!(ordinary["nodes"]["n"]["autoClose"], json!(true));
-        let off = definition(json!({"bot_id":"b","title":"t","input":"","dock":"z","blocked_by":[]}));
+        let off = definition(json!({"bot_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[]}));
         assert!(off["nodes"]["n"].get("autoClose").is_none());
-        let end = definition(json!({"bot_id":"b","title":"t","input":"","dock":"z","blocked_by":[],"auto_close":true,"end_node":true}));
+        let end = definition(json!({"bot_id":"b","title":"t","input_message":"","dock":"z","blocked_by":[],"auto_close":true,"end_node":true}));
         assert!(end["nodes"]["n"].get("autoClose").is_none());
     }
 

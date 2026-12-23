@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { GroupOptions } from '../app/entityGroups'
 import { AgentInitialMessageField, AgentInputField, AgentPrompt, AgentDockField, agentTaskSelection, type AgentLaunchOptions } from '../agents/AgentLaunchFields'
-import { loadMap, type WorkflowMap } from '../controllers/schedulerController'
+import { loadMap, mapFileInputs, type WorkflowMap } from '../controllers/schedulerController'
 import type { Task } from '../controllers/taskController'
 import { validateTriggerAction } from '../controllers/triggerController'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
@@ -15,7 +15,7 @@ const KINDS: BotKind[] = ['task', 'map', 'script']
 type CommonDraft = { botId: string; dock: string; input: string; files: TriggerFile[] }
 type Draft = CommonDraft & (
   | { kind: '' } | { kind: 'task'; launch?: TaskLaunchSnapshot }
-  | { kind: 'map'; manager: string; parameters?: Record<string, Record<string, unknown>> } | { kind: 'script' }
+  | { kind: 'map'; manager: string; parameters?: BotAction['parameters'] } | { kind: 'script' }
 )
 
 function taskDefaults(task: Task): TaskLaunchSnapshot {
@@ -59,7 +59,8 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   const available = !!kind && selected !== undefined && eligibleBot(selected, metadata, kind)
   const mapFile = kind === 'map' && available ? selected?.map_file : undefined
   const loadedMap = map?.file === mapFile ? map : null
-  const declarations = (loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.files : undefined) ?? []
+  const definition = loadedMap && 'definition' in loadedMap ? loadedMap.definition : undefined
+  const declarations = definition ? mapFileInputs(definition) : []
   useLayoutEffect(() => {
     const element = dialog.current
     const previous = document.activeElement
@@ -152,7 +153,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
     if (draft.kind === 'task' && draft.launch) next.task_launch = draft.launch
     if (draft.kind === 'map') {
       if (draft.manager) next.manager_task_id = draft.manager
-      if (draft.parameters) next.parameters = draft.parameters
+      if (draft.parameters && Object.keys(draft.parameters).length) next.parameters = draft.parameters
     }
     setBusy(true)
     setError(null)
@@ -167,8 +168,10 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
   const launch = kind === 'task' ? draft.launch : undefined
   const sendInitialMessage = launch?.sendInitialMessage !== false
   const { taskOptions } = metadata
-  const legacyFiles = kind === 'task' && sendInitialMessage ? draft.files : kind === 'map' && loadedMap && 'definition' in loadedMap
-    ? draft.files.filter(file => !declarations.some(decl => decl.id === file.id)) : []
+  const legacyFiles = kind === 'task' && sendInitialMessage ? draft.files : definition
+    ? draft.files.filter(file => !declarations.some(decl => decl.mode === 'file' && decl.id === file.id)) : []
+  const unusedTexts = draft.kind === 'map' && definition ? Object.entries(draft.parameters ?? {}).filter(([id]) =>
+    !declarations.some(decl => decl.mode === 'text' && decl.id === id)) : []
   return <dialog ref={dialog} className="dock-dialog dock-modal--native nier-sheet trigger-launch-dialog" aria-labelledby="trigger-launch-title" closedby="none"
     onCancel={event => event.preventDefault()}>
     <form className="trigger-launch-form" noValidate onSubmit={event => { event.preventDefault(); void confirm() }}>
@@ -221,10 +224,11 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
               input: patch.userInput ?? value.input, parameters: patch.parameters ?? value.parameters } : value)
             setError(null)
           }} declarations={declarations} tasks={[...metadata.tasks.values()].filter(task => task.taskType === 'manager' && task.harness === 'pi-durable')} docks={docks ?? []} loading={docks === null}
-          busy={busy} prefix="trigger" requirements={loadedMap && 'definition' in loadedMap ? loadedMap.definition.map_input_rule?.description ?? '' : ''} />
+          busy={busy} prefix="trigger" requirements={definition?.description ?? ''} />
         {loadedMap === null && <p role="status">正在读取 Map 输入要求……</p>}
         {loadedMap && 'error' in loadedMap && <p role="alert">{loadedMap.error}</p>}
-        {loadedMap && 'definition' in loadedMap && <RunFileFields declarations={declarations} disabled={busy} prefix="trigger"
+        {definition && <RunFileFields declarations={declarations} disabled={busy} prefix="trigger" docks={docks ?? []}
+          dockFor={id => draft.files.find(file => file.id === id)?.dock_id ?? draft.dock}
           pathFor={id => draft.files.find(file => file.id === id)?.path ?? ''} onPath={(id, path) => setMapFile(id, { path })}
           renderDock={id => <DockSelect label={`文件 ${id} 的 Dock`} value={draft.files.find(file => file.id === id)?.dock_id ?? draft.dock}
             docks={docks ?? []} onChange={dock_id => setMapFile(id, { dock_id })} />} />}
@@ -246,6 +250,18 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
           <NierButton onClick={() => common({ files: [...draft.files, { id: '', dock_id: draft.dock, path: '' }] })}>添加文件</NierButton>
         </fieldset>
       </>}
+      {unusedTexts.length > 0 && <fieldset className="trigger-script-files" disabled={busy}>
+        <legend>当前 Map 未使用的文本输入</legend>
+        <ul>{unusedTexts.map(([id, text]) => <li key={id}><strong>{id}</strong><pre>{text || '（空文本）'}</pre>
+          <NierButton onClick={() => {
+            if (draft.kind !== 'map') return
+            const parameters = { ...draft.parameters }
+            delete parameters[id]
+            setDraft({ ...draft, parameters })
+            setError(null)
+          }}>移除文本 {id}</NierButton>
+        </li>)}</ul>
+      </fieldset>}
       {legacyFiles.length > 0 && <fieldset className="trigger-script-files" disabled={busy}>
         <legend>{kind === 'task' ? '已有文件输入' : '当前 Map 未使用的文件输入'}</legend>
         <ul>{legacyFiles.map(file => <li key={file.id}><strong>{file.id}</strong> · Dock：{file.dock_id} · <code>{file.path}</code>{' '}

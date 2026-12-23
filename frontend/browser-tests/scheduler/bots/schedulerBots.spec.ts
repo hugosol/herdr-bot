@@ -22,10 +22,10 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
   fs.writeFileSync(path.join(bots, 'different-filename.json'), weatherBytes)
   const quotaBytes = JSON.stringify({ id: 'quota', name: '额度恢复时间', when: '<img src=x onerror="window.templateExecuted=true">', description: '<script>window.templateExecuted=true</script>', input_rule: JSON.stringify({ inputs: { account: '仅作说明的账户名称。' }, outputs: { reset: '预计恢复时间；不是实际结果。' } }), output_rule: '' })
   fs.writeFileSync(path.join(bots, 'quota-description.json'), quotaBytes)
-  const mapBytes = JSON.stringify({ title: '业务核对', description: '只读定义', nodes: {
-    A: { title: '查询上海', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '核对额度', bot_id: 'quota', input: JSON.stringify({ account: 'not-a-real-account' }), dock: 'unregistered-dock', blocked_by: ['A'] },
-    C: { title: '查询北京', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
+  const mapBytes = JSON.stringify({ title: '业务核对', description: '只读定义', variables: [], nodes: {
+    A: { title: '查询上海', bot_id: 'weather', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '核对额度', bot_id: 'quota', input_message: JSON.stringify({ account: 'not-a-real-account' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+    C: { title: '查询北京', bot_id: 'weather', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
   } })
   fs.writeFileSync(path.join(maps, 'work.json'), mapBytes)
   await page.goto(server.baseURL)
@@ -106,12 +106,12 @@ test('P6 P16 configured config-relative bots are independent and reusable across
   fs.mkdirSync(wrongCwd)
   fs.writeFileSync(path.join(wrongCwd, 'not-weather.JSON'), JSON.stringify({ ...weather, name: '工作目录错误能力' }))
   fs.writeFileSync(path.join(bots, 'plan-decoy.txt'), 'not a Map')
-  fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify({ title: '第一张计划', description: '', nodes: {
-    A: { title: '上海天气', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '北京天气', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+  fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify({ title: '第一张计划', description: '', variables: [], nodes: {
+    A: { title: '上海天气', bot_id: 'weather', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '北京天气', bot_id: 'weather', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: ['A'] },
   } }))
-  fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ title: '第二张计划', description: '', nodes: {
-    C: { title: '广州天气', bot_id: 'weather', input: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
+  fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ title: '第二张计划', description: '', variables: [], nodes: {
+    C: { title: '广州天气', bot_id: 'weather', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   configureScheduler(server, { map_directory: 'plans', bot_directory: 'capabilities' })
   await server.restart()

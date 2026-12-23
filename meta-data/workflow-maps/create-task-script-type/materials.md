@@ -2,7 +2,7 @@
 
 ## created_script
 
-按同目录上一级 create-task-script-type.json 的公开输出声明生成身份文件。
+按交接要求生成 created_script 身份文件。
 
 生成前，确认正式脚本已保存并完整读回，与最终实现一致。script 路径遵循产品仓库 meta-data/docs/scheduler.md「TypeScript 脚本目标的表示契约」。
 

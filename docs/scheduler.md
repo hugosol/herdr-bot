@@ -10,21 +10,27 @@ Map 目录可按名称、文件名或组名搜索，并与分组筛选组合使�
 
 ## 定义职责与唯一格式
 
-Map 和 Bot 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不使用 `schema_version`。业务指示写入 `input`，工作位置由 `dock` 指定。修改定义不会改写已启动 Run 的冻结 Map、执行记录或 Agent 历史。
+Map 和 Bot 只接受[当前定义格式](../meta-data/docs/scheduler.md)，不使用 `schema_version`。节点业务指示写入 `input_message`，工作位置由 `dock` 指定。修改定义不会改写已启动 Run 的冻结 Map、执行记录或 Agent 历史。
 
 ### node 策略编辑
 
-节点详情与编辑共用对应布局：桌面左侧为前置依赖及其下方的 `input_rule`，右侧为后继节点及其下方的 `output_rule`，规则标题对齐；手机按前置／输入、后继／输出两组依次排列。规则仍通过 JSON 编辑，不改变依赖或材料引用的含义。
+节点详情与编辑共用对应布局：桌面左侧为前置依赖及其下方的 `inputs`，右侧为后继节点及其下方的 `outputs`，规则标题对齐；手机按前置／输入、后继／输出两组依次排列。规则仍通过 JSON 编辑，不改变依赖或材料引用的含义。
 
 在 scheduler 选中节点后点“修改 node”，或从“新增 node”开始：
 
 `node_id` 是独立身份输入，编辑已有节点时只读。用独立控件设置 `dock`、`auto_approved`、`auto_close` 和 `end_node`。关闭 Tab 会终止 Tab 内终端及相关进程。结束节点不使用批准或自动关闭设置；取消结束节点后可继续编辑原值。脚本策略冲突会保留并显示原值，显式修正后再保存。
 
-常用表单编辑标题、Bot ID、输入和前置依赖；后继依赖与关联的 Task.prompt 只读。用 **JSON 编辑** 编辑 `input_rule`、`output_rule` 等内容字段。内容 JSON 不得包含 `node_id`、`dock`、`auto_approved`、`auto_close` 或 `end_node`，避免与独立控件形成双重来源。保存合并内容对象和独立设置，不丢其他字段。无效 JSON 或非对象保留原文，不写文件；在草稿中切换模式不会静默覆盖内容。内容和独立设置均受离开确认保护，放弃不写定义。
+常用表单编辑标题、Bot ID、输入和前置依赖；后继依赖与关联的 Task.prompt 只读。用 **JSON 编辑** 编辑 `inputs`、`outputs` 等内容字段。内容 JSON 不得包含 `node_id`、`dock`、`auto_approved`、`auto_close` 或 `end_node`，避免与独立控件形成双重来源。保存合并内容对象和独立设置，不丢其他字段。无效 JSON 或非对象保留原文，不写文件；在草稿中切换模式不会静默覆盖内容。内容和独立设置均受离开确认保护，放弃不写定义。
+
+## 检查定义
+
+在 Map 中声明每份交接文件的变量。公开输入指定文件或文本，公开输出引用要交付的变量。节点的本地名称分别映射到这些变量。同一文件原地修订只传输入。生产新文件才声明节点输出。见[完整示例](../meta-data/docs/scheduler.md#定义职责与唯一格式)。
+
+保存不会检查依赖和变量来源。即使图中有环或引用暂缺，也可继续编辑。点 **检查** 汇总当前 Map 和子 Map 的问题。按调用链和形参修正错误后重新检查。警告不阻止发起。只读 API 见[保存与校验边界](../meta-data/docs/scheduler.md#保存与校验边界)。
 
 ## 从选中 Map 校验启动配置
 
-Map 上方的 **开始** 单独一行，与新增 node、分组、公开规则编辑和删除操作分开；点击只展开发起表单，不创建 Run。表单中的 **▶ 发起流程** 单独一行，执行原有再次预检与启动；校验、刷新选项和返回 Map 另行排列。两处执行按钮在手机上占满可用宽度。
+Map 上方的 **开始** 单独一行，与新增 node、分组、公开规则编辑和删除操作分开；点击只展开发起表单，不创建 Run。表单中的 **▶ 发起流程** 单独一行，执行原有再次预检与启动；校验、刷新选项和返回 Map 另行排列。按公开名称分别选择文件和填写文本，整次调用的要求另填。预览不创建材料。正式启动前会重新检查实际采用的定义。
 
 拒绝保留发起页并逐项指出错误及来源 node／Bot／Task。用“修正 node”回到原 node 编辑器，用“修正 Bot”回到共享 Bot 配置，用“修正 Task”直接打开原 Task 编辑器；Task 已删除时明确显示不存在，不转成新增或默认 Task。Dock 错误可回到 Dock 登记入口，或回到原 node 修改 Dock ID。原 Map 文件损坏时按错误修复配置目录中的文件。修正后返回 scheduler，显式重新校验；刷新启动选项可重读 Task 和 Dock，不自动重试启动。
 
@@ -34,4 +40,4 @@ Map 上方的 **开始** 单独一行，与新增 node、分组、公开规则�
 
 ## HTTP interface 与路径边界
 
-复验入口与安全边界见[测试指引](agents/testing.md)。用 `cargo test --manifest-path backend/Cargo.toml --test workflow_dispatch map_rules::` 检查真实 HTTP 保存、公开 ID 与独立文件读回；用 `npm --prefix frontend run test:browser:build -- schedulerNodeEditing.spec.ts --workers=1` 检查页面编辑和重载。定义检查须区分成功保存的读回与失败或取消后原始字节不变。定义、页面及预检证据不证明真实 Agent 已启动或消费材料，也不证明业务脚本执行成功。
+复验入口与安全边界见[测试指引](agents/testing.md)。用 [HTTP 接口](../meta-data/docs/scheduler.md#http-interface-与路径边界)核对保存、检查和重新读取。定义检查须区分成功保存的读回与失败或取消后原始字节不变。定义、页面及预检证据不证明真实 Agent 已启动或消费材料，也不证明业务脚本执行成功。

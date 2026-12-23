@@ -4,6 +4,7 @@ import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import './console-agent.css'
 import { NativeMapApproval } from './NativeMapApproval'
+import { isMapTextInputs, type MapTextInputs } from '../controllers/workflowController'
 import { OperationConfirmation } from './OperationConfirmation'
 import { callStatusLabel, directTasks, type FailureLocation, managerBranches, SessionTree } from './SessionTree'
 import { MapDetails } from './MapDetails'
@@ -376,7 +377,7 @@ type NativeConfirmation = Extract<ConsoleConfirmation, { replaySafe: true }>
 
 type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
   approved: boolean
-  parameters?: Record<string, unknown>
+  parameters?: MapTextInputs
   feedback?: string
 }
 
@@ -384,7 +385,7 @@ function storedApprovalIntents(key: string): NativeApprovalIntent[] {
   const intents: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
   if (!Array.isArray(intents) || !intents.every(item => item && typeof item.confirmationId === 'string' &&
     typeof item.title === 'string' && typeof item.approved === 'boolean' &&
-    (item.parameters === undefined || (typeof item.parameters === 'object' && item.parameters !== null && !Array.isArray(item.parameters))) &&
+    (item.parameters === undefined || isMapTextInputs(item.parameters)) &&
     (item.feedback === undefined || typeof item.feedback === 'string'))) throw new Error('Invalid saved approval decisions')
   return intents
 }
@@ -399,7 +400,7 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
   const [dismissed, setDismissed] = useState(() => new Set<string>())
   const [settled, setSettled] = useState(() => new Set<string>())
   const inFlight = useRef(false)
-  const drafts = useRef(new Map<string, Record<string, Record<string, unknown>>>())
+  const drafts = useRef(new Map<string, MapTextInputs>())
   const [sending, setSending] = useState<string>()
   const [feedback, setFeedback] = useState<{ id: string; message: string; error?: boolean }>()
 

@@ -24,7 +24,7 @@ test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent
       { name: 'run', args: { action: 'complete', nodeId, reason: 'Accept the reported artifact.' } },
     ]),
     { name: 'run', args: { action: 'dispatch', nodeId: 'W3' } },
-    { name: 'run', args: { action: 'finish', outputs: [] } },
+    { name: 'run', args: { action: 'finish' } },
   ]
   const transcripts: { role: string; content: unknown; tool_calls?: unknown[] }[][] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
@@ -116,6 +116,8 @@ else process.exit(97);
       model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
     expect(created.ok(), await created.text()).toBe(true)
     const manager = (await created.json()).tasks.find((task: { name: string }) => task.name === 'G2 manager').id as string
+    const mapPath = path.join(definitions, 'workflow-maps', map)
+    fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), default_manager_task_id: manager }))
     const endCreated = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G3 end task', taskType: 'normal', harness: 'pi',
       model: 'default', thinking: 'default', skill: null, prompt: '' } })
     expect(endCreated.ok(), await endCreated.text()).toBe(true)
@@ -136,7 +138,9 @@ else process.exit(97);
     await expect(page.getByText(/配置校验通过/)).toBeVisible()
     await page.getByRole('button', { name: '发起流程', exact: true }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText('clone_request')
+    await expect(dialog).toContainText('github_url')
+    await expect(dialog).toContainText('parent_directory')
+    await expect(dialog).toContainText(`https://github.com/${repository}`)
     expect(fs.existsSync(trace)).toBe(false)
     const commitResponse = page.waitForResponse(response => response.url().startsWith(endpoint + '/api/workflow/launches/') &&
       response.url().endsWith('/commit') && response.request().method() === 'POST')
@@ -168,6 +172,12 @@ else process.exit(97);
     expect(inputs[0].input).toContain('registered_dock')
     expect(calls.some(call => call.kind === 'agent_prompt' || call.kind === 'tab_close')).toBe(false)
     const [w1, w2] = state.workflow.calls[0].nodes
+    for (const [id, expected] of [['github_url', `https://github.com/${repository}`], ['parent_directory', dock]]) {
+      const input = w1.files.find((file: { id: string }) => file.id === id)
+      expect(fs.readFileSync(input.path, 'utf8')).toBe(expected)
+      expect(state.workflow.calls[0].bindings).toContainEqual(expect.objectContaining({ id, path: input.path }))
+    }
+    expect(w2.files).toContainEqual(expect.objectContaining({ id: 'cloned_repository', path: w1.outputs[0].path }))
     const clone = JSON.parse(fs.readFileSync(w1.outputs[0].path, 'utf8'))
     const result = JSON.parse(fs.readFileSync(w2.outputs[0].path, 'utf8'))
     expect(clone).toMatchObject({ repository_id: repository, ssh_url: remote, head_commit: commit, checks: { is_shallow: true } })

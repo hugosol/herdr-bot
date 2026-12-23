@@ -141,6 +141,89 @@ async fn task_default_dock_survives_reload_and_can_be_updated_and_cleared() {
 }
 
 #[tokio::test]
+async fn scheduler_checks_delivered_maps_with_bundled_tasks_and_transitive_inputs() {
+    use std::fs;
+    let dir = TempDir::new("delivered map catalog");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("meta-data");
+    let mut config = config_with_tasks(&dir.path().join("tasks.json"));
+    config.scheduler.map_directory = dir.path().join("workflow-maps");
+    config.scheduler.bot_directory = dir.path().join("bots");
+    fs::copy(source.join("tasks.json"), &config.tasks.storage_file).unwrap();
+    for folder in ["bots", "workflow-maps"] {
+        let target = dir.path().join(folder);
+        fs::create_dir_all(&target).unwrap();
+        for entry in fs::read_dir(source.join(folder)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().extension().is_some_and(|ext| ext == "json") {
+                fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    for entry in fs::read_dir(source.join("suites")).unwrap() {
+        let suite = entry.unwrap();
+        if !suite.path().join("tasks.json").is_file() { continue; }
+        let target = config.suites.directory.join(suite.file_name());
+        fs::create_dir_all(&target).unwrap();
+        for file in ["suite.json", "tasks.json"] {
+            fs::copy(suite.path().join(file), target.join(file)).unwrap();
+        }
+    }
+    common::install_bot_scripts(&config.scheduler.bot_directory);
+    let server = TestServer::start(&config).await;
+    for name in ["create-bot-v2", "create-task-v2", "create-task-script-type", "plan_workflow", "github-repository-exploration"] {
+        let route = format!("/api/scheduler/maps/{name}.json/check");
+        let report = ok_body(&post_json_over_tcp(server.addr(), &route, "{}").await);
+        assert_eq!(report["valid"], true, "{name}: {report}");
+    }
+
+    let path = config.scheduler.map_directory.join("plan_workflow.json");
+    let mut plan: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    plan["nodes"]["optimize_map"]["blocked_by"] = json!([]);
+    fs::write(&path, plan.to_string()).unwrap();
+    let report = ok_body(&post_json_over_tcp(server.addr(), "/api/scheduler/maps/plan_workflow.json/check", "{}").await);
+    assert_eq!(report["valid"], false);
+    assert!(report["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "variable-producer-not-ancestor"
+        && issue["nodeId"] == "optimize_map" && issue["inputId"] == "outline"), "{report}");
+}
+
+#[tokio::test]
+async fn scheduler_saves_incomplete_bindings_but_checks_the_latest_revision_on_demand() {
+    let dir = TempDir::new("map edits and diagnostics");
+    let mut config = config_with_tasks(&dir.path().join("tasks.json"));
+    config.scheduler.map_directory = dir.path().join("maps");
+    config.scheduler.bot_directory = dir.path().join("bots");
+    std::fs::create_dir_all(&config.scheduler.map_directory).unwrap();
+    std::fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
+    let path = config.scheduler.map_directory.join("review.json");
+    let map = json!({"title":"Review","description":"","variables":[],"nodes":{
+        "read":{"title":"Read","bot_id":"reader","input_message":"","dock":"work","blocked_by":[]}
+    }});
+    std::fs::write(&path, map.to_string()).unwrap();
+    let server = TestServer::start(&config).await;
+    let task = tasks_of(&post_json_over_tcp(server.addr(), "/api/tasks", r#"{"name":"Reader","harness":"pi"}"#).await);
+    let bot = json!({"id":"reader","name":"Reader","when":"","description":"","input_rule":"","output_rule":"","task_id":task[0]["id"]});
+    std::fs::write(config.scheduler.bot_directory.join("reader.json"), bot.to_string()).unwrap();
+    let edit = "/api/scheduler/maps/review.json/inputs";
+    let check = "/api/scheduler/maps/review.json/check";
+    let mut draft = ok_body(&get_over_tcp(server.addr(), edit).await);
+    draft["outputs"] = json!({"result":"document"});
+    ok_body(&post_json_over_tcp(server.addr(), edit, &draft.to_string()).await);
+    let before = std::fs::read(&path).unwrap();
+    let report = ok_body(&post_json_over_tcp(server.addr(), check, "{}").await);
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["issues"][0]["code"], "variable-undeclared");
+    assert_eq!(report["issues"][0]["outputId"], "result");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let mut updated = ok_body(&get_over_tcp(server.addr(), edit).await);
+    assert_eq!(updated["outputs"]["result"], "document");
+    updated["variables"] = json!([{"id":"document"}]);
+    updated["inputs"] = json!({"source":{"variable":"document","mode":"file","required":true}});
+    ok_body(&post_json_over_tcp(server.addr(), edit, &updated.to_string()).await);
+    let report = ok_body(&post_json_over_tcp(server.addr(), check, "{}").await);
+    assert_eq!(report, json!({"valid":true,"issues":[]}));
+}
+
+#[tokio::test]
 async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() {
     let dir = TempDir::new("scheduler groups HTTP");
     let mut config = config_with_tasks(&dir.path().join("tasks.json"));
@@ -149,7 +232,7 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
     std::fs::create_dir_all(&config.scheduler.map_directory).unwrap();
     std::fs::create_dir_all(&config.scheduler.bot_directory).unwrap();
     let map_path = config.scheduler.map_directory.join("work.json");
-    std::fs::write(&map_path, json!({"title":"Work", "description":"Keep description", "nodes":{}}).to_string()).unwrap();
+    std::fs::write(&map_path, json!({"title":"Work", "description":"Keep description", "variables":[], "nodes":{}}).to_string()).unwrap();
     let server = TestServer::start(&config).await;
     let bot_content = json!({"name":"Worker", "when":"Keep when", "description":"Keep plan","input_rule":"Keep node","output_rule":"", "task_id":"stable-task"});
     let saved = post_json_over_tcp(server.addr(), "/api/scheduler/bots/save", &json!({"id":"worker", "content":bot_content.to_string(), "revision":null}).to_string()).await;
@@ -172,7 +255,11 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
         let response = post_json_over_tcp(server.addr(), "/api/scheduler/bots/save", &json!({"id":"worker", "content":bot_content.to_string(), "revision":revisions[0]}).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["group"], name);
-        let response = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/inputs", &json!({"map_input_rule":{"files":[{"id":"brief","required":true}]}, "revision":revisions[1]}).to_string()).await;
+        let response = post_json_over_tcp(server.addr(), "/api/scheduler/maps/work.json/inputs", &json!({
+            "variables":[{"id":"document", "description":"Review draft"}],
+            "inputs":{"brief":{"variable":"document", "mode":"file", "required":true}},
+            "outputs":{"result":"document"}, "revision":revisions[1]
+        }).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
         assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["group"], name);
         let maps: Value = serde_json::from_str(&get_over_tcp(server.addr(), "/api/scheduler/maps").await.body).unwrap();
@@ -216,7 +303,9 @@ async fn scheduler_groups_persist_catalog_clear_and_preserve_editor_revisions() 
     let persisted: Value = serde_json::from_slice(&std::fs::read(&map_path).unwrap()).unwrap();
     assert!(persisted.get("group").is_none());
     assert_eq!(persisted["description"], "Keep description");
-    assert_eq!(persisted["map_input_rule"]["files"], json!([{"id":"brief", "required":true}]));
+    assert_eq!(persisted["variables"], json!([{"id":"document", "description":"Review draft"}]));
+    assert_eq!(persisted["inputs"], json!({"brief":{"variable":"document", "mode":"file", "required":true}}));
+    assert_eq!(persisted["outputs"], json!({"result":"document"}));
 }
 
 // pi/omp only support normal Tasks. chief and manager are retired there, and role

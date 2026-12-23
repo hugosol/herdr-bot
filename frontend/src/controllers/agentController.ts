@@ -7,6 +7,8 @@
  */
 
 import type { TaskSelection } from './taskController'
+import type { MapFileInput } from './schedulerController'
+import { isMapTextInputs, type MapTextInputs } from './workflowController'
 
 export type AgentLaunchStage = 'starting' | 'initializing' | 'submitting' | 'succeeded' | 'failed'
 export type AgentFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
@@ -271,10 +273,10 @@ export type ConsoleToolTarget = {
   agentId?: string
 }
 
-export type MapApprovalProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
-export type MapApprovalSchema = { type: 'object'; properties?: Record<string, MapApprovalProperty>; required?: string[]; additionalProperties?: boolean }
-export type MapApprovalInput = { id: string; required: boolean; schema?: MapApprovalSchema }
-export type MapApprovalForm = { inputs?: MapApprovalInput[]; parameters?: Record<string, unknown> }
+export type MapApprovalForm = {
+  inputs?: Pick<MapFileInput, 'id' | 'required' | 'description'>[]
+  parameters?: MapTextInputs
+}
 
 export type ConsoleConfirmation = {
   confirmationId: string
@@ -283,7 +285,7 @@ export type ConsoleConfirmation = {
   form?: MapApprovalForm
 } & ({ expiresAt: number; replaySafe?: never } | { expiresAt: null; replaySafe: true })
 
-type WorkflowOutputs = { id: string; path: string }[]
+type WorkflowFiles = { id: string; path: string; dockId?: string }[]
 
 export type ConsoleNodeExecution =
   | { kind: 'native'; conversationId: number }
@@ -302,7 +304,8 @@ export type ConsoleWorkflow = {
     mapTitle: string
     conversationId?: number
     status: 'active' | 'finished' | 'cancelled'
-    outputs?: WorkflowOutputs
+    bindings?: WorkflowFiles
+    outputs?: WorkflowFiles
     nodes: {
       nodeId: string
       title?: string
@@ -311,7 +314,8 @@ export type ConsoleWorkflow = {
       execution?: ConsoleNodeExecution
       approved?: 'auto' | 'manual' | null
       collected?: boolean
-      outputs?: WorkflowOutputs
+      files?: WorkflowFiles
+      outputs?: WorkflowFiles
       latestReportBody?: string
     }[]
   }[]
@@ -391,8 +395,9 @@ function isTranscript(value: unknown): value is ConsoleTranscript {
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isConsoleTool)))
 }
 
-function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | undefined {
-  return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
+function isOptionalWorkflowFiles(value: unknown): value is WorkflowFiles | undefined {
+  return value === undefined || (Array.isArray(value) && value.every(file => file && isString(file.id) && isString(file.path) &&
+    (file.dockId === undefined || isString(file.dockId))))
 }
 
 function isConversationPhase(value: unknown): value is ConsoleConversationPhase {
@@ -416,18 +421,26 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
   return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
     isNullableString(call.parentCallId) && ['active', 'finished', 'cancelled'].includes(call.status) &&
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
-    isOptionalWorkflowOutputs(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
+    isOptionalWorkflowFiles(call.bindings) && isOptionalWorkflowFiles(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
       isString(node.nodeId) && (node.title === undefined || isString(node.title)) &&
       isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
       (node.execution === undefined || isNodeExecution(node.execution)) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
-      (node.collected === undefined || typeof node.collected === 'boolean') && isOptionalWorkflowOutputs(node.outputs) &&
+      (node.collected === undefined || typeof node.collected === 'boolean') &&
+      isOptionalWorkflowFiles(node.files) && isOptionalWorkflowFiles(node.outputs) &&
       (node.latestReportBody === undefined || isString(node.latestReportBody))))
 }
 
 function isConsoleConfirmation(value: unknown): value is ConsoleConfirmation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
+  if (item.form !== undefined) {
+    if (!item.form || typeof item.form !== 'object') return false
+    const form = item.form as Record<string, unknown>
+    if (form.parameters !== undefined && !isMapTextInputs(form.parameters)) return false
+    if (form.inputs !== undefined && (!Array.isArray(form.inputs) || !form.inputs.every(input => input && isString(input.id) &&
+      typeof input.required === 'boolean' && (input.description === undefined || isString(input.description))))) return false
+  }
   return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) && isString(item.message) &&
     (item.replaySafe === true ? item.expiresAt === null : item.replaySafe === undefined &&
       typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt))
@@ -579,7 +592,7 @@ export async function focusConsoleConversation(agent: Pick<ConsoleAgent, 'agentI
   return result.kind === 'rejected' && !CONSOLE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
+export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: MapTextInputs) {
   return request(consoleAgentUrl(agent.agentId) + '/confirm', jsonInit('POST', {
     runId: agent.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
   }),

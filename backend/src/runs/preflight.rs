@@ -1,15 +1,13 @@
 //! Read-only launch validation shared by previews and actual Run startup.
-use crate::{files::FileAccess, tasks::{Harness, TaskType}};
-use crate::scheduler::{DirectoryError, object_array, with_definitions};
-use crate::scheduler::bots::{BotCatalog, read_bots};
-use crate::scheduler::maps::{WorkflowMap, InputRule, MapFileInput, ResolvedFile, check_child_interface, parse_map, read_map};
+use crate::{
+    scheduler::{DirectoryError, maps::{self, InputMode, ResolvedFile, VariableDefault, WorkflowMap, check::{self, Issue}}, object_array, with_definitions},
+    tasks::{Harness, Task, TaskType},
+};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
-
+use std::{collections::{BTreeMap, BTreeSet, HashMap}, path::Path};
 
 /// Reject links, reparse points and streams; the file need not be in a dock.
-pub(super) fn check_input_path(path: &str) -> Result<(), String> {
+pub(crate) fn check_input_path(path: &str) -> Result<(), String> {
     let file = Path::new(path);
     if !file.is_absolute() { return Err("文件输入必须是绝对地址".into()); }
     let parent = file.parent().and_then(Path::to_str).ok_or("文件输入缺少有效父目录")?;
@@ -23,7 +21,6 @@ pub(crate) fn check_input_file(path: &str) -> Result<(), String> {
     std::fs::File::open(path).map(drop).map_err(|error| format!("文件 {path} 不可读：{error}"))
 }
 
-/// User-selected launch options. Missing values are allowed until validation.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RunPreflightRequest {
@@ -35,59 +32,31 @@ pub(crate) struct RunPreflightRequest {
     pub user_input: String,
     #[serde(default, deserialize_with = "object_array")]
     pub file_inputs: Vec<ResolvedFile>,
-    #[serde(default)]
-    pub parameters: BTreeMap<String, Value>,
+    #[serde(default, deserialize_with = "maps::named_map")]
+    pub parameters: BTreeMap<String, String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct RunPreflight {
-    #[serde(skip)]
     pub naming: super::RunNaming,
-    #[serde(skip)]
-    pub(crate) map: WorkflowMap,
-    #[serde(skip)]
+    pub map: WorkflowMap,
     pub dock_bindings: BTreeMap<String, String>,
-    #[serde(skip)]
-    pub(crate) map_source: String,
+    pub map_source: String,
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PreflightIssue {
-    code: &'static str,
-    target: &'static str,
-    message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    node_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bot_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    task_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    input_id: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    call_chain: Vec<String>,
-}
-
-impl PreflightIssue {
-    fn new(code: &'static str, target: &'static str, message: impl Into<String>) -> Self {
-        Self { code, target, message: message.into(), node_id: None, bot_id: None, task_id: None, input_id: None, call_chain: Vec::new() }
-    }
-}
-
-pub(crate) struct PreflightFailure(Vec<PreflightIssue>);
+#[serde(transparent)]
+pub(crate) struct PreflightFailure(Vec<Issue>);
 impl PreflightFailure {
     pub(super) fn one(code: &'static str, target: &'static str, message: String) -> Self {
-        Self(vec![PreflightIssue::new(code, target, message)])
+        Self(vec![Issue::launch(code, target, message)])
     }
 
-    pub(super) fn map(code: &'static str, message: String) -> Self {
-        Self::one(code, "map", message)
+    pub(crate) fn source(name: &str, error: DirectoryError) -> Self {
+        Self(check::invalid_source(name, error).issues)
     }
 
-    fn directory(error: DirectoryError) -> Self {
-        Self::map(error.code, error.message)
+    pub(super) fn unreadable(name: &str, message: String) -> Self {
+        Self::source(name, DirectoryError { code: "map-read-failed", message })
     }
 
     pub(crate) fn message(&self) -> String {
@@ -97,8 +66,7 @@ impl PreflightFailure {
     pub(crate) fn has_code(&self, code: &str) -> bool {
         self.0.iter().any(|issue| issue.code == code)
     }
-}
-impl PreflightFailure {
+
     pub(crate) fn into_payload(self) -> serde_json::Value {
         serde_json::json!({
             "code": "run-preflight-rejected", "message": "启动预检未通过；请返回对应原配置修正后重新校验。",
@@ -107,233 +75,144 @@ impl PreflightFailure {
     }
 }
 
-fn check_role(tasks: &crate::tasks::Snapshot, id: &str, role: TaskType, durable: bool, target: &'static str) -> Option<PreflightIssue> {
-    let role_name = if role == TaskType::Manager { "manager" } else { "normal" };
-    let mut issue = match tasks.get(id) {
-        Err(crate::tasks::TaskError::NotFound) => PreflightIssue::new("task-missing", target, format!("Task {id} 不存在；请在 task 入口配置并修正引用。")),
-        Err(error) => PreflightIssue::new(error.code(), target, error.message()),
-        Ok(task) if task.task_type != role => PreflightIssue::new("task-role-invalid", target, format!("Task {id} 必须是 {role_name} 类型；请回到此 Task 修正。")),
-        Ok(task) if (task.harness == Harness::PiDurable) != durable => PreflightIssue::new("manager-runtime-incompatible", target,
-            format!("Task {id} 的 harness {} 与此 Map 调用位置不兼容。", task.harness.label())),
-        Ok(_) => return None,
-    };
-    issue.task_id = Some(id.to_owned());
-    Some(issue)
-}
-
-// Root checks belong to this preflight only. Keep diagnostics per reference,
-// even when several nodes or file rules share an unavailable directory.
+// Check each registered root once, but diagnose every reference to a bad root.
 struct DockChecks<'a> {
     registered: &'a [crate::docks::RegisteredDock],
     roots: BTreeMap<&'a str, Result<&'a str, crate::docks::browse::BrowseError>>,
 }
 
-impl DockChecks<'_> {
-    fn check(&mut self, requested: &str, target: &'static str) -> Result<(), PreflightIssue> {
+impl<'a> DockChecks<'a> {
+    fn check(&mut self, requested: &str, target: &'static str) -> Result<&'a str, Issue> {
         if requested.trim().is_empty() {
-            return Err(PreflightIssue::new("dock-required", target, "请选择或填写已登记的 Dock ID；请回到 Dock 登记或 node 定义修正。"));
+            return Err(Issue::launch("dock-required", target, "请选择或填写已登记的 Dock ID；请回到 Dock 登记或 node 定义修正。"));
         }
         if !self.roots.contains_key(requested) {
             let dock = self.registered.iter().find(|dock| dock.id == requested)
-                .ok_or_else(|| PreflightIssue::new("dock-not-registered", target, format!("Dock ID {requested} 未在本机绑定；请在 Dock 登记中绑定目录。旧 Map 路径请先显式迁移。")))?;
+                .ok_or_else(|| Issue::launch("dock-not-registered", target, format!("Dock ID {requested} 未在本机绑定；请在 Dock 登记中绑定目录。")))?;
             self.roots.insert(&dock.id, crate::docks::browse::checked_root(&dock.path).map(|_| dock.path.as_str()));
         }
-        self.roots[requested].as_ref().map(|_| ())
-            .map_err(|error| PreflightIssue::new(error.code(), target, error.message()))
+        self.roots[requested].as_ref().copied().map_err(|error| Issue::launch(error.code(), target, error.message()))
     }
 }
 
-fn check_node_docks(docks: &mut DockChecks<'_>, node: &crate::scheduler::maps::MapNode, manager_dock: Option<&str>, issues: &mut Vec<PreflightIssue>) {
-    if let Some(dock) = node.dock.fixed() {
-        if let Err(issue) = docks.check(dock, "node") { issues.push(issue); }
-    }
-    for rule in &node.input_rule {
-        if let InputRule::File { dock_id, .. } = rule {
-            if let Some(dock) = dock_id.as_deref().or(manager_dock) {
-                if let Err(issue) = docks.check(dock, "file") { issues.push(issue); }
-            }
-        }
-    }
+fn input_issue(id: &str, code: &'static str, message: String) -> Issue {
+    let mut issue = Issue::launch(code, "run-input", message);
+    issue.input_id = Some(id.to_owned());
+    issue
 }
 
-fn check_map_calls(
-    state: &crate::AppState, access: &FileAccess, directory: &Path, map: &WorkflowMap, bots: &BotCatalog,
-    tasks: &crate::tasks::Snapshot, docks: &mut DockChecks<'_>,
-    manager_dock: Option<&str>, durable: bool, path: &mut Vec<String>, issues: &mut Vec<PreflightIssue>,
+fn check_inputs(
+    map: &WorkflowMap, input: &RunPreflightRequest, files: &[super::launch::Binding],
+    docks: &mut DockChecks<'_>, issues: &mut Vec<Issue>,
 ) {
-    for (id, node) in &map.nodes {
-        let node = &node.0;
-        let first_issue = issues.len();
-        if id.is_empty() {
-            issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。"));
+    let mut supplied = BTreeSet::new();
+    let mut identities = HashMap::new();
+    let mut check_file = |variable: &str, source: String, path: &str| -> Result<(), Issue> {
+        let identity = crate::pi_durable::native::file_identity(path)
+            .map_err(|error| Issue::launch("file-unreadable", "run-input", format!("{source} 的文件 {path} 不可读：{error}")))?;
+        if let Some((other, origin)) = identities.get(&identity) {
+            return Err(Issue::launch("file-binding-conflict", "run-input",
+                format!("变量 {variable}（{source}）与 {other}（{origin}）指向同一文件：{path}。")));
         }
-        if node.end_node && bots.bots.iter().find(|bot| bot.id == node.bot_id).is_some_and(|bot| bot.script.is_some() || bot.map_file.is_some() || bot.task_id.is_none() || node.manager_task_id.is_some()) {
-            issues.push(PreflightIssue::new("end-node-target-invalid", "node", "end_node 仅允许普通 Task Bot。"));
+        identities.insert(identity, (variable.to_owned(), source));
+        Ok(())
+    };
+    let text = input.parameters.keys().map(|id| (id, None));
+    for (id, path) in text.chain(files.iter().map(|file| (&file.id, Some(file.path.as_str())))) {
+        let Some(declaration) = map.inputs.get(id) else {
+            issues.push(input_issue(id, "input-undeclared", format!("Map 未声明公开输入 {id}。")));
+            continue;
+        };
+        let variable = declaration.variable.as_str();
+        if !supplied.insert(variable) {
+            issues.push(input_issue(id, "input-already-bound", format!("公开输入 {id} 重复提交。")));
+            continue;
         }
-        match bots.bots.iter().find(|bot| bot.id == node.bot_id) {
-            None => {
-                let reason = bots.problems.iter().find(|problem| problem.bot_id.as_deref() == Some(node.bot_id.as_str()))
-                    .map_or("共享 Bot 缺失或无效；请修正引用或文件。", |problem| problem.message.as_str());
-                issues.push(PreflightIssue::new("bot-missing", "node", format!("node {id} 的 Bot {}：{reason}", node.bot_id)));
-            }
-            Some(bot) if bot.script.is_some() => {
-                if let Err(error) = super::scripts::validate_binding(state, bot.script.as_deref().expect("script binding")) {
-                    issues.push(PreflightIssue::new("script-invalid", "bot", error));
-                }
-                if node.manager_task_id.is_some() || !node.auto_approved || node.auto_close {
-                    issues.push(PreflightIssue::new("script-policy-invalid", "node", "脚本节点仅允许 auto_approved:true、auto_close:false，且无 manager_task_id。"));
+        match (&declaration.mode, path) {
+            (InputMode::Text, None) => {}
+            (InputMode::File, Some(path)) => {
+                if let Err(mut issue) = check_file(variable, format!("公开输入 {id}"), path) {
+                    issue.input_id = Some(id.clone());
+                    issue.variable_id = Some(variable.to_owned());
+                    issues.push(issue);
                 }
             }
-            Some(bot) => match (&bot.task_id, &bot.map_file) {
-                (Some(task), None) => {
-                    if task.trim().is_empty() {
-                        issues.push(PreflightIssue::new("bot-task-required", "bot", format!("Bot {} 尚未绑定 Task 或 Map 执行目标。", bot.id)));
-                    } else {
-                        issues.extend(check_role(tasks, task, TaskType::Normal, false, "task"));
-                    }
-                    if node.manager_task_id.is_some() {
-                        issues.push(PreflightIssue::new("node-manager-unexpected", "node", "普通 Task 型 node 不能指定 manager_task_id。"));
-                    }
-                }
-                (None, Some(target)) => {
-                    match node.manager_task_id.as_deref().filter(|id| !id.trim().is_empty()) {
-                        Some(manager) => issues.extend(check_role(tasks, manager, TaskType::Manager, durable, "manager")),
-                        None => issues.push(PreflightIssue::new("node-manager-required", "node", "Map 型 node 必须指定 manager_task_id。")),
-                    }
-                    if path.contains(target) {
-                        let mut issue = PreflightIssue::new("map-call-cycle", "map", format!("Map 调用循环：{} → {target}", path.join(" → ")));
-                        issue.call_chain = path.iter().cloned().chain(std::iter::once(target.clone())).collect();
-                        issues.push(issue);
-                    } else {
-                        match read_map(access, directory, target) {
-                            Ok(child) if child.nodes.is_empty() => issues.push(PreflightIssue::new("map-empty", "map", format!("目标 Map {target} 为空，不能启动。"))),
-                            Ok(child) => {
-                                if let Err(error) = check_child_interface(&child, target, &node.input_rule, &node.output_rule) {
-                                    issues.push(PreflightIssue::new(error.code, "node", error.message));
-                                }
-                                path.push(target.clone());
-                                check_map_calls(state, access, directory, &child, bots, tasks, docks, node.dock.fixed(), durable, path, issues);
-                                path.pop();
-                            }
-                            Err(error) => issues.push(PreflightIssue::new(error.code, "map", format!("目标 Map {target} 无法读取：{}", error.message))),
-                        }
-                    }
-                }
-                _ => issues.push(PreflightIssue::new("bot-task-required", "bot", format!("Bot {} 尚未绑定唯一的 Task 或 Map 执行目标。", bot.id))),
-            },
-        }
-        check_node_docks(docks, node, manager_dock, issues);
-        for issue in &mut issues[first_issue..] {
-            if issue.node_id.is_none() {
-                issue.node_id = Some(id.clone());
-                issue.bot_id = Some(node.bot_id.clone());
-                if issue.call_chain.is_empty() { issue.call_chain = path.clone(); }
-            }
+            _ => issues.push(input_issue(id, "run-input-invalid", format!("公开输入 {id} 的提交方式与声明的 mode 不符。"))),
         }
     }
-}
-
-fn input_issues(map_name: &str, declarations: &[MapFileInput], files: &[ResolvedFile], require_complete: bool) -> Vec<PreflightIssue> {
-    let mut issues = Vec::new();
-    let mut provided = std::collections::BTreeSet::new();
-    for binding in files {
-        let failure = if !provided.insert(&binding.id) {
-            Some(("run-input-duplicate", format!("Run 文件输入 ID 重复：{}", binding.id)))
-        } else if !declarations.iter().any(|declaration| declaration.id == binding.id) {
-            Some(("run-input-undeclared", format!("Map {map_name} 未声明文件输入：{}", binding.id)))
-        } else if let Err(error) = check_input_file(&binding.path) {
-            Some(("run-input-unreadable", format!("Run 文件输入 {}：{error}", binding.id)))
-        } else { None };
-        if let Some((code, message)) = failure {
-            let mut issue = PreflightIssue::new(code, "run-input", message);
-            issue.input_id = Some(binding.id.clone());
+    for variable in &map.variables {
+        let Some(VariableDefault::File { dock_id, path }) = &variable.default else { continue };
+        if supplied.contains(variable.id.as_str()) { continue; }
+        let dock = dock_id.as_deref().unwrap_or(&input.dock);
+        let result = docks.check(dock, "file").and_then(|root| {
+            let resolved = crate::docks::browse::checked_file(root, path)
+                .map_err(|error| Issue::launch("file-unreadable", "file", format!("变量 {} 的默认文件 {dock}/{path} 不可读：{}", variable.id, error.message())))?;
+            check_file(&variable.id, format!("默认文件 {dock}/{path}"), &resolved)
+        });
+        if let Err(mut issue) = result {
+            issue.variable_id = Some(variable.id.clone());
             issues.push(issue);
         }
     }
-    if require_complete {
-        for declaration in declarations {
-            if declaration.required && !provided.contains(&declaration.id) {
-                let mut issue = PreflightIssue::new("run-input-required", "run-input", format!("Map {map_name} 缺少必需文件输入：{}", declaration.id));
-                issue.input_id = Some(declaration.id.clone());
-                issues.push(issue);
-            }
-        }
-    }
-    issues
 }
 
-
-
-pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<Vec<u8>, PreflightFailure> {
+pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<String, PreflightFailure> {
     let directory = state.map_directory.clone();
-    let name = name.to_owned();
+    let file = name.to_owned();
     tokio::task::spawn_blocking(move || with_definitions(
         std::slice::from_ref(&directory), "map-read-failed",
-        |access| crate::scheduler::maps::read_map_bytes(access, &directory, &name),
-    )).await.map_err(|error| PreflightFailure::map("definition-read-failed", error.to_string()))?
-        .map_err(PreflightFailure::directory)
+        |access| maps::read_map_source(access, &directory, &file),
+    )).await.map_err(|error| PreflightFailure::unreadable(name, error.to_string()))?
+        .map_err(|error| PreflightFailure::source(name, error))
 }
 
-pub(super) enum DefinitionRoot<'a> {
-    Shared(&'a str),
-    Copy { source_name: &'a str },
-}
-
-/// Inspect the provided root bytes and current references. This does not assemble
-/// an environment, allocate execution state, or rewrite any launch options.
-pub(super) async fn check_source(state: &crate::AppState, root: DefinitionRoot<'_>, map_source: String, input: &RunPreflightRequest, tasks: &crate::tasks::Snapshot, durable: bool) -> Result<RunPreflight, PreflightFailure> {
-    let (map_name, mut path) = match root {
-        DefinitionRoot::Shared(name) => (name, vec![name.to_owned()]),
-        DefinitionRoot::Copy { source_name } => (source_name, Vec::new()),
+/// Always inspect the selected bytes, including edits made to a prepared copy.
+pub(super) async fn check_source(
+    state: &crate::AppState, name: &str, map_source: String, input: &RunPreflightRequest,
+    files: &[super::launch::Binding],
+) -> Result<(RunPreflight, Task), PreflightFailure> {
+    let (map, map_source) = {
+        let state = state.clone();
+        let file = name.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let map = maps::parse_map(&map_source).map_err(|error| PreflightFailure::source(&file, error))?;
+            let result = check::inspect(&state, &file, &map);
+            if !result.valid { return Err(PreflightFailure(result.issues)); }
+            Ok((map, map_source))
+        }).await.map_err(|error| PreflightFailure::unreadable(name, error.to_string()))??
     };
-    let map = parse_map(&map_source).map_err(PreflightFailure::directory)?;
-    if map.nodes.is_empty() {
-        return Err(PreflightFailure(vec![PreflightIssue::new("map-empty", "map", "空 Map 不能启动；请返回 Map 新增 node。")]));
-    }
-    let registered = state.docks.list().await.map_err(|error| PreflightFailure(vec![PreflightIssue::new(error.code(), "dock", error.message())]))?;
+    let manager_error = |error: crate::tasks::TaskError| PreflightFailure::one(error.code(), "manager", error.message());
+    let tasks = state.tasks.snapshot().map_err(manager_error)?;
+    let task = tasks.get(&input.manager_task_id).map_err(manager_error)?;
+    let registered = state.docks.list().await.map_err(|error| PreflightFailure::one(error.code(), "dock", error.message()))?;
     let mut docks = DockChecks { registered: &registered, roots: BTreeMap::new() };
     let mut issues = Vec::new();
-    issues.extend(input_issues(map_name, map.input_files(), &input.file_inputs, false));
-    if let Some(issue) = check_role(tasks, &input.manager_task_id, TaskType::Manager, durable, "manager") { issues.push(issue); }
-    if let Err(issue) = docks.check(&input.dock, "manager") { issues.push(issue); }
-    if durable && crate::pi_durable::native_map_runtime(state) {
-        for (id, node) in &map.nodes {
-            let first_issue = issues.len();
-            if id.is_empty() { issues.push(PreflightIssue::new("node-invalid", "node", "node ID 不能为空。")); }
-            check_node_docks(&mut docks, &node.0, Some(&input.dock), &mut issues);
-            for issue in &mut issues[first_issue..] {
-                issue.node_id = Some(id.clone());
-                issue.bot_id = Some(node.0.bot_id.clone());
-            }
-        }
-    } else {
-        with_definitions(&[state.map_directory.clone(), state.bot_directory.clone()], "map-read-failed", |access| {
-            let bots = read_bots(access, &state.bot_directory)?;
-            check_map_calls(state, access, &state.map_directory, &map, &bots, tasks, &mut docks, Some(&input.dock), durable, &mut path, &mut issues);
-            Ok(())
-        }).map_err(PreflightFailure::directory)?;
+    if task.task_type != TaskType::Manager {
+        let mut issue = Issue::launch("task-role-invalid", "manager", format!("Task {} 必须是 manager 类型；请回到此 Task 修正。", task.id));
+        issue.task_id = Some(task.id.clone());
+        issues.push(issue);
     }
+    if task.harness != Harness::PiDurable {
+        issues.push(Issue::launch("manager-runtime-incompatible", "manager", format!("Map 启动只支持 pi-durable manager Task；{} 已退役。", task.harness.label())));
+    }
+    if let Err(issue) = docks.check(&input.dock, "manager") { issues.push(issue); }
+    for (id, node) in &map.nodes {
+        if let Some(dock) = node.0.dock.fixed() && let Err(mut issue) = docks.check(dock, "node") {
+            issue.node_id = Some(id.clone());
+            issue.bot_id = Some(node.0.bot_id.clone());
+            issues.push(issue);
+        }
+    }
+    check_inputs(&map, input, files, &mut docks, &mut issues);
     if let Err((code, message)) = crate::pi_durable::check_map_runtime(state) {
-        issues.push(PreflightIssue::new(code, "manager", message));
+        issues.push(Issue::launch(code, "manager", message));
     }
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
-    // Only the root Map's bindings are frozen, not its nested calls.
-    let mut dock_bindings = BTreeMap::new();
-    let mut bind = |id: &str| {
-        if let Some(Ok(path)) = docks.roots.remove(id) {
-            dock_bindings.insert(id.to_owned(), path.to_owned());
-        }
-    };
-    bind(&input.dock);
-    for node in map.nodes.values() {
-        if let Some(id) = node.0.dock.fixed() { bind(id); }
-        for rule in &node.0.input_rule {
-            if let InputRule::File { dock_id: Some(id), .. } = rule { bind(id); }
-        }
-    }
+    let dock_bindings = docks.roots.into_iter()
+        .map(|(id, path)| (id.to_owned(), path.expect("validated Dock").to_owned())).collect();
     let naming = super::RunNaming {
         map_path: vec![map.title.clone()],
         node_titles: map.nodes.iter().map(|(id, node)| (id.clone(), node.0.title.clone())).collect(),
     };
-    Ok(RunPreflight { naming, map, dock_bindings, map_source })
+    Ok((RunPreflight { naming, map, dock_bindings, map_source }, task.clone()))
 }

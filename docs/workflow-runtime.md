@@ -1,8 +1,21 @@
 # Map Run 开发与验收
 
-> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+## 文件变量交接验收
 
-管理者和节点执行所需的协议见 [Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
+按[测试指引](agents/testing.md)隔离定义、运行目录和 Dock。使用配套的 Pi-Babel 原生模块、pi-durable 管理者及节点报告扩展。不要在用户目录试跑。对照 [scheduler 示例](../meta-data/docs/scheduler.md#定义职责与唯一格式)和[运行协议](../meta-data/docs/workflow-runtime.md)记录以下事实：
+
+1. 在示例副本中移除复核节点的前置依赖。确认仍能保存、重开并修正。对比 **检查** 和 `POST /api/scheduler/maps/{name}/check` 的错误码、形参和调用链。修正后再次修改待启动定义，正式发起仍须拒绝错误。仅有警告时可继续。
+2. 分别从 scheduler、Trigger 和 chief 提供同名文件和文本输入。比较预览前后的目录，预览不得写材料。对比原文、空文本、未提供和默认值的文件字节。一个调用中的两个消费者应读到同一地址，不同调用的文本文件不能相互覆盖。
+3. 缺少必需输入时，使用该形参的节点不能产生尝试。不依赖它的节点仍可派发。让管理者用 `bind_input` 补交。先前派发的可选输入清单不应改变。拒绝重绑、不可读文件与同一调用内的重复文件引用。
+4. 原地修订时，对照两次派发的实际地址、文件字节和最终公开输出。另存时核对原稿未变。报告两个成果时先交一个，检查 `received`、`missing`、拒绝完成和未建立任何绑定。补报并更正后无需重新审批。最新报告表示阻塞时仍不能完成。检查无效报告、旧尝试和重复投递不会改变结果。
+5. 子 Map 要求文本时，确认收到父节点原文件而非写有路径的副本。核对多层透传的重复引用被拒绝，子层交齐后父层只接收选定候选，父层 `complete` 前不能使用。检验脚本缺交不成功、不重跑，动态 Dock 取本地输入，结束节点不报告成果。
+6. 在 Console 核对节点报告、批准、候选、最终交付和恢复后的同次尝试。删除一份隔离测试的公开输出后，`finish` 应指出缺项或不可读，不能发布部分成功。无公开输出也须显式结束。历史记录按原义保留，不将旧定义送入新启动接口。
+
+定向后端入口为 `cargo test --manifest-path backend/Cargo.toml --test pi_durable native_scheduler` 和 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation native_durable`。脚本表示见[脚本表示验证](agents/testing.md#脚本表示验证)。这些检查不能替代真实 Agent 读取材料的证据。
+
+## 旧版 Run 取证资料（历史）
+
+> 下文仅解释退役的 pi/omp manager、`manager-chat`、workflow 页面、旧 HTTP 接口和账本。旧命令、输入确认和文件登记规则不适用于当前 pi-durable 调用。
 
 ## Map 型节点与子 Run
 

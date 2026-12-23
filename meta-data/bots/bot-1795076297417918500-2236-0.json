@@ -3,7 +3,7 @@
   "name": "GitHub克隆",
   "when": "需要将 GitHub 仓库拉取到本地供后续使用时。",
   "description": "## 能力职责\n通过 SSH 浅克隆 GitHub 仓库的默认分支。\n\n## 能力边界\n在已有父目录下以仓库名创建新目录，目标已被占用即拒绝。仅取 depth=1，不递归子模块或下载 LFS 实体。\n\n## 操作效果\n创建仓库目录并写入结果材料；失败可能留下部分结果。\n\n## 特殊前提\n支持 Windows 后端，使用已有 SSH 认证和 GitHub 主机信任配置。",
-  "input_rule": "命名文件 clone_request，指定 GitHub 仓库链接和已存在、安全可写的 Windows 绝对父目录。",
+  "input_rule": "分别提供两个 UTF-8 文本文件：github_url 写入 GitHub 仓库链接，parent_directory 写入已有、安全可写的 Windows 绝对父目录。只写入值，不加引号或换行。",
   "output_rule": "命名文件 cloned_repository，提供已核实的仓库身份、位置、SSH URL、HEAD 与浅仓库状态。",
   "script": "github-clone.ts"
 }

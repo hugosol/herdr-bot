@@ -443,6 +443,7 @@ pub fn try_prepared_app(
         .route("/api/scheduler/maps/{name}/delete", post(controllers::scheduler_controller::delete_map))
         .route("/api/scheduler/maps/{name}/inputs", get(controllers::scheduler_controller::edit_map_inputs).post(controllers::scheduler_controller::save_map_inputs))
         .route("/api/scheduler/maps/{name}/title", get(controllers::scheduler_controller::edit_map_title).post(controllers::scheduler_controller::save_map_title))
+        .route("/api/scheduler/maps/{name}/check", post(controllers::scheduler_controller::check_map))
         .route("/api/scheduler/maps/{name}/preflight", post(controllers::scheduler_controller::preflight_run))
         .route("/api/scheduler/maps/{name}/launch-preview", post(controllers::runs_controller::preview_map_launch))
         .route("/api/workflow/launches/{id}/commit", post(controllers::runs_controller::commit_map_launch))

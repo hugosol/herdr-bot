@@ -151,6 +151,8 @@
   .scheduler-map-actions .scheduler-execution-button { grid-column: 1 / -1; width: 100%; }
   .scheduler-map-actions .nier-button { min-width: 0; padding-inline: 4px; }
   .scheduler-map-actions .work-delete { grid-column: -2; justify-self: end; }
+  .scheduler-map-actions .scheduler-check-button { grid-column: 2; }
+  .scheduler-map-actions .scheduler-rules-button { grid-column: 1 / -2; }
   .scheduler-workspace .scheduler-map-list { max-height: none; }
   .scheduler-workspace .scheduler-editor .scheduler-actions { gap: 8px; }
   .scheduler-workspace .scheduler-editor .scheduler-actions > button { flex: 1 1 auto; }

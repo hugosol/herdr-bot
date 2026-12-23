@@ -4,17 +4,20 @@ function confirmation({ id, tool, target, plan }, { calls }) {
   const view = { confirmationId: id, expiresAt: null, replaySafe: true };
   if (tool === 'chief_delegate') return { ...view, title: plan.title, message: plan.message,
     ...(plan.kind === 'map' ? { form: {
-      ...(plan.inputs === undefined ? {} : { inputs: plan.inputs }),
+      ...(plan.inputs === undefined ? {} : { inputs: plan.inputs.filter(input => input.mode === 'text') }),
       ...(plan.parameters === undefined ? {} : { parameters: plan.parameters }),
     } } : {}) };
   const { callId, nodeId } = target.parent;
   const call = calls[callId];
-  const outputPaths = new Map(call.nodes[nodeId].outputs.map(({ id, path }) => [id, path]));
+  const node = call.nodes[nodeId];
+  const outputPaths = new Map(node.outputs.map(({ id, path }) => [id, path]));
   const outputs = call.definition.nodes[nodeId].outputs.map(id => outputPaths.has(id) ? `${id}: ${outputPaths.get(id)}` : id);
-  return {
-    ...view, title: '批准节点成果',
-    message: [`Map：${call.map} (${callId})`, `节点：${nodeId}`, `输出：${outputs.join('、') || '无'}`].join('\n'),
-  };
+  const lines = [`Map：${call.map} (${callId})`, `节点：${nodeId}`, `输出：${outputs.join('、') || '无'}`];
+  const report = call.reports[node.latestReportIndex];
+  if (report?.attemptId === node.attemptId && !report.canComplete && report.outputs.length) {
+    lines.push(`进度报告中的文件（尚未交付）：${report.outputs.map(file => `${file.id}: ${file.path}`).join('、')}`);
+  }
+  return { ...view, title: '批准节点成果', message: lines.join('\n') };
 }
 
 function projectExecution({ kind, conversationId, agentId, pid }) {
@@ -25,7 +28,7 @@ function projectExecution({ kind, conversationId, agentId, pid }) {
 function projectCall(call, { calls, roles }) {
   return {
     callId: call.id, parentCallId: roles[call.conversationId]?.parent?.callId,
-    mapTitle: call.map, conversationId: call.conversationId, status: call.status, outputs: call.outputs,
+    mapTitle: call.map, conversationId: call.conversationId, status: call.status, outputs: call.outputs, bindings: call.bindings,
     nodes: Object.keys(call.definition.nodes).map(nodeId => {
       const frozenTitle = call.definition.nodes[nodeId].target?.title;
       const title = typeof frozenTitle === 'string' && frozenTitle.trim() ? frozenTitle : undefined;
@@ -39,7 +42,7 @@ function projectCall(call, { calls, roles }) {
         : node.execution.kind === 'native' && calls[node.execution.childCallId]?.status === 'active' ? 'waiting-child' : 'launched';
       return {
         nodeId, title, status, attemptId: node.attemptId, approved: node.approved, execution: projectExecution(node.execution),
-        collected: node.collected, outputs: node.outputs, latestReportBody: report?.body,
+        collected: node.collected, files: node.files, outputs: node.outputs, latestReportBody: report?.body,
       };
     }),
   };

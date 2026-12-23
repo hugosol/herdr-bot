@@ -16,7 +16,7 @@ const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';
 
-async function fixture(t, version = 4) {
+async function fixture(t, version = 5) {
   const directory = await mkdtemp(join(tmpdir(), 'native-scheduler-reader-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'data.sqlite');
@@ -57,8 +57,8 @@ function read(mode, database, fields = {}, { status = 0, agentId = launchId } = 
   return child.stdout.trim().split('\n').map(line => JSON.parse(line));
 }
 
-test('native map receipt can be read after close without a provider or workflow module', async t => {
-  const { database, receipt } = await fixture(t);
+for (const version of [4, 5]) test(`native v${version} map receipt can be read after close without a provider or workflow module`, async t => {
+  const { database, receipt } = await fixture(t, version);
   const before = await readFile(database);
   const lookup = id => read('--map-launch', database, { launchId: id, commandId: 2 });
   assert.deepEqual(lookup(launchId), [{ agentId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);

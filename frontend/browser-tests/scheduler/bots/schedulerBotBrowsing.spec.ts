@@ -75,7 +75,7 @@ test('P5 P35 selected preview diagnoses missing and damaged files then recovers 
   fs.mkdirSync(bots, { recursive: true })
   const capability = { id: 'catalog-life', name: '人工核对能力', visible: true, when: '需要只读核对时', description: '保留原始文本，不执行工作', input_rule: JSON.stringify({ inputs: { source: '原始说明' }, outputs: { note: '核对说明' } }), output_rule: '' }
   const healthy = { ...capability, id: 'healthy', name: '其他健康能力' }
-  const mapBytes = '{"title":"不改写的计划","description":"","nodes":{"A":{"title":"核对工作","bot_id":"catalog-life","input":"","dock":"unregistered-dock","blocked_by":[]}}}\n'
+  const mapBytes = '{"title":"不改写的计划","description":"","variables":[],"nodes":{"A":{"title":"核对工作","bot_id":"catalog-life","input_message":"","dock":"unregistered-dock","blocked_by":[]}}}\n'
   const botBytes = `${JSON.stringify(capability, null, 2)}\n`
   const healthyBytes = `${JSON.stringify(healthy)}\n`
   const definition = path.join(bots, 'personal-name.json')

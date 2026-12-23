@@ -4,14 +4,13 @@ use axum::{Json, extract::{Path as AgentPath, State}, http::StatusCode, response
 use tokio::sync::watch;
 
 use super::{AppState, Binding, FileStore, NodeReply, OutputRule, Parent, Path, PathBuf, ResolvedFile, Value, WireError, check_input_file, identity, io, json, scheduler};
-use crate::{controllers::rejected, files::FileAccess, runs::{script_output::{ScriptOutputPreview, Tail}, scripts}, scheduler::maps::MapParameterFormat};
+use crate::{controllers::rejected, files::FileAccess, runs::{script_output::{ScriptOutputPreview, Tail}, scripts}};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Policy {
     pub(super) output_rule: Vec<OutputRule>,
-    pub(super) formats: BTreeMap<String, MapParameterFormat>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -21,25 +20,12 @@ pub(super) struct Prepared {
     dock_id: String,
     material_dock_id: String,
     files: Vec<Binding>,
-    parameters: BTreeMap<String, Value>,
-    text_parameters: BTreeSet<String>,
     output_rule: Vec<OutputRule>,
 }
 
 impl Prepared {
-    pub(super) fn new(binding: String, dock_id: String, material_dock_id: String, files: Vec<Binding>, parameters: BTreeMap<String, Value>, policy: Policy) -> Result<Self, WireError> {
-        let Policy { formats, output_rule } = policy;
-        if !formats.keys().eq(parameters.keys()) {
-            return Err(WireError::invalid("Script parameters do not match the frozen node input rules"));
-        }
-        let mut text_parameters = BTreeSet::new();
-        for (id, format) in formats {
-            if matches!(format, MapParameterFormat::Text) {
-                if !parameters[&id].is_string() { return Err(WireError::invalid(format!("Script parameter {id} must be text"))); }
-                text_parameters.insert(id);
-            }
-        }
-        Ok(Self { binding, dock_id, material_dock_id, files, parameters, text_parameters, output_rule })
+    pub(super) fn new(binding: String, dock_id: String, material_dock_id: String, files: Vec<Binding>, policy: Policy) -> Self {
+        Self { binding, dock_id, material_dock_id, files, output_rule: policy.output_rule }
     }
 
     async fn start(self, state: &AppState, call_id: String, key: String, request: String) -> Result<scripts::DurableScript, String> {
@@ -55,7 +41,7 @@ impl Prepared {
         let prepared = scripts::prepare_script(state, &self.binding).map_err(|error| error.to_string())?;
         Ok(scripts::run_durable(state.clone(), scripts::DurableInvocation {
             call_id: Some(call_id), attempt_id: key, cwd, material_dock, input: request, inputs,
-            parameters: self.parameters, text_parameters: self.text_parameters, output_rule: self.output_rule,
+            output_rule: self.output_rule,
         }, prepared))
     }
 }

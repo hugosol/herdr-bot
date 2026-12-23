@@ -6,10 +6,10 @@ import { startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const original = { title: '保留 Map 标题', description: '保留 Map 说明', nodes: {
-  A: { title: '独立审计', bot_id: 'audit', input: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
-  B: { title: '后继工作', bot_id: 'summary', input: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: ['A'] },
-  D: { title: '独立工作', bot_id: 'missing', input: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+const original = { title: '保留 Map 标题', description: '保留 Map 说明', variables: [], nodes: {
+  A: { title: '独立审计', bot_id: 'audit', input_message: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  B: { title: '后继工作', bot_id: 'summary', input_message: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: ['A'] },
+  D: { title: '独立工作', bot_id: 'missing', input_message: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: [] as string[] },
 } }
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
 async function setup(page: Page, source: unknown = original) {
@@ -127,7 +127,7 @@ test('P23 P27 P31 cancellation preserves bytes and confirmed deletion updates al
   await expect(page.getByRole('region', { name: '节点列表', exact: true })).not.toContainText('独立工作')
   await expect(page.getByRole('group', { name: 'Map 依赖图', exact: true })).not.toContainText('独立工作')
   await expect(page.getByRole('img', { name: 'A → B', exact: true })).toHaveCount(1)
-  const expected = { title: '保留 Map 标题', description: '保留 Map 说明', nodes: { A: original.nodes.A, B: original.nodes.B } }
+  const expected = { title: '保留 Map 标题', description: '保留 Map 说明', variables: [], nodes: { A: original.nodes.A, B: original.nodes.B } }
   const remaining = await readMap(page)
   expect(remaining).toMatchObject(expected)
   expect(Object.keys(remaining.nodes).sort()).toEqual(['A', 'B'])
@@ -148,7 +148,7 @@ test('P23 P27 P31 cancellation preserves bytes and confirmed deletion updates al
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('button', { name: '新增 node', exact: true })).toBeVisible()
   const emptyMap = await readMap(page)
-  expect(emptyMap).toMatchObject({ title: '保留 Map 标题', description: '保留 Map 说明', nodes: {} })
+  expect(emptyMap).toMatchObject({ title: '保留 Map 标题', description: '保留 Map 说明', variables: [], nodes: {} })
   expect(Object.keys(emptyMap.nodes)).toEqual([])
   expect(JSON.parse(fs.readFileSync(path.join(root, 'work.JSON'), 'utf8'))).toEqual(emptyMap)
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
@@ -178,7 +178,7 @@ for (const change of ['external-target', 'external-dependent', 'application-depe
       const saved = await request(page, 'save', { id: 'B', content: JSON.stringify({ ...original.nodes.B, blocked_by: ['A', 'D'] }), revision: draft.revision, create: false })
       expect(saved.ok()).toBe(true)
     } else if (change === 'external-target') {
-      fs.writeFileSync(file, JSON.stringify({ ...original, nodes: { ...original.nodes, D: { ...original.nodes.D, title: 'newer target', input: JSON.stringify({ external: [null, 19] }) } } }))
+      fs.writeFileSync(file, JSON.stringify({ ...original, nodes: { ...original.nodes, D: { ...original.nodes.D, title: 'newer target', input_message: JSON.stringify({ external: [null, 19] }) } } }))
     } else if (change === 'external-dependent') {
       fs.writeFileSync(file, JSON.stringify({ ...original, nodes: { ...original.nodes, B: { ...original.nodes.B, blocked_by: ['A', 'D'] } } }))
     } else if (change === 'removed-target') {
@@ -198,8 +198,7 @@ for (const change of ['external-target', 'external-dependent', 'application-depe
   })
 }
 
-// Complete-read prerequisite: unrelated invalid nodes, invalid dependencies and
-// unavailable files must fail closed before confirmation, not become zero refs.
+// Structurally invalid nodes and unavailable files cannot establish references.
 test('unreadable or invalid Map and ambiguous identities never authorize deletion or show final confirmation', async ({ page }) => {
   const root = await setup(page), file = path.join(root, 'work.JSON')
   await select(page, '独立工作 D')
@@ -210,7 +209,7 @@ test('unreadable or invalid Map and ambiguous identities never authorize deletio
   const target = await safe.json()
   for (const [source, reason] of [
     ['{invalid', /Map.*无效/],
-    [JSON.stringify({ ...original, nodes: { ...original.nodes, B: { ...original.nodes.B, blocked_by: ['absent'] } } }), /node B 的 blocked_by 引用了未知 node：absent/],
+    [JSON.stringify({ ...original, nodes: { ...original.nodes, B: { ...original.nodes.B, blocked_by: [42] } } }), /Map.*无效/],
     [JSON.stringify({ ...original, nodes: { ...original.nodes, B: { title: 'invalid unrelated node' } } }), /Map.*无效/],
     [null, /Map.*失败/],
   ] as const) {

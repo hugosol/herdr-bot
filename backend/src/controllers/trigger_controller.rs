@@ -51,7 +51,7 @@ fn respond(result: Result<impl Serialize, Error>, invalid_file_status: StatusCod
             eprintln!("[trigger] definitions-write-failed: {error}");
             rejected(StatusCode::INTERNAL_SERVER_ERROR, "trigger-definitions-write-failed", "写入 Trigger 定义失败。")
         }
-        Err(Error::Invalid { code, message }) => rejected_owned(StatusCode::BAD_REQUEST, code, message),
+        Err(Error::Invalid(error)) => (StatusCode::BAD_REQUEST, Json(error)).into_response(),
         Err(Error::Conflict) => rejected(StatusCode::CONFLICT, "trigger-definitions-conflict", "Trigger 定义已修改；请重新读取后再编辑。"),
         Err(Error::Unavailable) => rejected(StatusCode::SERVICE_UNAVAILABLE, "trigger-runtime-unavailable", "Trigger 调度器不可用。"),
     }

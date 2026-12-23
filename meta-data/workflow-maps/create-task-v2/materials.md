@@ -4,7 +4,7 @@
 
 ## created_task
 
-按同目录上一级 create-task-v2.json 的 map_output_rule 中 created_task 声明生成身份文件，指向本次实际创建的 Task。身份文件用于定位，当前配置按该 ID 从服务读取。
+按交接要求生成 created_task 身份文件，指向本次实际创建的 Task。身份文件用于定位，当前配置按该 ID 从服务读取。
 
 ## request
 

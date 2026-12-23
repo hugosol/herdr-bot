@@ -87,7 +87,7 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   const task = tasksBefore.tasks.find((item: { name: string }) => item.name === '页面普通 Task')
   const maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
-  const child = { title: '页面 Map 目标', description: '', nodes: {} }
+  const child = { title: '页面 Map 目标', description: '', variables: [], nodes: {} }
   fs.writeFileSync(path.join(maps, 'page-child.json'), JSON.stringify(child))
   await page.goto(server.baseURL)
   await page.getByTestId('tab-bot').click()
@@ -150,19 +150,14 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
 
 }
 
-// P30/P32 definition partition. A script node has no ordinary Task/manager
-// binding, consumes named materials rather than input, and cannot be configured
-// to await manual approval or close a nonexistent Agent. A UI-only restriction
-// is insufficient: submit each illegal policy through real HTTP and compare
-// the public definition plus original file bytes after every refusal.
-test('P30 P32 scheduler saves empty-input script nodes and refuses Agent-only policy through HTTP', async ({ page }, info) => {
+test('P30 P32 scheduler saves script nodes and reports Agent-only policy on explicit check', async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   fs.cpSync(path.resolve('../meta-data/scripts'), path.join(server.cwd, 'meta-data/scripts'), { recursive: true })
   const bots = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(bots, { recursive: true }); fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(bots, 'only-script.json'), JSON.stringify({ id: 'script-page-only', ...guides, script: 'create-blank-bot.ts' }))
   const mapFile = path.join(maps, 'script-page.json')
-  fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', nodes: { script: { title: '文件业务', bot_id: 'draft-unbound', input: '', dock: 'test/script', blocked_by: [] } } }))
+  fs.writeFileSync(mapFile, JSON.stringify({ title: '独占脚本 Map', description: '', variables: [], nodes: { script: { title: '文件业务', bot_id: 'draft-unbound', input_message: '', dock: 'test/script', blocked_by: [] } } }))
   await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
@@ -179,32 +174,37 @@ test('P30 P32 scheduler saves empty-input script nodes and refuses Agent-only po
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
   const before = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/script-page.json`)).json()
-  expect(before.nodes.script).toEqual({ title: '文件业务', bot_id: 'script-page-only', input: '', input_rule: [], output_rule: [], auto_approved: true, auto_close: false, end_node: false, dock: 'test/script', blocked_by: [] })
+  expect(before.nodes.script).toEqual({ title: '文件业务', bot_id: 'script-page-only', input_message: '', inputs: {}, outputs: {}, auto_approved: true, auto_close: false, end_node: false, dock: 'test/script', blocked_by: [] })
   await page.reload()
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '独占脚本 Map', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '文件业务 script', exact: true }).click()
   await expect(detail).toContainText('create-blank-bot.ts')
   await evidence(page, info, 'scheduler-script-reloaded', before)
-  const bytes = fs.readFileSync(mapFile, 'utf8')
-  const edit = await (await page.request.post(`${server.baseURL}/api/scheduler/maps/script-page.json/nodes/edit`, { data: { id: 'script' } })).json()
-  const rejections = []
+  const api = server.baseURL + '/api/scheduler/maps/script-page.json'
+  const reports = []
   for (const patch of [{ auto_approved: false }, { auto_close: true }, { manager_task_id: 'forbidden-manager' }]) {
-    const response = await page.request.post(`${server.baseURL}/api/scheduler/maps/script-page.json/nodes/save`, { data: { id: edit.id, revision: edit.revision, create: false, content: JSON.stringify({ ...edit.content, ...patch }) } })
-    expect(response.status()).toBe(409)
-    const rejected = await response.json()
-    expect(rejected.message).toContain('脚本')
-    rejections.push({ patch, rejected })
-    expect(await (await page.request.get(`${server.baseURL}/api/scheduler/maps/script-page.json`)).json()).toEqual(before)
+    const edit = await (await page.request.post(api + '/nodes/edit', { data: { id: 'script' } })).json()
+    const content = { ...before.nodes.script, ...patch }
+    const response = await page.request.post(api + '/nodes/save', { data: { id: edit.id, revision: edit.revision, create: false, content: JSON.stringify(content) } })
+    expect(response.ok()).toBe(true)
+    expect((await response.json()).nodes.script).toEqual(content)
+    const bytes = fs.readFileSync(mapFile, 'utf8')
+    const report = await (await page.request.post(api + '/check')).json()
+    expect(report.valid).toBe(false)
+    expect(report.issues).toContainEqual(expect.objectContaining({ code: 'node-target-invalid', nodeId: 'script', severity: 'error',
+      message: expect.stringContaining('manager_task_id' in patch ? 'manager_task_id' : 'auto_approved') }))
+    reports.push({ patch, report })
+    expect((await (await page.request.get(api)).json()).nodes.script).toEqual(content)
     expect(fs.readFileSync(mapFile, 'utf8')).toBe(bytes)
   }
   expect(server.herdrCalls()).toEqual([])
-  await evidence(page, info, 'script-policy-rejections', { rejections, definition: before, hostCalls: server.herdrCalls() })
+  await evidence(page, info, 'script-policy-diagnostics', { reports, definition: before, hostCalls: server.herdrCalls() })
 })
 
 // P32: switching an existing definition to a script must not silently coerce
 // manual/close/manager values, nor trap the user with uneditable bad settings.
-// Keep the malformed original visible, reject save, then explicitly repair it
+// Keep the conflicting policy visible and let the user explicitly repair it
 // using page actions and independently read the saved definition.
 test('P32 existing script policy conflict retains original values until the user explicitly corrects the draft', async ({ page }, info) => {
   server = await startServer({ separateCwd: true, herdr: {} })
@@ -212,8 +212,8 @@ test('P32 existing script policy conflict retains original values until the user
   const bots = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(bots, { recursive: true }); fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(bots, 'repair-script.json'), JSON.stringify({ id: 'repair-script', ...guides, script: 'create-blank-bot.ts' }))
-  const node = { title: '修正策略', bot_id: 'repair-script', input: '', dock: 'test/script', blocked_by: [], auto_approved: false, auto_close: true, manager_task_id: 'old-manager' }
-  const mapFile = path.join(maps, 'repair-script.json'), original = JSON.stringify({ title: '显式修正脚本策略', description: '', nodes: { script: node } })
+  const node = { title: '修正策略', bot_id: 'repair-script', input_message: '', dock: 'test/script', blocked_by: [], auto_approved: false, auto_close: true, manager_task_id: 'old-manager' }
+  const mapFile = path.join(maps, 'repair-script.json'), original = JSON.stringify({ title: '显式修正脚本策略', description: '', variables: [], nodes: { script: node } })
   fs.writeFileSync(mapFile, original)
   await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
@@ -223,9 +223,14 @@ test('P32 existing script policy conflict retains original values until the user
   const detail = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(detail.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('人工批准')
   await expect(detail.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('true')
-  await page.getByRole('button', { name: '保存 node', exact: true }).click()
-  await expect(page.getByRole('alert')).toContainText('脚本')
   expect(fs.readFileSync(mapFile, 'utf8')).toBe(original)
+  await page.getByRole('button', { name: '保存 node', exact: true }).click()
+  await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
+  const conflicted = JSON.parse(fs.readFileSync(mapFile, 'utf8'))
+  expect(conflicted.nodes.script).toMatchObject(node)
+  await page.getByRole('button', { name: '检查', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Map 检查结果' })).toContainText('node-target-invalid')
+  await page.getByRole('button', { name: '修改 node', exact: true }).click()
   await expect(detail.getByRole('combobox', { name: 'manager Task', exact: true })).toHaveCount(0)
   await evidence(page, info, 'script-conflicting-draft', await (await page.request.get(`${server.baseURL}/api/scheduler/maps/repair-script.json`)).json())
   await detail.getByRole('button', { name: '改为自动批准且不关闭会话', exact: true }).click()
@@ -233,7 +238,7 @@ test('P32 existing script policy conflict retains original values until the user
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
   const saved = await (await page.request.get(`${server.baseURL}/api/scheduler/maps/repair-script.json`)).json()
-  expect(saved.nodes.script).toEqual({ title: '修正策略', bot_id: 'repair-script', input: '', dock: 'test/script', blocked_by: [], auto_approved: true, auto_close: false, end_node: false, input_rule: [], output_rule: [] })
+  expect(saved.nodes.script).toEqual({ title: '修正策略', bot_id: 'repair-script', input_message: '', dock: 'test/script', blocked_by: [], auto_approved: true, auto_close: false, end_node: false, inputs: {}, outputs: {} })
   expect(server.herdrCalls()).toEqual([])
   await evidence(page, info, 'script-explicitly-repaired', saved)
 })

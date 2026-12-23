@@ -36,7 +36,7 @@ const DATABASE: &str = "conversation.sqlite";
 
 pub(crate) mod history;
 mod map;
-pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, native_map_runtime, start_map, supported_thinking};
+pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, start_map, supported_thinking};
 pub(crate) mod native;
 mod external_task;
 

@@ -19,7 +19,7 @@ function mockReads(triggers: () => Response | Promise<Response>, overrides: Reco
     '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
     '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultDock: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { harnesses: ['omp', 'pi-durable'], models: ['default'], thinking: { omp: { default: [] }, 'pi-durable': { default: [] } }, skills: [], suites: [] } }),
     '/api/scheduler/maps': () => json({ files: ['plan.json'], titles: { 'plan.json': 'Submission flow' } }),
-    '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, map_input_rule: { files: [{ id: 'brief', required: true }] } }),
+    '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, variables: [{ id: 'document' }], inputs: { brief: { variable: 'document', mode: 'file', required: true } } }),
     '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }] }),
     ...overrides,
   }
@@ -212,6 +212,7 @@ describe('Trigger panel', () => {
     const primary = within(detail).getByRole('region', { name: '主动作' })
     expect(primary).toHaveTextContent('Lead review')
     expect(primary).toHaveTextContent('review-dock')
+    expect(primary).toHaveTextContent(/文件输入 brief.*source-dock.*docs\/brief.md.*文件输入 chart.*plot-dock.*daily\/chart.csv/)
     expect(within(primary).getByLabelText('本次要求').textContent).toBe('  review\r\n\tquestion  ')
     const fallbacks = within(within(detail).getByRole('list', { name: '有序降级' })).getAllByRole('listitem').filter(entry => entry.parentElement?.tagName === 'OL')
     expect(fallbacks.map(entry => within(entry).getByRole('heading').textContent)).toEqual(['map / HarnessStartRejected', 'agent / ChiefAbsent'])
@@ -315,16 +316,18 @@ describe('Trigger panel', () => {
   it('keeps Map launch values and compatible materials while exposing new and obsolete file bindings', async () => {
     const brief = { id: 'brief', dock_id: 'materials', path: 'reports/brief.txt' }
     const obsolete = { id: 'old', dock_id: 'materials', path: 'old.txt' }
-    const rule = definition('uses-map', call('plan', { manager_task_id: 'manager', input: 'original brief', file_inputs: [brief, obsolete] }))
+    const rule = definition('uses-map', call('plan', { manager_task_id: 'manager', input: 'original brief', file_inputs: [brief, obsolete], parameters: { new: 'old text' } }))
     const validations: unknown[] = []
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
       '/api/scheduler/bots': () => json({ bots: [bot('plan', 'Original Map', { map_file: 'plan.json' }), bot('next', 'Next Map', { map_file: 'next.json' }), bot('missing', 'Missing Map', { map_file: 'missing.json' })] }),
       '/api/scheduler/maps': () => json({ files: ['plan.json', 'next.json'] }),
-      '/api/scheduler/maps/next.json': () => json({ title: 'Next Map', description: '', nodes: {}, map_input_rule: { files: [{ id: 'brief', required: true }, { id: 'new', required: true }] } }),
+      '/api/scheduler/maps/next.json': () => json({ title: 'Next Map', description: '', nodes: {}, variables: [{ id: 'note' }, { id: 'document' }], inputs: {
+        brief: { variable: 'note', mode: 'file', required: true }, new: { variable: 'document', mode: 'file', required: true },
+      } }),
     }, {
       '/api/triggers/validate-action': body => {
         validations.push(body)
-        return validations.length === 1 ? json({ code: 'invalid', message: '缺少必需的文件输入 new' }, 422) : json({ valid: true })
+        return validations.length === 1 ? json({ code: 'invalid', message: '文件输入 new 不可读' }, 422) : json({ valid: true })
       },
     })
     const user = userEvent.setup()
@@ -343,8 +346,12 @@ describe('Trigger panel', () => {
     expect(dialog.getByLabelText('文件 brief 的 Dock')).toHaveValue('materials')
     expect(dialog.getByText('old.txt')).toBeVisible()
     await user.click(dialog.getByRole('button', { name: '移除 old' }))
+    expect(dialog.getByText('old text')).toBeVisible()
+    await user.click(dialog.getByRole('button', { name: '移除文本 new' }))
+    await user.type(dialog.getByLabelText('文件输入 new（必需）'), 'missing.txt')
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
-    expect(await dialog.findByRole('alert')).toHaveTextContent('缺少必需的文件输入 new')
+    expect(await dialog.findByRole('alert')).toHaveTextContent('文件输入 new 不可读')
+    await user.clear(dialog.getByLabelText('文件输入 new（必需）'))
     await user.type(dialog.getByLabelText('文件输入 new（必需）'), 'report.txt')
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
     expect(await screen.findByLabelText('本次要求')).toHaveTextContent('original brief')
@@ -358,7 +365,7 @@ describe('Trigger panel', () => {
     let validated: unknown
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
       '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {},
-        default_manager_task_id: 'manager', default_dock: 'materials' }),
+        variables: [], default_manager_task_id: 'manager', default_dock: 'materials' }),
     }, {
       '/api/triggers/validate-action': action => { validated = action; return json({ valid: true }) },
     })
@@ -378,16 +385,18 @@ describe('Trigger panel', () => {
   })
 
   it('sends generic Map parameters separate from the saved Run requirements', async () => {
-    const rule = definition('repo-review', call('repo', { manager_task_id: 'manager', input: 'Review the workflow' }))
+    const rule = definition('repo-review', call('repo', { manager_task_id: 'manager', input: 'Review the workflow', parameters: { notes: '' } }))
     const file = 'github-repository-exploration.json'
     let validated: unknown
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {
       '/api/scheduler/bots': () => json({ bots: [bot('repo', 'Repo Map', { map_file: file })] }),
       '/api/scheduler/maps': () => json({ files: [file] }),
-      [`/api/scheduler/maps/${file}`]: () => json({ title: 'Repo Map', description: '', nodes: {}, map_input_rule: { files: [{
-        id: 'clone_request', required: true, parameters: 'json',
-        schema: { type: 'object', properties: { github_url: { type: 'string', minLength: 1 }, parent_directory: { type: 'string', minLength: 1 } }, required: ['github_url', 'parent_directory'], additionalProperties: false },
-      }] } }),
+      [`/api/scheduler/maps/${file}`]: () => json({ title: 'Repo Map', description: '', nodes: {},
+        variables: [{ id: 'repo', description: '仓库链接' }, { id: 'folder' }, { id: 'note' }], inputs: {
+          github_url: { variable: 'repo', mode: 'text', required: true },
+          parent_directory: { variable: 'folder', mode: 'text', required: true },
+          notes: { variable: 'note', mode: 'text', required: false },
+        } }),
     }, {
       '/api/triggers/validate-action': action => { validated = action; return json({ valid: true }) },
     })
@@ -397,12 +406,13 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '编辑规则' }))
     await user.click(screen.getByRole('button', { name: '编辑发起配置' }))
     const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
-    await user.type(dialog.getByLabelText(/github_url/), 'https://github.com/example/repo')
+    await user.type(await dialog.findByRole('textbox', { name: /github_url.*仓库链接/ }), 'https://github.com/example/repo')
+    expect(dialog.getByRole('button', { name: '不提供 notes' })).toBeVisible()
     await user.type(dialog.getByLabelText(/parent_directory/), 'D:/repos')
     await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
     expect(await screen.findByText(/https:\/\/github.com\/example\/repo/)).toBeVisible()
     expect(validated).toEqual({ action: call('repo', { manager_task_id: 'manager', input: 'Review the workflow',
-      parameters: { clone_request: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos' } },
+      parameters: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos', notes: '' },
     }) })
   })
 

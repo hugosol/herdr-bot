@@ -8,14 +8,14 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 
 const originalBot = { id: 'shared', name: '原能力标题', when: '原适用说明', description: '原能力说明', input_rule: JSON.stringify({ inputs: { target: '原输入说明' }, outputs: { report: '原输出说明' } }), output_rule: '' }
 const updatedBot = { id: 'shared', name: '新能力标题', when: '新适用说明', description: '新能力说明', input_rule: JSON.stringify({ inputs: { target: '新输入说明' }, outputs: { report: '新输出说明' } }), output_rule: '' }
-const originalMap = { title: '原计划', description: '原计划说明', nodes: {
-  A: { title: '原准备', bot_id: 'shared', input: JSON.stringify({ target: 'old-alpha' }), dock: 'unregistered-dock', blocked_by: [] },
-  B: { title: '原核对', bot_id: 'shared', input: JSON.stringify({ target: 'old-beta' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+const originalMap = { title: '原计划', description: '原计划说明', variables: [], nodes: {
+  A: { title: '原准备', bot_id: 'shared', input_message: JSON.stringify({ target: 'old-alpha' }), dock: 'unregistered-dock', blocked_by: [] },
+  B: { title: '原核对', bot_id: 'shared', input_message: JSON.stringify({ target: 'old-beta' }), dock: 'unregistered-dock', blocked_by: ['A'] },
 } }
-const updatedMap = { title: '新计划', description: '新计划说明', nodes: {
-  A: { title: '新准备', bot_id: 'shared', input: JSON.stringify({ target: 'new-alpha' }), dock: 'unregistered-dock', blocked_by: ['B'] },
-  B: { title: '新核对', bot_id: 'shared', input: JSON.stringify({ target: 'new-beta', count: 17 }), dock: 'unregistered-dock', blocked_by: [] },
-  C: { title: '新独立项', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+const updatedMap = { title: '新计划', description: '新计划说明', variables: [], nodes: {
+  A: { title: '新准备', bot_id: 'shared', input_message: JSON.stringify({ target: 'new-alpha' }), dock: 'unregistered-dock', blocked_by: ['B'] },
+  B: { title: '新核对', bot_id: 'shared', input_message: JSON.stringify({ target: 'new-beta', count: 17 }), dock: 'unregistered-dock', blocked_by: [] },
+  C: { title: '新独立项', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
 } }
 
 // S1 P25: fixed before/after filenames distinguish a fresh directory read

@@ -438,7 +438,8 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
         let missing_manager = request.manager_task_id.as_deref().is_none_or(|id| id.trim().is_empty());
         let missing_dock = request.dock_id.trim().is_empty();
         if missing_manager || missing_dock {
-            let (manager, dock) = crate::scheduler::maps::launch_defaults(state, map).await.map_err(Error::Directory)?;
+            let (manager, dock) = crate::scheduler::maps::launch_defaults(state, map).await
+                .map_err(|error| Error::Preflight(crate::runs::preflight::PreflightFailure::source(map, error)))?;
             if missing_manager { request.manager_task_id = manager; }
             if missing_dock { request.dock_id = dock.unwrap_or_default(); }
         }
@@ -475,8 +476,10 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
         let root = agents::agent_dock(state, &material.dock_id).await.map_err(Error::Agent)?;
         let path = crate::docks::browse::checked_file(&root, &material.path)
             .map_err(|error| Error::Agent(agents::Error::Browse(error)))?;
-        crate::runs::preflight::check_input_file(&path)
-            .map_err(|error| rejected("delegation-material-invalid", error))?;
+        if map_file.is_none() {
+            crate::runs::preflight::check_input_file(&path)
+                .map_err(|error| rejected("delegation-material-invalid", error))?;
+        }
         materials.push(Material {
             id: material.id.clone(),
             dock_id: material.dock_id.clone(),
@@ -723,8 +726,8 @@ pub(crate) struct NativeArguments {
     output_rule: Vec<OutputRule>,
     #[serde(default, deserialize_with = "present_manager")]
     manager_task_id: Option<String>,
-    #[serde(default)]
-    parameters: serde_json::Map<String, Value>,
+    #[serde(default, deserialize_with = "crate::scheduler::maps::named_map")]
+    parameters: BTreeMap<String, String>,
 }
 
 #[cfg(windows)]
@@ -752,8 +755,8 @@ fn escaped(text: &str) -> String {
 }
 
 #[cfg(windows)]
-pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, args: NativeArguments) -> Result<Value, Error> {
-    let parameters = args.parameters.clone();
+pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: NativeArguments) -> Result<Value, Error> {
+    let parameters = std::mem::take(&mut args.parameters);
     let mut request = args.request(agent_id);
     let target = validate_request(state, &mut request).await?;
     if target.map_file.is_none() && !parameters.is_empty() {
@@ -763,20 +766,15 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, args: Nativ
     let bot = escaped(&target.bot.name);
     let location = escaped(&format!("{} ({})", request.dock_id, target.cwd));
     if let Some(file) = target.map_file {
-        use crate::runs::launch::{self, DurableInput, Manager, Scope};
-        let file_inputs = target.materials.iter()
-            .map(|m| crate::scheduler::maps::ResolvedFile { id: m.id.clone(), path: m.path.clone() })
-            .collect();
-        let files = target.materials.iter()
-            .map(|m| crate::runs::launch::Binding { id: m.id.clone(), path: m.path.clone(), dock_id: Some(m.dock_id.clone()) })
-            .collect();
+        use crate::runs::launch::{self, Binding, Checked};
+        let files = target.materials.into_iter()
+            .map(|m| Binding { id: m.id, path: m.path, dock_id: Some(m.dock_id) }).collect();
         let options = crate::runs::preflight::RunPreflightRequest {
-            manager_task_id: target.task_id, dock: request.dock_id.clone(), user_input: request.input.clone(),
-            file_inputs, parameters: Default::default(),
+            manager_task_id: target.task_id, dock: request.dock_id, user_input: request.input.clone(),
+            file_inputs: Vec::new(), parameters,
         };
-        let named = DurableInput { input: request.input.clone(), parameters: parameters.into_iter().collect(), files };
-        let checked = launch::inspect(state, &file, None, &options, Scope::ChiefDurable, Some(named), &request.output_rule).await.map_err(Error::Preflight)?;
-        let Manager::Durable { config, input } = checked.manager;
+        let checked = launch::inspect(state, &file, None, &options, Some(files), &request.output_rule).await.map_err(Error::Preflight)?;
+        let Checked { config, input, .. } = checked;
         let business = BusinessInputs {
             user_input: request.input, parameters: input.parameters.iter().map(|(id, value)| (id.clone(), value.clone())).collect(),
             materials: request.materials, output_rule: request.output_rule,

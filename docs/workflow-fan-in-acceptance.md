@@ -1,5 +1,7 @@
 # 共享文件 → 双消费者 → 业务汇总的真实验收
 
+> 本页保留旧版真实宿主验收的 P23、P24 和通知取证方法。旧 manager 工具、运行记录布局和命令不是当前执行入口。现行 [pi-durable 交接规则](../meta-data/docs/workflow-runtime.md#统一文件交接约定)仍要求核对消费者实际读取的文件与内容。
+
 按[测试指引](agents/testing.md)设置 `$TESTER`、`$BOT`，并遵守通用隔离和取证规则。
 
 本场景覆盖文件交接协议的 P23/P24：真实 Herdr、Pi 原生 Agent、实际模型和两个参与 worktree。受控 HTTP 回归、已有旧版 A/B→C 示例、准备好的文件或最终 completed 状态都不能替代本场景。角色工具与门禁另见[测试指引](agents/testing.md#文件交接真实角色自动验收)；本入口复用其隔离部署和真实模型传输，不复制旧例中“manager 默认读材料验收”的职责。
@@ -36,9 +38,10 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" test-workflow-file-handof
 
 两份 Map 均在任一 Run 启动之前保存：
 
-- `source` 无依赖；其命名文件输入 seed 指向验收方固定的外部业务种子。真实 source Agent 用原生 read 读取种子、write 创建此前不存在的业务文件，然后用实际 `report` 登记 `outputs` 数组中 `id=result` 的地址。种子是已记录的验收方业务输入，不是伪造的运行记录或预先准备的最终产物；不依赖宿主 Bash 能否执行 Windows Python。
-- `left`、`right` 都 `blocked_by: [source]`；两者的 `input_rule` 都包含 `{id: shared, type: node, source_node_ref: source, node_output_ref: result}`；各提供方的 `output_rule` 均预先声明 `id=result`。初始化只带原始登记地址，不带正文或答案。left 读取后计算 `subtotal=units*unit_price`；right 独立读取同一文件后计算 `fee=units*fee_per_unit`。分别写独立文件并登记各自的 `outputs` 数组中 `id=result` 的地址。
-- `summary` 依赖 left/right，命名输入分别引用两者当前 execution 的 `result`。真实 summary Agent 必须实际读取两份文件，核对 item，再合并、相加并写最终文件。业务合并和内容检查属于这个明确安排的 node，不是框架动作。
+- 在 `variables` 中声明 `seed`、`shared_source`、`subtotal_file`、`fee_file` 和 `total_file`。公开输入 `seed` 是必需的文件输入，指向同名变量。公开输出为 `{"total":"total_file"}`。
+- `source` 无依赖，使用 `"inputs":{"seed":"seed"}` 和 `"outputs":{"result":"shared_source"}`。真实 Agent 读取验收方的外部种子，新建业务文件并用 `report` 报告本地 `result`。管理者确认完成后，两个消费者才可取得该文件。
+- `left`、`right` 均设置 `"blocked_by":["source"]` 和 `"inputs":{"shared":"shared_source"}`。两者收到同一地址，不收到正文或答案。`left` 算出 `subtotal=units*unit_price`，`right` 算出 `fee=units*fee_per_unit`。两者分别把本地成果 `result` 映射到 `subtotal_file` 和 `fee_file`，报告两个独立的文件。
+- `summary` 依赖 `left`、`right`，设置 `"inputs":{"left":"subtotal_file","right":"fee_file"}` 和 `"outputs":{"result":"total_file"}`。真实 Agent 读取这两份文件，核对 item，计算总和并写最终文件。`finish` 返回 `total`，管理者不重填地址。
 - `source`、`left`、`right` 和 `summary` 完成成果后，各自调用实际原生 `approve`，再发送成果 `report`。批准遵守当前 execution 冻结的模式；人工模式用真实原生确认。报告可先用于进度，但 `true` 不代替批准。逐节点留存原生批准回执、公开批准来源、当前 execution 的最新 `true` 报告和约定输出登记。
 - manager 只用真实 `run`／`collect` 编排。显式 dispatch source；批准、最新 `true` 报告和约定交付均成立后显式 complete。再 dispatch left／right、分别 complete；最后 dispatch summary，满足门禁后 complete 并显式 finish。manager 不默认读正文。验收器不代发批准、报告、complete 或 dispatch，也不改运行记录。
 

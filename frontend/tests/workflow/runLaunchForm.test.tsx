@@ -18,7 +18,7 @@ function response(body: unknown): Response {
 
 afterEach(() => { vi.unstubAllGlobals(); window.location.hash = '' })
 
-it('renders Map parameter schema fields and sends them as parameters to preflight and launch', async () => {
+it('sends public text and file inputs separately and distinguishes empty from omitted text at preflight and launch', async () => {
   const user = userEvent.setup()
   const file = 'github-repository-exploration.json'
   const calls: { url: string; body: unknown }[] = []
@@ -26,28 +26,43 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
     const url = String(input)
     if (url === '/api/tasks') return response({ tasks, options })
     if (url === '/api/docks') return response({ docks: [{ id: 'test/pi-work', path: 'C:/docks/pi-work' }] })
+    if (url === '/api/docks/entries?dock=C%3A%2Fdocks%2Fpi-work&path=') return response({
+      dock: 'C:/docks/pi-work', path: '', entries: [{ kind: 'directory', name: 'docs', path: 'docs' }],
+    })
+    if (url === '/api/docks/entries?dock=C%3A%2Fdocks%2Fpi-work&path=docs') return response({
+      dock: 'C:/docks/pi-work', path: 'docs', entries: [{ kind: 'file', name: 'brief.txt', path: 'docs/brief.txt' }],
+    })
     calls.push({ url, body: JSON.parse(String(init?.body)) })
     if (url === `/api/scheduler/maps/${file}/preflight`) return response({ valid: true })
     if (url === `/api/scheduler/maps/${file}/launch-preview`) return response({ previewId: 'github-preview', title: '确认 Map 发起', message: '参数预览', expiresAt: Date.now() + 60_000 })
     if (url === '/api/workflow/launches/github-preview/commit') return response({ kind: 'native', runId: 'github-run' })
     throw new Error(`Unexpected request ${url}`)
   }))
-  const { container } = render(<RunLaunchForm onConsoleLaunched={vi.fn()} file={file} declarations={[{
-    id: 'clone_request', required: true, parameters: 'json',
-    schema: { type: 'object', properties: { github_url: { type: 'string', minLength: 1 }, parent_directory: { type: 'string', minLength: 1 } }, required: ['github_url', 'parent_directory'], additionalProperties: false },
-  }]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
+  render(<RunLaunchForm onConsoleLaunched={vi.fn()} file={file} declarations={[
+    { id: 'github_url', variable: 'remote', mode: 'text', required: true },
+    { id: 'parent_directory', variable: 'folder', mode: 'text', required: true },
+    { id: 'notes', variable: 'context', mode: 'text', required: false },
+    { id: 'omit', variable: 'unused', mode: 'text', required: false },
+    { id: 'source', variable: 'brief', mode: 'file', required: true },
+  ]} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
   const manager = screen.getByRole('combobox', { name: '管理者 Task' })
   await waitFor(() => expect(manager).not.toBeDisabled())
   await user.selectOptions(manager, 'pi-durable-manager')
   await user.selectOptions(screen.getByRole('combobox', { name: '管理者 Dock' }), 'test/pi-work')
   const link = screen.getByRole('textbox', { name: /github_url/ })
   const parent = screen.getByRole('textbox', { name: /parent_directory/ })
-  expect(link).toBeRequired()
-  expect(parent).toBeRequired()
+  expect(link).not.toBeRequired()
+  expect(parent).not.toBeRequired()
   await user.type(link, 'https://github.com/example/repo')
   await user.type(parent, 'D:/repos')
   await user.type(screen.getByRole('textbox', { name: '本次要求' }), '  **梳理 CLI 入口**\n\n只读检查。  ')
-  expect(container.querySelectorAll('textarea')).toHaveLength(1)
+  await user.click(screen.getByRole('button', { name: '提供空文本 notes' }))
+  await user.type(screen.getByRole('textbox', { name: /omit/ }), 'do not send')
+  await user.click(screen.getByRole('button', { name: '不提供 omit' }))
+  await user.click(screen.getByRole('button', { name: '选择文件 source' }))
+  await user.click(await screen.findByRole('button', { name: 'docs/' }))
+  await user.click(await screen.findByRole('button', { name: 'brief.txt' }))
+  expect(screen.getByRole('textbox', { name: /文件输入 source/ })).toHaveValue('C:/docks/pi-work/docs/brief.txt')
   await user.click(screen.getByRole('button', { name: '校验启动配置' }))
   expect(await screen.findByRole('status')).toHaveTextContent('配置校验通过')
   await user.click(screen.getByRole('button', { name: '发起流程' }))
@@ -55,7 +70,8 @@ it('renders Map parameter schema fields and sends them as parameters to prefligh
   await waitFor(() => expect(window.location.hash).toBe('#workflow/github-run'))
   const body = {
     managerTaskId: 'pi-durable-manager', dock: 'test/pi-work', userInput: '  **梳理 CLI 入口**\n\n只读检查。  ',
-    parameters: { clone_request: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos' } },
+    parameters: { github_url: 'https://github.com/example/repo', parent_directory: 'D:/repos', notes: '' },
+    fileInputs: [{ id: 'source', path: 'C:/docks/pi-work/docs/brief.txt' }],
   }
   expect(calls).toEqual([
     { url: '/api/scheduler/maps/github-repository-exploration.json/preflight', body },
@@ -101,7 +117,7 @@ it('AH19 lists every harness’s manager Tasks only and sends the selected Pi ma
     if (url === '/api/workflow/launches/pi-preview/commit') return response({ kind: 'native', runId: 'pi-run' })
     throw new Error(`Unexpected request ${url}`)
   }))
-  render(<RunLaunchForm onConsoleLaunched={vi.fn()} file="mixed.json" declarations={[{ id: 'brief', required: true, description: '业务委托及约束。' }]} requirements={'# 输入材料\n\n请提供 **背景**。\n\n<script>window.unsafe = true</script>'} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
+  render(<RunLaunchForm onConsoleLaunched={vi.fn()} file="mixed.json" declarations={[{ id: 'brief', variable: 'document', mode: 'file', required: true, description: '业务委托及约束。' }]} requirements={'# 输入材料\n\n请提供 **背景**。\n\n<script>window.unsafe = true</script>'} active onClose={vi.fn()} onNode={vi.fn()} onBot={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
   expect(screen.getByRole('heading', { name: '输入材料' })).toBeInTheDocument()
   expect(screen.getByText('背景').tagName).toBe('STRONG')
   expect(document.querySelector('script')).toBeNull()

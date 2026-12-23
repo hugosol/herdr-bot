@@ -60,8 +60,17 @@ if (process.argv.includes('--map-launch')) {
       assert.ok(nativeMap.files[0].path.endsWith('brief.txt'));
     }
     if (nativeMap.parameters) {
-      assert.deepEqual(nativeMap.definition.nodes.work.parameterBindings, { clone_request:'clone_request' });
-      assert.deepEqual(nativeMap.definition.nodes.work.target.inputRule, []);
+      const { variables, inputBindings, nodes } = nativeMap.definition;
+      await send({ type:'operation', operationId:'prepare', conversationId:11, operation:{ type:'nativePrepareFiles',
+        callId:record.receipt.callId, variables, inputBindings, parameters:nativeMap.parameters } });
+      const prepared = JSON.parse((await lines.next()).value);
+      assert.equal(prepared.ok, true, JSON.stringify(prepared));
+      const paths = new Map(prepared.value.map(({ id, path }) => [id, path]));
+      const url = paths.get(nodes.work.inputBindings.repository);
+      const directory = paths.get(nodes.work.inputBindings.destination);
+      assert.notEqual(url, directory);
+      assert.equal(readFileSync(url, 'utf8'), nativeMap.parameters.github_url);
+      assert.equal(readFileSync(directory, 'utf8'), nativeMap.parameters.parent_directory);
     }
     writeFileSync(database, JSON.stringify(record), { flag:'wx' });
     if (nativeMap.request === 'cut before ready') process.exit(0);
@@ -88,7 +97,7 @@ if (process.argv.includes('--map-launch')) {
         ? { runId:'call', nodeId:'work', executionId:'exec-1', autoApproved:false, approved:false, approvalSource:null }
         : frame.action === 'approve'
         ? { runId:'call', nodeId:'work', executionId:frame.executionId, autoApproved:false, approved:true, approvalSource:frame.source, changed:true }
-        : { saved:true, reportId:frame.report.reportId };
+        : { saved:true, reportId:frame.report.reportId, received:[], missing:[] };
       await send({ type:'nativeNodeResult', commandId:frame.commandId, ok:true, value });
       continue;
     }
@@ -149,9 +158,21 @@ impl SchedulerFixture {
     }
 
     fn definition(&self, node_request: &str) -> Value {
-        json!({"title":"Scheduler map","description":"","nodes":{
-            "work":{"title":"Work","bot_id":"worker","input":node_request,"dock":"runtime-dock","blocked_by":[]}
+        json!({"title":"Scheduler map","description":"","variables":[],"nodes":{
+            "work":{"title":"Work","bot_id":"worker","input_message":node_request,"dock":"runtime-dock","blocked_by":[]}
         }})
+    }
+
+    fn repository_map(&self, title: &str) -> Value {
+        let mut map = self.definition("Read the repository and destination files");
+        map["title"] = title.into();
+        map["variables"] = json!([{"id":"url"},{"id":"directory"}]);
+        map["inputs"] = json!({
+            "github_url":{"variable":"url","mode":"text","required":true},
+            "parent_directory":{"variable":"directory","mode":"text","required":true}
+        });
+        map["nodes"]["work"]["inputs"] = json!({"repository":"url","destination":"directory"});
+        map
     }
 
     async fn start(&self) -> Backend {
@@ -172,24 +193,18 @@ async fn approve(server: &Backend, commit: &str) -> Value {
 }
 
 #[tokio::test]
-async fn native_scheduler_freezes_approved_parameters_without_input_files() {
+async fn native_scheduler_freezes_approved_parameters_and_materializes_only_after_acceptance() {
     let setup = SchedulerFixture::new();
-    let mut map = setup.definition("Read the named parameter");
-    map["map_input_rule"] = json!({"files":[{"id":"clone_request","required":true,"parameters":"json",
-        "schema":{"type":"object","properties":{"github_url":{"type":"string","minLength":1},"parent_directory":{"type":"string","minLength":1}},
-        "required":["github_url","parent_directory"],"additionalProperties":false}}]});
-    map["nodes"]["work"]["input_rule"] = json!([{"type":"run","id":"clone_request","run_file_ref":"clone_request"}]);
-    fs::write(&setup.map, map.to_string()).unwrap();
+    fs::write(&setup.map, setup.repository_map("Scheduler map").to_string()).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
     let dock = setup.fixture.path("dock");
-    let material = setup.fixture.path("clone.json");
-    let expected = json!({"github_url":"https://github.com/example/repo","parent_directory":dock});
-    let parameters = json!({"clone_request":expected});
+    let material = setup.fixture.path("url.txt");
+    let parameters = json!({"github_url":"https://github.com/example/repo","parent_directory":"  中文目录\r\n\t"});
     let mut form = options(REQUEST);
     form["parameters"] = parameters.clone();
     let mut file = options(REQUEST);
-    file["fileInputs"] = json!([{"id":"clone_request","path":material}]);
+    file["fileInputs"] = json!([{"id":"github_url","path":material}]);
     let check_preview = |preview: HttpResponse| {
         assert_eq!(preview.status, 200, "{}", preview.body);
         let commit = launch_commit_path(&preview);
@@ -202,16 +217,22 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     };
     let denied = check_preview(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
     assert_eq!(body(post_json_over_tcp(addr, &denied, r#"{"approved":false}"#).await, 409)["code"], "launch-not-approved");
-    let mut incomplete_form = form.clone();
-    incomplete_form["parameters"]["clone_request"].as_object_mut().unwrap().remove("parent_directory");
-    body(post_json_over_tcp(addr, PREVIEW, &incomplete_form.to_string()).await, 400);
+    let mut partial = options(REQUEST);
+    partial["parameters"] = json!({"github_url":""});
+    let preview = body(post_json_over_tcp(addr, PREVIEW, &partial.to_string()).await, 200);
+    let display: Value = serde_json::from_str(preview["message"].as_str().unwrap()).unwrap();
+    assert_eq!(display["parameters"], json!({"github_url":""}));
+    partial["parameters"] = json!({"clone_request":parameters});
+    assert_eq!(body(post_json_over_tcp(addr, PREVIEW, &partial.to_string()).await, 400)["code"], "invalid-request");
     let mut duplicate = form.clone();
     duplicate["fileInputs"] = file["fileInputs"].clone();
-    fs::write(&material, expected.to_string()).unwrap();
+    fs::write(&material, "https://github.com/example/repo").unwrap();
     body(post_json_over_tcp(addr, PREVIEW, &duplicate.to_string()).await, 400);
-    body(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await, 400);
+    assert_eq!(body(post_json_over_tcp(addr, PREVIEW, &file.to_string()).await, 400)["issues"][0]["code"], "run-input-invalid");
     let commit = check_preview(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
+    assert!(!dock.join(".manager-dock/.workflow").exists());
     let result = approve(&server, &commit).await;
+    assert!(dock.join(".manager-dock/.workflow").is_dir());
     let manager = &result["agent"];
     let process = OwnedNode::open(manager);
     let id = manager["agentId"].as_str().unwrap();
@@ -229,7 +250,7 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["agents"].as_array().unwrap().len(), 1);
     let entries: Vec<_> = fs::read_dir(dock).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert!(entries.iter().all(|name| name == "scheduler-chief-authority.json"), "{entries:?}");
+    assert!(entries.iter().all(|name| name == "scheduler-chief-authority.json" || name == ".manager-dock"), "{entries:?}");
     drop(server);
     setup.fixture.close().await;
 }
@@ -238,7 +259,9 @@ async fn native_scheduler_freezes_approved_parameters_without_input_files() {
 async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     let setup = SchedulerFixture::new();
     let mut map = setup.definition("Initial node brief");
-    map["map_input_rule"] = json!({"files":[{"id":"brief","required":false}]});
+    map["variables"] = json!([{"id":"draft"}]);
+    map["inputs"] = json!({"brief":{"variable":"draft","mode":"file","required":false}});
+    map["nodes"]["work"]["inputs"] = json!({"document":"draft"});
     fs::write(&setup.map, map.to_string()).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
@@ -253,14 +276,22 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     let display: Value = serde_json::from_str(value["message"].as_str().unwrap()).unwrap();
     assert_eq!(display["materials"], json!([{"id":"brief","path":material}]));
 
-    map["nodes"]["work"]["input"] = "Changed after preview".into();
+    map["nodes"]["work"]["input_message"] = "Changed after preview".into();
     fs::write(&setup.map, map.to_string()).unwrap();
     assert_eq!(body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 409)["code"], "launch-preview-stale");
 
-    map["map_input_rule"]["files"][0]["required"] = true.into();
+    map["inputs"]["brief"]["required"] = true.into();
     fs::write(&setup.map, map.to_string()).unwrap();
-    let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
-    assert_eq!(rejection["issues"][0]["code"], "run-input-invalid");
+    let preview = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 200);
+    let display: Value = serde_json::from_str(preview["message"].as_str().unwrap()).unwrap();
+    assert_eq!(display["materials"], json!([]));
+    let mut invalid = options(REQUEST);
+    invalid["fileInputs"] = json!([{"id":"brief","path":setup.fixture.path("missing.txt")}]);
+    let rejection = body(post_json_over_tcp(addr, PREVIEW, &invalid.to_string()).await, 400);
+    assert_eq!(rejection["issues"][0]["code"], "file-unreadable");
+    invalid["fileInputs"] = json!([{"id":"brief","path":material},{"id":"brief","path":material}]);
+    let rejection = body(post_json_over_tcp(addr, PREVIEW, &invalid.to_string()).await, 400);
+    assert_eq!(rejection["issues"][0]["code"], "input-already-bound");
 
     let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await);
     let tasks = setup.fixture.path("meta-data/tasks.json");
@@ -274,6 +305,33 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     assert_eq!(body(get_over_tcp(addr, &format!("{CREATE}/history")).await, 200)["agents"].as_array().unwrap().len(), 1);
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
+async fn native_scheduler_rejects_duplicate_files_but_allows_identical_contents() {
+    let setup = SchedulerFixture::new();
+    let mut map = setup.definition("Compare the files");
+    map["variables"] = json!([{"id":"original"},{"id":"revision"}]);
+    map["inputs"] = json!({"first":{"variable":"original","mode":"file","required":true},
+        "second":{"variable":"revision","mode":"file","required":true}});
+    map["nodes"]["work"]["inputs"] = json!({"left":"original","right":"revision"});
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let first = setup.fixture.path("first.txt");
+    let second = setup.fixture.path("second.txt");
+    fs::write(&first, "same bytes").unwrap();
+    fs::write(&second, "same bytes").unwrap();
+    let server = setup.start().await;
+    let mut form = options(REQUEST);
+    form["fileInputs"] = json!([{"id":"first","path":first},{"id":"second","path":first}]);
+    let rejected = body(post_json_over_tcp(server.addr(), PREVIEW, &form.to_string()).await, 400);
+    assert_eq!(rejected["issues"][0]["code"], "file-binding-conflict");
+    form["fileInputs"][1]["path"] = json!(second);
+    let preview = body(post_json_over_tcp(server.addr(), PREVIEW, &form.to_string()).await, 200);
+    let display: Value = serde_json::from_str(preview["message"].as_str().unwrap()).unwrap();
+    assert_eq!(display["materials"], form["fileInputs"]);
+    assert_empty_history(server.addr()).await;
     drop(server);
     setup.fixture.close().await;
 }
@@ -298,7 +356,8 @@ async fn native_scheduler_rechecks_current_definitions_and_shared_dock_after_pre
 
     let original = fs::read_to_string(&tasks).unwrap();
     let mut duplicate: Value = serde_json::from_str(&original).unwrap();
-    duplicate["tasks"][1]["id"] = "manager".into();
+    let manager = duplicate["tasks"][0].clone();
+    duplicate["tasks"].as_array_mut().unwrap().push(manager);
     fs::write(&tasks, duplicate.to_string()).unwrap();
     let rejected = body(post_json_over_tcp(addr, PREVIEW, &request).await, 400);
     assert_eq!(rejected["issues"][0]["code"], "task-id-conflict");
@@ -335,23 +394,41 @@ async fn native_scheduler_reports_missing_workflow_file_before_launch() {
 }
 
 #[tokio::test]
-async fn native_scheduler_preflight_defers_targets_but_checks_current_map_and_docks() {
+async fn native_scheduler_preflight_checks_targets_and_rechecks_children_after_preview() {
     let setup = SchedulerFixture::new();
-    let mut map = setup.definition("Resolve this Bot only when dispatched");
-    map["nodes"]["work"]["bot_id"] = "not-created-yet".into();
+    let mut map = setup.definition("Review the brief");
+    map["nodes"]["work"]["bot_id"] = "nested".into();
     fs::write(&setup.map, map.to_string()).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
-    body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 200);
+    let request = options(REQUEST).to_string();
+    let check = "/api/scheduler/maps/scheduler.json/check";
+    let rejected = body(post_json_over_tcp(addr, PREVIEW, &request).await, 400);
+    assert_eq!(rejected["issues"][0]["code"], "node-target-invalid");
+    assert_eq!(rejected["issues"][0]["botId"], "nested");
     let config = Config::load(&setup.source).unwrap();
-    fs::write(config.scheduler.bot_directory.join("not-created-yet.json"), json!({
-        "id":"not-created-yet","name":"Nested Map","when":"","description":"","input_rule":"","output_rule":"","map_file":"not-created-yet.json"
+    fs::write(config.scheduler.bot_directory.join("nested.json"), json!({
+        "id":"nested","name":"Nested Map","when":"","description":"","input_rule":"","output_rule":"","map_file":"nested.json"
     }).to_string()).unwrap();
-    body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 200);
-    map["nodes"]["work"]["blocked_by"] = json!(["missing-node"]);
+    map["nodes"]["work"]["manager_task_id"] = json!("manager");
     fs::write(&setup.map, map.to_string()).unwrap();
-    body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
-    map["nodes"]["work"]["blocked_by"] = json!([]);
+    let missing = body(post_json_over_tcp(addr, PREVIEW, &request).await, 400);
+    assert_eq!(missing["issues"][0]["code"], "map-read-failed");
+    let path = config.scheduler.map_directory.join("nested.json");
+    let mut nested = setup.definition("Inspect document");
+    fs::write(&path, nested.to_string()).unwrap();
+    assert_eq!(body(post_json_over_tcp(addr, check, "{}").await, 200)["valid"], true);
+    let commit = launch_commit_path(&post_json_over_tcp(addr, PREVIEW, &request).await);
+    nested["nodes"]["work"]["blocked_by"] = json!(["missing-node"]);
+    fs::write(&path, nested.to_string()).unwrap();
+    let checked = body(post_json_over_tcp(addr, check, "{}").await, 200);
+    assert_eq!(checked["valid"], false);
+    assert_eq!(checked["issues"][0]["code"], "dependency-invalid");
+    assert_eq!(checked["issues"][0]["callChain"], json!(["scheduler.json:work", "nested.json"]));
+    let rejected = body(post_json_over_tcp(addr, &commit, r#"{"approved":true}"#).await, 400);
+    assert_eq!(rejected["issues"][0]["code"], "dependency-invalid");
+    assert_eq!(rejected["issues"][0]["callChain"], checked["issues"][0]["callChain"]);
+    let mut map = setup.definition("Review the brief");
     map["nodes"]["work"]["dock"] = "missing-dock".into();
     fs::write(&setup.map, map.to_string()).unwrap();
     let rejection = body(post_json_over_tcp(addr, PREVIEW, &options(REQUEST).to_string()).await, 400);
@@ -469,12 +546,16 @@ if (process.argv.includes('--map-launch')) {
     assert.deepEqual(result.outputs, []);
     assert.ok(result.body);
   };
-  async function prepare(nodeId, request, dependencies = []) {
-    const node = nativeMap.definition.nodes[nodeId];
+  async function prepare(nodeId, request, files) {
+    const { variables, inputBindings, nodes } = nativeMap.definition;
+    const node = nodes[nodeId];
     const parent = { callId:record.receipt.callId, nodeId, attemptId:request };
-    const resolve = { type:'nativeResolveNode', parent, map:nativeMap.map, target:node.target, request, dependencies };
-    if (nodeId === 'W1') resolve.parameters = nativeMap.parameters;
-    const prepared = await call(resolve);
+    if (nodeId === 'W1') {
+      const bindings = await call({ type:'nativePrepareFiles', callId:parent.callId,
+        variables, inputBindings, parameters:nativeMap.parameters });
+      files = Object.entries(node.inputBindings).map(([id, variable]) => ({ ...bindings.find(file => file.id === variable), id }));
+    }
+    const prepared = await call({ type:'nativeResolveNode', parent, map:nativeMap.map, target:node.target, request, files });
     assert.equal(prepared.kind, 'script');
     return { type:'nativeLaunchScript', parent, input:prepared.input, request, expectedOutputs:node.outputs };
   }
@@ -518,21 +599,21 @@ if (process.argv.includes('--map-launch')) {
     assert.equal(settled.canComplete, true);
     assert.equal(settled.outputs.length, 1);
     assert.equal(settled.outputs[0].id, 'cloned_repository');
-    assert.deepEqual(JSON.parse(readFileSync(settled.outputs[0].path, 'utf8')), nativeMap.parameters.clone_request);
+    assert.deepEqual(JSON.parse(readFileSync(settled.outputs[0].path, 'utf8')), nativeMap.parameters);
     assert.deepEqual(await call(awaiting(launch.parent)), settled);
     rejected(await reply(awaiting({ ...launch.parent, nodeId:'W2' })), 'console-operation-invalid');
-    const dependencies = [{ nodeId:'W1', outputs:settled.outputs }];
-    for (const mode of ['failure', 'invalid']) {
-      const attempt = await prepare('W2', mode, dependencies);
+    const files = [{ id:'repository', path:settled.outputs[0].path }];
+    for (const [mode, diagnostic] of [['failure', /fixture-failure/], ['invalid', /invalid-output/], ['missing', /missing-output/]]) {
+      const attempt = await prepare('W2', mode, files);
       const started = await call(attempt);
       const result = await call(awaiting(attempt.parent));
       blocked(result);
-      assert.match(result.body, mode === 'failure' ? /fixture-failure/ : /invalid-output/);
+      assert.match(result.body, diagnostic);
       assert.deepEqual(await call(attempt), started);
       assert.deepEqual(await call(awaiting(attempt.parent)), result);
       assert.equal(readFileSync(`starts-${mode}`, 'utf8'), 'started\n');
     }
-    const attempt = await prepare('W2', 'startup-failed', dependencies);
+    const attempt = await prepare('W2', 'startup-failed', files);
     const input = settled.outputs[0].path;
     renameSync(input, input + '.hidden');
     rejected(await reply(attempt), 'console-native-node-launch');
@@ -566,10 +647,17 @@ export default async function(ctx) {
     });
   }
   const id = ctx.outputRule[0]?.id;
-  const source = id === 'cloned_repository' ? 'clone_request' : 'cloned_repository';
-  if (ctx.inputs.length !== 1 || ctx.inputs[0].id !== source) throw Error('wrong input binding');
-  const document = await ctx.host('read_json', { path:ctx.inputs[0].path });
+  let document;
+  if (id === 'cloned_repository') {
+    if (ctx.inputs.length !== 2) throw Error('wrong text inputs');
+    document = {};
+    for (const file of ctx.inputs) document[file.id] = await ctx.host('read_text', { path:file.path });
+  } else {
+    if (ctx.inputs.length !== 1 || ctx.inputs[0].id !== 'repository') throw Error('wrong input binding');
+    document = await ctx.host('read_json', { path:ctx.inputs[0].path });
+  }
   if (document.github_url !== 'https://github.com/fixture/native') throw Error('wrong named input');
+  if (ctx.input === 'missing') return { status:'success', outputs:[] };
   const output = await ctx.host('material', { id, document });
   if (ctx.input === 'failure') return { status:'failure', outputs:[output], failure:{code:'fixture-failure'} };
   if (ctx.input === 'invalid') return { status:'success', outputs:[{ ...output, path:'relative.json' }] };
@@ -587,13 +675,15 @@ fn script_fixture() -> SchedulerFixture {
         "id":"script","name":"Script probe","when":"","description":"","input_rule":"","output_rule":"","script":"probe.ts"
     }).to_string()).unwrap();
     fs::write(&setup.map, json!({"title":"Native script probes","description":"",
-        "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json"}]},
+        "variables":[{"id":"url"},{"id":"directory"},{"id":"checkout"},{"id":"registration"}],
+        "inputs":{"github_url":{"variable":"url","mode":"text","required":true},
+            "parent_directory":{"variable":"directory","mode":"text","required":true}},
+        "outputs":{"result":"registration"},
         "nodes":{
-            "W1":{"title":"W1","bot_id":"script","auto_approved":true,"input":"","dock":"runtime-dock","blocked_by":[],
-                "input_rule":[{"type":"run","id":"clone_request","run_file_ref":"clone_request"}],"output_rule":[{"id":"cloned_repository"}]},
-            "W2":{"title":"W2","bot_id":"script","auto_approved":true,"input":"","dock":"runtime-dock","blocked_by":["W1"],
-                "input_rule":[{"type":"node","id":"cloned_repository","source_node_ref":"W1","node_output_ref":"cloned_repository"}],
-                "output_rule":[{"id":"registered_dock"}]}
+            "W1":{"title":"W1","bot_id":"script","auto_approved":true,"input_message":"","dock":"runtime-dock","blocked_by":[],
+                "inputs":{"github_url":"url","parent_directory":"directory"},"outputs":{"cloned_repository":"checkout"}},
+            "W2":{"title":"W2","bot_id":"script","auto_approved":true,"input_message":"","dock":"runtime-dock","blocked_by":["W1"],
+                "inputs":{"repository":"checkout"},"outputs":{"registered_dock":"registration"}}
         }
     }).to_string()).unwrap();
     setup
@@ -601,7 +691,7 @@ fn script_fixture() -> SchedulerFixture {
 
 async fn start_script_map(setup: &SchedulerFixture, server: &Backend, mode: &str) -> Value {
     let mut input = options(mode);
-    input["parameters"] = json!({"clone_request":{"github_url":"https://github.com/fixture/native","parent_directory":setup.fixture.path("dock")}});
+    input["parameters"] = json!({"github_url":"https://github.com/fixture/native","parent_directory":setup.fixture.path("dock")});
     let preview = post_json_over_tcp(server.addr(), PREVIEW, &input.to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     approve(server, &launch_commit_path(&preview)).await["agent"].clone()
@@ -669,27 +759,25 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     let map_dir = setup.map.parent().unwrap();
     let bot_dir = setup.fixture.path("meta-data/bots");
     let dock = setup.fixture.path("dock");
-    fs::write(map_dir.join("trigger.json"), json!({
-        "title": "Trigger map", "description": "",
-        "map_input_rule": {"files": [{"id": "clone_request", "required": true, "parameters": "json",
-            "schema": {"type": "object", "properties": {"github_url": {"type": "string", "minLength": 1}, "parent_directory": {"type": "string", "minLength": 1}},
-                "required": ["github_url", "parent_directory"], "additionalProperties": false}}]},
-        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "dock": "runtime-dock", "blocked_by": [],
-            "input_rule": [{"type": "run", "id": "clone_request", "run_file_ref": "clone_request"}]}}
-    }).to_string()).unwrap();
+    fs::write(map_dir.join("trigger.json"), setup.repository_map("Trigger map").to_string()).unwrap();
     fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "trigger.json"}).to_string()).unwrap();
     let server = setup.start().await;
     let action = json!({"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "dock_id": "runtime-dock",
         "input": "Trigger input", "file_inputs": [],
-        "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": dock}}});
+        "parameters": {"github_url": "https://github.com/example/repo", "parent_directory": dock}});
     let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
     assert_eq!(response.status, 200, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"valid": true}));
-    let mut missing = action.clone();
-    missing["parameters"]["clone_request"].as_object_mut().unwrap().remove("parent_directory");
-    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": missing}).to_string()).await;
-    assert_eq!(response.status, 400, "{}", response.body);
+    let mut partial = action.clone();
+    partial["parameters"].as_object_mut().unwrap().remove("parent_directory");
+    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": partial}).to_string()).await;
+    assert_eq!(body(response, 200), json!({"valid":true}));
+    let mut legacy = action.clone();
+    legacy["parameters"] = json!({"clone_request":action["parameters"]});
+    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": legacy}).to_string()).await;
+    assert_eq!(body(response, 400)["code"], "definition-invalid");
+    assert!(!dock.join(".manager-dock/.workflow").exists());
 
     drop(server);
     setup.fixture.remove_native_workflow();
@@ -708,14 +796,7 @@ async fn durable_trigger_starts_a_manager_map() {
     let setup = SchedulerFixture::new();
     let bot_dir = setup.fixture.path("meta-data/bots");
     let dock = setup.fixture.path("dock");
-    fs::write(&setup.map, json!({
-        "title": "Trigger map", "description": "",
-        "map_input_rule": {"files": [{"id": "clone_request", "required": true, "parameters": "json",
-            "schema": {"type": "object", "properties": {"github_url": {"type": "string", "minLength": 1}, "parent_directory": {"type": "string", "minLength": 1}},
-                "required": ["github_url", "parent_directory"], "additionalProperties": false}}]},
-        "nodes": {"work": {"title": "Work", "bot_id": "worker", "input": "Read the parameter", "dock": "runtime-dock", "blocked_by": [],
-            "input_rule": [{"type": "run", "id": "clone_request", "run_file_ref": "clone_request"}]}}
-    }).to_string()).unwrap();
+    fs::write(&setup.map, setup.repository_map("Trigger map").to_string()).unwrap();
     fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "scheduler.json"}).to_string()).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -724,7 +805,7 @@ async fn durable_trigger_starts_a_manager_map() {
         "id": "durable-trigger", "enabled": true, "condition": {"type": "once", "at": at},
         "action": {"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "dock_id": "runtime-dock",
             "input": "Trigger input", "file_inputs": [],
-            "parameters": {"clone_request": {"github_url": "https://github.com/example/repo", "parent_directory": dock}}},
+            "parameters": {"github_url": "https://github.com/example/repo", "parent_directory": dock}},
         "fallbacks": []
     }]).to_string()).unwrap();
     let server = setup.start().await;
@@ -755,9 +836,9 @@ async fn durable_trigger_starts_a_manager_map() {
     let process = OwnedNode::open(&resumed);
     assert_eq!(resumed["conversationId"], manager["conversationId"]);
     assert_eq!(resumed["messages"][0]["text"], "Trigger input");
-    assert_eq!(resumed["messages"][1]["text"], "Read the parameter");
+    assert_eq!(resumed["messages"][1]["text"], "Read the repository and destination files");
     let parameters: Value = serde_json::from_str(resumed["messages"][2]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(parameters, json!({"clone_request":{"github_url":"https://github.com/example/repo","parent_directory":dock}}));
+    assert_eq!(parameters, json!({"github_url":"https://github.com/example/repo","parent_directory":dock}));
     body(post_json_over_tcp(server.addr(), &format!("{manager_url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
     drop(server);
@@ -1016,6 +1097,8 @@ async fn native_node_routes_round_trip_context_approve_and_report() {
     assert_eq!(report.status, 200, "{}", report.body);
     let report: Value = serde_json::from_str(&report.body).unwrap();
     assert_eq!(report["saved"], true);
+    assert_eq!(report["received"], json!([]));
+    assert_eq!(report["missing"], json!([]));
     assert_eq!(report["notification"]["status"], "submitted");
 
     let id = manager_id;

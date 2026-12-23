@@ -7,7 +7,7 @@ use std::{borrow::Cow, collections::BTreeMap, fmt};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use serde_json::{value::RawValue, Value};
+use serde_json::value::RawValue;
 
 use crate::{AppState, agents::{self, HarnessStartOutcome, AgentLaunchFallback, messaging}, runs::{self, map_launch, preflight::RunPreflightRequest, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
 
@@ -83,8 +83,8 @@ struct CallBot {
     input: String,
     file_inputs: Vec<FileInput>,
     task_launch: Option<TaskLaunchSnapshot>,
-    #[serde(default)]
-    parameters: BTreeMap<String, Value>,
+    #[serde(default, deserialize_with = "crate::scheduler::maps::named_map")]
+    parameters: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -173,7 +173,7 @@ impl Action {
                 if manager_task_id.as_deref().is_some_and(|id| id.trim().is_empty()) { return Err("manager-task-id-empty"); }
                 let mut ids = std::collections::HashSet::with_capacity(file_inputs.len());
                 for file in file_inputs {
-                    if !valid_id(&file.id) || !ids.insert(file.id.as_str()) {
+                    if file.id.is_empty() || file.id.trim() != file.id || !ids.insert(file.id.as_str()) {
                         return Err("file-input-id-invalid");
                     }
                     if file.dock_id.trim().is_empty() {
@@ -237,14 +237,17 @@ impl IdentifiedDefinition {
     }
 }
 
-struct ActionError {
+#[derive(serde::Serialize)]
+pub(crate) struct ActionError {
     code: &'static str,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issues: Option<runs::preflight::PreflightFailure>,
 }
 
 impl ActionError {
     fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self { code, message: message.into(), issues: None }
     }
 }
 
@@ -261,14 +264,14 @@ impl From<agents::AgentPreparationError> for ActionError {
     }
 }
 
-impl From<runs::RunError> for ActionError {
-    fn from(error: runs::RunError) -> Self {
-        match error {
-            runs::RunError::Preflight(error) if error.has_code("durable-workflow-not-configured") => Self::new("durable-workflow-not-configured", error.message()),
-            runs::RunError::Preflight(error) => Self::new("run-preflight-rejected", error.message()),
-            runs::RunError::Failed(value) => Self::new("map-preparation-failed", value["message"].as_str().unwrap_or("无法准备 Trigger Map。")),
-            _ => Self::new("map-preparation-failed", "无法准备 Trigger Map。"),
-        }
+impl From<runs::preflight::PreflightFailure> for ActionError {
+    fn from(failure: runs::preflight::PreflightFailure) -> Self {
+        let code = if failure.has_code("durable-workflow-not-configured") {
+            "durable-workflow-not-configured"
+        } else {
+            "run-preflight-rejected"
+        };
+        Self { code, message: failure.message(), issues: Some(failure) }
     }
 }
 
@@ -290,7 +293,7 @@ impl CallBot {
         if let Some(map) = &bot.map_file {
             if manager_task_id.is_none() || dock.trim().is_empty() {
                 defaults = crate::scheduler::maps::launch_defaults(state, map).await
-                    .map_err(|error| ActionError::new(error.code, error.message))?;
+                    .map_err(|error| runs::preflight::PreflightFailure::source(map, error))?;
                 manager_task_id = manager_task_id.or(defaults.0.as_deref());
                 if dock.trim().is_empty() { dock = defaults.1.as_deref().unwrap_or_default(); }
             }
@@ -306,6 +309,9 @@ impl CallBot {
         }
         if self.task_launch.is_some() && bot.task_id.is_none() {
             return Err(ActionError::new("task-launch-not-applicable", "只有 Task 型 Bot 接受 Agent 发起选项。"));
+        }
+        if bot.map_file.is_none() && self.file_inputs.iter().any(|file| !valid_id(&file.id)) {
+            return Err(ActionError::new("file-input-id-invalid", "文件输入 ID 无效。"));
         }
         if !self.parameters.is_empty() && bot.map_file.is_none() {
             return Err(ActionError::new("parameters-unsupported", "只有 Map 型 Bot 接受命名参数。"));
@@ -375,7 +381,7 @@ impl Action {
             PreparedCall::Task(agent, snapshot) => agent.validate(state, snapshot).await.map_err(Into::into),
             #[cfg(windows)]
             PreparedCall::Chief(_) => crate::pi_durable::validate_chief_runtime(state).map_err(Into::into),
-            PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map(drop).map_err(Into::into),
+            PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map_err(Into::into),
             PreparedCall::Script { script, .. } => scripts::validate_binding(state, &script)
                 .map_err(|message| ActionError::new("script-binding-rejected", message)),
         }

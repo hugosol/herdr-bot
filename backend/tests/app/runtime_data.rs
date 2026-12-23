@@ -1048,7 +1048,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     for path in [&bots, &maps, &archive.join("bots"), &archive.join("maps")] { fs::create_dir_all(path).unwrap(); }
     let live = json!({"id":"online","name":"Online draft","group":"published","when":"","description":"Just a draft","input_rule":"","output_rule":""});
     fs::write(bots.join("online.json"), live.to_string()).unwrap();
-    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","nodes":{"check":{"title":"Check","bot_id":"worker","input":"","dock":"node","blocked_by":[]}}}"#).unwrap();
+    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","variables":[],"nodes":{"check":{"title":"Check","bot_id":"worker","input_message":"","dock":"node","blocked_by":[]}}}"#).unwrap();
     let worker = br#"{"id":"worker","name":"Archived worker","when":"","description":"","input_rule":"","output_rule":"","script":"archive-only.ts"}"#;
     let old_bot = br#"{"id":"old-only","name":"Archived legacy","when":"","plan_guide":"old","node_guide":"old"}"#;
     let old_map = br#"{"title":"Archived definition","description":"","nodes":{}}"#;
@@ -1075,7 +1075,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;
     assert_eq!(preflight.status, 400, "{}", preflight.body);
     let problem: Value = serde_json::from_str(&preflight.body).unwrap();
-    assert!(problem["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "bot-missing" && issue["botId"] == "worker"), "{problem}");
+    assert!(problem["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "node-target-invalid" && issue["botId"] == "worker" && issue["nodeId"] == "check"), "{problem}");
     assert!(herdr.calls().is_empty());
     assert_eq!(native_snapshot(&archive), before);
     assert_eq!(fs::read_dir(bots).unwrap().count(), 1);
