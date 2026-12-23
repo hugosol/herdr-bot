@@ -20,18 +20,27 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
   const scale = manual?.scale ?? (view === 'fit' ? fit : Math.max(.68, fit))
   const x = manual?.x ?? Math.max(0, (size.width - scene.width * scale) / 2)
   const y = manual?.y ?? Math.max(0, (size.height - scene.height * scale) / 2)
-  const activeWorks = new Set<string>(), activeFiles = new Set<string>()
-  const activePorts = new Map<string, Set<string>>()
-  for (const work of flow.works) {
-    if (selection.work ? selection.work !== work.key : !selection.file ||
-      !(work.inputs.some(p => p.key === selection.file) || work.outputs.some(p => p.key === selection.file))) continue
-    activeWorks.add(work.key)
-    const ports = activePorts.get(work.scope) ?? new Set<string>()
-    for (const port of work.inputs) { ports.add(port.key); activeFiles.add(port.key) }
-    for (const port of work.outputs) { ports.add(port.key); activeFiles.add(port.key) }
-    activePorts.set(work.scope, ports)
-  }
-  if (!selection.work && selection.file) activeFiles.add(selection.file)
+  const { activeWorks, activeFiles, activePorts } = useMemo(() => {
+    const activeWorks = new Set<string>(), activeFiles = new Set<string>()
+    const activePorts = new Map<string, Set<string>>()
+    const group = selection.work && flow.groups.find(item => item.workKey === selection.work)
+    function highlight(scope: string, item: Group | Flow['works'][number]) {
+      const ports = activePorts.get(scope) ?? new Set<string>()
+      for (const port of item.inputs) { ports.add(port.key); activeFiles.add(port.key) }
+      for (const port of item.outputs) { ports.add(port.key); activeFiles.add(port.key) }
+      activePorts.set(scope, ports)
+    }
+    if (group) highlight(group.key, group)
+    if (!selection.work && selection.file) activeFiles.add(selection.file)
+    for (const work of flow.works) {
+      const active = group ? group.key === work.scope : selection.work ? selection.work === work.key
+        : selection.file && (work.inputs.some(p => p.key === selection.file) || work.outputs.some(p => p.key === selection.file))
+      if (!active) continue
+      activeWorks.add(work.key)
+      highlight(work.scope, work)
+    }
+    return { activeWorks, activeFiles, activePorts }
+  }, [flow, selection])
   const focused = !!(selection.file || selection.work)
 
   useLayoutEffect(() => {
@@ -60,7 +69,7 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
       const rect = viewport.current!.getBoundingClientRect()
       if (rect.bottom < 0 || rect.top > window.innerHeight) viewport.current!.scrollIntoView({ block: 'nearest' })
     }
-  }, [selection])
+  }, [selection, scene])
 
   function zoom(next: number) {
     const ratio = next / scale
@@ -69,13 +78,13 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
   function render({ lines, blocks, width, height, unusedY }: Scene, scope = '') {
     return <>
       <svg className="flow-lines" aria-hidden="true" width={width} height={height}>
-        {lines.map(({ path, work, file, boundary }, i) => {
+        {lines.map(({ path, work, file, boundary, joinsWork }, i) => {
           const active = work ? activeWorks.has(work) : activePorts.get(boundary ?? scope)?.has(file) || (!selection.work && selection.file === file)
-          return <path key={i} d={path} data-active={active || undefined} data-muted={focused && !active || undefined} markerEnd={`url(#${arrow})`} />
+          return <path key={i} d={path} data-active={active || undefined} data-muted={focused && !active || undefined} markerEnd={joinsWork ? undefined : `url(#${arrow})`} />
         })}
       </svg>
       {unusedY !== undefined && <strong className="flow-unused" style={{ top: unusedY }}>未引用变量</strong>}
-      {blocks.map(({ item, x: left, y: top, width, height }, index) => {
+      {blocks.map(({ item, x: left, y: top, width, height, next, left: inlets, axis }, index) => {
         const style = { left, top, width, height }
         switch (item.kind) {
           case 'file': {
@@ -84,8 +93,8 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
               aria-pressed={selection.file === file.key} data-active={activeFiles.has(file.key) || undefined}
               data-locate={!selection.work && selection.file === file.key || undefined} onClick={() => choose(file.key)}>
               <strong title={file.id}>{file.id}</strong>
-              <span>{file.description}</span>
-              <small>{file.badges.join(' · ')}</small>
+              {file.description && <span>{file.description}</span>}
+              {file.badges.length > 0 && <small>{file.badges.join(' · ')}</small>}
             </button>
           }
           case 'work': {
@@ -93,9 +102,13 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
             const active = activeWorks.has(work.key)
             return <button type="button" style={style} key={work.key} aria-label={`交接 ${work.title}`} className="flow-work"
               data-active={active || undefined} data-muted={focused && !active || undefined} aria-pressed={selection.work === work.key}
-              data-locate={selection.work === work.key || undefined} data-start={!work.inputs.length || undefined} data-end={!work.outputs.length || undefined}
+              data-locate={selection.work === work.key || undefined}
               onClick={() => locate(work.key)} title={work.error || work.title}>
-              <strong>{work.title}</strong>{work.error && <small role="alert">{work.error}</small>}
+              <strong style={{ bottom: height - axis + 5 }}>{work.title}</strong>
+              <span aria-hidden="true" className="flow-handoff" style={{ top: axis }}
+                data-in={!work.inputs.length ? 'start' : inlets.length > 1 ? 'join' : undefined}
+                data-out={!work.outputs.length ? 'end' : next.length > 1 ? 'fork' : undefined} />
+              {work.error && <small role="alert" style={{ top: axis + 8 }}>{work.error}</small>}
             </button>
           }
           case 'port':
@@ -103,9 +116,10 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
           case 'group': {
             const { group, content } = item
             const { child } = group
+            const selected = selection.work === group.workKey
             const message = child.error ?? (!child.map ? '正在读取子 Map…' : !child.map.variables.length ? '未声明文件变量' : '')
-            return <section style={style} key={`group:${group.key}`} className="flow-group" aria-label={group.title}>
-              <header>
+            return <section style={style} key={`group:${group.key}`} className="flow-group" aria-label={group.title} data-active={selected || undefined}>
+              <header data-locate={selected || undefined}>
                 <strong title={child.file}>{group.title}</strong>
                 <button type="button" disabled={!child.map || !!child.error} aria-label={`进入 ${group.title}`} onClick={() => enter(group)}>进入 →</button>
               </header>
@@ -120,13 +134,13 @@ export function FlowCanvas({ flow, selection, choose, locate, enter }: CanvasPro
   }
   return <>
     <div className="flow-toolbar">
-      <span>静态交接 · 拖动画布平移</span>
+      <span>拖动平移 · 点击文件或交接名称查看关联</span>
       <button type="button" aria-label="缩小文件流转图" onClick={() => zoom(Math.max(Math.min(.2, fit), scale / 1.25))}>−</button>
       <output>{Math.round(scale * 100)}%</output>
       <button type="button" aria-label="放大文件流转图" onClick={() => zoom(Math.min(2, scale * 1.25))}>＋</button>
       <button type="button" onClick={() => setView('fit')}>适应画布</button>
     </div>
-    <div role="group" aria-label="文件流转图" className="flow-viewport" ref={viewport}
+    <div role="group" aria-label="文件流转图" className="flow-viewport" ref={viewport} style={{ height: scene.height + 32 }}
       onFocusCapture={event => { if (event.target.matches('button:focus-visible')) reveal(event.target) }}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('button')) return

@@ -1,0 +1,46 @@
+.scheduler-policy-summary { margin-top: 4px; }
+.scheduler-node-context,
+.scheduler-quick-policy,
+.scheduler-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 13px;
+  color: var(--nier-muted);
+}
+.scheduler-node-context { row-gap: 2px; }
+.scheduler-node-context > span { min-width: 0; overflow-wrap: anywhere; }
+.scheduler-quick-policy { margin-top: 10px; }
+.scheduler .scheduler-quick-policy button {
+  padding: 0;
+  border: 0;
+  min-height: 36px;
+}
+.scheduler-quick-policy .scheduler-policy-mark {
+  min-height: 36px;
+  padding: 6px 10px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.scheduler-quick-policy .scheduler-policy-automatic,
+.scheduler-quick-policy .scheduler-policy-close { background: var(--nier-warning-bg); }
+.scheduler-quick-policy .scheduler-policy-manual { background: var(--nier-info-bg); }
+.scheduler-quick-policy .scheduler-policy-keep { background: var(--nier-ground); }
+.scheduler-quick-policy button:hover:not(:disabled) .scheduler-policy-mark {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.scheduler .scheduler-quick-policy button:disabled { opacity: .65; }
+.scheduler-quick-actions { margin-inline-start: auto; }
+.scheduler .scheduler-quick-actions button { padding: 6px 12px; }
+.scheduler .scheduler-quick-actions button:last-child {
+  background: var(--nier-info);
+  color: var(--nier-surface);
+}
+.scheduler .scheduler-quick-actions button:last-child:hover:not(:disabled) { background: var(--nier-ink); }
+.scheduler-policy-summary > [role="status"] { color: var(--nier-warning); }
+@media (pointer: coarse) {
+  .scheduler .scheduler-quick-policy button,
+  .scheduler-quick-policy .scheduler-policy-mark { min-height: 44px; }
+}

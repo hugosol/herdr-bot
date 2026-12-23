@@ -50,7 +50,7 @@ describe('node dock editor', () => {
 
   it('renders dynamic declarations read-only without treating them as a directory', () => {
     render(<NodeSettings readOnly value={{ dock: { type: 'dynamic' }, auto_approved: true, auto_close: false }} />)
-    expect(screen.getByText('dynamic · 每次执行时指定，尚未指定 Dock')).toBeVisible()
+    expect(screen.getByText('Dock：执行时指定')).toBeVisible()
     expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })

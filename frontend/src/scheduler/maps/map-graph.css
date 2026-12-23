@@ -8,14 +8,10 @@
   line-height: 1.6;
 }
 
-/* Fit the dependency overview to a bounded viewport. */
 .scheduler .scheduler-graph-viewport {
   width: 100%;
   height: clamp(22rem, 55vh, 38rem);
   overflow: hidden;
-  box-sizing: border-box;
-  border: 1px solid var(--nier-border);
-  border-radius: 0;
   background: var(--nier-ground);
 }
 
@@ -28,35 +24,32 @@
   cursor: grab;
 }
 
-.scheduler .scheduler-graph-viewport[data-dragging] > svg {
-  cursor: grabbing;
-}
+.scheduler .scheduler-graph-viewport[data-dragging] > svg { cursor: grabbing; }
 
 .scheduler .scheduler-graph-edge {
   fill: none;
   stroke: var(--nier-muted);
-  stroke-width: 2;
+  stroke-width: 1.5;
 }
 
 .scheduler .scheduler-graph-edge-related {
   stroke: var(--nier-info);
-  stroke-width: 3;
+  stroke-width: 2.5;
   stroke-dasharray: 7 4;
 }
 
-.scheduler .scheduler-node {
+.scheduler-graph-viewport foreignObject { overflow: visible; }
+
+.scheduler .work-option.scheduler-node {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-start;
-  gap: .2rem;
+  align-items: stretch;
   width: 100%;
   height: 100%;
   margin: 0;
-  padding: .6rem .75rem;
-  overflow: auto;
-  border: 2px solid var(--nier-border);
+  padding: 10px 12px;
+  border: 1px solid var(--nier-border);
   border-radius: 0;
   background: var(--nier-surface);
   color: var(--nier-ink);
@@ -64,94 +57,59 @@
   cursor: pointer;
 }
 
-.scheduler .scheduler-node strong,
-.scheduler .scheduler-node span,
-.scheduler .scheduler-node small {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.scheduler .scheduler-node > * {
-  flex-shrink: 0;
-}
-
 .scheduler .scheduler-node strong {
-  color: var(--nier-ink);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: 15px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 20px;
 }
 
-.scheduler .scheduler-node-id-label {
-  color: var(--nier-ink);
+.scheduler-node-footer,
+.scheduler-node-notes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  line-height: 20px;
+}
+.scheduler-node-footer { margin-top: auto; }
+.scheduler-node-id-label,
+.scheduler-node-problem {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.scheduler-node-id-label {
+  color: var(--nier-muted);
   font-family: var(--nier-code-font);
   font-size: 13px;
 }
-
-.scheduler .scheduler-node[aria-pressed="true"] {
-  border: 4px double var(--nier-info);
-  background: var(--nier-info-bg);
-}
-
-.scheduler .scheduler-node-related {
-  border-style: dashed;
-  border-color: var(--nier-ink);
-}
-
 .scheduler .scheduler-node-relation {
+  flex: none;
   color: var(--nier-info);
   font-size: 12px;
   font-weight: 600;
 }
-
 .scheduler .scheduler-node-problem {
   color: var(--nier-warning);
   font-size: 12px;
 }
 
-.scheduler .scheduler-node:focus-visible {
-  outline: 3px solid var(--nier-info);
-  outline-offset: -5px;
+.scheduler .scheduler-node.scheduler-node-related {
+  border: 2px dashed var(--nier-muted);
+  padding: 9px 11px;
 }
-
-/* Clip only the decorative shape, never the button, its text, or its focus ring. */
-.scheduler .scheduler-node[data-approval-mode="manual"] {
-  position: relative;
-  isolation: isolate;
-  border-color: transparent;
-  border-radius: 0;
-  background: transparent;
+.scheduler .scheduler-node[aria-pressed="true"] {
+  border: 3px solid var(--nier-ink);
+  padding: 8px 10px;
 }
-.scheduler .scheduler-node-shape {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: -1;
-  overflow: visible;
-  pointer-events: none;
-}
-.scheduler .scheduler-node-shape polygon {
-  fill: var(--nier-surface);
-  stroke: var(--nier-border);
-  stroke-width: 2;
-}
-.scheduler .scheduler-node-related .scheduler-node-shape polygon {
-  stroke: var(--nier-ink);
-  stroke-dasharray: 6 4;
-}
-.scheduler .scheduler-node[aria-pressed="true"] .scheduler-node-shape polygon {
-  fill: var(--nier-info-bg);
-  stroke: var(--nier-info);
-  stroke-width: 4;
-  stroke-dasharray: none;
+.scheduler .scheduler-graph .scheduler-node:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -6px;
 }
 
 @media (forced-colors: active) {
@@ -159,12 +117,8 @@
   .scheduler .scheduler-node-id-label,
   .scheduler .scheduler-node-relation,
   .scheduler .scheduler-node-problem { color: ButtonText; }
-  .scheduler .scheduler-node-related { border-color: Highlight; }
+  .scheduler .scheduler-node.scheduler-node-related,
+  .scheduler .scheduler-node[aria-pressed="true"] { border-color: Highlight; }
   .scheduler .scheduler-graph-edge { stroke: CanvasText; }
   .scheduler .scheduler-graph-edge-related { stroke: Highlight; }
-  .scheduler .scheduler-node[aria-pressed="true"] { border-color: Highlight; }
-  .scheduler .scheduler-node[data-approval-mode="manual"] { border-color: transparent; background: transparent; }
-  .scheduler .scheduler-node-shape polygon { fill: ButtonFace; stroke: ButtonText; }
-  .scheduler .scheduler-node-related .scheduler-node-shape polygon,
-  .scheduler .scheduler-node[aria-pressed="true"] .scheduler-node-shape polygon { fill: ButtonFace; stroke: Highlight; }
 }

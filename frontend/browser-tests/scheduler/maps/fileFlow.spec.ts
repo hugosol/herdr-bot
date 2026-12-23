@@ -28,6 +28,11 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   for (const [id, map_file] of Object.entries({ 'bot-map-create-bot-v2': 'create-bot-v2.json', prepare: 'prepare.json', publish: 'publish.json' })) {
     fs.writeFileSync(path.join(bots, `${id}.json`), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', map_file }))
   }
+  // Keep the inspector scrollable even when the compact reading view hides configuration.
+  const planPath = path.join(maps, 'plan_workflow.json')
+  const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'))
+  plan.nodes.outline.input_message = '先核对原始材料和交付范围。\n'.repeat(50)
+  fs.writeFileSync(planPath, JSON.stringify(plan))
   const base = { dock: 'local', input_message: '', blocked_by: [] }
   const call = (title: string, bot_id: string) => ({ ...base, title, bot_id, inputs: { source: 'brief' } })
   const input = { source: { variable: 'document', mode: 'file', required: true } }
@@ -94,37 +99,62 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   await discard(true)
   await page.setViewportSize({ width: 1860, height: 1150 })
   await expect(button('文件 outline')).toHaveCount(1)
-  await expect(button('开始')).not.toBeVisible()
+  await expect(button('发起 Map')).toBeVisible()
+  await expect(button('检查')).toBeVisible()
   await expect(button('新增 node')).not.toBeVisible()
   await expect(inspector).not.toBeVisible()
   await expect(dependency).not.toBeVisible()
   await expect(button('文件 handoff')).toContainText('无下游引用')
-  await expect(button('文件 created_map')).toContainText('公开输出')
+  await expect(button('文件 created_map')).toContainText('流程交付')
   await checkLayout(graph)
   await capture('01-overview')
   const paths = graph.locator('.flow-lines path')
   const edges = await paths.evaluateAll(lines => lines.map(el => {
     const line = el as SVGPathElement, transform = line.getScreenCTM()!
     const buttons = Array.from(line.closest('[role="group"]')!.querySelectorAll('button'))
-    const endpoints = [0, line.getTotalLength()].map(length => {
-      const p = line.getPointAtLength(length).matrixTransform(transform)
+    const points = [0, line.getTotalLength()].map(length => line.getPointAtLength(length).matrixTransform(transform))
+    if (points[0].x >= points[1].x) return 'not-left-to-right'
+    const endpoints = points.map(p => {
       return buttons.find(b => {
         const box = b.getBoundingClientRect()
         return p.x >= box.left - 1 && p.x <= box.right + 1 && p.y >= box.top && p.y <= box.bottom
       })?.getAttribute('aria-label')
     })
-    return getComputedStyle(line).markerEnd === 'none' ? 'no-arrow' : endpoints.join(' → ')
+    const hasArrow = getComputedStyle(line).markerEnd !== 'none'
+    if (hasArrow !== endpoints[1]?.startsWith('文件 ')) return 'unexpected-arrow-placement'
+    return endpoints.join(' → ')
   }))
   expect(edges.sort()).toEqual([
     '交接 概要规划与用户确认 → 文件 outline', '文件 outline → 交接 概要方案转换为业务 Map', '交接 概要方案转换为业务 Map → 文件 map',
     '文件 outline → 交接 prompt优化者——Map维度', '文件 map → 交接 prompt优化者——Map维度',
     '交接 prompt优化者——Map维度 → 文件 handoff', '交接 prompt优化者——Map维度 → 文件 created_map',
   ].sort())
+  // Both incoming lines must meet one common inlet, and both outputs leave
+  // one outlet, rather than implying two input-to-output pairs.
+  const junctions = await button('交接 prompt优化者——Map维度').evaluate(label => {
+    const bounds = label.getBoundingClientRect()
+    const inlet = new Set<string>(), outlet = new Set<string>()
+    for (const path of label.closest('[role="group"]')!.querySelectorAll<SVGPathElement>('.flow-lines path')) {
+      for (const end of [false, true]) {
+        const point = path.getPointAtLength(end ? path.getTotalLength() : 0).matrixTransform(path.getScreenCTM()!)
+        if (point.y < bounds.top || point.y > bounds.bottom) continue
+        if (Math.abs(point.x - (end ? bounds.left : bounds.right)) < 1) {
+          const side = end ? inlet : outlet
+          side.add(point.y.toFixed(1))
+        }
+      }
+    }
+    return { inlet: Array.from(inlet), outlet: Array.from(outlet) }
+  })
+  expect(junctions.inlet).toHaveLength(1)
+  expect(junctions.outlet).toEqual(junctions.inlet)
   await button('文件 handoff').click()
   await expect(graph.locator('path[data-active]')).toHaveCount(4)
   await button('文件 outline').click()
   await capture('02-file')
-  await expect(details).toContainText('概要方案转换为业务 Map')
+  await expect(details).toContainText('文件来源')
+  await expect(details).toContainText('使用此文件的节点')
+  await expect(details).toContainText('概要方案转换为业务 Map（输入名：')
   await details.getByRole('button', { name: /prompt优化者/ }).click()
   await expect(button('文件 outline')).toHaveAttribute('aria-pressed', 'true')
   await expect(graph.locator('path[data-active]')).toHaveCount(4)

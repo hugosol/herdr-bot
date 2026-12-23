@@ -31,24 +31,35 @@ export function useRunLaunchCatalog(active: boolean, revision: number) {
 
 type RunLaunchValues = Omit<RunPreflightInput, 'fileInputs'>
 
-export function RunLaunchFields({ input, onChange, declarations, tasks, docks, loading = false, busy, requirements, prefix, manageTasks, manageDocks }: {
-  input: RunLaunchValues; onChange: (patch: Partial<RunLaunchValues>) => void; declarations: MapFileInput[]; tasks: Task[]; docks: DockRegistration[];
-  loading?: boolean; busy: boolean; requirements: string; prefix: string;
-  manageTasks?: () => void; manageDocks?: () => void;
-}) {
+type EnvironmentProps = {
+  input: RunLaunchValues; onChange: (patch: Partial<RunLaunchValues>) => void; tasks: Task[]; docks: DockRegistration[];
+  loading?: boolean; busy: boolean; manageTasks?: () => void; manageDocks?: () => void;
+  invalid?: ReadonlySet<string>
+}
+
+export function LaunchEnvironment({ input, onChange, tasks, docks, loading, busy, manageTasks, manageDocks, invalid }: EnvironmentProps) {
   return <>
-    <label>管理者 Task<select aria-label="管理者 Task" value={input.managerTaskId} disabled={loading || busy} onChange={event => onChange({ managerTaskId: event.target.value })}>
+    <label>管理者 Task<select aria-label="管理者 Task" id={invalid && 'run-manager'} aria-invalid={invalid?.has('run-manager')} required={!!invalid} value={input.managerTaskId} disabled={loading || busy} onChange={event => onChange({ managerTaskId: event.target.value })}>
       <option value="">请选择管理者 Task</option>
       {input.managerTaskId && !tasks.some(task => task.id === input.managerTaskId) && <option value={input.managerTaskId} disabled>{input.managerTaskId}（不可用）</option>}
       <GroupOptions items={tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
     </select></label>
     {!loading && tasks.length === 0 && <p>没有可选的 manager 类型 Task。{manageTasks && <button type="button" onClick={manageTasks}>管理 Task</button>}</p>}
-    <label>管理者 Dock<select aria-label="管理者 Dock" value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
+    <label>管理者 Dock<select aria-label="管理者 Dock" id={invalid && 'run-dock'} aria-invalid={invalid?.has('run-dock')} required={!!invalid} value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
       <option value="">请选择已登记 Dock</option>
       {input.dock && !docks.some(dock => dock.id === input.dock) && <option value={input.dock} disabled>{input.dock}（不可用）</option>}
       {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}
     </select></label>
     {!loading && docks.length === 0 && <p>尚未登记 Dock。{manageDocks && <button type="button" onClick={manageDocks}>管理 Dock 登记</button>}</p>}
+  </>
+}
+
+export function RunLaunchFields({ declarations, requirements, prefix, ...environment }: EnvironmentProps & {
+  declarations: MapFileInput[]; requirements: string; prefix: string
+}) {
+  const { input, onChange, busy } = environment
+  return <>
+    <LaunchEnvironment {...environment} />
     <MapTextFields inputs={declarations.filter(declaration => declaration.mode === 'text')} values={input.parameters} onChange={parameters => onChange({ parameters })} disabled={busy} prefix={prefix} />
     <label>本次要求<textarea value={input.userInput} disabled={busy} onChange={event => onChange({ userInput: event.target.value })} placeholder="可空，支持 Markdown；不改写 node 输入或 Task 固定指示。" /></label>
     {requirements.trim() && <MapInputRequirements content={requirements} />}

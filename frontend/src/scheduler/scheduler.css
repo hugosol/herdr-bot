@@ -37,17 +37,14 @@
 .scheduler-map-heading h3 { color: var(--nier-ink); margin: 0 0 .65rem; font-size: 1.2rem; }
 .scheduler-map-heading .scheduler-text { line-height: 1.8; }
 .scheduler-map-heading p:last-child { color: var(--nier-muted); margin-bottom: 0; font-size: 14px; }
-.scheduler-badge { color: var(--nier-description); border: 1px solid var(--nier-border); border-radius: 0; padding: .25rem .55rem; flex-shrink: 0; font-size: 12px; }
 .scheduler-reading { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 .scheduler-outline { min-width: 0; padding: 1.25rem; border-right: 1px solid var(--scheduler-line); }
 .scheduler-node-list button { display: flex; align-items: flex-start; gap: 10px; }
-.scheduler-node-id { font: 13px/1.6 var(--nier-code-font); max-width: 30%; overflow-wrap: anywhere; }
+.scheduler-node-id { font: 13px/1.6 var(--nier-code-font); overflow-wrap: anywhere; }
 .scheduler-node-summary { flex: 1; min-width: 0; display: grid; gap: .4rem; }
 .scheduler-node-summary > span { font-size: 13px; line-height: 1.7; }
 .scheduler-node-summary .scheduler-node-warning { font-weight: 600; }
 .scheduler-inspector { min-width: 0; background: var(--nier-surface); padding: 1.25rem; }
-.scheduler-inspector-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: var(--scheduler-muted); font-size: .8rem; margin-bottom: 1rem; }
-.scheduler-inspector-heading button { min-height: 2.25rem; font-size: 13px; padding: .35rem .6rem; }
 .scheduler-inspector > .scheduler-placeholder { padding-inline: .5rem; }
 .scheduler-details { min-width: 0; }
 .scheduler-details h3 { color: var(--nier-ink); margin: 0; font-size: 1.05rem; line-height: 1.7; }

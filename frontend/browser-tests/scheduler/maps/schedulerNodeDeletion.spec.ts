@@ -41,6 +41,7 @@ test('P30 deleting a Map retains its Run and frozen workflow graph', async ({ pa
   fs.writeFileSync(path.join(directory, 'messages.jsonl'), '')
   const records = inventory(directory)
 
+  await page.getByLabel('更多 Map 操作').click()
   await page.getByRole('button', { name: '删除 Map', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '删除 Map「work.JSON」？' })
   await expect(dialog).toBeVisible()
@@ -72,6 +73,10 @@ async function request(page: Page, operation: string, data: unknown) {
 async function select(page: Page, name: string) {
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name, exact: true }).click()
 }
+async function deleteSelected(page: Page) {
+  await page.getByLabel('更多节点操作').click()
+  await page.getByRole('button', { name: '删除 node', exact: true }).click()
+}
 async function readMap(page: Page) {
   const response = await page.request.get(`${server!.baseURL}/api/scheduler/maps/work.JSON`)
   expect(response.ok()).toBe(true)
@@ -92,7 +97,7 @@ test('P20 referenced node deletion is refused by the page and direct production 
   const removed = await request(page, 'delete', { id: 'A', revision: { file: 'work.JSON', original: before['work.JSON'] } })
   expect(removed.ok()).toBe(false)
   expect((await removed.json()).message).toContain('B')
-  await page.getByRole('button', { name: '删除 node', exact: true }).click()
+  await deleteSelected(page)
   await expect(page.getByRole('alert').filter({ hasText: '阻止删除' })).toContainText('B')
   expect(confirmations).toBe(0)
   expect(inventory(root)).toEqual(before)
@@ -114,14 +119,14 @@ test('P23 P27 P31 cancellation preserves bytes and confirmed deletion updates al
     checkedBeforeDialog = checked
     await dialog.dismiss()
   })
-  await page.getByRole('button', { name: '删除 node', exact: true }).click()
-  await expect(page.getByRole('button', { name: '删除 node', exact: true })).toBeEnabled()
+  await deleteSelected(page)
+  await expect(page.getByRole('button', { name: '修改 node', exact: true })).toBeEnabled()
   expect(checkedBeforeDialog).toBe(true)
   expect(deleteRequests).toBe(0)
   expect(inventory(root)).toEqual(before)
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toContainText('独立工作')
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: '删除 node', exact: true }).click()
+  await deleteSelected(page)
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toHaveCount(0)
   await expect(page.locator('[data-map-file="work.JSON"]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('region', { name: '节点列表', exact: true })).not.toContainText('独立工作')
@@ -135,11 +140,11 @@ test('P23 P27 P31 cancellation preserves bytes and confirmed deletion updates al
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
   await select(page, '后继工作 B')
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: '删除 node', exact: true }).click()
+  await deleteSelected(page)
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toHaveCount(0)
   await select(page, '独立审计 A')
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: '删除 node', exact: true }).click()
+  await deleteSelected(page)
   await expect(page.getByRole('region', { name: '节点列表', exact: true }).getByText('此 Map 没有 node。', { exact: true })).toBeVisible()
   const emptyGraph = page.getByRole('region', { name: 'Map 预览', exact: true }).locator('.scheduler-graph-empty')
   await expect(emptyGraph).toBeVisible()
@@ -168,7 +173,7 @@ for (const change of ['external-target', 'external-dependent', 'application-depe
     expect(preflight.ok()).toBe(true)
     const target = await preflight.json()
     const dialogPromise = page.waitForEvent('dialog')
-    const clicking = page.getByRole('button', { name: '删除 node', exact: true }).click()
+    const clicking = deleteSelected(page)
     const dialog = await dialogPromise
     expect(dialog.message()).toContain('D')
     if (change === 'application-dependent') {
@@ -222,9 +227,9 @@ test('unreadable or invalid Map and ambiguous identities never authorize deletio
     const removed = await request(page, 'delete', target)
     expect(removed.ok()).toBe(false)
     expect((await removed.json()).message).toMatch(reason)
-    await page.getByRole('button', { name: '删除 node', exact: true }).click()
+    await deleteSelected(page)
     await expect(page.getByRole('alert').filter({ hasText: reason })).toBeVisible()
-    await expect(page.getByRole('button', { name: '删除 node', exact: true })).toBeEnabled()
+    await expect(page.getByRole('button', { name: '修改 node', exact: true })).toBeEnabled()
     expect(confirmations).toBe(0)
     expect(inventory(root)).toEqual(before)
   }
@@ -249,7 +254,7 @@ test('filesystem deletion commit failure is explicit and preserves definitions u
   try {
     execFileSync('icacls.exe', [root, '/deny', `${user}:(WD)`])
     page.once('dialog', dialog => dialog.accept())
-    await page.getByRole('button', { name: '删除 node', exact: true }).click()
+    await deleteSelected(page)
     await expect(page.getByRole('alert').filter({ hasText: '删除写入失败' })).toBeVisible()
     await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toContainText('独立工作')
     const removed = await request(page, 'delete', target)
@@ -258,7 +263,7 @@ test('filesystem deletion commit failure is explicit and preserves definitions u
     expect(inventory(root)).toEqual(before)
   } finally { execFileSync('icacls.exe', [root, '/remove:d', user]) }
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: '删除 node', exact: true }).click()
+  await deleteSelected(page)
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toHaveCount(0)
   const remaining = await readMap(page)
   expect(remaining).toMatchObject({ ...original, nodes: { A: original.nodes.A, B: original.nodes.B } })

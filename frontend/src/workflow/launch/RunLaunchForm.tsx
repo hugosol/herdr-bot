@@ -1,16 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
-import { RunFileFields, RunLaunchFields, useRunLaunchCatalog } from './RunLaunchFields'
-import type { MapFileInput } from '../../controllers/schedulerController'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
+import { LaunchEnvironment, useRunLaunchCatalog } from './RunLaunchFields'
+import type { WorkflowMap } from '../../controllers/schedulerController'
 import { preflightRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
 import type { ConsoleAgent } from '../../controllers/agentController'
 import { MapLaunchConfirmation } from './MapLaunchConfirmation'
+import { GrowingText, LaunchParameter, launchFields, launchOverrides, type LaunchField } from './LaunchParameters'
 
 type Props = {
   file: string
-  declarations?: MapFileInput[]
-  requirements?: string
-  defaultManagerTaskId?: string
-  defaultDock?: string
+  map?: WorkflowMap
   active: boolean
   onClose: () => void
   onNode: (id: string) => void
@@ -20,62 +19,81 @@ type Props = {
   onConsoleLaunched: (agent: ConsoleAgent) => void
 }
 
-/** Preflight and launch share the backend's whole-Map admission check. */
-export function RunLaunchForm({ file, declarations = [], requirements = '', defaultManagerTaskId, defaultDock, active, onClose, onNode, onBot, onTask, onDocks, onConsoleLaunched }: Props) {
-  const [input, setInput] = useState<RunPreflightInput>({ managerTaskId: '', dock: '', userInput: '' })
-  const appliedDefaults = useRef({ file, applied: false })
-  useEffect(() => {
-    if (appliedDefaults.current.file !== file) appliedDefaults.current = { file, applied: false }
-    if (appliedDefaults.current.applied) return
-    const managerTaskId = defaultManagerTaskId?.trim() ?? ''
-    const dock = defaultDock?.trim() ?? ''
-    if (!managerTaskId && !dock) return
-    appliedDefaults.current.applied = true
-    setInput(value => {
-      const manager = value.managerTaskId || managerTaskId
-      const selectedDock = value.dock || dock
-      return manager === value.managerTaskId && selectedDock === value.dock ? value : { ...value, managerTaskId: manager, dock: selectedDock }
-    })
-  }, [file, defaultManagerTaskId, defaultDock])
-  const [working, setBusy] = useState(false)
-  const [preview, setPreview] = useState<MapLaunchPreview | null>(null)
-  const busy = working || preview !== null
-  const [error, setError] = useState<string | null>(null)
+type Problem = { control?: string; message: string; issue?: PreflightIssue }
+
+function problem(issue: PreflightIssue, fields: LaunchField[]): Problem {
+  const field = (issue.target === 'run-input' || issue.target === 'file') && fields.find(item =>
+    issue.inputId ? item.id === issue.inputId : item.variable === issue.variableId)
+  const control = field ? field.control : issue.target === 'manager' ? (issue.code.startsWith('dock-') ? 'run-dock' : 'run-manager') : undefined
+  return { control, issue, message: issue.nodeId ? `node ${issue.nodeId}：${issue.message}` : issue.message }
+}
+
+function Description({ content }: { content: string }) {
+  const description = <div className="scheduler-input-markdown"><Markdown skipHtml>{content}</Markdown></div>
+  return content.length > 120 || content.split('\n').length > 5
+    ? <details><summary>Map 说明</summary>{description}</details> : description
+}
+
+export function RunLaunchForm({ file, map, active, onClose, onNode, onBot, onTask, onDocks, onConsoleLaunched }: Props) {
+  const [selection, setSelection] = useState<Partial<RunPreflightInput>>({})
+  const [edits, setEdits] = useState(() => new Map<string, string>())
+  const [busy, setBusy] = useState(false)
+  const [preview, setPreview] = useState<(MapLaunchPreview & { fields: LaunchField[] }) | null>(null)
   const [result, setResult] = useState<RunPreflightResult | null>(null)
+  const [problems, setProblems] = useState<Problem[]>([])
   const [revision, setRevision] = useState(0)
   const { tasks, docks, loading, error: catalogError } = useRunLaunchCatalog(active, revision)
-  function change(patch: Partial<RunPreflightInput>) {
-    setInput(value => ({ ...value, ...patch }))
+  const input = { managerTaskId: map?.default_manager_task_id ?? '', dock: map?.default_dock ?? '', userInput: '', ...selection }
+  const fields = useMemo(() => map ? launchFields(map, docks, input.dock) : [], [map, docks, input.dock])
+  const invalid = new Set(problems.flatMap(item => item.control ? [item.control] : []))
+  const feedback = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (problems.length) (document.getElementById(problems[0].control ?? '') ?? feedback.current)?.focus()
+    else if (result) feedback.current?.focus()
+  }, [problems, result])
+
+  function reset() {
     setResult(null)
-    setError(null)
+    if (problems.length) setProblems([])
   }
 
-  async function check() {
-    if (busy || loading) return
-    setBusy(true)
-    setError(null)
-    setResult(null)
-    try { setResult(await preflightRun(file, input)) }
-    catch (failure) { setError(failure instanceof Error ? failure.message : '启动预检未取得有效响应；不会自动重试。') }
-    finally { setBusy(false) }
+  function edit(field: LaunchField, value?: string) {
+    reset()
+    setEdits(previous => {
+      const next = new Map(previous)
+      if (value === undefined) next.delete(field.control)
+      else next.set(field.control, value)
+      return next
+    })
   }
 
-  async function submit() {
-    if (busy || loading) return
+  async function check(review: boolean) {
+    if (busy || loading || !map || preview) return
+    reset()
+    const missing: Problem[] = []
+    if (!input.managerTaskId.trim()) missing.push({ control: 'run-manager', message: '请选择管理者 Task。' })
+    if (!input.dock.trim()) missing.push({ control: 'run-dock', message: '请选择管理者 Dock。' })
+    for (const field of fields) {
+      if (field.required && !(edits.get(field.control) ?? field.fallback)?.trim()) {
+        missing.push({ control: field.control, message: `${field.id}：请填写${field.mode === 'text' ? '文本' : '文件路径'}。` })
+      }
+    }
+    if (missing.length) { setProblems(missing); return }
     setBusy(true)
-    setError(null)
-    setResult(null)
     try {
-      const response = await previewMapLaunch(file, input)
-      if ('previewId' in response) setPreview(response)
-      else setResult(response)
-    } catch (failure) { setError(failure instanceof Error ? failure.message : '请求未取得有效响应；不会自动重试，请先核实现场。') }
-    finally { setBusy(false) }
+      const payload = { ...input, ...launchOverrides(fields, edits) }
+      const response = await (review ? previewMapLaunch(file, payload) : preflightRun(file, payload))
+      if ('previewId' in response) setPreview({ ...response, fields })
+      else {
+        setResult(response)
+        if (response.kind === 'rejected') setProblems(response.issues.map(issue => problem(issue, fields)))
+      }
+    } catch (failure) {
+      setProblems([{ message: failure instanceof Error ? failure.message : '请求未取得有效响应；不会自动重试。' }])
+    } finally { setBusy(false) }
   }
 
   function correction(issue: PreflightIssue) {
-    const input = issue.target === 'run-input' && declarations.find(item => item.id === issue.inputId)
-    if (input) return <button type="button" onClick={() => document.getElementById(`run-${input.mode}-input-${input.id}`)?.focus()}>修正{input.mode === 'file' ? '文件' : '文本'}输入 {input.id}</button>
     if (issue.taskId) return <>
       <button type="button" onClick={() => onTask(issue.taskId)}>修正 Task {issue.taskId}</button>
       {issue.botId && <button type="button" onClick={() => onBot(issue.botId!)}>修正 Bot {issue.botId}</button>}
@@ -91,38 +109,53 @@ export function RunLaunchForm({ file, declarations = [], requirements = '', defa
     return <button type="button" onClick={onClose}>返回 Map 修正</button>
   }
 
-  return <form className="scheduler-run-form" aria-label="发起 Run" onSubmit={event => { event.preventDefault(); void check() }}>
-    {preview && <MapLaunchConfirmation active={active} key={preview.previewId} preview={preview} onClose={() => setPreview(null)} onStarted={result => {
-      setPreview(null)
-      if (result.kind === 'console') onConsoleLaunched(result.agent)
-      else window.location.hash = `workflow/${encodeURIComponent(result.runId)}`
-    }} />}
-    <h3>发起 Map · {file}</h3>
-    <p>校验和预览不会创建材料。未提供的输入使用默认值；缺少必需输入时，管理者须在派发相关节点前补交。</p>
-    <RunLaunchFields input={input} onChange={change} declarations={declarations} tasks={tasks} docks={docks} loading={loading} busy={busy}
-      requirements={requirements} prefix="run" manageTasks={() => onTask()} manageDocks={onDocks} />
-    <RunFileFields declarations={declarations} disabled={busy} prefix="run" docks={docks} dockFor={() => input.dock}
-      pathFor={id => input.fileInputs?.find(binding => binding.id === id)?.path ?? ''}
-      onPath={(id, path) => change({ fileInputs: [
-        ...(input.fileInputs ?? []).filter(binding => binding.id !== id),
-        ...(path === '' ? [] : [{ id, path }]),
-      ] })} />
-    {loading && <p role="status">正在读取启动选项……</p>}
-    {catalogError && <p role="alert">{catalogError}</p>}
-    {error && <p role="alert">{error}</p>}
-    {result?.kind === 'rejected' && <div role="alert"><p>{result.message}</p>
-      {result.runId && <p><a href={`#workflow/${result.runId}`}>打开已预启动的 Run</a></p>}
-      <ul>{result.issues.map((issue, index) => <li key={index}>
-      <p>{issue.nodeId && `node ${issue.nodeId}：`}{issue.message}</p><div className="scheduler-actions">{correction(issue)}</div>
-    </li>)}</ul></div>}
-    {result?.kind === 'valid' && <p role="status">配置校验通过。尚未启动，未创建 Run 或发起 Agent。</p>}
-    <div className="scheduler-execution-row">
-      <button type="button" className="scheduler-execution-button" disabled={loading || busy} onClick={() => void submit()}><span aria-hidden="true">▶</span> 发起流程</button>
-    </div>
-    <div className="scheduler-actions">
-      <button type="submit" disabled={loading || busy}>{busy ? '正在处理……' : '校验启动配置'}</button>
-      <button type="button" disabled={loading || busy} onClick={() => setRevision(value => value + 1)}>刷新启动选项</button>
-      <button type="button" disabled={busy} onClick={onClose}>返回 Map</button>
-    </div>
-  </form>
+  return <MapLaunchConfirmation active={active} title={map?.title.trim() || file} working={busy} preview={preview}
+    onClose={onClose} onBack={() => setPreview(null)} onStarted={launch => {
+      onClose()
+      if (launch.kind === 'console') onConsoleLaunched(launch.agent)
+      else window.location.hash = `workflow/${encodeURIComponent(launch.runId)}`
+    }}>
+    <form aria-label="发起 Map" noValidate onSubmit={event => { event.preventDefault(); void check(true) }}>
+      <div className="launch-body">
+        {map?.description.trim() && <Description content={map.description} />}
+        <fieldset disabled={busy}>
+          <section>
+            <div className="launch-row"><h3>执行环境</h3>
+              <button className="launch-quiet" type="button" disabled={loading} onClick={() => { reset(); setRevision(value => value + 1) }}>刷新选项</button>
+            </div>
+            <div className="launch-environment">
+              <LaunchEnvironment input={input} onChange={patch => { reset(); setSelection(previous => ({ ...previous, ...patch })) }}
+                tasks={tasks} docks={docks} loading={loading} busy={busy} invalid={invalid} manageTasks={() => onTask()} manageDocks={onDocks} />
+            </div>
+            {loading && <p role="status">正在读取启动选项……</p>}
+            {catalogError && <p role="alert">{catalogError}</p>}
+          </section>
+          {fields.length > 0 && <section aria-label="流程参数">
+            <h3>流程参数 <small>{fields.length} 项</small></h3>
+            {fields.map(field => <LaunchParameter key={field.control} field={field} edit={edits.get(field.control)} docks={docks}
+              invalid={invalid.has(field.control)} onChange={value => edit(field, value)} />)}
+          </section>}
+          <section>
+            <h3><label htmlFor="launch-requirements">本次要求</label> <small>可选</small></h3>
+            <GrowingText id="launch-requirements" rows={2} value={input.userInput} placeholder="补充本次目标、关注范围或操作限制，支持 Markdown…"
+              onChange={event => { reset(); setSelection({ ...selection, userInput: event.target.value }) }} />
+          </section>
+        </fieldset>
+        {result?.kind === 'valid' && <div ref={feedback} tabIndex={-1} role="status">配置校验通过。尚未启动，未创建 Run 或发起 Agent。</div>}
+        {(problems.length > 0 || result?.kind === 'rejected') && <div ref={feedback} tabIndex={-1} role="alert">
+          {result?.kind === 'rejected' && <><p>{result.message}</p>
+            {result.runId && <a href={`#workflow/${result.runId}`}>打开已预启动的 Run</a>}</>}
+          <ul>{problems.map(({ message, control, issue }, index) => <li key={index}>
+            {control ? <button type="button" className="launch-quiet" onClick={() => document.getElementById(control)?.focus()}>{message}</button> : message}
+            {issue && (!control || issue.taskId || issue.code.startsWith('dock-')) && correction(issue)}
+          </li>)}</ul>
+        </div>}
+      </div>
+      <footer>
+        <button type="button" className="launch-quiet" disabled={busy} onClick={onClose}>取消</button>
+        <button type="button" disabled={!map || loading || busy} onClick={() => void check(false)}>仅校验</button>
+        <button type="submit" className="launch-primary" disabled={!map || loading || busy}>下一步 <span aria-hidden="true">→</span></button>
+      </footer>
+    </form>
+  </MapLaunchConfirmation>
 }

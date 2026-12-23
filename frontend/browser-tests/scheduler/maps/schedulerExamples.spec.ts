@@ -59,6 +59,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await showMapNodes(page).then(() => nodes.getByRole('button', { name, exact: true }).click())
       await expect(details.getByTestId('node-input')).toHaveText(input)
       await expect(details).toContainText('example/travel')
+      await page.getByText('更多配置', { exact: true }).click()
       const prerequisites = details.getByRole('region', { name: 'blocked_by', exact: true })
       if (name === '汇总出行准备 C') {
         await expect(prerequisites.getByRole('button')).toHaveCount(2)

@@ -10,12 +10,17 @@ type Props = {
   onSelect: (path: string) => void
 }
 
+export function dockFilePath(root: string, path: string) {
+  const separator = root.includes('\\') ? '\\' : '/'
+  return root.replace(/[\\/]$/, '') + separator + path.replaceAll('/', separator)
+}
+
 export function DockFilePicker({ id, docks, dockId, relative, onSelect }: Props) {
   const [selected, setSelected] = useState(dockId)
   const [folder, setFolder] = useState<string | null>(null)
   const root = docks.find(dock => dock.id === selected)?.path
 
-  if (folder === null) return <button type="button" disabled={relative ? !root : !docks.length} onClick={() => setFolder('')}>选择文件 {id}</button>
+  if (folder === null) return <button type="button" disabled={relative ? !root : !docks.length} onClick={() => setFolder('')} aria-label={`选择文件 ${id}`}>选择文件{relative && ` ${id}`}</button>
   return <div role="group" aria-label={`选择文件 ${id}`}>
     {!relative && <label>浏览 Dock<select value={selected} onChange={event => { setSelected(event.target.value); setFolder('') }}>
       <option value="">请选择已登记 Dock</option>
@@ -26,8 +31,7 @@ export function DockFilePicker({ id, docks, dockId, relative, onSelect }: Props)
     {root && <>
       <p>{root} / {folder}</p>
       <Directory key={`${root}\n${folder}`} root={root} folder={folder} onOpen={setFolder} onSelect={path => {
-        const separator = root.includes('\\') ? '\\' : '/'
-        onSelect(relative ? path : root.replace(/[\\/]$/, '') + separator + path.replaceAll('/', separator))
+        onSelect(relative ? path : dockFilePath(root, path))
         setFolder(null)
       }} />
     </>}

@@ -2,7 +2,7 @@ import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { GroupOptions } from '../../app/entityGroups'
 import type { BotRevision } from '../../controllers/botController'
 import { useRunLaunchCatalog } from '../../workflow/launch/RunLaunchFields'
-import { groupOnlyRevision, loadMapRules, parseDefinitionJson, saveMapRules, type WorkflowMap } from '../../controllers/schedulerController'
+import { groupOnlyRevision, loadMapRules, parseDefinitionJson, saveMapRules } from '../../controllers/schedulerController'
 
 const fields = [
   { name: 'variables', label: '文件变量', example: '[{"id":"document","description":"需求文档"}]', help: '每项填写 id，可加纯文本 description。默认值 default 可写 {"path":"docs/guide.md","dock_id":"team/docs"} 或 {"text":"原文"}。省略 dock_id 时使用管理者 Dock。' },
@@ -91,24 +91,4 @@ export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
       <button type="button" disabled={busy} onClick={onClose}>放弃公开规则编辑</button>
     </div>
   </form>
-}
-
-export function MapRulesSummary({ map }: { map: WorkflowMap }) {
-  const inputs = Object.entries(map.inputs ?? {})
-  const outputs = Object.entries(map.outputs ?? {})
-  if (!map.variables.length && !inputs.length && !outputs.length) return null
-  return <div className="scheduler-map-rules">
-    {!!map.variables.length && <section aria-label="文件变量" className="scheduler-details"><h4>文件变量</h4><ul>
-      {map.variables.map(({ id, description, default: initial }, index) => <li className="scheduler-text" key={index}>
-        <strong>{id}</strong>{description && `：${description}`}
-        {initial && <div>{'text' in initial ? `默认文本：${JSON.stringify(initial.text)}` : `默认文件：${initial.dock_id ?? '管理者 Dock'} · ${initial.path}`}</div>}
-      </li>)}
-    </ul></section>}
-    {!!inputs.length && <section aria-label="Map 输入规则" className="scheduler-details"><h4>公开输入</h4><ul>
-      {inputs.map(([id, input]) => <li className="scheduler-text" key={id}><strong>{id}</strong>（{input.required ? '必需' : '可选'}）{input.mode === 'file' ? '文件' : '文本'} → {input.variable}</li>)}
-    </ul></section>}
-    {!!outputs.length && <section aria-label="Map 输出规则" className="scheduler-details"><h4>公开输出</h4><ul>
-      {outputs.map(([id, variable]) => <li className="scheduler-text" key={id}><strong>{id}</strong> ← {variable}</li>)}
-    </ul></section>}
-  </div>
 }

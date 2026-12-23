@@ -14,7 +14,7 @@ export type RunPreflightInput = {
   fileInputs?: RunFileInput[]
   parameters?: MapTextInputs
 }
-export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'dock' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; callChain?: string[] }
+export type PreflightIssue = { code: string; target: 'map' | 'node' | 'bot' | 'task' | 'manager' | 'dock' | 'file' | 'run-input'; message: string; nodeId?: string; botId?: string; taskId?: string; inputId?: string; variableId?: string; callChain?: string[] }
 type LaunchRejection = { kind: 'rejected'; message: string; issues: PreflightIssue[]; runId?: string }
 export type RunPreflightResult = { kind: 'valid' } | LaunchRejection
 

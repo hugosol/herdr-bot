@@ -6,7 +6,8 @@ import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, sa
 type Listing = { kind: 'loading' } | ({ kind: 'ready' } & MapCatalog) | { kind: 'error'; message: string }
 type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap; generation: number } | { kind: 'error'; message: string }
 type Bots = { kind: 'loading' } | ({ kind: 'ready' } & BotCatalog) | { kind: 'error'; message: string }
-type Draft = { kind: 'Bot' | 'node'; create: boolean; id: string; content: string; revision: BotRevision | null; initialId: string; initialContent: string; file: string | null; settings: NodeSettingsValue | null; initialSettings: NodeSettingsValue | null }
+type Policy = 'auto_approved' | 'auto_close'
+type Draft = { quick?: boolean; kind: 'Bot' | 'node'; create: boolean; id: string; content: string; revision: BotRevision | null; initialId: string; initialContent: string; file: string | null; settings: NodeSettingsValue | null; initialSettings: NodeSettingsValue | null }
 function dockChanged(dock: NodeDock | undefined, initial: NodeDock | undefined) {
   if (typeof dock === 'string' || typeof initial === 'string') return dock !== initial
   return dock?.type !== initial?.type || dock?.input_id !== initial?.input_id
@@ -98,8 +99,9 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     finally { if (epoch === lifetime.current) { inFlight.current = false; if (valid()) update({ editingBusy: false, deletingMap: false }) } }
   }
   function selectNode(id: string | null) {
-    if (inFlight.current || current.current.draft || current.current.deleteMapTarget) return
-    const preview = current.current.preview
+    const { draft, selectedId, preview } = current.current
+    if (inFlight.current || current.current.deleteMapTarget || id === selectedId) return
+    if (draft && (!draft.quick || !abandonDraft())) return
     if (id === null || (preview?.kind === 'ready' && Object.hasOwn(preview.map.nodes, id))) update({ selectedId: id })
   }
   function selectFile(file: string) {
@@ -113,7 +115,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     update({ botId: id }); onViewChange('bot')
   }
   function discardForNavigation() {
-    if (inFlight.current) return false
+    if (inFlight.current || (current.current.draft?.quick && !abandonDraft())) return false
     update({ draft: null, editError: null, deleteMapTarget: null, deleteMapError: null })
     return true
   }
@@ -125,7 +127,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     onViewChange(target.kind)
     void refresh()
   }
-  async function beginEdit(id: string | null, kind: Draft['kind'] = 'Bot') {
+  async function beginEdit(id: string | null, kind: Draft['kind'] = 'Bot', policy?: Policy) {
     if (!abandonDraft()) return
     const file = current.current.file
     if (kind === 'node' && file === null) return
@@ -137,11 +139,35 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       if (kind === 'node') {
         const { dock, auto_approved = true, auto_close = false, end_node, node_id: _nodeId, ...definition } = JSON.parse(content)
         settings = { dock, auto_approved, auto_close, ...(end_node === undefined ? {} : { end_node }) }
+        if (policy && id) {
+          const preview = current.current.preview
+          const node = preview?.kind === 'ready' && preview.map.nodes[id]
+          if (!node || node.bot_id !== definition.bot_id || settings.end_node ||
+              (node.auto_approved ?? true) !== settings.auto_approved || (node.auto_close ?? false) !== settings.auto_close) {
+            throw new Error('节点策略已变化，请刷新后重新切换。')
+          }
+        }
         content = JSON.stringify(definition, null, 2)
       }
-      update({ draft: { ...loaded, content, kind, create: id === null, initialId: loaded.id, initialContent: content, file, settings, initialSettings: settings } })
-      onViewChange(kind === 'Bot' ? 'bot' : 'map')
+      const draft: Draft = { ...loaded, content, kind, create: id === null, initialId: loaded.id, initialContent: content, file, settings, initialSettings: settings }
+      if (policy && settings) {
+        draft.quick = true
+        draft.settings = { ...settings, [policy]: !settings[policy] }
+      }
+      update({ draft })
+      if (!policy) onViewChange(kind === 'Bot' ? 'bot' : 'map')
     })
+  }
+  function togglePolicy(key: Policy) {
+    const { draft, selectedId } = current.current
+    if (inFlight.current || !selectedId) return
+    if (!draft) return void beginEdit(selectedId, 'node', key)
+    if (!draft.quick || !draft.settings) return
+    const next = { ...draft, settings: { ...draft.settings, [key]: !draft.settings[key] } }
+    update({ draft: draftChanged(next) ? next : null, editError: null })
+  }
+  function cancelPolicy() {
+    if (!inFlight.current && current.current.draft?.quick) update({ draft: null, editError: null })
   }
   function editDraft(patch: { id?: string; content?: string; settings?: Partial<NodeSettingsValue> }) {
     const draft = current.current.draft
@@ -254,11 +280,6 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     if (current.current.editError) throw new Error(current.current.editError)
   }
   function refreshAll() { if (abandonDraft()) void refresh() }
-  async function returnToMap() {
-    if (!abandonDraft()) return
-    if (view === 'bot') onViewChange('map')
-    else await refresh(false)
-  }
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false; lifetime.current++; invalidate(); inFlight.current = false }
@@ -283,5 +304,5 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [dirty, state.editingBusy])
-  return { ...state, editingBusy: state.editingBusy || state.listing.kind === 'loading' || state.bots.kind === 'loading' || state.preview?.kind === 'loading', toggleBotVisibility, changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectFile, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, returnToMap }
+  return { ...state, editingBusy: state.editingBusy || state.listing.kind === 'loading' || state.bots.kind === 'loading' || state.preview?.kind === 'loading', toggleBotVisibility, changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectFile, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, togglePolicy, cancelPolicy }
 }

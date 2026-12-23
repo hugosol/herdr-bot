@@ -1,33 +1,67 @@
 import type { Flow, FlowFile, Group, Port, Work } from './projection'
 
-type Point = { x: number; y: number }
-type Box = Point & { width: number; height: number }
+type Anchor = { y: number; height: number }
+type Slot = Anchor & { x: number; width: number; axis: number; left: Neighbor[]; right: Neighbor[] }
+type Neighbor = { slot: Slot; offset: number }
 type Item =
   | { kind: 'file'; file: FlowFile }
   | { kind: 'work'; work: Work }
   | { kind: 'group'; group: Group; content: Scene }
   | { kind: 'port'; port: Port; side: 'in' | 'out' }
-type Block = Box & { item: Item; rank: number; incoming: number; next: Block[] }
-type Anchor = Pick<Box, 'y' | 'height'>
-type Link = { from: Block; to: Block; work?: string; file: string; start?: Anchor; end?: Anchor }
-export type Scene = { width: number; height: number; blocks: Block[]; lines: { path: string; work?: string; file: string; boundary?: string }[]; unusedY?: number }
+type Block = Slot & { item: Item; rank: number; incoming: number; next: Block[] }
+type Link = { from: Block; to: Block; work?: string; file: string; start?: Anchor; end?: Anchor; via?: Slot[] }
+type Line = { path: string; work?: string; file: string; boundary?: string; joinsWork?: boolean }
+export type Scene = { width: number; height: number; blocks: Block[]; lines: Line[]; unusedY?: number }
 
-const margin = 24, gap = 48, rowGap = 22, header = 52
+const margin = 20, gap = 38, rowGap = 18, header = 48, fileWidth = 180
 const middle = (box: Anchor) => box.y + box.height / 2
+const axis = (slot: Slot) => slot.y + slot.axis
+const pinOffset = (slot: Slot, pin?: Anchor) => pin ? header + middle(pin) : slot.axis
 
-// Route skipped columns in separate lanes below the occupied rows. A long
-// shared-input connection must never pass behind an intervening file card.
-function route({ from, to, start, end }: Link, lane: number) {
-  const x = from.x + from.width, y = middle(from), right = to.x
-  const y1 = start ? from.y + header + middle(start) : y
-  const y2 = end ? to.y + header + middle(end) : middle(to)
-  if (to.rank !== from.rank + 1) {
-    const exit = start ? y1 : y1 + Math.min(28, from.height / 4)
-    const entry = end ? y2 : y2 + Math.min(28, to.height / 4)
-    return `M${x} ${exit} h20 V${lane} H${right - 20} V${entry} h20`
+function slot(width: number, height: number): Slot {
+  return { width, height, x: 0, y: 0, axis: height / 2, left: [], right: [] }
+}
+
+// A handoff has one shared inlet and one shared outlet, regardless of port count.
+function route({ from, to, start, end, via }: Link, lane: number) {
+  let x = from.x + from.width, y = from.y + pinOffset(from, start)
+  const right = to.x, bottom = to.y + pinOffset(to, end)
+  let path = `M${x} ${y}`
+  if (to.rank <= from.rank) return `${path} h16 V${lane} H${right - 16} V${bottom} h16`
+  function curve(target: number, level: number) {
+    const mid = (x + target) / 2
+    path += y === level ? ` H${target}` : ` C${mid} ${y} ${mid} ${level} ${target} ${level}`
+    y = level
   }
-  const mid = (x + right) / 2
-  return `M${x} ${y1} C${mid} ${y1} ${mid} ${y2} ${right} ${y2}`
+  if (via) for (const step of via) {
+    curve(step.x, axis(step))
+    x = step.x + step.width
+    path += ` H${x}`
+  }
+  curve(right, bottom)
+  return path
+}
+
+// Order each column by its neighbors' connection points, then separate collisions
+// symmetrically. Group pins, not the center of a sub-Map, determine alignment.
+function align(column: Slot[], side: 'left' | 'right') {
+  for (const item of column) {
+    const neighbors = item[side]
+    if (!neighbors.length) continue
+    let total = 0
+    for (const { slot, offset } of neighbors) total += slot.y + offset
+    item.y = total / neighbors.length
+  }
+  column.sort((a, b) => axis(a) - axis(b))
+  let floor = -Infinity, shift = 0
+  for (const item of column) {
+    if (item.y < floor) {
+      shift += floor - item.y
+      item.y = floor
+    }
+    floor = item.y + item.height + rowGap
+  }
+  if (shift) for (const item of column) item.y -= shift / column.length
 }
 
 function arrange(blocks: Block[], links: Link[], unused: Block[]): Scene {
@@ -44,51 +78,85 @@ function arrange(blocks: Block[], links: Link[], unused: Block[]): Scene {
     if (block.incoming) block.rank = last + 1
     last = Math.max(last, block.rank)
   }
-  const columns: Block[][] = Array.from({ length: last + 1 }, () => [])
+  const columns: Slot[][] = Array.from({ length: last + 1 }, () => [])
   for (const block of blocks) {
     if (block.item.kind === 'port' && block.item.side === 'out' && !block.next.length) block.rank = last
     columns[block.rank].push(block)
   }
-  let width = margin, height = 0
+  // Reserve a narrow passage through each skipped column instead of routing
+  // shared inputs through intervening labels or around the entire diagram.
+  function pair(a: Slot, b: Slot, exit: number, entry: number) {
+    a.right.push({ slot: b, offset: entry - exit })
+    b.left.push({ slot: a, offset: exit - entry })
+  }
+  for (const link of links) {
+    const { from, to } = link
+    if (to.rank <= from.rank) continue
+    let previous: Slot = from, exit = pinOffset(from, link.start)
+    for (let rank = from.rank + 1; rank < to.rank; rank++) {
+      const step = slot(0, 6)
+      columns[rank].push(step)
+      link.via ??= []
+      link.via.push(step)
+      pair(previous, step, exit, step.axis)
+      previous = step
+      exit = step.axis
+    }
+    pair(previous, to, exit, pinOffset(to, link.end))
+  }
+  let width = margin
   for (const column of columns) {
     if (!column.length) continue
-    const widest = Math.max(...column.map(block => block.width))
-    let y = margin
-    for (const block of column) {
-      block.x = width + (widest - block.width) / 2
-      block.y = y
-      y += block.height + rowGap
+    const widest = Math.max(...column.map(item => item.width))
+    let y = 0
+    for (const item of column) {
+      if (!item.width) item.width = widest
+      item.x = width + (widest - item.width) / 2
+      item.y = y
+      y += item.height + rowGap
     }
     width += widest + gap
-    height = Math.max(height, y - rowGap)
+    align(column, 'left')
   }
-  width = Math.max(240, width - gap + margin)
-  for (const column of columns) {
-    const bottom = column.at(-1)
-    if (!bottom) continue
-    const offset = (height - bottom.y - bottom.height) / 2
-    for (const block of column) block.y += offset
+  for (let i = last - 1; i >= 0; i--) align(columns[i], 'right')
+  for (let i = 1; i <= last; i++) align(columns[i], 'left')
+  width = Math.max(220, width - gap + margin)
+  let top = Infinity, height = 0
+  for (const column of columns) if (column.length) top = Math.min(top, column[0].y)
+  for (const column of columns) for (const item of column) {
+    item.y += margin - top
+    height = Math.max(height, item.y + item.height)
   }
   const lines = links.map(link => {
-    if (link.to.rank !== link.from.rank + 1) height += 16
+    if (link.to.rank <= link.from.rank) height += 16
     const endpoint = link.end ? link.to.item : link.from.item
     const boundary = endpoint.kind === 'group' ? endpoint.group.key : undefined
-    return { path: route(link, height), work: link.work, file: link.file, boundary }
+    return { path: route(link, height), work: link.work, file: link.file, boundary, joinsWork: link.to.item.kind === 'work' }
   })
   const scene: Scene = { width, height: height + margin, blocks, lines }
   if (unused.length) {
     scene.unusedY = scene.height
-    scene.height += 36
-    const count = Math.max(1, Math.min(4, Math.floor((width - margin) / 208)))
+    scene.height += 34
+    const stride = fileWidth + rowGap
+    const count = Math.max(1, Math.min(4, Math.floor((width - margin) / stride)))
     for (const [i, block] of unused.entries()) {
-      block.x = margin + i % count * 208
-      block.y = scene.height + Math.floor(i / count) * 154
+      block.x = margin + i % count * stride
+      block.y = scene.height + Math.floor(i / count) * (block.height + rowGap)
       scene.width = Math.max(scene.width, block.x + block.width + margin)
       blocks.push(block)
     }
-    scene.height += Math.ceil(unused.length / count) * 154
+    scene.height += Math.ceil(unused.length / count) * (unused[0].height + rowGap)
   }
   return scene
+}
+
+function labelWidth(title: string) {
+  let width = 14
+  for (const char of title) {
+    width += char.charCodeAt(0) < 128 ? 8 : 14
+    if (width >= 174) return 174
+  }
+  return Math.max(76, width)
 }
 
 export function layout(flow: Flow): Scene {
@@ -105,7 +173,7 @@ export function layout(flow: Flow): Scene {
     const blocks: Block[] = [], unused: Block[] = [], links: Link[] = []
     const terminals = new Map<string, Block>()
     function add(item: Item, width: number, height: number, target = blocks) {
-      const block: Block = { item, width, height, x: 0, y: 0, rank: 0, incoming: 0, next: [] }
+      const block: Block = { ...slot(width, height), item, rank: 0, incoming: 0, next: [] }
       target.push(block)
       return block
     }
@@ -115,22 +183,27 @@ export function layout(flow: Flow): Scene {
       links.push(link)
     }
     const { files, works } = scope(group?.key ?? '')
-    for (const file of files) terminals.set(file.key, add({ kind: 'file', file }, 188, 132, file.unused ? unused : blocks))
+    for (const file of files) {
+      const wrapped = file.badges.length > 1 && file.badges.join(' · ').length > 14
+      const height = (file.unused || (file.description && file.badges.length) ? 76 : 56) + (wrapped ? 16 : 0)
+      terminals.set(file.key, add({ kind: 'file', file }, fileWidth, height, file.unused ? unused : blocks))
+    }
     if (group) {
       for (const side of ['in', 'out'] as const) {
         for (const port of side === 'in' ? group.inputs : group.outputs) {
-          terminals.set(port.key, add({ kind: 'port', port, side }, 112, 46))
+          terminals.set(port.key, add({ kind: 'port', port, side }, 96, 36))
         }
       }
     }
     for (const work of works) {
-      const label = add({ kind: 'work', work }, work.error ? 202 : 138, work.error ? 118 : 62)
+      const label = add({ kind: 'work', work }, work.error ? 202 : labelWidth(work.title), work.error ? 110 : 56)
+      label.axis = 46
       for (const file of new Set(work.inputs.map(p => p.key))) connect({ from: terminals.get(file)!, to: label, work: work.key, file })
       for (const file of new Set(work.outputs.map(p => p.key))) connect({ from: label, to: terminals.get(file)!, work: work.key, file })
     }
     if (!group) for (const child of flow.groups) {
       const content = draw(child)
-      content.width = Math.max(320, content.width)
+      content.width = Math.max(260, content.width)
       const notice = child.child.error || !child.child.map ? 64 : 0
       const frame = add({ kind: 'group', group: child, content }, content.width, 0)
       for (const pin of content.blocks) {
@@ -156,6 +229,7 @@ export function layout(flow: Flow): Scene {
         }
       }
       frame.height = header + Math.max(86, content.height + notice)
+      frame.axis = frame.height / 2
     }
     return arrange(blocks, links, unused)
   }

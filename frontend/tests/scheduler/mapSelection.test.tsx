@@ -88,6 +88,7 @@ it('keeps invalid nodes accessible and shows fresh server diagnostics only on re
   expect(within(graph).getByRole('img', { name: 'other → review' })).toBeInTheDocument()
   expect(within(graph).queryByRole('img', { name: 'missing → review' })).toBeNull()
   fireEvent.click(within(graph).getByRole('button', { name: 'Review review' }))
+  fireEvent.click(screen.getByText('更多配置'))
   expect(screen.getByRole('region', { name: 'blocked_by' })).toHaveTextContent('missing')
   expect(screen.getByRole('button', { name: '修改 node' })).toBeEnabled()
   expect(checks).toEqual([])

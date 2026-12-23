@@ -134,6 +134,7 @@ test('P23 missing, self and cyclic dependencies stay accessible and match the ex
     const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
     await expect(graph.getByRole('button')).toHaveCount(Object.keys(item.nodes).length)
     await graph.getByRole('button', { name: 'Work A', exact: true }).click()
+    await page.getByText('更多配置', { exact: true }).click()
     await expect(page.getByRole('region', { name: 'blocked_by', exact: true })).toContainText(item.nodes.A.blocked_by[0])
     await expect(page.getByRole('button', { name: '修改 node', exact: true })).toBeEnabled()
     const result = page.getByRole('region', { name: 'Map 检查结果', exact: true })
@@ -179,6 +180,7 @@ test('P22 empty Map and empty node text remain legal without external bindings',
     if (name !== 'empty-map.json') {
       await nodes.getByRole('button').click()
       await expect(page.getByTestId('node-input')).toHaveText(name === 'empty-node.json' ? '' : '# required: city; {not JSON}')
+      await page.getByText('更多配置', { exact: true }).click()
       await expect(page.getByRole('region', { name: 'blocked_by', exact: true }).getByRole('listitem')).toHaveCount(0)
     }
   }

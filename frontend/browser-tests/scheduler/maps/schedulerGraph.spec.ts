@@ -15,7 +15,7 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
   fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行与汇合', description: '独立预期：A → C，B → C；D 无连接。', variables: [], nodes: {
     C: { title: '汇合', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
-    B: { title: '准备乙', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '准备乙', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [], auto_approved: false, auto_close: true },
     A: { title: '准备甲', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
     D: { title: '独立工作', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
@@ -39,6 +39,18 @@ test('P10 P11 unordered Map keeps stable dependency layers in list and graph wit
     await expect(node).toContainText(title)
     await expect(node).toContainText(id)
   }
+  for (const view of [outline, graph]) {
+    const manual = view.getByRole('button', { name: '准备乙 B', exact: true })
+    await expect(manual).toHaveAccessibleDescription('人工批准 · 自动关闭')
+    await expect(manual).not.toContainText('人工批准')
+    await expect(view.getByRole('button', { name: '准备甲 A', exact: true })).toHaveAccessibleDescription('自动批准 · 保持打开')
+  }
+  const legend = page.locator('details').filter({ has: page.getByText('图例', { exact: true }) })
+  const summary = legend.locator('summary')
+  await expect(legend.getByText('人工批准', { exact: true })).toBeHidden()
+  await summary.click()
+  await expect(legend.getByText('人工批准', { exact: true })).toBeVisible()
+  await summary.click()
   await expect(graph.getByRole('img')).toHaveCount(2)
   // Hit testing uses viewport coordinates; visibility alone does not guarantee
   // the graph's painted edges are within the viewport.
@@ -111,10 +123,16 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   await expect(details).toBeVisible()
   const parameters = details.getByRole('region', { name: 'input_message', exact: true })
   const prerequisites = details.getByRole('region', { name: 'blocked_by', exact: true })
+  const more = details.getByText('更多配置', { exact: true })
+  await expect(details.getByRole('heading', { name: '第一项', exact: true })).toBeVisible()
+  await expect(details.getByText('共享业务能力', { exact: true })).toBeVisible()
+  await expect(details.getByText('无前置依赖。')).toBeHidden()
+  await expect(details.getByRole('region', { name: /^(inputs|outputs)$/ })).toHaveCount(0)
   for (const text of ['alpha-only', 'dock-does-not-exist', 'bot-does-not-exist', 'extra_undeclared', outsidePath, 'false', '7', 'null']) {
     await expect(parameters).toContainText(text)
   }
   await expect(parameters.getByTestId('node-input')).toContainText('extra_undeclared')
+  await more.click()
   await expect(prerequisites).toContainText('无前置依赖')
   await expect(parameters).not.toContainText('template_only')
   await expect(parameters).not.toContainText('TEMPLATE_DEFAULT_MUST_NOT_APPEAR')
@@ -123,13 +141,16 @@ test('P13 P17 same-bot nodes show only current direct JSON parameters and prereq
   await expect(parameters.getByTestId('node-input')).toHaveText('{"target":"beta-only","list":["two",2]}')
   await expect(parameters).not.toContainText('alpha-only')
   await expect(parameters).not.toContainText('extra_undeclared')
+  await more.click()
   await expect(prerequisites.getByRole('button')).toHaveAccessibleName('查看前置节点 第一项 A')
   await graph.getByRole('button', { name: '第三项 C', exact: true }).click()
   await expect(parameters.getByTestId('node-input')).toHaveText('{}')
+  await more.click()
   await expect(prerequisites.getByRole('button')).toHaveAccessibleName('查看前置节点 第二项 B')
   await graph.getByRole('button', { name: '第一项 A', exact: true }).click()
   await expect(parameters).toContainText('alpha-only')
   await expect(parameters).not.toContainText('beta-only')
+  await more.click()
   await expect(prerequisites).toContainText('无前置依赖')
   await expect(page.getByRole('heading', { name: '<script>window.mapExecuted = true</script>', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toContainText('<img src=x onerror="window.mapExecuted = true">')

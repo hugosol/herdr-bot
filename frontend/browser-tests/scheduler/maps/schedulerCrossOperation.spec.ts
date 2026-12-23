@@ -342,6 +342,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   await inert()
   await page.getByTestId('tab-scheduler').click()
   page.once('dialog', dialog => dialog.accept())
+  await page.getByLabel('更多节点操作').click()
   await page.getByRole('button', { name: '删除 node', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toHaveCount(0)
   const emptyMap = await read(client, mapAPI)

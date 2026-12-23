@@ -11,6 +11,7 @@ export type FlowFile = {
   description: string
   badges: string[]
   unused: boolean
+  sources: string[]
   details: string[]
 }
 export type Work = {
@@ -21,7 +22,7 @@ export type Work = {
   outputs: Port[]
   error?: string
 }
-export type Group = { key: string; title: string; child: Child; inputs: Port[]; outputs: Port[] }
+export type Group = { key: string; workKey: string; title: string; child: Child; inputs: Port[]; outputs: Port[] }
 export type Flow = { files: FlowFile[]; works: Work[]; groups: Group[] }
 
 type Level = {
@@ -31,6 +32,10 @@ type Level = {
   returnedInputs: Map<string, string>
 }
 
+export function workKey(scope: string, id: string) {
+  return JSON.stringify(['work', scope, id])
+}
+
 function level(map: WorkflowMap, scope: string, parent?: MapNode): Level | null {
   const files = new Map<string, FlowFile>()
   const nodes = new Map<string, Work>()
@@ -38,7 +43,7 @@ function level(map: WorkflowMap, scope: string, parent?: MapNode): Level | null 
     if (files.has(id)) return null
     files.set(id, {
       key: JSON.stringify(['file', scope, id]), scope, id, description: description ?? '',
-      badges: [], unused: true, details: [],
+      badges: [], unused: true, sources: [], details: [],
     })
   }
 
@@ -59,12 +64,12 @@ function level(map: WorkflowMap, scope: string, parent?: MapNode): Level | null 
     const inputs = ports(node.inputs, consumed)
     const outputs = ports(node.outputs, produced)
     if (!inputs || !outputs) return null
-    nodes.set(id, { key: JSON.stringify(['work', scope, id]), scope, title: node.title || id, inputs, outputs })
+    nodes.set(id, { key: workKey(scope, id), scope, title: node.title || id, inputs, outputs })
   }
 
   const parentIds = new Map<FlowFile, string>()
   const returnedInputs = new Map<string, string>()
-  const publicInputs = new Map<string, { requirement: string; supplied?: string }>()
+  const publicInputs = new Map<string, string | undefined>()
   const publicOutputs = new Set<string>()
   const caller = parent ? `${parent.title} · ` : ''
   if (parent) {
@@ -78,15 +83,12 @@ function level(map: WorkflowMap, scope: string, parent?: MapNode): Level | null 
     const outer = parent?.inputs && Object.hasOwn(parent.inputs, port) ? parent.inputs[port] : undefined
     const requirement = input.required ? '必需' : '可选'
     const previous = publicInputs.get(file.id)
-    if (outer && previous?.supplied && previous.supplied !== outer) return null
-    publicInputs.set(file.id, {
-      requirement: previous && previous.requirement !== requirement ? '必需 / 可选' : requirement,
-      supplied: outer ?? previous?.supplied,
-    })
+    if (outer && previous && previous !== outer) return null
+    publicInputs.set(file.id, outer ?? previous)
     if (outer) parentIds.set(file, outer)
     const mode = input.mode === 'file' ? '文件' : '文本'
     const source = outer ? `父级变量 ${outer} → ` : parent ? '父级未传入 · ' : ''
-    file.details.push(`${caller}来源：${source}公开输入 ${port}（${requirement} · ${mode}） → ${file.id}`)
+    file.sources.push(`${caller}${source}流程输入 ${port}（${requirement} · ${mode}）${parent ? ` → ${file.id}` : ''}`)
   }
   for (const [port, id] of Object.entries(map.outputs ?? {})) {
     const file = files.get(id)
@@ -94,29 +96,28 @@ function level(map: WorkflowMap, scope: string, parent?: MapNode): Level | null 
     publicOutputs.add(id)
     file.unused = false
     const outer = parent?.outputs && Object.hasOwn(parent.outputs, port) ? parent.outputs[port] : undefined
-    const original = publicInputs.get(id)?.supplied
+    const original = publicInputs.get(id)
     if (outer) {
       if (original) returnedInputs.set(port, original)
       else if (parentIds.has(file) && parentIds.get(file) !== outer) return null
       else parentIds.set(file, outer)
     }
-    const badge = parent && !outer ? '公开输出 · 父级未接收' : '公开输出'
+    const badge = parent && !outer ? '流程交付 · 父级未接收' : '流程交付'
     if (!file.badges.includes(badge)) file.badges.push(badge)
     const destination = outer ? ` → 父级变量 ${outer}` : parent ? ' · 父级未接收' : ''
-    const passthrough = publicInputs.has(id) ? '（同时为公开输入，交回原文件）' : ''
-    file.details.push(`${caller}${id} → 公开输出 ${port}${destination}${passthrough}`)
+    const passthrough = publicInputs.has(id) ? '（交回原文件）' : ''
+    file.details.push(`${caller}${id} → 流程交付 ${port}${destination}${passthrough}`)
   }
 
   for (const { id, default: initial } of map.variables) {
     const file = files.get(id)!
-    const input = publicInputs.get(id)
-    if (input) file.badges.unshift(`公开输入 · ${input.requirement} · ${initial ? '有默认值' : '无默认值'}`)
+    const input = publicInputs.has(id)
+    if (input) file.badges.unshift('流程输入')
     else if (initial) file.badges.unshift('独立默认值')
-    else if (!publicOutputs.has(id)) file.badges.push('内部文件')
     if (initial) {
       const value = 'text' in initial ? `默认文本：${JSON.stringify(initial.text)}` : `默认文件：${initial.dock_id ?? '管理者 Dock'} · ${initial.path}`
-      file.details.push(`${caller}${id} · ${input ? '备选默认值' : '来源：独立默认值'} · ${value}`)
-    } else if (!input && !produced.has(id)) file.details.push(`${id} 未声明初始化来源`)
+      file.sources.push(`${caller}${input ? '备选' : '独立'}${value}`)
+    } else if (!input && !produced.has(id)) file.sources.push('未声明初始化来源')
     if (file.unused) file.badges.push('未引用')
     if (produced.has(id) && !consumed.has(id) && !publicOutputs.has(id)) file.badges.push('无下游引用')
   }
@@ -137,7 +138,7 @@ export function project(map: WorkflowMap, children: Map<string, Child>, parent?:
       if (work.error || work.inputs.length || work.outputs.length) works.push(work)
       continue
     }
-    const group: Group = { key: id, title: work.title, child, inputs: work.inputs, outputs: work.outputs }
+    const group: Group = { key: id, workKey: work.key, title: work.title, child, inputs: work.inputs, outputs: work.outputs }
     groups.push(group)
     if (!child.map) continue
     const inner = level(child.map, id, map.nodes[id])
@@ -185,9 +186,9 @@ export function project(map: WorkflowMap, children: Map<string, Child>, parent?:
     }
     aliases.set(file.key, target)
     if (file.description) target.details.push(`${file.scope ? map.nodes[file.scope].title : '当前 Map'} · ${file.id}：${file.description}`)
-    for (const detail of file.details) target.details.push(detail)
+    target.details.push(...file.sources, ...file.details)
     for (const badge of file.badges) {
-      if (file.scope ? badge !== '公开输出 · 父级未接收' : !badge.startsWith('公开输出')) continue
+      if (file.scope ? badge !== '流程交付 · 父级未接收' : !badge.startsWith('流程交付')) continue
       if (!target.badges.includes(badge)) target.badges.push(badge)
     }
   }

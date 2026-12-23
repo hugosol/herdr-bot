@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BotCatalog } from '../../../controllers/botController'
 import { loadMap, type MapNode, type WorkflowMap } from '../../../controllers/schedulerController'
-import { parseError, project, type Child, type Flow, type FlowFile, type Group } from './projection'
+import { parseError, project, workKey, type Child, type Flow, type FlowFile, type Group } from './projection'
 import { FlowCanvas } from './FlowCanvas'
 import './file-flow.css'
 
@@ -63,31 +63,42 @@ function Details({ flow, file, locate, close }: {
   return <>
     <header><h4>{file.id}</h4><button type="button" onClick={close}>关闭文件详情</button></header>
     {file.description && <p className="scheduler-text">{file.description}</p>}
-    <p className="flow-meta">{file.badges.join(' · ')}</p>
-    {file.details.map((detail, i) => <p className="scheduler-text" key={i}>{detail}</p>)}
+    {file.unused && <p className="flow-meta">未引用变量</p>}
+    {file.badges.includes('无下游引用') && <p className="flow-meta">无下游引用</p>}
     {(['outputs', 'inputs'] as const).map(side => {
+      const source = side === 'outputs'
       const entries = flow.works.flatMap(work => {
         const ports = work[side].filter(p => p.key === file.key)
         if (!ports.length) return []
         const scope = work.scope && flow.groups.find(group => group.key === work.scope)?.title
         return <button key={work.key} type="button" onClick={() => locate(work.key)}>
-          {scope && `${scope} / `}{work.title} · {ports.map(p => p.port).join('、')} <span aria-hidden="true">↗</span>
+          <span>{scope && `${scope} / `}{work.title}（{source ? '输出名' : '输入名'}：{ports.map(p => p.port).join('、')}）</span>
+          <span aria-hidden="true">↗</span>
         </button>
       })
-      return entries.length > 0 && <div className="flow-relations" key={side}>
-        <strong>{side === 'outputs' ? '提供节点 · 输出形参' : '使用节点 · 输入形参'}</strong>{entries}
+      if (!entries.length && !(source && file.sources.length)) return null
+      return <div className="flow-relations" key={side}>
+        <strong>{source ? '文件来源' : '使用此文件的节点'}</strong>
+        {source && file.sources.map((text, i) => <p className="scheduler-text" key={i}>{text}</p>)}
+        {entries}
       </div>
     })}
+    {file.details.map((detail, i) => <p className="scheduler-text" key={i}>{detail}</p>)}
   </>
 }
 
-function FlowLevel({ level, targets, descend }: {
-  level: Level; targets: Map<string, string>; descend: (level: Level) => void
+function FlowLevel({ level, targets, descend, focusNode }: {
+  level: Level; targets: Map<string, string>; focusNode?: string; descend: (level: Level) => void
 }) {
   const flow = useFlow(level, targets)
   const [selection, setSelection] = useState<{ file?: string; work?: string }>({})
   const [message, setMessage] = useState('')
   const list = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (focusNode === undefined) return
+    setMessage('')
+    setSelection({ work: workKey('', focusNode) })
+  }, [focusNode])
   if (!flow) return <p className="flow-notice" role="alert">{parseError}</p>
   const file = flow.files.find(item => item.key === selection.file)
   const groups = new Map(flow.groups.map(group => [group.key, group.title]))
@@ -119,24 +130,30 @@ function FlowLevel({ level, targets, descend }: {
       <section ref={list} aria-label="文件变量列表" className="flow-list">
         <h4>文件变量 <span>{flow.files.length}</span></h4>
         {flow.files.map(item => <button key={item.key} type="button" aria-pressed={item === file} onClick={() => choose(item.key)}>
-          <strong>{item.id}</strong><small>{item.scope && `${groups.get(item.scope)} / `}{item.badges.join(' · ')}</small>
+          <strong>{item.id}</strong>
+          {(item.scope || item.badges.length > 0) && <small>{[groups.get(item.scope), ...item.badges].filter(Boolean).join(' · ')}</small>}
         </button>)}
       </section>
       <aside key={file?.key} aria-label="文件详情" className="flow-details">
         {file ? <Details flow={flow} file={file} locate={locate} close={() => setSelection({})} />
-          : <><h4>文件详情</h4><p className="flow-meta">从画布或列表选择文件，查看来源、使用节点与公开接口。</p></>}
+          : <><h4>文件详情</h4><p className="flow-meta">选择文件，查看来源和去向。</p></>}
       </aside>
     </div>
   </>
 }
 
-export function FileFlow({ file, map, catalog }: { file: string; map: WorkflowMap; catalog: BotCatalog }) {
+export function FileFlow({ file, map, catalog, focusNode }: {
+  file: string; map: WorkflowMap; catalog: BotCatalog; focusNode?: string
+}) {
   const targets = useMemo(() => {
     const result = new Map<string, string>()
     for (const bot of catalog.bots) if (bot.map_file) result.set(bot.id, bot.map_file)
     return result
   }, [catalog])
   const [path, setPath] = useState<Level[]>([{ file, map, ancestors: [] }])
+  useLayoutEffect(() => {
+    if (focusNode !== undefined) setPath(previous => previous.length === 1 ? previous : previous.slice(0, 1))
+  }, [focusNode])
   return <div className="file-flow">
     <nav aria-label="文件流转路径">
       {path.map(({ map, parent }, i) => <span key={i}>
@@ -147,7 +164,7 @@ export function FileFlow({ file, map, catalog }: { file: string; map: WorkflowMa
       </span>)}
     </nav>
     {path.map((level, i) => <div key={i} hidden={i !== path.length - 1}>
-      <FlowLevel level={level} targets={targets} descend={next => setPath([...path, next])} />
+      <FlowLevel level={level} targets={targets} focusNode={i === 0 ? focusNode : undefined} descend={next => setPath([...path, next])} />
     </div>)}
   </div>
 }

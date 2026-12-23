@@ -14,12 +14,9 @@ it('distinguishes manual approval from automatic defaults and leaves end-node ap
   const automatic = screen.getByRole('button', { name: 'Automatic automatic' })
   const manual = screen.getByRole('button', { name: 'Manual manual' })
   const end = screen.getByRole('button', { name: 'End end' })
-  expect(automatic).toHaveAttribute('data-approval-mode', 'auto')
-  expect(automatic.querySelector('.scheduler-node-shape')).toBeNull()
-  expect(manual).toHaveAttribute('data-approval-mode', 'manual')
-  expect(manual.querySelector('.scheduler-node-shape')).not.toBeNull()
-  expect(end).not.toHaveAttribute('data-approval-mode')
-  expect(end.querySelector('.scheduler-node-shape')).toBeNull()
+  expect(automatic).toHaveAccessibleDescription('自动批准 · 保持打开')
+  expect(manual).toHaveAccessibleDescription('人工批准 · 保持打开')
+  expect(end).toHaveAccessibleDescription('结束节点 · 交给用户')
 })
 
 it('renders dependency layers before dependents and keeps parallel definition order rather than traversal discovery order', () => {
