@@ -13,7 +13,7 @@
 .suite-tracer { offset-path: ellipse(218px 161px at 0 0) view-box; }
 .suite-tracer + .suite-tracer { offset-distance: 55%; }
 .suite-core, .suite-jump, .suite-pin { position: absolute; translate: -50% -50%; }
-.suite-core { left: 50%; top: 50%; width: max(60px, 23%); }
+.suite-core { left: 50%; top: 50%; width: max(60px, 33%); }
 .suite-core, .suite-crest { pointer-events: none; }
 .suite-crest { display: block; width: 100%; color: var(--suite-tone); view-transition-class: suite-emblem; }
 .suite-nodes circle { opacity: .18; }
@@ -130,8 +130,11 @@
 }
 @keyframes suite-orbit-travel { to { offset-distance: 100%; } }
 @media (prefers-reduced-motion: no-preference) {
-  .suite-wings path { transition: d 340ms cubic-bezier(.2,.75,.3,1), fill-opacity 240ms ease-out; }
-  .suite-wings g { transition: transform 340ms cubic-bezier(.2,.75,.3,1), opacity var(--nier-motion); }
+  .suite-wings :is(path, circle) {
+    transition-property: d, cx, cy, stroke, stroke-width, fill, fill-opacity;
+    transition-duration: 340ms;
+    transition-timing-function: cubic-bezier(.2,.75,.3,1);
+  }
   .suite-tracer { animation: suite-orbit-travel 38s linear infinite; }
   .suite-tracer + .suite-tracer { offset-distance: 0%; animation-delay: -17s; }
   .suite-crest, .suite-nodes circle, .suite-leader { transition: opacity 180ms ease-out, transform 180ms ease-out; }

@@ -10,17 +10,19 @@ const armor = <g fill="currentColor" stroke="none">
 // Matching path commands let the browser interpolate each feather, keeping the roots anchored.
 function PiWings({ folded }: { folded: boolean }) {
   const wing = <g strokeLinecap={folded ? 'butt' : 'round'} strokeLinejoin={folded ? 'miter' : 'round'}>
-    <path strokeWidth="3.5" fill="currentColor" fillOpacity={folded ? .15 : 0} d={folded
-      ? 'M0 73Q18 40 36 7Q44-40 52-87Q36-50 21-13L0 20'
+    <path strokeWidth="3.5" fill="var(--nier-positive)" fillOpacity={folded ? .13 : 0} d={folded
+      ? 'M0 73Q10 35 36 8Q65-24 39-84Q38-34 18-5L0 20'
       : 'M0 73Q13 33 43 12Q81-8 96-68Q45-50 22-14L0 20'} />
     <path strokeWidth="2.6" d={folded
-      ? 'M46-62Q29-22 9 17M35-15Q23 9 8 37M28 13Q18 30 9 46M20 47 5 84'
+      ? 'M43-57Q48-24 16 13M43-24Q36-4 9 31M32 4Q18 16 8 44M22 44 6 80'
       : 'M85-55Q62-18 17 17M70-19Q38-4 10 34M47 8Q27 18 9 46M21 44 8 76'} />
-    <path strokeWidth="2" d={folded
-      ? 'M42-3 67-54 52-2M29 26 57-12 40 24M15 55 38 29 21 61'
-      : 'M61-43 81-76 81-76M67 13 91-5 91-5M37 39 57 26 57 26'} />
-    <g opacity={folded ? 0 : 1} transform={folded ? 'scale(.55 1)' : 'scale(1)'} strokeWidth="2">
-      <circle cx="82" cy="-79" r="3" /><circle cx="94" cy="-7" r="3" /><circle cx="60" cy="24" r="3" />
+    <path strokeWidth={folded ? 3.5 : 2} stroke={folded ? 'var(--nier-positive)' : 'currentColor'} d={folded
+      ? 'M49-53 55-61 58-65M57-31 72-10 51 12M42 23 35 41 17 60'
+      : 'M61-43 71-60 81-76M67 13 79 4 91-5M37 39 47 33 57 26'} />
+    <g strokeWidth="2" fill={folded ? 'var(--nier-positive)' : 'var(--nier-ground)'}>
+      <circle cx={folded ? 60 : 82} cy={folded ? -68 : -79} r="3" />
+      <circle cx={folded ? 72 : 94} cy={folded ? -10 : -7} r="3" />
+      <circle cx={folded ? 35 : 60} cy={folded ? 41 : 24} r="3" />
     </g>
   </g>
   return <g className="suite-wings">{wing}<g transform="scale(-1 1)">{wing}</g></g>
