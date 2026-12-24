@@ -5,8 +5,8 @@
 ## 发起与观察
 
 1. 选中 Map 后点 **检查**，按调用链和形参修正错误。警告不阻止发起。定义检查不读取业务正文，也不保证文件在派发时仍然可读。
-2. 点 **发起 Map**，核对管理者 Task、管理者 Dock 和已带入的默认值。按公开输入名提供文本或文件，填齐必需参数。「本次要求」可选。
-3. 点 **下一步** 校验并核对预览，确认无误后点 **确认发起**。检查、预检和预览均不创建 Run、Agent 或材料。正式接受前，系统重新检查本次实际采用的定义、参数和环境。若有准备后修改的副本，以该副本为准。
+2. 点 **发起 Map**，核对管理者 Task、管理者 Dock 和已带入的默认值。按公开输入名提供文本或文件。暂缺的必需输入可由管理者在依赖它的节点派发前补交。「本次要求」可选。
+3. 在同一表单点 **确认发起**。系统检查本次实际采用的定义、参数和环境。定义有变化时，核对后重新确认。检查本身不创建 Run、Agent 或材料。
 4. 批准后，在 Console 打开管理会话的 **执行详情**。核对派发的实际输入、最新报告、批准、候选成果和最终交付。通过会话树查看子 Map。业务脚本退出、Agent 空闲和管理者收到报告都不代表节点已完成。
 
 通过 [Trigger](usage.md#trigger-发起-map-run) 或 [chief](usage.md#chief-按-bot-委派-map-run) 发起时也使用目标 Map 的公开形参。已有调用恢复时沿用冻结定义和本次尝试，不以最新定义重算历史。尚未开始的子调用在实际调用时再次检查其采用的定义。
@@ -216,7 +216,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 | --- | --- |
 | `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`dock`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `dock` 是稳定 ID，空要求传 `""`。整图检查成功返回 `{"valid":true}`，不创建 Run/Agent。 |
 | `POST /api/scheduler/maps/{filename}/prepare` | 保存可不完整的发起参数，分配 ID、创建目录并复制 Map；HTTP 201 返回待启动详情，不启动 Agent 或脚本。 |
-| `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId`、`title`、`message` 和 `expiresAt: null`，不启动管理者。等待批准没有时间限制。服务重启或发起参数变化后必须重新预览。调用者填写参数，用户查看完整只读预览后决定是否批准。 |
+| `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId`、`title`、`message` 和 `expiresAt: null`，不启动管理者。等待批准没有时间限制。服务重启或发起参数变化后必须重新预览。手动发起时由页面在确认后请求预览并提交同一次发起，不另开确认页。 |
 | `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
 | `POST /api/workflow/runs/{id}/validate` | 无请求体；只读校验当前副本与已保存的发起参数，无执行效果。通过不免除正式启动的再次校验。 |
 | `POST /api/workflow/runs/{id}/launch-preview` | 无请求体。读取已保存的预启动副本和发起参数，返回同样的确认预览。 |

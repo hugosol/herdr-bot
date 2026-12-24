@@ -108,22 +108,25 @@ pub(super) fn validate_workflow(metadata: &StoredAgent) -> Result<(), Failure> {
 }
 
 // All callers run on blocking workers. Never hold the SQLite connection while consulting Node.
-pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredAgent>, Failure> {
-    let handle = tokio::runtime::Handle::current();
+pub(super) fn load_stored(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredAgent>, Failure> {
     let key = id.to_owned();
-    let stored = handle.block_on(runtime.db.call(move |db| -> anyhow::Result<_> {
+    let stored = tokio::runtime::Handle::current().block_on(runtime.db.call(move |db| -> anyhow::Result<_> {
         let mut stmt = db.prepare_cached(&format!("SELECT {COLUMNS} FROM inner_agents WHERE agent_id=?"))?;
         let mut rows = stmt.query([key])?;
         rows.next()?.map(from_row).transpose()
     })).map_err(|_| FailureCode::StorageCorrupt.failure())?;
-    if let Some(agent) = stored {
-        validate_workflow(&agent)?;
+    if let Some(agent) = &stored {
+        validate_workflow(agent)?;
         if !storage.exists() { return Err(FailureCode::StorageMissing.failure()); }
-        return Ok(Some(agent));
     }
-    if !storage.join(map::PENDING_METADATA).is_file() { return Ok(None); }
+    Ok(stored)
+}
+
+pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredAgent>, Failure> {
+    let stored = load_stored(runtime, storage, id)?;
+    if stored.is_some() || !storage.join(map::PENDING_METADATA).is_file() { return Ok(stored); }
     let (agent, recorded) = map::recover_metadata(runtime, storage, id)?;
-    handle.block_on(runtime.db.call(move |db| {
+    tokio::runtime::Handle::current().block_on(runtime.db.call(move |db| {
         agent.insert(db, recorded).map(|_| Some(agent))
     })).map_err(|_| FailureCode::StorageInitialization.failure())
 }

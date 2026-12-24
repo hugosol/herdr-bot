@@ -34,18 +34,18 @@ type RunLaunchValues = Omit<RunPreflightInput, 'fileInputs'>
 type EnvironmentProps = {
   input: RunLaunchValues; onChange: (patch: Partial<RunLaunchValues>) => void; tasks: Task[]; docks: DockRegistration[];
   loading?: boolean; busy: boolean; manageTasks?: () => void; manageDocks?: () => void;
-  invalid?: ReadonlySet<string>
+  invalid?: ReadonlySet<string>; idPrefix?: string
 }
 
-export function LaunchEnvironment({ input, onChange, tasks, docks, loading, busy, manageTasks, manageDocks, invalid }: EnvironmentProps) {
+export function LaunchEnvironment({ input, onChange, tasks, docks, loading, busy, manageTasks, manageDocks, invalid, idPrefix = '' }: EnvironmentProps) {
   return <>
-    <label>管理者 Task<select aria-label="管理者 Task" id={invalid && 'run-manager'} aria-invalid={invalid?.has('run-manager')} required={!!invalid} value={input.managerTaskId} disabled={loading || busy} onChange={event => onChange({ managerTaskId: event.target.value })}>
+    <label>管理者 Task<select aria-label="管理者 Task" id={invalid && `${idPrefix}run-manager`} aria-invalid={invalid?.has('run-manager')} required={!!invalid} value={input.managerTaskId} disabled={loading || busy} onChange={event => onChange({ managerTaskId: event.target.value })}>
       <option value="">请选择管理者 Task</option>
       {input.managerTaskId && !tasks.some(task => task.id === input.managerTaskId) && <option value={input.managerTaskId} disabled>{input.managerTaskId}（不可用）</option>}
       <GroupOptions items={tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
     </select></label>
     {!loading && tasks.length === 0 && <p>没有可选的 manager 类型 Task。{manageTasks && <button type="button" onClick={manageTasks}>管理 Task</button>}</p>}
-    <label>管理者 Dock<select aria-label="管理者 Dock" id={invalid && 'run-dock'} aria-invalid={invalid?.has('run-dock')} required={!!invalid} value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
+    <label>管理者 Dock<select aria-label="管理者 Dock" id={invalid && `${idPrefix}run-dock`} aria-invalid={invalid?.has('run-dock')} required={!!invalid} value={input.dock} disabled={loading || busy} onChange={event => onChange({ dock: event.target.value })}>
       <option value="">请选择已登记 Dock</option>
       {input.dock && !docks.some(dock => dock.id === input.dock) && <option value={input.dock} disabled>{input.dock}（不可用）</option>}
       {docks.map(dock => <option key={dock.id} value={dock.id}>{dock.id} · {dock.path}</option>)}

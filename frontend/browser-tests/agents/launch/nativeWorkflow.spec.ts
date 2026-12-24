@@ -107,8 +107,9 @@ test('native candidate approval survives page and execution reopen without a sec
     const agentUrl = relay.baseURL + agentsPath + '/' + identity.agentId
     const operations: { operation: string; runId: string; approved?: boolean }[] = []
     page.on('request', request => {
-      if (request.method() !== 'POST' || !request.url().startsWith(agentUrl + '/')) return
-      const operation = request.url().slice(agentUrl.length + 1)
+      if (request.method() !== 'POST') return
+      const operation = request.url().startsWith(relay.baseURL + '/api/workflow/launches/') && request.url().endsWith('/commit')
+        ? 'confirm' : request.url().startsWith(agentUrl + '/') ? request.url().slice(agentUrl.length + 1) : ''
       if (!['abort', 'confirm', 'release'].includes(operation)) return
       const { runId, approved } = request.postDataJSON()
       operations.push({ operation, runId, approved })
@@ -118,7 +119,7 @@ test('native candidate approval survives page and execution reopen without a sec
       expect(response.ok(), await response.text()).toBe(true)
       return response.json()
     }
-    await expect(page.getByRole('button', { name: '拒绝本次操作', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '拒绝委派', exact: true })).toBeVisible()
     const cancelled = (await current()).confirmations[0].confirmationId
     await page.screenshot({ path: info.outputPath('07-pending.png') })
     await page.getByRole('button', { name: '关闭', exact: true }).click()
@@ -132,20 +133,22 @@ test('native candidate approval survives page and execution reopen without a sec
     expect((await current()).workflow.calls).toEqual([])
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-DELEGATE-REFUSE')
     await page.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('button', { name: '拒绝本次操作', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '拒绝委派', exact: true })).toBeVisible()
     const refused = (await current()).confirmations[0].confirmationId
-    await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
-    await expect(page.getByRole('textbox', { name: '拒绝反馈' })).toBeVisible()
+    await page.getByRole('button', { name: '拒绝委派', exact: true }).click()
+    await expect(page.getByRole('textbox', { name: '拒绝原因' })).toBeVisible()
     expect((await current()).confirmations[0].confirmationId).toBe(refused)
+    const refusal = page.waitForRequest('**/api/workflow/launches/*/commit')
     await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
     await expect.poll(async () => (await current()).confirmations).toEqual([])
     expect((await current()).workflow.calls).toEqual([])
-    const repeatRefusal = await page.request.post(agentUrl + '/confirm', { data: { runId: identity.runId, confirmationId: refused, approved: false } })
+    const repeatRefusal = await page.request.post((await refusal).url(), { data: (await refusal).postDataJSON() })
     expect(repeatRefusal.ok(), await repeatRefusal.text()).toBe(true)
 
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('NATIVE-DELEGATE-2')
     await page.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '确认发起', exact: true })).toBeVisible()
     const pending = (await current()).confirmations[0]
     expect(pending).toMatchObject({ expiresAt: null, replaySafe: true })
     const parkedRequests = captured.length
@@ -157,7 +160,7 @@ test('native candidate approval survives page and execution reopen without a sec
     expect(captured).toHaveLength(parkedRequests)
     await page.reload()
     await page.getByRole('tab', { name: 'console', exact: true }).click()
-    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '确认发起', exact: true })).toBeVisible()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)
     await page.screenshot({ path: info.outputPath('native-pending-after-reload.png'), fullPage: true })
@@ -178,18 +181,20 @@ test('native candidate approval survives page and execution reopen without a sec
     expect(restored.conversationId).toBe(identity.conversationId)
     expect(restored.runId).not.toBe(oldRun)
     identity = restored
-    await expect(page.getByRole('button', { name: '批准本次操作', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '确认发起', exact: true })).toBeVisible()
     expect((await current()).confirmations[0].confirmationId).toBe(pending.confirmationId)
     expect(captured).toHaveLength(parkedRequests)
     const wrongRun = await page.request.post(agentUrl + '/confirm', { data: { runId: oldRun, confirmationId: pending.confirmationId, approved: true } })
     expect(wrongRun.status()).toBe(409)
     expect((await current()).workflow.calls).toEqual([])
-    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    const committed = page.waitForRequest('**/api/workflow/launches/*/commit')
+    await page.getByRole('button', { name: '确认发起', exact: true }).click()
     await expect.poll(async () => (await current()).workflow.calls.length).toBe(1)
-    const accepted = { runId: identity.runId, confirmationId: pending.confirmationId, approved: true }
-    const duplicate = await page.request.post(agentUrl + '/confirm', { data: accepted })
+    const accepted = (await committed).postDataJSON()
+    expect(accepted).toMatchObject({ runId: identity.runId, confirmationId: pending.confirmationId, approved: true })
+    const duplicate = await page.request.post((await committed).url(), { data: accepted })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
-    const opposite = await page.request.post(agentUrl + '/confirm', { data: { ...accepted, approved: false } })
+    const opposite = await page.request.post((await committed).url(), { data: { agentId: identity.agentId, runId: identity.runId, confirmationId: pending.confirmationId, approved: false } })
     expect(opposite.status()).toBe(409)
     expect((await current()).workflow.calls).toHaveLength(1)
     await page.screenshot({ path: info.outputPath('native-single-delegation.png'), fullPage: true })

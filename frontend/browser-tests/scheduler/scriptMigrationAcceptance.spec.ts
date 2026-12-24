@@ -74,12 +74,12 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     for (const id of ['target_type', 'target_ref']) {
       const field = fields.getByRole('textbox', { name: `文本输入 ${id}`, exact: true })
       await expect(field).toBeVisible()
-      await expect(field).toHaveJSProperty('required', true)
+      await expect(field).toHaveJSProperty('required', false)
     }
     await page.screenshot({ path: info.outputPath(`${mapFile}.png`), fullPage: true })
     await page.setViewportSize({ width: 390, height: 740 })
     const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })
-    await expect(dialog.getByRole('button', { name: '下一步' })).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: '确认发起' })).toBeInViewport()
     await expect(fields.getByRole('textbox', { name: '文本输入 target_type' })).toBeVisible()
     await expect(fields.getByRole('textbox', { name: '文本输入 target_ref' })).toBeVisible()
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)

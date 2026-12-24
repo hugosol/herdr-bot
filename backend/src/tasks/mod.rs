@@ -82,6 +82,12 @@ pub struct Task {
 }
 
 impl Task {
+    /// A selected Dock supersedes the Task default. Group and card style do not affect launch.
+    pub(crate) fn matches_launch_definition(&self, expected: &Task) -> bool {
+        self.id == expected.id && self.name == expected.name && self.task_type == expected.task_type
+            && self.harness == expected.harness && self.trigger == expected.trigger && self.env == expected.env
+    }
+
     pub(crate) fn into_launch(mut self) -> Self {
         self.card_style = None;
         self

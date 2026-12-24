@@ -900,35 +900,52 @@ const nativeApproval = {
   confirmationId: 'native-delegate', title: '委派待审核', message: '将请求交给指定 Map', expiresAt: null, replaySafe: true,
 }
 
-it('preserves edited, empty and omitted Map inputs across chief approval dismissal', async () => {
-  const submissions: object[] = []
+it('preserves the edited Map draft when dismissed and only queries the recorded decision after a lost response', async () => {
+  const decisions: { url: string; body: { confirmationId: string; approved: boolean } }[] = []
+  const rules = { variables: [{ id: 'request' }], inputs: { request: { variable: 'request', mode: 'text', required: true } } }
+  const map = { title: 'Review', description: '', nodes: {}, ...rules }
+  let reviewing = false
   const user = openApp((url, init) => {
-    if (url !== base + '/alpha/confirm') return
-    const body = JSON.parse(String(init?.body))
-    submissions.push(body)
-    return Response.json({ agentId: alpha.agentId, ...body })
+    if (reviewing && url === '/api/tasks') return Response.json({
+      tasks: [{ id: 'manager', name: 'Reviewer', taskType: 'manager', harness: 'pi-durable', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
+      options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
+    })
+    if (url === '/api/scheduler/maps/check.json') return Response.json(map)
+    if (url === '/api/scheduler/maps/check.json/inputs') return Response.json({ ...rules, revision: { file: 'check.json', original: JSON.stringify(map) } })
+    if (!url.startsWith('/api/workflow/launches/')) return
+    if (init?.method === 'POST') {
+      decisions.push({ url, body: JSON.parse(String(init.body)) })
+      return Promise.reject(new Error('Lost response'))
+    }
+    const { pathname, searchParams } = new URL(url, window.location.href)
+    expect(pathname + '/commit').toBe(decisions[0].url)
+    expect(searchParams.get('confirmationId')).toBe('native-delegate')
+    return Response.json({ kind: 'delegation', requestId: pathname.split('/').at(-1), confirmationId: 'native-delegate', approved: true })
   })
   await launch(user, 'Alpha')
-  emitSnapshot(alpha, { working: false, confirmations: [{ ...nativeApproval, form: {
-    inputs: [{ id: 'request', required: true }, { id: 'notes', required: false }, { id: 'omit', required: false }],
-    parameters: { request: 'old', omit: 'remove this' },
+  reviewing = true
+  emitSnapshot(alpha, { working: false, confirmations: [{ ...nativeApproval, delegation: {
+    kind: 'map', botId: 'bot', botName: 'Review Bot', mapFile: 'check.json', mapName: 'Review',
+    managerSource: 'chief', managerTaskId: 'manager', managerTaskName: 'Reviewer',
+    dockId: 'dock', dockSource: 'chief', cwd: 'C:\owned', userInput: 'Inspect', outputRule: [], materials: [], files: [],
+    inputs: [{ id: 'request', mode: 'text', required: true }], parameters: { request: 'old' },
   } }] })
-  await user.click(screen.getByRole('button', { name: '编辑 request' }))
-  const request = screen.getByRole('textbox', { name: /文本输入 request/ })
+  const request = await screen.findByRole('textbox', { name: /文本输入 request/ })
   expect(request).toHaveValue('old')
   await user.clear(request)
   await user.type(request, ' 新要求{Enter}第二行 ')
-  await user.click(screen.getByRole('button', { name: '填写 notes' }))
-  await user.click(screen.getByRole('button', { name: '提供空文本 notes' }))
-  await user.click(screen.getByRole('button', { name: '编辑 omit' }))
-  await user.click(screen.getByRole('button', { name: '不提供 omit' }))
-  await user.click(within(screen.getByRole('dialog', { name: nativeApproval.title })).getByRole('button', { name: '关闭' }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+  expect(decisions).toHaveLength(0)
   await user.click(screen.getByRole('button', { name: '查看待审核操作：委派待审核' }))
-  await user.click(screen.getByRole('button', { name: '编辑 request' }))
-  expect(screen.getByRole('textbox', { name: /文本输入 request/ })).toHaveValue(' 新要求\n第二行 ')
-  await user.click(screen.getByRole('button', { name: '批准本次操作' }))
-  expect(submissions).toEqual([{ runId: alpha.runId, confirmationId: 'native-delegate', approved: true,
-    parameters: { request: ' 新要求\n第二行 ', notes: '' } }])
+  expect(await screen.findByRole('textbox', { name: /文本输入 request/ })).toHaveValue(' 新要求\n第二行 ')
+  await user.click(screen.getByRole('button', { name: '确认发起' }))
+  const query = await screen.findByRole('button', { name: '核实委派结果' })
+  expect(decisions[0].body).toMatchObject({ runId: alpha.runId, confirmationId: 'native-delegate', approved: true,
+    selection: { kind: 'map', mapFile: 'check.json', parameters: { request: ' 新要求\n第二行 ' } } })
+  emitSnapshot(alpha, { working: false, confirmations: [] })
+  await user.click(query)
+  expect(await screen.findByText('批准已提交，不代表业务已完成。')).toBeVisible()
+  expect(decisions).toHaveLength(1)
 })
 
 it('keeps native approval open-ended and lets Close and Escape dismiss it without refusing', async () => {

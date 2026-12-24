@@ -155,7 +155,7 @@ fn check_inputs(
     }
 }
 
-pub(super) async fn read_source(state: &crate::AppState, name: &str) -> Result<String, PreflightFailure> {
+pub(crate) async fn read_source(state: &crate::AppState, name: &str) -> Result<String, PreflightFailure> {
     let directory = state.map_directory.clone();
     let file = name.to_owned();
     tokio::task::spawn_blocking(move || with_definitions(

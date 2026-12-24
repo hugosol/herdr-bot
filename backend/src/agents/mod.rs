@@ -293,15 +293,49 @@ impl BotAgent {
 enum LaunchSource {
     Manual,
     Bot { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
+    Delegation(Task),
 }
 
-struct PreparedLaunch {
-    started_at: Instant,
+pub(crate) struct PreparedLaunch {
+    pub(crate) started_at: Instant,
+    pub(crate) dock: String,
+    pub(crate) task: Task,
+    pub(crate) name: String,
+    pub(crate) preset: tasks::catalog::ResolvedPreset,
+    pub(crate) selection: AgentLaunchSelection,
+}
+
+/// An operator confirms every setting. Only the fixed prompt comes from the Task.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DelegatedOptions {
     dock: String,
-    task: Task,
-    name: String,
-    preset: tasks::catalog::ResolvedPreset,
-    selection: AgentLaunchSelection,
+    user_input: String,
+    quick_title: String,
+    harness: tasks::Harness,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    suite: Option<String>,
+    model: String,
+    thinking: String,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    skill: Option<String>,
+    skill_args: String,
+}
+
+impl DelegatedOptions {
+    pub(crate) async fn prepare(self, state: &AppState, task: Task, agent_no: String) -> Result<PreparedLaunch, Error> {
+        if self.user_input.trim().is_empty() {
+            return Err(Error::Invalid("delegation-input-required", "必须明确本次业务输入。".into()));
+        }
+        let input = LaunchAgentRequest {
+            send_initial_message: true, dock: self.dock, task_id: String::new(), agent_no,
+            input: Some(self.user_input), retro: None, expected_name: None,
+            harness: Some(self.harness), suite: Some(self.suite), model: Some(self.model),
+            thinking: Some(self.thinking), skill: Some(self.skill), skill_args: Some(self.skill_args),
+            prompt: None, quick_title: Some(self.quick_title),
+        };
+        prepare_launch(state, input, LaunchSource::Delegation(task)).await.map_err(|error| error.0)
+    }
 }
 
 fn task_preparation_error(error: tasks::TaskError) -> Error {
@@ -321,9 +355,11 @@ async fn prepare_launch(
         ).into());
     }
     let dock = agent_dock(state, &input.dock).await?;
+    let delegated = matches!(&source, LaunchSource::Delegation(_));
     let (mut task, file_inputs) = match source {
         LaunchSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
         LaunchSource::Bot { task, files } => (task, files),
+        LaunchSource::Delegation(task) => (task, Vec::new()),
     };
     if task.task_type != tasks::TaskType::Normal {
         return Err(Error::Invalid(
@@ -352,7 +388,14 @@ async fn prepare_launch(
         }
     }
 
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task, input.send_initial_message)).map_err(task_preparation_error)?;
+    let mut preset = state.tasks.catalog().and_then(|catalog| {
+        if delegated {
+            use tasks::catalog::{ExecutionRole, ExtensionScope};
+            catalog.resolve_for_scope(&task, ExtensionScope::from(ExecutionRole::Standalone).with_chief_report())
+        } else {
+            catalog.resolve(&task, input.send_initial_message)
+        }
+    }).map_err(task_preparation_error)?;
     crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
     if let Err(message) = preset.env.check_entrypoints() {
         return Err(Error::Internal(

@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
-import { nativeDelegationPlan, observeNativeWorkflow } from './native-projection.mjs';
+import { delegationPreview, nativeDelegationPlan, observeNativeWorkflow, reviewedDelegationPlan } from './native-projection.mjs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHostChannel, receiveNativeChiefReport } from './host-channel.mjs';
@@ -58,6 +58,13 @@ async function storedDocument(db, kind, ownerId, expectedVersion) {
     value = apply(value, JSON.parse(revision.content));
   }
   return value;
+}
+
+function delegationReply(commandId, approved) {
+  const reply = { type: 'approvalAnswered', commandId, accepted: typeof approved === 'boolean' };
+  if (reply.accepted) reply.approved = approved;
+  else reply.error = { code: 'launch-pending', message: '尚未查到本次委派决定，请稍后核实。' };
+  return reply;
 }
 
 function mapLaunchReceipt(state, launchId) {
@@ -254,13 +261,19 @@ try {
       db.close();
     }
     await send({ type: 'historyEnd', conversationId: historyId });
-  } else if (process.argv[2] === '--map-launch') {
+  } else if (process.argv[2] === '--map-launch' || process.argv[2] === '--delegation-receipt') {
     failure = 'storage-corrupt';
-    const { launchId, commandId } = init;
+    const { launchId, commandId, confirmationId, requestId } = init;
     const { db, state } = await existingDatabase({ receiptOnly: true });
     try {
-      const receipt = mapLaunchReceipt(state, launchId);
-      await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
+      if (process.argv[2] === '--delegation-receipt') {
+        const approval = state?.approvals && Object.hasOwn(state.approvals, confirmationId) ? state.approvals[confirmationId] : undefined;
+        const decision = approval?.tool === 'chief_delegate' ? approval.decision : undefined;
+        await send(delegationReply(commandId, decision?.requestId === requestId ? decision?.approved : null));
+      } else {
+        const receipt = mapLaunchReceipt(state, launchId);
+        await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
+      }
     } finally {
       db.close();
     }
@@ -344,10 +357,17 @@ async function run() {
       chiefDefinitions: args => operation({ type: 'nativeChiefDefinitions', args }),
       prepareDelegation: args => operation({ type: 'nativePrepareDelegation', args }).then(nativeDelegationPlan),
       authorizeChief: () => operation({ type: 'nativeAuthorizeChief' }),
+      operator: {
+        proposal: message => delegationPreview(message).delegation,
+        review: input => operation({ type: 'nativeReviewDelegation', ...input }).then(reviewedDelegationPlan),
+      },
       launchTask: input => operation({ type: 'nativeLaunchTask', ...input }),
       readChiefReport: input => operation({ type: 'nativeReadChiefReport', ...input }),
       model: selectedModel, baseExtensions: [CodingTools],
     });
+    if (typeof native.decideDelegation !== 'function' || typeof native.delegationReceipt !== 'function') {
+      throw new StorageError('workflow-incompatible');
+    }
     if (resumed && conversationId !== sdk.ROOT_CONVERSATION_ID) throw new StorageError('storage-incomplete');
   } else {
     registry = createRegistry();
@@ -498,6 +518,23 @@ async function run() {
       if (type === 'mapLaunch' && native) {
         const receipt = await native.mapLaunch(launchId);
         await send({ type: 'mapLaunchResult', commandId, launchId, receipt });
+        continue;
+      }
+      if ((type === 'delegationDecision' || type === 'delegationReceipt') && native) {
+        const { confirmationId, approved, selection, feedback } = command;
+        if (!Number.isSafeInteger(commandId) || commandId < 1 || typeof confirmationId !== 'string' || !confirmationId.trim()
+            || typeof requestId !== 'string' || !/^[a-f0-9]{32}$/.test(requestId)) throw new Error();
+        let reply;
+        try {
+          const recorded = type === 'delegationReceipt' ? await native.delegationReceipt(confirmationId, requestId)
+            : await native.decideDelegation(confirmationId, { requestId, approved,
+              ...(selection !== undefined && { selection }), ...(feedback !== undefined && { feedback }) });
+          reply = delegationReply(commandId, recorded);
+        } catch (error) {
+          reply = delegationReply(commandId, null);
+          if (typeof error?.code === 'string' && error instanceof Error) reply.error = { code: error.code, message: error.message };
+        }
+        await send(reply);
         continue;
       }
       if (!scheduled) {

@@ -25,7 +25,7 @@ it('Console 接受旧审批和原始空文本，拒绝格式错误的公开输�
         { id: 'rules', mode: 'file', required: false, default: { path: 'rules.txt', dockId: 'docs' } },
       ],
     }
-    const approval = { ...legacy, confirmationId: 'new', delegation, form: { inputs: [input], parameters: { brief: '' } } }
+    const approval = { ...legacy, confirmationId: 'new', delegation }
     const snapshot = { ...agent, working: false, messages: [], confirmations: [legacy, approval] }
     const workflow = (request: unknown) => ({ calls: [{ callId: 'call', mapTitle: 'Check', status: 'active', nodes: [{ nodeId: 'review', status: 'pending', request }] }] })
     source.emit('snapshot', { ...snapshot, confirmations: [{ ...approval, delegation: {

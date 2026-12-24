@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{chief_delegation::Material, scheduler::maps::{OutputRule, ResolvedFile}};
+use crate::{runs::launch::Binding, scheduler::maps::{OutputRule, ResolvedFile}};
 
 use super::roles;
 
@@ -10,7 +10,7 @@ pub(crate) struct ChiefDelegationContext<'a> {
     pub chief_agent_id: &'a str,
     pub dock_id: &'a str,
     pub cwd: &'a str,
-    pub materials: &'a [Material],
+    pub materials: &'a [Binding],
     pub output_rule: &'a [OutputRule],
 }
 

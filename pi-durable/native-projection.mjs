@@ -21,7 +21,20 @@ export function nativeDelegationPlan({ delegation, ...plan }) {
   return plan;
 }
 
-function delegationPreview(message) {
+export function reviewedDelegationPlan({ delegation, ...plan }) {
+  const adopted = {};
+  for (const field of ['mapFile', 'managerTaskId', 'taskId', 'dockId', 'userInput', 'quickTitle', 'harness',
+    'suite', 'model', 'thinking', 'skill', 'skillArgs', 'files', 'outputRule']) {
+    if (Object.hasOwn(delegation, field)) adopted[field] = delegation[field];
+  }
+  if (plan.kind === 'map') {
+    adopted.files = plan.files ?? [];
+    adopted.parameters = plan.parameters ?? {};
+  }
+  return { ...plan, adopted };
+}
+
+export function delegationPreview(message) {
   return message.startsWith(DELEGATION_V1) ? JSON.parse(message.slice(DELEGATION_V1.length)) : { message };
 }
 
@@ -30,7 +43,7 @@ function confirmation({ id, tool, target, plan }, { calls }) {
   if (tool === 'chief_delegate') {
     const { message, delegation } = delegationPreview(plan.message);
     const result = { ...view, title: plan.title, message, delegation };
-    if (plan.kind === 'map') {
+    if (!delegation && plan.kind === 'map') {
       result.form = { inputs: plan.inputs?.filter(input => input.mode === 'text'), parameters: plan.parameters };
     }
     return result;

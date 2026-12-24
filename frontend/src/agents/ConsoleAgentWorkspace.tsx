@@ -3,15 +3,13 @@ import Markdown from 'react-markdown'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import './console-agent.css'
-import { NativeMapApproval } from './NativeMapApproval'
-import { isMapTextInputs, type MapTextInputs } from '../controllers/workflowController'
+import { NativeConfirmationQueue } from './NativeConfirmationQueue'
 import { listMaps } from '../controllers/schedulerController'
-import { OperationConfirmation } from './OperationConfirmation'
 import { ConsoleRail, useConsoleRails } from './ConsoleRail'
 import { directTasks, type FailureLocation, managerBranches, SessionTree } from './SessionTree'
 import { MapDetails } from './MapDetails'
 import { ScriptOutput, ScriptPreviews } from './ScriptOutput'
-import { confirmConsoleOperation, type ConsoleConfirmation, fetchConsoleTranscript, focusConsoleConversation, observeConsoleAgents, operateConsoleAgent, sendConsoleInput, type ConsoleAgent, type ConsoleSnapshot, type ConsoleTranscript } from '../controllers/agentController'
+import { fetchConsoleTranscript, focusConsoleConversation, observeConsoleAgents, operateConsoleAgent, sendConsoleInput, type ConsoleAgent, type ConsoleSnapshot, type ConsoleTranscript } from '../controllers/agentController'
 
 type ToolSummary = NonNullable<ConsoleSnapshot['tools']>[number]
 const markdownComponents = { h1: 'h3', h2: 'h3' } as const
@@ -367,137 +365,6 @@ function Composer({ agent, conversationId, unavailable, mobile, focusPending = f
       onClick={() => void submit(pending)}>按同一请求重传</NierButton>}
     {(error || pending) && <p className="dock-feedback" role="alert">{pending && UNKNOWN_INPUT}{pending && error && ' '}{error}</p>}
   </form>
-}
-
-const UNKNOWN_CONFIRMATION = '未确认审核结果；不自动重发。'
-
-type NativeConfirmation = Extract<ConsoleConfirmation, { replaySafe: true }>
-
-type NativeApprovalIntent = Pick<NativeConfirmation, 'confirmationId' | 'title'> & {
-  approved: boolean
-  parameters?: MapTextInputs
-  feedback?: string
-}
-
-function storedApprovalIntents(key: string): NativeApprovalIntent[] {
-  const intents: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
-  if (!Array.isArray(intents) || !intents.every(item => item && typeof item.confirmationId === 'string' &&
-    typeof item.title === 'string' && typeof item.approved === 'boolean' &&
-    (item.parameters === undefined || isMapTextInputs(item.parameters)) &&
-    (item.feedback === undefined || typeof item.feedback === 'string'))) throw new Error('Invalid saved approval decisions')
-  return intents
-}
-
-function NativeConfirmationQueue({ agent, confirmations, active }: {
-  agent: ConsoleAgent; confirmations?: NativeConfirmation[]; active: boolean
-}) {
-  const key = `console:approval-intents:${agent.agentId}`
-  const [intents, setIntents] = useState(() => {
-    try { return storedApprovalIntents(key) } catch { return [] }
-  })
-  const [dismissed, setDismissed] = useState(() => new Set<string>())
-  const [settled, setSettled] = useState(() => new Set<string>())
-  const inFlight = useRef(false)
-  const drafts = useRef(new Map<string, MapTextInputs>())
-  const [sending, setSending] = useState<string>()
-  const [feedback, setFeedback] = useState<{ id: string; message: string; error?: boolean }>()
-
-  useEffect(() => {
-    function refresh(event: StorageEvent) {
-      if (event.key !== key) return
-      try { setIntents(storedApprovalIntents(key)) } catch { /* Keep the last readable intents. */ }
-    }
-    window.addEventListener('storage', refresh)
-    return () => window.removeEventListener('storage', refresh)
-  }, [key])
-
-  async function answer(intent: NativeApprovalIntent, retry: boolean) {
-    const { confirmationId: id, approved, parameters, feedback: rejection } = intent
-    if (!active || inFlight.current || settled.has(id)) return
-    try {
-      const stored = storedApprovalIntents(key)
-      const previous = stored.find(item => item.confirmationId === id)
-      if (previous && (!retry || previous.approved !== approved)) {
-        setIntents(stored)
-        return
-      }
-      if (!previous) stored.push(intent)
-      localStorage.setItem(key, JSON.stringify(stored))
-      setIntents(stored)
-    } catch {
-      setFeedback({ id, error: true, message: '无法保存本次审核决定；未提交审核。' })
-      return
-    }
-    inFlight.current = true
-    setSending(id)
-    setFeedback(undefined)
-    const receipt = await confirmConsoleOperation(agent, id, approved, parameters)
-    inFlight.current = false
-    setSending(undefined)
-    if (receipt.kind === 'rejected') {
-      setFeedback({ id, message: receipt.message, error: true })
-      if (receipt.code === 'console-parameter-invalid') {
-        try {
-          const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
-          if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
-          else localStorage.removeItem(key)
-          setIntents(remaining)
-        } catch { /* The form remains available for a new attempt. */ }
-      }
-    }
-    if (receipt.kind !== 'ok' && !(receipt.kind === 'rejected' && receipt.code === 'console-approval-unavailable')) return
-
-    setSettled(current => new Set(current).add(id))
-    drafts.current.delete(id)
-    try {
-      const remaining = storedApprovalIntents(key).filter(item => item.confirmationId !== id || item.approved !== approved)
-      if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining))
-      else localStorage.removeItem(key)
-      setIntents(remaining)
-    } catch { /* A failed cleanup leaves only the same decision available after reload. */ }
-    if (receipt.kind === 'ok' && approved) { setFeedback({ id, message: '批准已提交，不代表业务已完成。' }); return }
-    if (receipt.kind !== 'ok') return
-    if (rejection?.trim()) {
-      const sent = await sendConsoleInput(agent, `approval-feedback:${id}`, rejection)
-      if (sent.kind !== 'ok') { setFeedback({ id, error: true, message: sent.kind === 'rejected' ? sent.message : '拒绝已提交；反馈未确认。' }); return }
-    }
-    setFeedback({ id, message: '已拒绝本次操作。' })
-  }
-
-  if (!active) return null
-  const pending = confirmations?.filter(item => !settled.has(item.confirmationId) &&
-    !intents.some(intent => intent.confirmationId === item.confirmationId))
-  const review = sending === undefined ? pending?.find(item => !dismissed.has(item.confirmationId)) : undefined
-  return <>
-    {review && (review.form === undefined
-      ? <OperationConfirmation key={review.confirmationId}
-        delegation={review.delegation} title={review.title} message={review.message}
-        busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
-        onApprove={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true }, false)}
-        onReject={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false }, false)}
-        onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />
-      : <NativeMapApproval key={review.confirmationId}
-        delegation={review.delegation} title={review.title} message={review.message} form={review.form}
-        initial={drafts.current.get(review.confirmationId)}
-        busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
-        onDraft={values => drafts.current.set(review.confirmationId, values)}
-        onApprove={parameters => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true, parameters }, false)}
-        onReject={text => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false, feedback: text }, false)}
-        onDismiss={() => setDismissed(current => new Set(current).add(review.confirmationId))} />)}
-    {pending?.map(item => dismissed.has(item.confirmationId) && <button key={item.confirmationId}
-      type="button" className="dock-dialog__cancel" disabled={sending !== undefined} onClick={() => setDismissed(current => {
-        const next = new Set(current)
-        next.delete(item.confirmationId)
-        return next
-      })}>查看待审核操作：{item.title}</button>)}
-    {intents.map(intent => !settled.has(intent.confirmationId) && <section key={intent.confirmationId} aria-label={intent.title}>
-      <p>{intent.title} · {intent.approved ? '批准' : '拒绝'}</p>
-      {sending === intent.confirmationId ? <p role="status">正在提交审核…</p> : <p role="alert">{UNKNOWN_CONFIRMATION}</p>}
-      <button type="button" className="dock-dialog__cancel" disabled={sending !== undefined}
-        onClick={() => void answer(intent, true)}>按原决定重试{intent.approved ? '批准' : '拒绝'}</button>
-    </section>)}
-    {feedback && feedback.id !== review?.confirmationId && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
-  </>
 }
 
 type Operation = { pending?: boolean; error?: string }

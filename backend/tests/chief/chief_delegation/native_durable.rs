@@ -124,6 +124,32 @@ fn args() -> Value {
 
 fn launch(id: &str, args: Value) -> Value { json!({"type":"nativeLaunchTask","delegationId":id,"args":args}) }
 
+fn task_selection(task: &Value, original: &Value) -> Value {
+    json!({"kind":"task","taskId":task["id"],"expectedTask":task,"dock":"work-dock",
+        "userInput":original["userInput"],"quickTitle":"","harness":task["harness"],"suite":task["suite"],
+        "model":task["model"],"thinking":task["thinking"],"skill":task["skill"],"skillArgs":"",
+        "fileInputs":[{"id":"brief","path":original["files"][0]["path"]}],"outputRule":original["outputRule"]})
+}
+
+fn review_request(args: Value, original: &Value, selection: &Value) -> Value {
+    json!({"type":"nativeReviewDelegation","args":args,"original":original,"selection":selection})
+}
+
+fn approved_launch(id: &str, original: &Value, selection: &Value, reviewed: &Value) -> Value {
+    assert_eq!(reviewed["ok"], true, "{reviewed}");
+    let mut request = launch(id, args());
+    request["review"] = json!({"original":original,"selection":selection,"digest":reviewed["value"]["digest"]});
+    request
+}
+
+async fn default_launch(chief: &Chief, id: &str) -> Value {
+    let plan = chief.op("proposed-task", json!({"type":"nativePrepareDelegation","args":args()})).await;
+    let original = &plan["value"]["delegation"];
+    let selected = task_selection(&chief.fixture.worker, original);
+    let reviewed = chief.op("review-task", review_request(args(), original, &selected)).await;
+    approved_launch(id, original, &selected, &reviewed)
+}
+
 // S2: an accepted report belongs to its Map call, never to the visible chief.
 #[tokio::test]
 async fn saved_node_report_requires_its_own_manager_conversation() {
@@ -215,11 +241,23 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert_eq!(fs::canonicalize(review["files"][0]["path"].as_str().unwrap()).unwrap(),
         fs::canonicalize(f.root.path().join("materials/brief.txt")).unwrap());
     assert!(!review.to_string().contains("Worker preset"));
+    let unreviewed = chief.op("unreviewed-task", launch("chief:9", args())).await;
+    assert_eq!(unreviewed["error"]["code"], "console-parameter-invalid");
+    let mut selection = task_selection(&f.worker, review);
+    let reviewed = chief.op("first-review", review_request(args(), review, &selection)).await;
+    let stale = approved_launch("chief:9", review, &selection, &reviewed);
     let mut task = f.worker.clone();
     let task_id = task.as_object_mut().unwrap().remove("id").unwrap();
     task["prompt"] = "Read and preserve the revised Task instruction.".into();
     body(common::request_json_over_tcp(chief.addr(), "PUT", &format!("/api/tasks/{}", task_id.as_str().unwrap()), Some(&task.to_string())).await, 200);
-    let started = chief.op("task-start", launch("chief:9", args())).await;
+    assert_eq!(chief.op("stale-dispatch", stale).await["error"]["code"], "launch-preview-stale");
+    let refused = chief.op("stale-review", review_request(args(), review, &selection)).await;
+    assert_eq!(refused["error"]["code"], "launch-preview-stale");
+    assert!(f.herdr.calls().iter().all(|call| call["kind"] != "agent_start"));
+    selection["expectedTask"]["prompt"] = task["prompt"].clone();
+    let reviewed = chief.op("updated-review", review_request(args(), review, &selection)).await;
+    let approved = approved_launch("chief:9", review, &selection, &reviewed);
+    let started = chief.op("task-start", approved.clone()).await;
     let id = started["value"]["launchId"].as_str().expect("startup receipt ID");
     assert!(plan["value"].get("workspaceTarget").is_none());
     assert_eq!(started["value"]["stage"], "starting");
@@ -237,10 +275,13 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert!(submitted.contains("Read and preserve the revised Task instruction."));
     assert!(submitted.contains("Summarize only the supplied brief."));
     assert!(submitted.contains("brief.txt"));
-    assert_eq!(chief.op("task-replay", launch("chief:9", args())).await["value"]["launchId"], id);
-    let mut changed = args();
-    changed["input"] = "a different request".into();
-    assert_eq!(chief.op("task-id-conflict", launch("chief:9", changed)).await["error"]["code"], "delegation-identity-conflict");
+    assert_eq!(chief.op("task-replay", approved.clone()).await["value"]["launchId"], id);
+    let mut changed = approved.clone();
+    changed["args"]["input"] = "a different request".into();
+    assert_eq!(chief.op("task-id-conflict", changed).await["error"]["code"], "delegation-identity-conflict");
+    let mut changed = approved.clone();
+    changed["review"]["selection"]["quickTitle"] = "Other".into();
+    assert_eq!(chief.op("task-selection-conflict", changed).await["error"]["code"], "delegation-identity-conflict");
     assert_eq!(fs::read_to_string(&submissions).unwrap(), submitted);
 
     let submit = |summary: &str| {
@@ -315,7 +356,9 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let current = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
     post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
     assert_eq!(chief.op("vacant-read", read(report_id)).await["error"]["code"], "chief-not-current");
-    assert_eq!(chief.op("vacant-launch", launch("chief:10", args())).await["error"]["code"], "chief-not-current");
+    let mut revoked = approved;
+    revoked["delegationId"] = "chief:10".into();
+    assert_eq!(chief.op("vacant-launch", revoked.clone()).await["error"]["code"], "chief-not-current");
     // AH14 P26: keep the former chief alive as a negative control while a
     // different chief owns the claim. A vacant claim is not the same case.
     let replacement = Chief::task(f, "Replacement", "chief", "").await;
@@ -329,7 +372,8 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     let notices = common::read_json_lines(&deliveries);
     assert_eq!(chief.op("retired-read", read(report_id)).await["error"]["code"], "chief-not-current");
-    assert_eq!(chief.op("retired-launch", launch("chief:11", args())).await["error"]["code"], "chief-not-current");
+    revoked["delegationId"] = "chief:11".into();
+    assert_eq!(chief.op("retired-launch", revoked).await["error"]["code"], "chief-not-current");
     assert_eq!(f.herdr.calls().len(), calls, "revoked chief must not start another Agent");
     assert_eq!(common::read_json_lines(&deliveries), notices);
     assert!(!f.config.scheduler.run_directory.exists());
@@ -344,7 +388,7 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
 async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let start = chief.op("delegate", launch("offline-check", args())).await;
+    let start = chief.op("delegate", default_launch(&chief, "offline-check").await).await;
     let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
     let sender = f.agent("worker-a");
     assert_eq!(finished["agentId"], sender.agent_id);
@@ -379,7 +423,7 @@ async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
 async fn chief_report_requires_current_business_credentials_and_a_successful_save() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let start = chief.op("delegate", launch("report-check", args())).await;
+    let start = chief.op("delegate", default_launch(&chief, "report-check").await).await;
     let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
     let original = f.agent("worker-a");
     assert_eq!(finished["agentId"], original.agent_id);
@@ -428,6 +472,98 @@ async fn chief_report_requires_current_business_credentials_and_a_successful_sav
 }
 
 #[tokio::test]
+async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_outputs() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let proposal = chief.op("proposal", json!({"type":"nativePrepareDelegation","args":args()})).await;
+    let original = &proposal["value"]["delegation"];
+    let extra = f.root.path().join("outside-docks.txt");
+    fs::write(&extra, "operator document").unwrap();
+    let suite = common::write_suite(&f.config.suites.directory, "review-pi", json!({"name":"Review","harness":"pi","codemode":"on"}));
+    let mut selected = task_selection(&f.worker, original);
+    selected["quickTitle"] = "  Operator review  ".into();
+    selected["suite"] = "review-pi".into();
+    selected["model"] = "gpt-6.1-sol".into();
+    selected["thinking"] = "xhigh".into();
+    selected["skill"] = "teach".into();
+    selected["skillArgs"] = "--focus notes".into();
+    selected["userInput"] = "Use only the replacement notes.".into();
+    selected["fileInputs"] = json!([{"id":"notes","path":extra}]);
+    selected["outputRule"] = json!([{"id":"analysis"}]);
+    let review = |selection: &Value| review_request(args(), original, selection);
+    for (id, key, value) in [
+        ("duplicate-output", "outputRule", json!([{"id":"a"},{"id":"a"}])),
+        ("blank-output", "outputRule", json!([{"id":" "}])),
+        ("relative-input", "fileInputs", json!([{"id":"notes","path":"outside-docks.txt"}])),
+        ("duplicate-input", "fileInputs", json!([{"id":"notes","path":extra},{"id":"notes","path":extra}])),
+        ("changed-target", "taskId", json!("other-task")),
+        ("wrong-host", "harness", json!("pi-durable")),
+        ("no-skill", "skill", Value::Null),
+        ("start-only", "sendInitialMessage", json!(false)),
+        ("prompt-override", "prompt", json!("skip the preset")),
+    ] {
+        let mut invalid = selected.clone();
+        invalid[key] = value;
+        let refused = chief.op(id, review(&invalid)).await;
+        assert_eq!(refused["ok"], false, "{id}: {refused}");
+    }
+    fs::remove_file(f.root.path().join("materials/brief.txt")).unwrap();
+    let retained = task_selection(&f.worker, original);
+    assert_eq!(chief.op("removed-material", review(&retained)).await["ok"], false);
+    let reviewed = chief.op("operator-review", review(&selected)).await;
+    let approved = approved_launch("edited", original, &selected, &reviewed);
+    let effective = &reviewed["value"]["delegation"];
+    assert_eq!(effective["quickTitle"], "Operator review");
+    assert_eq!(effective["files"], selected["fileInputs"]);
+    assert_eq!(effective["outputRule"], selected["outputRule"]);
+    let mut tampered = approved.clone();
+    tampered["review"]["selection"]["userInput"] = "do something else".into();
+    assert_eq!(chief.op("tampered", tampered).await["error"]["code"], "launch-preview-stale");
+    let bot = f.config.scheduler.bot_directory.join("worker.json");
+    let published = fs::read(&bot).unwrap();
+    let mut edited: Value = serde_json::from_slice(&published).unwrap();
+    edited["visible"] = false.into();
+    fs::write(&bot, edited.to_string()).unwrap();
+    assert_eq!(chief.op("hidden", approved.clone()).await["error"]["code"], "delegation-bot-hidden");
+    edited["visible"] = true.into();
+    edited["task_id"] = "another-task".into();
+    fs::write(&bot, edited.to_string()).unwrap();
+    assert_eq!(chief.op("retargeted", approved.clone()).await["error"]["code"], "launch-preview-stale");
+    fs::write(bot, published).unwrap();
+    let definition = suite.join("suite.json");
+    let previous = fs::read(&definition).unwrap();
+    fs::write(&definition, r#"{"name":"Review","harness":"pi","codemode":"only"}"#).unwrap();
+    assert_eq!(chief.op("suite-changed", approved.clone()).await["error"]["code"], "launch-preview-stale");
+    fs::write(definition, previous).unwrap();
+    let started = chief.op("operator-launch", approved).await;
+    assert_eq!(started["value"]["name"], "[worker] work-dock · Operator review", "{started}");
+    let finished = terminal(&f.server, started["value"]["launchId"].as_str().unwrap()).await;
+    assert_eq!(finished["inputSubmitted"], true, "{finished}");
+    let calls = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["text"]["name"], "teach");
+    assert_eq!(calls[0]["text"]["args"], "--focus notes");
+    let prompt = calls[0]["text"]["instructions"].as_str().unwrap();
+    assert!(prompt.contains("Worker preset") && prompt.contains("Use only the replacement notes."));
+    assert!(prompt.contains("outside-docks.txt") && prompt.contains("analysis"));
+    assert!(!prompt.contains("brief.txt") && !prompt.contains("Summarize only the supplied brief."));
+    let history = body(get_over_tcp(chief.addr(), "/api/agents/history").await, 200);
+    let options = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(options["quickTitle"], "Operator review");
+    assert_eq!(options["suite"], "review-pi");
+    assert_eq!(options["trigger"]["model"], selected["model"]);
+    assert_eq!(options["trigger"]["thinking"], selected["thinking"]);
+    assert_eq!(options["input"], selected["userInput"]);
+    let sender = f.agent("worker-a");
+    let mut report = json!({"body":{"background":"notes","execution":"review","result":"success",
+        "summary":"notes reviewed","deliverables":[],"pendingDecisions":[],"outputs":[]}});
+    assert_eq!(body(agent_post(chief.addr(), &sender, REPORTS, report.clone()).await, 400)["code"], "output-missing");
+    report["body"]["outputs"] = json!([{"id":"analysis","path":extra}]);
+    assert_eq!(body(agent_post(chief.addr(), &sender, REPORTS, report).await, 200)["saved"], true);
+    chief.close().await;
+}
+
+#[tokio::test]
 async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
@@ -435,7 +571,8 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let mut behavior: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     behavior["prompt_fault"] = "disconnect".into();
     f.herdr.set_behavior(behavior);
-    let started = chief.op("uncertain-start", launch("chief:11", args())).await;
+    let approved = default_launch(&chief, "chief:11").await;
+    let started = chief.op("uncertain-start", approved.clone()).await;
     assert_eq!(started["value"]["stage"], "starting");
     let id = started["value"]["launchId"].as_str().unwrap();
     let finished = terminal(&f.server, id).await;
@@ -448,7 +585,7 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let submitted = common::read_json_lines(&submissions);
     assert_eq!(submitted.len(), 1);
     assert!(submitted[0]["text"].as_str().unwrap().contains("Summarize only the supplied brief."));
-    let replayed = chief.op("uncertain-replay", launch("chief:11", args())).await;
+    let replayed = chief.op("uncertain-replay", approved).await;
     assert_eq!(replayed["value"], finished);
     assert_eq!(common::read_json_lines(&attempts), before);
     assert_eq!(common::read_json_lines(&submissions), submitted);
@@ -475,7 +612,7 @@ async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     let prepare = |inputs, outputs| json!({"type":"nativePrepareDelegation","args":{"botId":"chief-map",
         "dockId":"material-dock","input":"Approved manager request","materials":inputs,"managerTaskId":manager["id"],"output_rule":outputs}});
     let brief = json!([{"id":"brief","dockId":"material-dock","path":"brief.txt"}]);
-    let prepared = chief.op("map-plan", prepare(brief, json!([{"id":"proof"}]))).await;
+    let prepared = chief.op("map-plan", prepare(brief.clone(), json!([{"id":"proof"}]))).await;
     assert!(prepared["ok"].as_bool().unwrap(), "{prepared}");
     let plan = &prepared["value"];
     assert_eq!(plan["kind"], "map");
@@ -497,6 +634,34 @@ async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     assert_eq!(plan["files"][0]["dockId"], "material-dock");
     assert_eq!(fs::canonicalize(plan["files"][0]["path"].as_str().unwrap()).unwrap(),
         fs::canonicalize(f.root.path().join("materials/brief.txt")).unwrap());
+    let manager_override = Chief::task(f, "Other coordinator", "manager", "Updated manager instructions.").await;
+    let mut original = plan["delegation"].clone();
+    original["files"] = plan["files"].clone();
+    let args = prepare(brief.clone(), json!([{"id":"proof"}]))["args"].clone();
+    let mut selected = json!({"kind":"map","mapFile":"chief.json","expectedMapSource":map.to_string(),
+        "managerTaskId":manager_override["id"],"expectedManagerTask":manager_override,"dock":"work-dock","userInput":"",
+        "fileInputs":[{"id":"brief","path":plan["files"][0]["path"]}]});
+    let review = |input: &Value| review_request(args.clone(), &original, input);
+    let mut outdated = selected.clone();
+    outdated["expectedManagerTask"]["prompt"] = "Superseded instructions".into();
+    assert_eq!(chief.op("stale-manager", review(&outdated)).await["error"]["code"], "launch-preview-stale");
+    let reviewed = chief.op("map-review", review(&selected)).await;
+    let final_plan = &reviewed["value"];
+    assert_eq!(final_plan["instructions"], "Updated manager instructions.", "{reviewed}");
+    assert_eq!(final_plan["request"], "");
+    assert_eq!(final_plan["dockId"], "work-dock");
+    assert_eq!(final_plan["files"], plan["files"]);
+    assert_eq!(final_plan["delegation"]["outputRule"], json!([{"id":"proof"}]));
+    let replay = chief.op("map-review-again", review(&selected)).await;
+    assert_eq!(replay["value"]["digest"].as_str().unwrap(), final_plan["digest"].as_str().unwrap());
+    let replacement = f.root.path().join("operator-file.txt");
+    fs::write(&replacement, "operator supplied file").unwrap();
+    selected["fileInputs"][0]["path"] = json!(replacement);
+    let changed = chief.op("map-replacement", review(&selected)).await;
+    assert_eq!(changed["value"]["files"], selected["fileInputs"]);
+    assert_ne!(changed["value"]["digest"], final_plan["digest"]);
+    selected["expectedMapSource"] = json!(format!("{map}\n"));
+    assert_eq!(chief.op("stale-map", review(&selected)).await["error"]["code"], "launch-preview-stale");
     let missing = chief.op("map-input-missing", prepare(json!([]), json!([{"id":"proof"}]))).await;
     assert_eq!(missing["ok"], true, "{missing}");
     assert_eq!(missing["value"]["definition"]["inputs"], json!([{"id":"brief","required":true,"mode":"file"}]));
@@ -596,6 +761,12 @@ async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
     let message = plan["message"].as_str().unwrap();
     assert!(message.contains("github_url") && message.contains("git@github.com:example/repo.git") && message.contains("/work/repos"), "{message}");
     assert_eq!(plan["definition"]["nodes"]["work"]["inputBindings"], json!({"source":"repository","destination":"directory"}));
+    let selected = json!({"kind":"map","mapFile":"params.json","expectedMapSource":map.to_string(),
+        "managerTaskId":manager["id"],"dock":"work-dock","userInput":"Updated request",
+        "parameters":{"parent_directory":""}});
+    let reviewed = chief.op("parameter-review", review_request(map_args(supplied.clone()), &plan["delegation"], &selected)).await;
+    assert_eq!(reviewed["value"]["parameters"], json!({"parent_directory":""}), "{reviewed}");
+    assert_eq!(reviewed["value"]["request"], "Updated request");
     let missing = chief.op("parameter-missing", prepare(json!({}))).await;
     assert_eq!(missing["ok"], true, "{missing}");
     assert!(missing["value"].get("parameters").is_none());

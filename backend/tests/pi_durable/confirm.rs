@@ -19,6 +19,108 @@ async fn pending(server: &Backend, id: &str, confirmation_id: &str) -> Value {
 }
 
 #[tokio::test]
+async fn native_delegation_commit_and_read_only_receipts_survive_chief_release() {
+    let fixture = Fixture::new();
+    let source = fixture.native_driver(r#"
+        import { readFileSync, writeFileSync } from 'node:fs';
+        import { createInterface } from 'node:readline';
+        const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+        const init = JSON.parse((await lines.next()).value);
+        const { agentId, runId, database } = init;
+        const send = frame => process.stdout.write(JSON.stringify({ agentId, runId, ...frame }) + '\n');
+        const receipt = ({ commandId, requestId, confirmationId }) => {
+          const decisions = JSON.parse(readFileSync(database, 'utf8'));
+          const match = decisions.find(d => d.requestId === requestId && d.confirmationId === confirmationId);
+          send({ type: 'approvalAnswered', commandId, accepted: !!match, ...(match ? { approved: match.approved }
+            : { error: { code: 'launch-pending', message: 'pending' } }) });
+        };
+        if (process.argv[2] === '--delegation-receipt') {
+          receipt(init);
+        } else {
+          writeFileSync(database, '[]');
+          send({ type: 'ready', pid: process.pid, conversationId: 1 });
+          send({ type: 'nativeProjection', calls: [], confirmations: [
+            { confirmationId: 'map', delegation: { kind: 'map' } }, { confirmationId: 'task', delegation: { kind: 'task' } },
+          ] });
+          for await (const line of lines) {
+            const frame = JSON.parse(line);
+            const { type, commandId, selection } = frame;
+            if (type === 'delegationReceipt') { receipt(frame); continue; }
+            if (type === 'approval' || selection?.expectedMapSource === 'no-receipt') {
+              send({ type: 'approvalAnswered', commandId, accepted: true });
+              continue;
+            }
+            if (type !== 'delegationDecision') throw new Error('unexpected command');
+            if (selection?.expectedMapSource === 'old' || selection?.dock === 'missing') {
+              const code = selection.dock === 'missing' ? 'console-parameter-invalid' : 'launch-preview-stale';
+              send({ type: 'approvalAnswered', commandId, accepted: false, error: { code, message: 'invalid settings' } });
+              continue;
+            }
+            const decisions = JSON.parse(readFileSync(database, 'utf8'));
+            decisions.push(frame);
+            writeFileSync(database, JSON.stringify(decisions));
+            receipt(frame);
+          }
+        }
+    "#);
+    fs::create_dir_all(fixture.path("meta-data")).unwrap();
+    fs::write(fixture.path("meta-data/task-options.toml"), include_str!("../../../meta-data/task-options.toml")
+        .replace("openai-codex/gpt-6.2-sol", "fixture/mechanical")).unwrap();
+    fs::write(fixture.path("meta-data/tasks.json"), json!({"tasks":[{"id":"chief-bot","name":"Chief",
+        "harness":"pi-durable","taskType":"chief","model":"gpt-6.2-sol","thinking":"medium","skill":null,"prompt":""}]}).to_string()).unwrap();
+    let server = Backend::start(&fixture, &source).await;
+    let addr = server.addr();
+    body(post_json_over_tcp(addr, "/api/docks", &json!({"id":"runtime-dock","path":fixture.path("dock")}).to_string()).await, 200);
+    let chief = body(post_json_over_tcp(addr, CREATE, r#"{"taskId":"chief-bot","dockId":"runtime-dock","purpose":"chief"}"#).await, 201);
+    let id = chief["agentId"].as_str().unwrap();
+    let run = chief["runId"].as_str().unwrap();
+    let process = OwnedNode::open(&chief);
+    pending(&server, id, "map").await;
+    let old = json!({"runId":run,"confirmationId":"map","approved":true});
+    assert_eq!(body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/confirm"), &old.to_string()).await, 409)["code"], "console-approval-unavailable");
+    let map = "0123456789abcdef0123456789abcdef";
+    let task = "abcdef0123456789abcdef0123456789";
+    let commit = |request: &str| format!("/api/workflow/launches/{request}/commit");
+    let query = |request: &str, confirmation: &str| format!("/api/workflow/launches/{request}?agentId={id}&runId={run}&confirmationId={confirmation}");
+    let mut answer = json!({"agentId":id,"runId":run,"confirmationId":"map","approved":true});
+    assert_eq!(body(post_json_over_tcp(addr, &commit(map), &answer.to_string()).await, 400)["code"], "console-parameter-invalid");
+    answer["selection"] = json!({"kind":"map","mapFile":"example.json","expectedMapSource":"old","managerTaskId":"manager","dock":"runtime-dock","userInput":"operator"});
+    answer["runId"] = json!("wrong-run");
+    assert_eq!(body(post_json_over_tcp(addr, &commit(map), &answer.to_string()).await, 409)["code"], "console-run-mismatch");
+    answer["runId"] = json!(run);
+    assert_eq!(body(post_json_over_tcp(addr, &commit(map), &answer.to_string()).await, 409)["code"], "launch-preview-stale");
+    assert_eq!(body(get_over_tcp(addr, &query(map, "map")).await, 409)["code"], "launch-pending");
+    let uncertain = "11111111111111111111111111111111";
+    answer["selection"]["expectedMapSource"] = json!("no-receipt");
+    assert_eq!(body(post_json_over_tcp(addr, &commit(uncertain), &answer.to_string()).await, 409)["code"], "launch-unknown");
+    answer["selection"]["expectedMapSource"] = json!("current");
+    answer["selection"]["dock"] = json!("missing");
+    assert_eq!(body(post_json_over_tcp(addr, &commit(map), &answer.to_string()).await, 400)["code"], "console-parameter-invalid");
+    answer["selection"]["dock"] = json!("runtime-dock");
+    let approved = json!({"kind":"delegation","requestId":map,"confirmationId":"map","approved":true});
+    assert_eq!(body(post_json_over_tcp(addr, &commit(map), &answer.to_string()).await, 200), approved);
+    assert_eq!(body(get_over_tcp(addr, &query(map, "map")).await, 200), approved);
+    let refusal = json!({"agentId":id,"runId":run,"confirmationId":"task","approved":false,"feedback":"change scope"});
+    let refused = json!({"kind":"delegation","requestId":task,"confirmationId":"task","approved":false});
+    assert_eq!(body(post_json_over_tcp(addr, &commit(task), &refusal.to_string()).await, 200), refused);
+    let current = body(get_over_tcp(addr, "/api/chief").await, 200);
+    body(post_json_over_tcp(addr, "/api/chief/release", &json!({"claimId":current["current"]["claimId"]}).to_string()).await, 200);
+    assert_eq!(body(post_json_over_tcp(addr, &commit(task), &refusal.to_string()).await, 409)["code"], "chief-not-current");
+    assert_eq!(body(get_over_tcp(addr, &query(task, "task")).await, 200), refused);
+    body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/release"), &json!({"runId":run}).to_string()).await, 200);
+    process.assert_exited().await;
+    assert_eq!(body(get_over_tcp(addr, &query(task, "task")).await, 200), refused);
+    assert_eq!(body(get_over_tcp(addr, &query(task, "map")).await, 409)["code"], "launch-pending");
+    let saved: Vec<Value> = serde_json::from_slice(&fs::read(fixture.durable_root().join(id).join("conversation.sqlite")).unwrap()).unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0]["selection"], answer["selection"]);
+    assert_eq!(saved[1]["feedback"], "change scope");
+    assert!(saved[1].get("selection").is_none());
+    drop(server);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn native_approval_routes_only_to_current_run_and_correlates_replies() {
     // Drive the public HTTP API against an owned pipe peer. Native decision
     // persistence and effects are exercised by the browser candidate case.

@@ -304,6 +304,11 @@ async fn native_scheduler_freezes_file_inputs_and_rejects_stale_previews() {
     fs::write(&material, "this file is frozen by reference").unwrap();
     let mut with_files = options(REQUEST);
     with_files["fileInputs"] = json!([{"id":"brief","path":&material}]);
+    let tasks: Value = serde_json::from_slice(&fs::read(setup.fixture.path("meta-data/tasks.json")).unwrap()).unwrap();
+    let mut changed = with_files.clone();
+    changed["expectedManagerTask"] = tasks["tasks"][0].clone();
+    changed["expectedManagerTask"]["prompt"] = "Changed after opening the form".into();
+    assert_eq!(body(post_json_over_tcp(addr, PREVIEW, &changed.to_string()).await, 409)["code"], "launch-preview-stale");
     let preview = post_json_over_tcp(addr, PREVIEW, &with_files.to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let commit = launch_commit_path(&preview);
@@ -374,10 +379,17 @@ async fn native_scheduler_rejects_duplicate_files_but_allows_identical_contents(
 #[tokio::test]
 async fn native_scheduler_rechecks_current_definitions_and_shared_dock_after_preview() {
     let setup = SchedulerFixture::new();
-    fs::write(&setup.map, setup.definition("Shared manager and node dock").to_string()).unwrap();
+    let source = setup.definition("Shared manager and node dock").to_string();
+    fs::write(&setup.map, &source).unwrap();
     let server = setup.start().await;
     let addr = server.addr();
-    let request = options(REQUEST).to_string();
+    let mut form = options(REQUEST);
+    form["expectedMapSource"] = json!(source);
+    let request = form.to_string();
+    fs::write(&setup.map, setup.repository_map("New required inputs").to_string()).unwrap();
+    let stale = body(post_json_over_tcp(addr, PREVIEW, &request).await, 409);
+    assert_eq!(stale["code"], "launch-preview-stale");
+    fs::write(&setup.map, source).unwrap();
     let tasks = setup.fixture.path("meta-data/tasks.json");
     let catalog = setup.fixture.path("meta-data/task-options.toml");
     for (path, old, new) in [(&tasks, "Manager", "Updated"), (&catalog, "fixture/mechanical", "fixture/substitute")] {

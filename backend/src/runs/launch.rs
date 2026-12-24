@@ -214,18 +214,26 @@ async fn selection(state: &AppState, submitted: &Selection) -> Result<(String, R
     Ok((map, options, checked))
 }
 
-async fn preview(state: &AppState, submitted: Selection) -> Result<Preview, RunError> {
-    let (map, options, checked) = selection(state, &submitted).await?;
+pub(crate) async fn preview_shared(
+    state: &AppState, map: String, options: RunPreflightRequest, expected_map_source: Option<String>,
+    expected_manager_task: Option<&Task>,
+) -> Result<Preview, RunError> {
+    let source = preflight::read_source(state, &map).await.map_err(RunError::Preflight)?;
+    if expected_map_source.is_some_and(|expected| expected != source) {
+        return Err(RunError::Conflict(json!({"code":"launch-preview-stale","message":"Map 定义已变化，请重新加载后再发起。"})));
+    }
+    let checked = inspect(state, &map, Some(source), &options, None, &[]).await.map_err(RunError::Preflight)?;
+    if expected_manager_task.is_some_and(|task| !checked.task.matches_launch_definition(task)) {
+        return Err(RunError::Conflict(json!({"code":"launch-preview-stale","message":"管理者 Task 已变化，请核对当前配置后重新确认。"})));
+    }
     let preview_id = crate::agent_host::secure_id().map_err(journal_error)?;
     let agent_no = crate::agents::new_agent_no();
     let title = checked.manager_title(&agent_no);
     let message = serde_json::to_string_pretty(&checked.display(&options, &map)).expect("serializable preview");
-    save(state, &preview_id, &Receipt::Preview { selection: submitted, digest: digest(&checked, &options), epoch: epoch(state).to_owned(), agent_no })?;
+    save(state, &preview_id, &Receipt::Preview {
+        digest: digest(&checked, &options), selection: Selection::Shared { map, options }, epoch: epoch(state).to_owned(), agent_no,
+    })?;
     Ok(Preview { preview_id, title, message, expires_at: () })
-}
-
-pub(crate) async fn preview_shared(state: &AppState, map: String, options: RunPreflightRequest) -> Result<Preview, RunError> {
-    preview(state, Selection::Shared { map, options }).await
 }
 
 async fn outcome(state: &AppState, id: &str, record: Receipt) -> Result<Value, RunError> {

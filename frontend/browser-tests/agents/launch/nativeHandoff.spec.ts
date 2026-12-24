@@ -221,19 +221,19 @@ export function createNativeWorkflow(sdk, context, options) {
     page.on('request', request => {
       if (request.method() === 'POST' && request.url() === agentUrl + '/focus') focusBodies.push(request.postDataJSON())
     })
-    async function approve(title: string) {
+    async function approve(title: string | RegExp) {
       const dialog = page.getByRole('dialog', { name: title, exact: true })
-      const button = dialog.getByRole('button', { name: '批准本次操作', exact: true })
+      const button = dialog.getByRole('button', { name: typeof title === 'string' ? '批准本次操作' : '确认发起', exact: true })
       if (touch) {
         await expectDialogInsideViewport(dialog)
         await scrollToDialogAction(dialog, button)
       }
       await activate(button, touch)
     }
-    await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /^发起 Map/ })).toBeVisible()
     expect(fs.existsSync(artifact)).toBe(false)
-    const delegation = page.waitForRequest(request => request.method() === 'POST' && request.url() === agentUrl + '/confirm')
-    await approve('确认 Bot 委派启动')
+    const delegation = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/commit'))
+    await approve(/^发起 Map/)
     const delegationBody = (await delegation).postDataJSON()
     expect(delegationBody).toMatchObject({ runId: identity.runId, approved: true })
     await expect(page.getByRole('heading', { name: '批准节点成果', exact: true })).toBeVisible()

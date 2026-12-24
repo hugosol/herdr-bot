@@ -338,7 +338,9 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 ### chief 委派独立 Task Agent
 
-Task 型 Bot 委派使用公开 HTTP：
+在 Console 中，chief 提供本次要求、命名材料和预期文件成果。用户在 **发起 Agent** 中核对并修改本次发起选项。chief 提供的材料须位于其指定的 Dock 内，用户可改用服务端的其他绝对路径。确认后以最终清单校验成功报告。详见 [Console 中的 chief 与 Map 编排](../../docs/usage.md#console-中的-chief-与-map-编排)。
+
+独立的 Task 委派 HTTP 调用约定如下：
 
 1. 当前有效 chief 调用 `POST /api/chief/delegations/preview`，明确提供 `agentId`、`botId`、`dockId`、本次业务 `input`，以及 `materials: [{id, dockId, path}]`；可提供本次文件要求 `outputRule: [{id}]`（工具参数为 `output_rule`）。输出 ID 必须非空且唯一，空规则省略，不是 Bot 的文字 `output_rule` 或 Task 的静态接口。材料的 `path` 为对应已登记 Dock 内的相对文件路径；即使与执行 Dock 相同，也要显式指定。空业务输入、重复材料 ID、不可读／越界材料、冲突 Bot、没有 Task 目标或目标非普通 Task 均拒绝。
 2. 返回 `previewId`、`expiresAt: null` 与完整 `facts`。等待批准没有时间限制。另以 `facts.businessInputs` 提供本次业务输入。原生确认框显示 Bot 名称、Task 型、Dock 与实际目录，以及 `businessInputs` 中的 `userInput` 原文、普通材料的原始位置和本次输出要求。业务字段使用英文字段名，嵌套对象缩进、数组逐项、多行文本保留原文。不展示完整定义、固定指示、拼装后的 prompt、内部身份或 HTTP JSON。HTTP 预览不是批准，也不会创建 Herdr Tab。取消或拒绝时不提交启动。
@@ -353,7 +355,7 @@ Task 型 Bot 委派使用公开 HTTP：
 
 使用 pi-durable 原生 chief 委派，不再通过旧的 HTTP Map 委派接口发起。让 chief 先核实向它开放的 Bot、目标 Map 的公开输入和交付要求。给出本次要求和管理者 Dock。按公开名分别提供已有文件或文本，不能把多个字段合成一个对象。例如[仓库探索](workflow-runtime.md#github-仓库探索启动输入)分别提供 `github_url` 和 `parent_directory`。
 
-在确认框核对目标、管理者、输入原文、文件位置和输出要求。预览不创建材料或执行工作。批准后仍会检查本次采用的定义和输入。批准失效时重新预览，结果不明时先核实原请求。管理者可按公开名为缺少的输入补交文件，不能改绑已提供的值。
+在 **发起 Map** 中核对委派的 Bot、目标 Map 和交付要求。可修改管理者 Task、管理者 Dock、本次要求和公开输入。点击 **确认发起** 时检查本次采用的定义和输入，批准后保留原始委派和实际配置。结果不明时先核实原请求。管理者可按公开名为缺少的输入补交文件，不能改绑已提供的值。
 
 在 Console 的会话树中打开管理者，查看各节点的输入、报告、批准和交接。`finish` 才交付 Map 已绑定的公开输出。启动成功、管理者空闲或收到报告都不表示已完成。参见[原生编排](../../docs/usage.md#console-中的-chief-与-map-编排)。
 
@@ -543,7 +545,7 @@ Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置�
 
 点 **列表视图** 可查看完整配置、提示词和关联 Bot，点 **卡片视图** 返回。切换视图保留筛选和分组展开状态。切换页签后保留手动选择，刷新页面后恢复卡片视图。从 Bot 跳转查看 Task 详情时临时使用列表。
 
-在列表中点普通 Task 的 **无关联 Bot**，打开 `create-bot-v2.json` 的 **发起 Map**。`target_type` 预填 `task`，`target_ref` 预填当前 Task ID。两项都可修改。点 **下一步** 核对预览，再点 **确认发起**，在 **Console** 查看管理者会话。点击入口时若无法读取创建流程，页面会显示错误。卡片仍用于发起 Agent。
+在列表中点普通 Task 的 **无关联 Bot**，打开 `create-bot-v2.json` 的 **发起 Map**。`target_type` 预填 `task`，`target_ref` 预填当前 Task ID。两项都可修改。核对配置后点 **确认发起**，在 **Console** 查看管理者会话。点击入口时若无法读取创建流程，页面会显示错误。卡片仍用于发起 Agent。
 
 新增或编辑 Task 时，在第一步分别选择 **正面样式** 和 **背面样式**。预览显示正在选择的一面，不能发起 Agent。正反面都可以选择默认（浅色流光边框）、星空或浮光，也可以两面用同一种样式。不能发起 Agent 的卡片仍用灰色正面和浮光背面，不清除已选样式。系统启用减少动态效果时，卡面保持静止。
 

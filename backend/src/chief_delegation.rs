@@ -5,7 +5,8 @@ use crate::{
     agents::{self, AgentLaunch},
     chief_topology::{AgentNode, AgentParent},
     files::FileStore,
-    scheduler::{maps::OutputRule, object_array},
+    runs::launch::Binding,
+    scheduler::{bots::Bot, maps::OutputRule, object_array},
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
 };
 use serde::{Deserialize, Serialize};
@@ -50,7 +51,7 @@ struct BusinessInputs {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     output_rule: Vec<OutputRule>,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Facts {
     request: DispatchRequest,
@@ -58,7 +59,7 @@ pub(crate) struct Facts {
     task: Task,
     cwd: String,
     name: String,
-    materials: Vec<Material>,
+    materials: Vec<Binding>,
     prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<Value>,
@@ -398,30 +399,43 @@ pub(crate) enum Outcome { Launched(AgentLaunch) }
 fn rejected(code: &'static str, message: impl Into<String>) -> Error { Error::Conflict(code, message.into()) }
 
 struct Target {
-    bot: crate::scheduler::bots::Bot,
+    bot: Bot,
     task_id: String,
     map_file: Option<String>,
     cwd: String,
-    materials: Vec<Material>,
+    materials: Vec<Binding>,
+}
+
+fn validate_outputs(output_rule: &[OutputRule]) -> Result<(), Error> {
+    let mut ids = std::collections::BTreeSet::new();
+    for rule in output_rule {
+        if rule.id.trim().is_empty() || !ids.insert(rule.id.as_str()) {
+            return Err(rejected("invalid-output-id", "输出 ID 必须非空且不得重复。"));
+        }
+    }
+    Ok(())
+}
+
+fn visible_bot(state: &AppState, id: &str) -> Result<Bot, Error> {
+    let bot = crate::scheduler::bots::resolve_bot(&state.bot_directory, id).map_err(Error::Directory)?;
+    if !bot.visible {
+        return Err(rejected("delegation-bot-hidden", "该 Bot 未向 chief 开放。"));
+    }
+    Ok(bot)
+}
+
+async fn chief_material(state: &AppState, material: &Material) -> Result<String, Error> {
+    let root = agents::agent_dock(state, &material.dock_id).await.map_err(Error::Agent)?;
+    crate::docks::browse::checked_file(&root, &material.path)
+        .map_err(|error| Error::Agent(agents::Error::Browse(error)))
 }
 
 async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Result<Target, Error> {
     if request.input.trim().is_empty() {
-        return Err(rejected(
-            "delegation-input-required",
-            "必须明确本次业务输入。",
-        ));
+        return Err(rejected("delegation-input-required", "必须明确本次业务输入。"));
     }
-    let mut output_ids = std::collections::BTreeSet::new();
-    for rule in &request.output_rule {
-        if rule.id.trim().is_empty() || !output_ids.insert(rule.id.as_str()) {
-            return Err(rejected("invalid-output-id", "输出 ID 必须非空且不得重复。"));
-        }
-    }
-    let bot = crate::scheduler::bots::resolve_bot(&state.bot_directory, &request.bot_id).map_err(Error::Directory)?;
-    if !bot.visible {
-        return Err(rejected("delegation-bot-hidden", "该 Bot 未向 chief 开放。"));
-    }
+    validate_outputs(&request.output_rule)?;
+    let bot = visible_bot(state, &request.bot_id)?;
     if let Some(map) = bot.map_file.as_deref().filter(|file| !file.trim().is_empty()) {
         let missing_manager = request.manager_task_id.as_deref().is_none_or(|id| id.trim().is_empty());
         let missing_dock = request.dock_id.trim().is_empty();
@@ -454,23 +468,17 @@ async fn validate_request(state: &AppState, request: &mut DispatchRequest) -> Re
     let map_file = map_file.map(str::to_owned);
     let mut materials = Vec::with_capacity(request.materials.len());
     for material in &request.materials {
-        if material.id.trim().is_empty() || materials.iter().any(|m: &Material| m.id == material.id)
-        {
-            return Err(rejected(
-                "delegation-material-invalid",
-                "材料 ID 必须非空且唯一。",
-            ));
+        if material.id.trim().is_empty() || materials.iter().any(|m: &Binding| m.id == material.id) {
+            return Err(rejected("delegation-material-invalid", "材料 ID 必须非空且唯一。"));
         }
-        let root = agents::agent_dock(state, &material.dock_id).await.map_err(Error::Agent)?;
-        let path = crate::docks::browse::checked_file(&root, &material.path)
-            .map_err(|error| Error::Agent(agents::Error::Browse(error)))?;
+        let path = chief_material(state, material).await?;
         if map_file.is_none() {
             crate::runs::preflight::check_input_file(&path)
                 .map_err(|error| rejected("delegation-material-invalid", error))?;
         }
-        materials.push(Material {
+        materials.push(Binding {
             id: material.id.clone(),
-            dock_id: material.dock_id.clone(),
+            dock_id: Some(material.dock_id.clone()),
             path,
         });
     }
@@ -642,37 +650,38 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
             }))
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
-    Ok(Outcome::Launched(start_task_job(state, fresh, view).await))
+    let selection = agents::AgentLaunchSelection {
+        send_initial_message: true,
+        dock_id: fresh.facts.request.dock_id,
+        quick_title: None,
+        input: None,
+        skill_args: None,
+        file_inputs: Vec::new(),
+        retro_input: None,
+        retro: None,
+    };
+    Ok(Outcome::Launched(start_task_job(state, fresh.facts.task, fresh.preset, selection, fresh.facts.prompt, view).await))
 }
 
-async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) -> AgentLaunch {
+async fn start_task_job(
+    state: AppState, task: Task, preset: ResolvedPreset, selection: agents::AgentLaunchSelection,
+    prompt: String, view: AgentLaunch,
+) -> AgentLaunch {
     let job = state.agent_launches.insert(view.clone()).await;
     let store = Arc::clone(&state.delegations);
     let id = view.launch_id.clone();
+    let cwd = view.dock.clone();
     tokio::spawn(async move {
-        let launch = Launch {
-            store: Arc::clone(&store),
-            id,
-            prompt: prepared.facts.prompt,
-        };
+        let launch = Launch { store: Arc::clone(&store), id, prompt };
         let _ = agents::run_launch(
             Arc::clone(&state.agent_host),
             Arc::clone(&state.launches),
             state.prompts.clone(),
             &job,
-            &prepared.facts.task,
-            prepared.preset,
-            &prepared.facts.cwd,
-            agents::AgentLaunchSelection {
-                send_initial_message: true,
-                dock_id: prepared.facts.request.dock_id,
-                quick_title: None,
-                input: None,
-                skill_args: None,
-                file_inputs: Vec::new(),
-                retro_input: None,
-                retro: None,
-            },
+            &task,
+            preset,
+            &cwd,
+            selection,
             &state.chief,
             Arc::clone(&state.topology),
             Some(launch),
@@ -680,7 +689,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
         .await;
         let final_view = {
             let mut view = job.lock().await;
-            view.finish_observation(&prepared.facts.task, true);
+            view.finish_observation(&task, true);
             view.clone()
         };
         if let Err(error) = store.finish(final_view) {
@@ -698,6 +707,11 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
     });
     view
 }
+
+#[cfg(windows)]
+mod review;
+#[cfg(windows)]
+pub(crate) use review::review_native;
 
 #[cfg(windows)]
 #[derive(Deserialize, Serialize)]
@@ -752,41 +766,18 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
     if target.map_file.is_none() && !parameters.is_empty() {
         return Err(rejected("delegation-parameters-unexpected", "Task 型委派不接受 parameters。"));
     }
-    let title = "确认 Bot 委派启动";
-    let bot = escaped(&target.bot.name);
-    let location = escaped(&format!("{} ({})", request.dock_id, target.cwd));
     if let Some(file) = target.map_file {
-        use crate::runs::launch::{self, Binding, Checked};
-        let files = target.materials.into_iter()
-            .map(|m| Binding { id: m.id, path: m.path, dock_id: Some(m.dock_id) }).collect();
         let options = crate::runs::preflight::RunPreflightRequest {
-            manager_task_id: target.task_id, dock: request.dock_id, user_input: request.input.clone(),
+            manager_task_id: target.task_id, dock: request.dock_id, user_input: request.input,
             file_inputs: Vec::new(), parameters,
         };
-        let checked = launch::inspect(state, &file, None, &options, Some(files), &request.output_rule).await.map_err(Error::Preflight)?;
-        let Checked { config, input, .. } = checked;
-        let business = BusinessInputs {
-            user_input: request.input, parameters: input.parameters.iter().map(|(id, value)| (id.clone(), value.clone())).collect(),
-            materials: request.materials, output_rule: request.output_rule,
-        };
-        let preview = serde_json::to_string_pretty(&business).expect("business input serialization");
-        let (provider, model_id) = config.model.split_once('/').ok_or_else(|| rejected("invalid-model", "管理者模型必须为 provider/model。"))?;
-        let message = format!("Bot：{bot}\n类型：Map型·发起流程\nMap：{}\n管理者 Task：{} ({})\n管理者执行位置：{location}\n\n业务输入：\n{preview}",
-            escaped(&checked.run.map.title), escaped(&checked.task.name), escaped(&checked.task.id));
-        let mut plan = json!({"kind":"map","title":title,"message":message,"map":file,
-            "delegation":{
-                "kind":"map","botId":target.bot.id,"botName":target.bot.name,"mapFile":file,"mapName":checked.run.map.title,
-                "managerTaskId":checked.task.id,"managerTaskName":checked.task.name,"managerSource":manager_source,
-                "dockId":options.dock,"dockSource":dock_source,"cwd":config.cwd,
-                "userInput":business.user_input,"materials":business.materials,"outputRule":business.output_rule
-            },
-            "definition":crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings),"request":input.input,
-            "dockId":options.dock,"managerTaskId":options.manager_task_id,
-            "cwd":config.cwd,"model":{"provider":provider,"modelId":model_id},"instructions":config.prompt,"thinkingLevel":config.thinking});
-        if !input.parameters.is_empty() { plan["parameters"] = json!(input.parameters); }
-        if !input.files.is_empty() { plan["files"] = json!(input.files); }
-        Ok(plan)
+        let checked = crate::runs::launch::inspect(state, &file, None, &options, Some(target.materials), &request.output_rule)
+            .await.map_err(Error::Preflight)?;
+        review::map_plan(&target.bot, &options, checked, &request.output_rule, Some(&request.materials), manager_source, dock_source)
     } else {
+        let title = "确认 Bot 委派启动";
+        let bot = escaped(&target.bot.name);
+        let location = escaped(&format!("{} ({})", request.dock_id, target.cwd));
         let (task, _) = task_preset(state, &target.task_id).await?;
         let business = BusinessInputs {
             user_input: request.input, parameters: serde_json::Map::new(),
@@ -805,10 +796,16 @@ pub(crate) async fn prepare_native(state: &AppState, agent_id: &str, mut args: N
 #[cfg(windows)]
 pub(crate) async fn launch_native_task(
     state: AppState, agent_id: &str, authority: &str, id: String, invocation_digest: String, args: NativeArguments,
+    review: Option<Value>,
 ) -> Result<AgentLaunch, Error> {
     if !args.parameters.is_empty() {
         return Err(rejected("delegation-parameters-unexpected", "Task 型委派不接受 parameters。"));
     }
+    // Existing unreviewed receipts retain their original identity, but never authorize new work.
+    let invocation_digest = match &review {
+        Some(approval) => review::fingerprint(&(invocation_digest, approval)),
+        None => invocation_digest,
+    };
     let lock = state.delegations.commits.lock().await.entry(id.clone()).or_default().clone();
     let _operation = lock.lock().await;
     let authorize = || {
@@ -837,25 +834,19 @@ pub(crate) async fn launch_native_task(
         }
         return Ok(record.launch);
     }
-    let mut request = args.request(agent_id);
-    let target = validate_request(&state, &mut request).await?;
-    if target.map_file.is_some() {
-        return Err(rejected("delegation-task-target-required", "已批准的是 Task 委派；不能以此调用启动 Map。"));
-    }
-    let started_at = std::time::Instant::now();
-    let mut prepared = prepare(&state, request, target, &id, &agents::new_agent_no()).await?;
-    prepared.preset.env.suite_args = state.tasks.prepare_environment(&prepared.facts.task, prepared.facts.cwd.as_ref()).map_err(Error::Task)?;
-    let view = AgentLaunch::starting(id.clone(), prepared.facts.name.clone(), prepared.facts.cwd.clone(), prepared.facts.task.id.clone())
-        .observed(started_at, true);
+    let review = review.ok_or_else(|| rejected("console-parameter-invalid", "必须先确认本次 Task 委派的发起选项。"))?;
+    let (prepared, prompt, output_rule) = review::approved_task(&state, agent_id, &args, &id, review).await?;
+    let view = AgentLaunch::starting(id.clone(), prepared.name, prepared.dock, prepared.task.id.clone())
+        .observed(prepared.started_at, true);
     {
         let _membership = state.chief.membership.lock().await;
         authorize()?;
         state.delegations.insert(Record { id, claim_id: Some(authority.to_owned()), launch: view.clone(), agent_id: None, run_id: None,
             facts: Provenance::NativeTask(NativeTaskProvenance { chief_agent_id: agent_id.to_owned(),
-                task_id: prepared.facts.task.id.clone(), invocation_digest, output_rule: prepared.facts.request.output_rule.clone() }),
+                task_id: prepared.task.id.clone(), invocation_digest, output_rule }),
         }).map_err(Error::Storage)?;
     }
-    Ok(start_task_job(state, prepared, view).await)
+    Ok(start_task_job(state, prepared.task, prepared.preset, prepared.selection, prompt, view).await)
 }
 
 #[derive(Deserialize)]

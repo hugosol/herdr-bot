@@ -218,9 +218,14 @@ it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之�
   mockTaskFetch(url => {
     if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, SECOND_TASK], options: OPTIONS })
     if (url === '/api/scheduler/maps') return jsonResponse(200, { files: ['create-bot-v2.json'] })
-    if (url === '/api/scheduler/maps/create-bot-v2.json') return jsonResponse(200, {
-      title: '创建bot-V2', description: '', nodes: {}, variables: fields.map(id => ({ id })),
+    const rules = {
+      variables: fields.map(id => ({ id })),
       inputs: Object.fromEntries(fields.map(variable => [variable, { variable, mode: 'text', required: true }])),
+    }
+    const map = { title: '创建bot-V2', description: '', nodes: {}, ...rules }
+    if (url === '/api/scheduler/maps/create-bot-v2.json') return jsonResponse(200, map)
+    if (url === '/api/scheduler/maps/create-bot-v2.json/inputs') return jsonResponse(200, {
+      ...rules, revision: { file: 'create-bot-v2.json', original: JSON.stringify(map) },
     })
     return jsonResponse(404, { message: '未知请求' })
   })
@@ -233,11 +238,11 @@ it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之�
     return within(await screen.findByRole('dialog', { name: '发起 Map · 创建bot-V2' }))
   }
   const first = await launchFor(TASK.name)
-  expect(first.getByLabelText('文本输入 target_ref')).toHaveValue(TASK.id)
+  expect(await first.findByLabelText('文本输入 target_ref')).toHaveValue(TASK.id)
   await user.type(first.getByLabelText('本次要求'), '只读审查')
   await user.click(await first.findByRole('button', { name: '管理 Task' }))
   const second = await launchFor(SECOND_TASK.name)
-  expect(second.getByLabelText('文本输入 target_ref')).toHaveValue(SECOND_TASK.id)
+  expect(await second.findByLabelText('文本输入 target_ref')).toHaveValue(SECOND_TASK.id)
   expect(second.getByLabelText('本次要求')).toHaveValue('')
 })
 

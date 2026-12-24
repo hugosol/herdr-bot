@@ -1,107 +1,83 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
-import { NativeMapApproval } from '../../src/agents/NativeMapApproval'
-import { OperationConfirmation } from '../../src/agents/OperationConfirmation'
-import type { ConsoleDelegation } from '../../src/controllers/agentController'
+import { afterEach, expect, it, vi } from 'vitest'
+import { NativeConfirmationQueue } from '../../src/agents/NativeConfirmationQueue'
+import type { ConsoleAgent, ConsoleDelegation } from '../../src/controllers/agentController'
 
-const common = {
-  botId: 'review', botName: '方案评审', userInput: '对照文档核实方案。',
-  dockId: 'work', cwd: 'C:\\work', dockSource: 'chief' as const,
+const chief: ConsoleAgent = { agentId: 'chief', runId: 'run', conversationId: 1, name: 'Chief', status: 'ready', model: 'local', thinking: 'off' }
+const original: Extract<ConsoleDelegation, { kind: 'map' }> = {
+  kind: 'map', botId: 'review', botName: '方案评审', userInput: '对照文档核实方案。',
+  dockId: 'work', cwd: 'C:\\work', dockSource: 'chief', mapName: '方案流程', mapFile: 'review.json',
+  managerSource: 'default', managerTaskId: 'manager', managerTaskName: '评审管理者',
   materials: [{ id: 'source', dockId: 'docs', path: 'input/brief.md' }],
   files: [{ id: 'source', dockId: 'docs', path: 'C:\\docs\\input\\brief.md' }],
   outputRule: [{ id: 'report' }],
-}
-const delegation: Extract<ConsoleDelegation, { kind: 'map' }> = {
-  ...common, kind: 'map', mapName: '方案流程', mapFile: 'review.json', managerSource: 'default',
-  managerTaskId: 'manager', managerTaskName: '评审管理者',
   inputs: [
     { id: 'source', mode: 'file', required: true },
-    { id: 'evidence', mode: 'file', required: false, default: { path: 'audit/evidence.pdf' } },
-    { id: 'attachment', mode: 'file', required: false },
     { id: 'language', mode: 'text', required: false, default: { text: '中文' } },
     { id: 'notes', mode: 'text', required: false, default: { text: '初始建议' } },
     { id: 'request', mode: 'text', required: true },
-    { id: 'optional', mode: 'text', required: false },
   ],
   parameters: { notes: '' },
 }
 
-function mapApproval() {
+function openReview() {
   const user = userEvent.setup()
-  const onApprove = vi.fn()
-  const onReject = vi.fn()
-  const form = { inputs: delegation.inputs.filter(input => input.mode === 'text'), parameters: delegation.parameters }
-  render(<NativeMapApproval title="确认委派" message="原始操作内容" delegation={delegation} form={form}
-    busy={false} error={null} onDismiss={vi.fn()} onDraft={vi.fn()} onApprove={onApprove} onReject={onReject} />)
-  return { user, onApprove, onReject }
+  const decisions: { approved: boolean; feedback?: string; selection?: object }[] = []
+  const rules = { variables: original.inputs.map(({ id, default: value }) => ({ id, default: value })),
+    inputs: Object.fromEntries(original.inputs.map(({ id, mode, required }) => [id, { variable: id, mode, required }])) }
+  const map = { title: original.mapName, description: '', nodes: {}, ...rules }
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/tasks') return Response.json({
+      tasks: [{ id: 'manager', name: '评审管理者', taskType: 'manager', harness: 'pi-durable', model: 'local', thinking: 'off', skill: null, prompt: '' }],
+      options: { harnesses: ['pi-durable'], models: ['local'], thinking: { 'pi-durable': { local: ['off'] } }, skills: [], suites: [] },
+    })
+    if (url === '/api/docks') return Response.json({ docks: [{ id: 'work', path: 'C:\\work' }, { id: 'docs', path: 'C:\\docs' }] })
+    if (url === '/api/scheduler/maps/review.json') return Response.json(map)
+    if (url === '/api/scheduler/maps/review.json/inputs') return Response.json({ ...rules, revision: { file: original.mapFile, original: JSON.stringify(map) } })
+    if (url.endsWith('/commit')) {
+      const body = JSON.parse(String(init?.body))
+      decisions.push(body)
+      return Response.json({ kind: 'delegation', requestId: url.split('/').at(-2), approved: body.approved, confirmationId: body.confirmationId })
+    }
+    throw new Error(`Unexpected request ${url}`)
+  })
+  render(<NativeConfirmationQueue agent={chief} active confirmations={[{ confirmationId: 'review-id', title: '确认委派',
+    message: '原始操作内容', delegation: original, expiresAt: null, replaySafe: true }]} />)
+  return { user, decisions }
 }
 
-it('reviews all Map public inputs without turning defaults or missing inputs into overrides', async () => {
-  const { user, onApprove } = mapApproval()
-  expect(screen.getByText(common.botName, { selector: 'strong' })).toBeVisible()
-  expect(screen.getByText(common.userInput)).toBeVisible()
-  expect(screen.getByText('原始操作内容')).not.toBeVisible()
-  expect(screen.getByText('评审管理者（默认）')).not.toBeVisible()
-  const source = screen.getByRole('group', { name: '参数 source' })
-  expect(within(source).getByText('Dock · docs')).toBeVisible()
-  expect(within(source).getByText(common.files[0].path)).not.toBeVisible()
-  await user.click(within(source).getByText('brief.md'))
-  expect(within(source).getByText(common.files[0].path)).toBeVisible()
-  const evidence = screen.getByRole('group', { name: '参数 evidence' })
-  expect(within(evidence).getByText('Map 默认值')).toBeVisible()
-  expect(within(evidence).getByText('Dock · work')).toBeVisible()
-  expect(within(evidence).queryByRole('button')).toBeNull()
-  expect(screen.getByRole('group', { name: '参数 attachment' })).toHaveTextContent('未提供')
-  expect(screen.getByRole('group', { name: '参数 optional' })).toHaveTextContent('未提供')
-  const language = screen.getByRole('group', { name: '参数 language' })
-  expect(within(language).getByText('Map 默认值')).toBeVisible()
-  expect(within(language).getByText('中文')).toBeVisible()
-  expect(screen.getByRole('group', { name: '参数 notes' })).toHaveTextContent('空文本')
-  expect(screen.queryByText('初始建议')).toBeNull()
-  expect(screen.getByText(/管理者可稍后补交/)).toBeVisible()
-  expect(screen.getByRole('textbox', { name: '文本输入 request' })).toBeEnabled()
-  await user.click(screen.getByRole('button', { name: '批准本次操作' }))
-  expect(onApprove).toHaveBeenCalledWith({ notes: '' })
+afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.removeItem('console:approval-intents:chief')
 })
 
-it('restores omitted and explicit empty values independently without losing the current draft', async () => {
-  const { user, onApprove } = mapApproval()
-  await user.click(screen.getByRole('button', { name: '编辑 language' }))
-  expect(screen.getByRole('textbox', { name: '文本输入 language' })).toHaveValue('中文')
-  await user.click(screen.getByRole('button', { name: '提供空文本 language' }))
-  await user.click(screen.getByRole('button', { name: '编辑 notes' }))
-  await user.click(screen.getByRole('button', { name: '使用默认值 notes' }))
-  expect(screen.getByRole('textbox', { name: '文本输入 notes' })).toHaveValue('初始建议')
-  expect(screen.getByText('已修改 2 项')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '恢复原值 language' }))
-  expect(screen.getByText('中文')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '恢复原值 notes' }))
-  expect(screen.getByText('空文本')).toBeVisible()
-  expect(screen.queryByText(/已修改/)).toBeNull()
-  await user.type(screen.getByRole('textbox', { name: '文本输入 request' }), '新内容')
-  await user.click(screen.getByRole('button', { name: '恢复原值 request' }))
-  await user.type(screen.getByRole('textbox', { name: '文本输入 request' }), ' 测试{Enter}保留空格 ')
-  await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
-  expect(screen.getByRole('textbox', { name: '文本输入 request' })).toBeDisabled()
+it('approves the original file, omitted default and explicit empty text without requiring manager-preparable inputs', async () => {
+  const { user, decisions } = openReview()
+  expect(await screen.findByRole('textbox', { name: /文本输入 language/ })).toHaveValue('中文')
+  expect(screen.getByRole('textbox', { name: /文本输入 notes/ })).toHaveValue('')
+  expect(screen.getByRole('textbox', { name: /文件输入 source/ })).toHaveValue(original.files[0].path)
+  await user.click(screen.getByText('查看原始委派'))
+  const details = within(screen.getByText('查看原始委派').closest('details')!)
+  expect(details.getByText('report')).toBeVisible()
+  expect(details.getByText('对照文档核实方案。')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '确认发起' }))
+  expect(await screen.findByText('批准已提交，不代表业务已完成。')).toBeVisible()
+  expect(decisions[0].selection).toMatchObject({ kind: 'map', fileInputs: [{ id: 'source', path: original.files[0].path }] })
+  expect(decisions[0].selection).toHaveProperty('parameters', { notes: '' })
+})
+
+it('returns from refusal without losing edits, then sends feedback only in the refusal', async () => {
+  const { user, decisions } = openReview()
+  const request = await screen.findByRole('textbox', { name: /文本输入 request/ })
+  await user.type(request, '待核对')
+  await user.click(screen.getByRole('button', { name: '拒绝委派' }))
   await user.click(screen.getByRole('button', { name: '返回' }))
-  expect(screen.getByText('已修改 1 项')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '批准本次操作' }))
-  expect(onApprove).toHaveBeenCalledWith({ notes: '', request: ' 测试\n保留空格 ' })
-})
-
-it('keeps Task delegation read-only with the exact target and a direct rejection', async () => {
-  const user = userEvent.setup()
-  const onReject = vi.fn()
-  render(<OperationConfirmation title="确认委派" message="原始操作内容" busy={false} error={null}
-    delegation={{ ...common, kind: 'task', taskId: 'worker', taskName: '文档审阅' }}
-    onApprove={vi.fn()} onDismiss={vi.fn()} onReject={onReject} />)
-  expect(screen.getByText('Task', { selector: 'span' })).toBeVisible()
-  expect(screen.getByText('brief.md')).toBeVisible()
-  expect(screen.queryByRole('textbox')).toBeNull()
-  await user.click(screen.getByText('执行信息'))
-  expect(screen.getByText('文档审阅')).toBeVisible()
-  expect(screen.getByText('report')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '拒绝本次操作' }))
-  expect(onReject).toHaveBeenCalledOnce()
+  expect(request).toHaveValue('待核对')
+  expect(decisions).toEqual([])
+  await user.click(screen.getByRole('button', { name: '拒绝委派' }))
+  await user.type(screen.getByRole('textbox', { name: /拒绝原因/ }), '补充依据')
+  await user.click(screen.getByRole('button', { name: '确认拒绝' }))
+  expect(await screen.findByText('已拒绝本次操作。')).toBeVisible()
+  expect(decisions).toEqual([{ agentId: 'chief', runId: 'run', confirmationId: 'review-id', approved: false, feedback: '补充依据' }])
 })

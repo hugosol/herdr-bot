@@ -16,12 +16,12 @@ const launchId = 'scheduler-launch';
 const callId = 'scheduler:scheduler-launch';
 const requestText = 'Use the approved scheduler input.';
 
-async function fixture(t, version = 5) {
+async function fixture(t, version = 5, approvals = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'native-scheduler-reader-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const database = join(directory, 'data.sqlite');
   const stateDoc = defineDoc({ kind: 'durable-workflow.state', version: 1, scope: 'session', checkpointWhen: () => false,
-    initial: () => ({ deployment: { version }, calls: {}, roles: {}, approvals: {}, collections: {}, launches: {}, taskLaunches: {}, chiefReports: {} }) });
+    initial: () => ({ deployment: { version }, calls: {}, roles: {}, approvals, collections: {}, launches: {}, taskLaunches: {}, chiefReports: {} }) });
   const lifetime = defineTask({ name: 'durable-workflow.lifetime', version: 1, initial: () => ({ phase: 'start' }), phases: {
     start: (_task, runtime, ctx) => runtime.commit(() => ({ status: 'terminal', outcome: { status: 'completed', result: null } }), ctx),
   } });
@@ -64,6 +64,23 @@ for (const version of [4, 5]) test(`native v${version} map receipt can be read a
   assert.deepEqual(lookup(launchId), [{ agentId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2, launchId, receipt }]);
   assert.deepEqual(lookup('constructor'), [{ agentId: launchId, runId: 'reader-run', type: 'mapLaunchResult', commandId: 2,
     launchId: 'constructor', receipt: null }]);
+  assert.deepEqual(await readFile(database), before);
+});
+
+test('offline delegation receipts distinguish a refusal from an unconfirmed request without rewriting history', async t => {
+  const requestId = 'a'.repeat(32);
+  const confirmationId = 'approval:3';
+  const { database } = await fixture(t, 5, {
+    [confirmationId]: { tool: 'chief_delegate', status: 'refused', decision: { requestId, approved: false, feedback: 'Revise' } },
+  });
+  const before = await readFile(database);
+  const lookup = (id, request) => read('--delegation-receipt', database, { confirmationId: id, requestId: request, commandId: 4 })[0];
+  assert.deepEqual(lookup(confirmationId, requestId), { agentId: launchId, runId: 'reader-run', type: 'approvalAnswered',
+    commandId: 4, accepted: true, approved: false });
+  for (const reply of [lookup(confirmationId, 'b'.repeat(32)), lookup('approval:4', requestId)]) {
+    assert.equal(reply.accepted, false);
+    assert.equal(reply.error.code, 'launch-pending');
+  }
   assert.deepEqual(await readFile(database), before);
 });
 

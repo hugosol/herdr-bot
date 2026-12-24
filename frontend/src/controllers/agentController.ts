@@ -6,7 +6,8 @@
  * 发起请求返回后端拥有的生命周期，页面只轮询同一次发起，不把“请求已发出”或“启动已排队”当成成功。
  */
 
-import type { TaskSelection } from './taskController'
+import type { Task, TaskSelection } from './taskController'
+import type { MapLaunchInput, RunFileInput } from './workflowController'
 import type { MapFileInput } from './schedulerController'
 import { isMapTextInputs, type MapTextInputs } from './workflowController'
 
@@ -135,6 +136,7 @@ async function request<T>(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   valid: (value: unknown) => value is T,
+  uncertainOnServerError = false,
 ): Promise<AgentResult<T>> {
   let response: Response
   try {
@@ -153,6 +155,7 @@ async function request<T>(
   if (response.ok && valid(body)) {
     return { kind: 'ok', value: body }
   }
+  if (uncertainOnServerError && response.status >= 500) return { kind: 'unreachable' }
   if (!response.ok && isErrorBody(body)) {
     return { kind: 'rejected', code: body.code, message: body.message }
   }
@@ -273,11 +276,6 @@ export type ConsoleToolTarget = {
   agentId?: string
 }
 
-export type MapApprovalForm = {
-  inputs?: Pick<MapFileInput, 'id' | 'required' | 'description'>[]
-  parameters?: MapTextInputs
-}
-
 type WorkflowFiles = { id: string; path: string; dockId?: string }[]
 type DelegationSource = 'chief' | 'default'
 type DelegationInput = Pick<MapFileInput, 'id' | 'mode' | 'required' | 'description'> & {
@@ -306,11 +304,24 @@ export type ConsoleDelegation = {
   inputs: DelegationInput[]
 })
 
+export type DelegationSelection =
+  | (MapLaunchInput & { kind: 'map'; mapFile: string })
+  | (TaskSelection & {
+      kind: 'task'
+      taskId: string
+      expectedTask: Task
+      dock: string
+      userInput: string
+      quickTitle: string
+      skillArgs: string
+      fileInputs: RunFileInput[]
+      outputRule: { id: string }[]
+    })
+
 export type ConsoleConfirmation = {
   confirmationId: string
   title: string
   message: string
-  form?: MapApprovalForm
   delegation?: ConsoleDelegation
 } & ({ expiresAt: number; replaySafe?: never } | { expiresAt: null; replaySafe: true })
 
@@ -490,15 +501,7 @@ function isConsoleDelegation(value: unknown): value is ConsoleDelegation {
 function isConsoleConfirmation(value: unknown): value is ConsoleConfirmation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
-  if (item.delegation !== undefined && (!isConsoleDelegation(item.delegation) ||
-    (item.delegation.kind === 'map') !== (item.form !== undefined))) return false
-  if (item.form !== undefined) {
-    if (!item.form || typeof item.form !== 'object') return false
-    const form = item.form as Record<string, unknown>
-    if (form.parameters !== undefined && !isMapTextInputs(form.parameters)) return false
-    if (form.inputs !== undefined && (!Array.isArray(form.inputs) || !form.inputs.every(input => input && isString(input.id) &&
-      typeof input.required === 'boolean' && (input.description === undefined || isString(input.description))))) return false
-  }
+  if (item.delegation !== undefined && !isConsoleDelegation(item.delegation)) return false
   return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) && isString(item.message) &&
     (item.replaySafe === true ? item.expiresAt === null : item.replaySafe === undefined &&
       typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt))
@@ -653,9 +656,32 @@ export async function focusConsoleConversation(agent: Pick<ConsoleAgent, 'agentI
   return result.kind === 'rejected' && !CONSOLE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: MapTextInputs) {
+export async function delegationDecision(
+  agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, requestId: string,
+  approved: boolean, decision?: { selection: DelegationSelection } | { feedback: string },
+) {
+  const target = { agentId: agent.agentId, runId: agent.runId, confirmationId }
+  const url = `/api/workflow/launches/${encodeURIComponent(requestId)}`
+  const result = await request(
+    decision ? `${url}/commit` : `${url}?${new URLSearchParams(target)}`,
+    decision && jsonInit('POST', { ...target, approved, ...decision }),
+    (value): value is { kind: 'delegation'; requestId: string; confirmationId: string; approved: boolean } => {
+      if (!value || typeof value !== 'object') return false
+      const receipt = value as Record<string, unknown>
+      return receipt.kind === 'delegation' && receipt.requestId === requestId &&
+        receipt.confirmationId === confirmationId && receipt.approved === approved
+    },
+    true,
+  )
+  if (result.kind === 'rejected' && ['launch-unknown', 'launch-pending', 'console-approval-unconfirmed'].includes(result.code)) {
+    return { kind: 'unreachable' } as const
+  }
+  return result
+}
+
+export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean) {
   return request(consoleAgentUrl(agent.agentId) + '/confirm', jsonInit('POST', {
-    runId: agent.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
+    runId: agent.runId, confirmationId, approved,
   }),
     (value): value is { confirmationId: string; approved: boolean } => {
       if (!value || typeof value !== 'object') return false

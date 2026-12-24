@@ -89,27 +89,11 @@ pub(super) fn recover_metadata(runtime: &Runtime, storage: &Path, id: &str) -> R
 }
 
 fn read_receipt(runtime: &Runtime, storage: &Path, id: &str, run_id: &str, launch: &str) -> Result<MapReceipt, Failure> {
-    let config = runtime.config.as_ref().ok_or_else(|| FailureCode::StorageIncomplete.failure())?;
-    let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
-    check_cli(&runtime.cli)?;
-    let mut reader = WindowsOwnedRuntime::spawn(&executable, storage, &[runtime.cli.as_os_str(), OsStr::new("--map-launch")])
-        .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
-    let result = (|| {
-        let init = json!({"agentId":id,"runId":run_id,"database":storage.join(DATABASE),"launchId":launch,"commandId":1,"runtimeKind":RuntimeKind::Native});
-        let bytes = encode_command(&init).map_err(|_| FailureCode::InvalidProtocol.failure())?;
-        reader.stdin.take().expect("runtime stdin").write_all(&bytes).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
-        let stdout = reader.stdout.take().expect("runtime stdout");
-        let frame = read_frame(&mut BufReader::new(stdout), &mut Vec::new())?;
-        if frame.agent_id != id || frame.run_id != run_id { return Err(FailureCode::InvalidProtocol.failure()); }
-        match frame.event {
-            RuntimeEvent::MapLaunchResult { command_id: 1, launch_id, receipt: Some(receipt) } if launch_id == launch && receipt.matches(launch) => Ok(receipt),
-            RuntimeEvent::MapLaunchResult { .. } => Err(FailureCode::StorageIncomplete.failure()),
-            RuntimeEvent::Error { code } => Err(code.failure()),
-            _ => Err(FailureCode::InvalidProtocol.failure()),
-        }
-    })();
-    reader.release(EXIT_TIMEOUT).map_err(|error| FailureCode::ObservationFailed.io(error))?;
-    result
+    match read_receipt_event(runtime, storage, id, run_id, "--map-launch", json!({"launchId":launch}))? {
+        RuntimeEvent::MapLaunchResult { command_id: 1, launch_id, receipt: Some(receipt) } if launch_id == launch && receipt.matches(launch) => Ok(receipt),
+        RuntimeEvent::MapLaunchResult { .. } => Err(FailureCode::StorageIncomplete.failure()),
+        _ => Err(FailureCode::InvalidProtocol.failure()),
+    }
 }
 
 

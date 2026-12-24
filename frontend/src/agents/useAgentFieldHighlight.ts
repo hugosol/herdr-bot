@@ -4,8 +4,9 @@
 import { useEffect, type RefObject } from 'react'
 
 /** The shared controls render adjacent labels and inputs, not fixed-height rows. */
-export function useAgentFieldHighlight(body: RefObject<HTMLDivElement | null>) {
+export function useAgentFieldHighlight(body: RefObject<HTMLDivElement | null>, enabled: boolean) {
   useEffect(() => {
+    if (!enabled) return
     const panel = body.current!
     let active: HTMLElement | null = null
     let label: HTMLElement | null = null
@@ -67,5 +68,5 @@ export function useAgentFieldHighlight(body: RefObject<HTMLDivElement | null>) {
       panel.removeEventListener('focusin', focus)
       panel.removeEventListener('focusout', blur)
     }
-  }, [body])
+  }, [body, enabled])
 }

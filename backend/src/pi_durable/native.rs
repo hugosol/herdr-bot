@@ -91,8 +91,9 @@ enum Operation {
     NativeAwaitScript { parent: Parent },
     NativeChiefDefinitions { args: DefinitionSelection },
     NativePrepareDelegation { args: NativeArguments },
+    NativeReviewDelegation { args: NativeArguments, selection: Value, original: Value },
     NativeAuthorizeChief,
-    NativeLaunchTask { delegation_id: String, args: NativeArguments },
+    NativeLaunchTask { delegation_id: String, args: NativeArguments, review: Option<Value> },
     NativeReadChiefReport { id: String },
 }
 
@@ -388,6 +389,101 @@ fn same_claim(state: &AppState, root: &Agent, claim: &chief::Claim) -> Result<()
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DelegationTarget {
+    agent_id: String,
+    run_id: String,
+    confirmation_id: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DelegationDecision {
+    approved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feedback: Option<String>,
+}
+
+fn unknown_decision() -> RunError {
+    RunError::Conflict(json!({"code":"launch-unknown","message":"尚未确认委派决定是否已记录。请查询同一次请求。"}))
+}
+
+fn decision_error(error: WireError) -> RunError {
+    let code = error.code.as_deref().unwrap_or("launch-unknown");
+    let payload = json!({"code":code,"message":error.message});
+    match code {
+        "console-parameter-invalid" | "run-preflight-rejected" => RunError::Invalid(payload),
+        _ => RunError::Conflict(payload),
+    }
+}
+
+fn decision_receipt(
+    reply: super::ApprovalReply, request_id: &str, confirmation_id: &str, expected: Option<bool>,
+) -> Result<Value, RunError> {
+    if let Some(error) = reply.error { return Err(decision_error(error)); }
+    let Some(approved) = reply.approved.filter(|_| reply.accepted) else { return Err(unknown_decision()); };
+    if expected.is_some_and(|sent| sent != approved) {
+        return Err(RunError::Conflict(json!({"code":"launch-preview-stale","message":"该审批已记录不同的决定。"})));
+    }
+    Ok(json!({"kind":"delegation","requestId":request_id,"confirmationId":confirmation_id,"approved":approved}))
+}
+
+fn stored_decision(runtime: &super::Runtime, request_id: &str, target: &DelegationTarget) -> Result<Value, RunError> {
+    let config = runtime.config.as_ref().ok_or_else(unknown_decision)?;
+    let storage = config.data_directory.join(&target.agent_id);
+    let stored = super::history::load_stored(runtime, &storage, &target.agent_id).map_err(|_| unknown_decision())?;
+    if !stored.is_some_and(|agent| agent.purpose == Some(RuntimePurpose::Chief) && agent.runtime_kind == RuntimeKind::Native) {
+        return Err(unknown_decision());
+    }
+    let request = json!({"confirmationId":target.confirmation_id,"requestId":request_id});
+    match super::read_receipt_event(runtime, &storage, &target.agent_id, &target.run_id, "--delegation-receipt", request) {
+        Ok(super::RuntimeEvent::ApprovalAnswered { command_id: 1, reply }) => decision_receipt(reply, request_id, &target.confirmation_id, None),
+        _ => Err(unknown_decision()),
+    }
+}
+
+pub(crate) async fn delegation(
+    state: &AppState, request_id: String, target: DelegationTarget, decision: Option<DelegationDecision>,
+) -> Result<Value, RunError> {
+    if !super::history::valid_id(&request_id) || !super::history::valid_id(&target.agent_id)
+        || target.run_id.is_empty() || target.confirmation_id.trim().is_empty() || target.confirmation_id.len() > 128 {
+        return Err(RunError::Invalid(json!({"code":"console-parameter-invalid","message":"委派请求或审批标识无效。"})));
+    }
+    let root = state.pi_durable.get(&target.agent_id)
+        .filter(|agent| agent.runtime_kind == RuntimeKind::Native && agent.purpose == Some(RuntimePurpose::Chief));
+    let confirmation_id = &target.confirmation_id;
+    let reply = if let Some(decision) = &decision {
+        let valid = if decision.approved {
+            decision.selection.as_ref().is_some_and(Value::is_object) && decision.feedback.is_none()
+        } else {
+            decision.selection.is_none()
+        };
+        if !valid {
+            return Err(RunError::Invalid(json!({"code":"console-parameter-invalid","message":"批准须提供发起配置，拒绝时只能填写反馈。"})));
+        }
+        let root = root.ok_or_else(|| decision_error(chief_error(chief::Error::NotCurrent)))?;
+        if root.run_id != target.run_id {
+            return Err(RunError::Conflict(json!({"code":"console-run-mismatch","message":"该操作不属于此 Agent 的运行实例。"})));
+        }
+        let _membership = state.chief.membership.lock().await;
+        qualify_chief(state, &root).map_err(decision_error)?;
+        root.request_approval(|command_id| super::Command::DelegationDecision {
+            command_id, confirmation_id, request_id: &request_id, decision,
+        }).await
+    } else if let Some(root) = root.filter(|agent| agent.ready() && agent.run_id == target.run_id) {
+        root.request_approval(|command_id| super::Command::DelegationReceipt {
+            command_id, confirmation_id, request_id: &request_id,
+        }).await
+    } else {
+        let runtime = Arc::clone(&state.pi_durable);
+        return tokio::task::spawn_blocking(move || stored_decision(&runtime, &request_id, &target)).await.map_err(|_| unknown_decision())?;
+    };
+    decision_receipt(reply.map_err(|_| unknown_decision())?, &request_id, confirmation_id, decision.map(|d| d.approved))
+}
+
 fn delegation_error(error: chief_delegation::Error) -> WireError {
     use chief_delegation::Error;
     match error {
@@ -403,7 +499,8 @@ fn delegation_error(error: chief_delegation::Error) -> WireError {
             let rejection = WireError::new("run-preflight-rejected", error.message());
             WireError { issues: Some(error.into_payload()["issues"].take()), ..rejection }
         }
-        Error::NotFound | Error::Stale(_) => unreachable!("ordinary delegation outcome in native Task operation"),
+        Error::Stale(_) => WireError::new("launch-preview-stale", "委派配置已变化，请重新确认。"),
+        Error::NotFound => WireError::new("delegation-not-found", "未找到此委派。"),
     }
 }
 
@@ -473,16 +570,22 @@ async fn operation(state: &AppState, root: &Agent, conversation_id: u64, request
             same_claim(state, root, &claim)?;
             Ok(plan)
         }
+        Operation::NativeReviewDelegation { args, selection, original } => {
+            let claim = qualify_chief(state, root)?;
+            let plan = chief_delegation::review_native(state, &root.id, args, selection, original).await.map_err(delegation_error)?;
+            same_claim(state, root, &claim)?;
+            Ok(plan)
+        }
         Operation::NativeAuthorizeChief => {
             qualify_chief(state, root)?;
             Ok(Value::Null)
         }
-        Operation::NativeLaunchTask { delegation_id, args } => {
+        Operation::NativeLaunchTask { delegation_id, args, review } => {
             let claim = qualify_chief(state, root)?;
             if delegation_id.trim().is_empty() || delegation_id.len() > 128 { return Err(WireError::invalid("Invalid delegation ID")); }
             let id = format!("native-task-{}", identity(&(&root.id, delegation_id)));
             let digest = identity(&args);
-            let receipt = chief_delegation::launch_native_task(state.clone(), &root.id, &claim.claim_id, id, digest, args).await.map_err(delegation_error)?;
+            let receipt = chief_delegation::launch_native_task(state.clone(), &root.id, &claim.claim_id, id, digest, args, review).await.map_err(delegation_error)?;
             Ok(json!(receipt))
         }
         Operation::NativeReadChiefReport { id } => {

@@ -122,7 +122,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${
     const launched = await launchResponse
     expect(launched.ok(), await launched.text()).toBe(true)
     const identity = await launched.json()
-    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    await page.getByRole('button', { name: '确认发起', exact: true }).click()
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
     expect(server.herdrCalls().find(call => call.kind === 'agent_start')).toMatchObject({ agent_kind: harness, args: expect.arrayContaining([entrypoint]) })
     let nodeAgentId = ''

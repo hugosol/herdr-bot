@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeDelegationPlan, observeNativeWorkflow, projectConversationPhase } from './native-projection.mjs';
+import { nativeDelegationPlan, observeNativeWorkflow, projectConversationPhase, reviewedDelegationPlan } from './native-projection.mjs';
 
 async function project(snapshot, pending = []) {
   const delivered = Promise.withResolvers();
@@ -209,7 +209,7 @@ test('projects each dispatched node execution as a fact, including launches with
   assert.deepEqual(received.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
 });
 
-test('serialized chief previews restore only public delegation data without changing the editable form', async () => {
+test('serialized chief previews restore public delegation inputs without a second Map form', async () => {
   const title = '确认 Bot 委派启动';
   const message = 'Original technical preview\n{"not":"the source of display fields"}';
   const common = { dockId: 'work', dockSource: 'chief', cwd: '/work', userInput: 'Quoted "brief"\n  ', materials: [], outputRule: [] };
@@ -244,12 +244,22 @@ test('serialized chief previews restore only public delegation data without chan
   assert.deepEqual(frame.confirmations, [
     { confirmationId: 'task', expiresAt: null, replaySafe: true, title, message, delegation: task },
     { confirmationId: 'map', expiresAt: null, replaySafe: true, title, message,
-      form: { inputs: [inputs[0], inputs[3]], parameters },
       delegation: { ...map, files, parameters, inputs: [
         { ...inputs[0], default: { text: 'Overridden' } }, { ...inputs[1], default: { path: 'fallback.txt', dockId: 'fallback' } },
         inputs[2], { ...inputs[3], default: { text: '' } },
       ] } },
   ]);
+});
+
+test('review results show adopted Map inputs and Task options without exposing private source definitions', () => {
+  const files = [{ id: 'brief', path: '/operator/edited.txt' }];
+  const map = reviewedDelegationPlan({ kind: 'map', instructions: 'Private manager prompt', parameters: { topic: '' }, files,
+    delegation: { mapFile: 'build.json', managerTaskId: 'chosen', userInput: '', materials: [{ path: 'proposal.txt' }] } });
+  assert.deepEqual(map.adopted, { mapFile: 'build.json', managerTaskId: 'chosen', userInput: '', files, parameters: { topic: '' } });
+  const task = reviewedDelegationPlan({ kind: 'task', delegation: { taskId: 'worker', model: 'provider/new', suite: null,
+    skill: 'inspect', skillArgs: 'edited', files, outputRule: [{ id: 'edited' }], expectedTask: { prompt: 'Private Task prompt' } } });
+  assert.deepEqual(task.adopted, { taskId: 'worker', model: 'provider/new', suite: null, skill: 'inspect', skillArgs: 'edited',
+    files, outputRule: [{ id: 'edited' }] });
 });
 
 test('chief Manager names follow the approved invocation, not its Task, siblings or a changed Map target', async () => {
