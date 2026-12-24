@@ -218,8 +218,8 @@ export function SuitesPanel({ active }: { active: boolean }) {
               </header>
               {feedbackNode}
               {!identity && fields?.harness === 'pi' && <label className="suite-mode">
-                <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.7">
-                  <path d="M8 3H2v18h6M16 3h6v18h-6M6 8l4 4-4 4m6 0h6" />
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+                  <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
                 </svg>
                 <span>Codemode only</span>
                 <input type="checkbox" role="switch"

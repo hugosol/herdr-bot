@@ -33,7 +33,7 @@
 .suite-mode {
   --suite-tone: var(--nier-muted);
   --track: #807f79;
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 12px;
   margin-bottom: 14px; padding: 12px 18px; color: var(--suite-tone); background: var(--nier-surface);
   border: 1px solid var(--nier-line); border-left: 4px solid var(--track); font-size: 16px; font-weight: 600; cursor: pointer;
 }
