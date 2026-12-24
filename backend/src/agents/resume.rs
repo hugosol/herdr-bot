@@ -2,7 +2,7 @@
 use super::{Error, history::{HistorySelection, LaunchOptions, LaunchOrigin, RecordSelector}, startup::RestoreEnvironment};
 use serde_json::Value;
 use serde_json::json;
-use crate::{AppState, herdr::HerdrError, tasks::{Task, TaskError}};
+use crate::{AppState, agent_host::HostError, tasks::{Task, TaskError}};
 use std::{borrow::Cow, path::Path, sync::{Arc, Mutex}};
 
 type SourceTask = Option<Result<Task, TaskError>>;
@@ -69,7 +69,7 @@ struct SelectedEnvironment {
 
 struct PlannedEnvironment {
     selected: Option<SelectedEnvironment>,
-    connect_bot_entrypoint: String,
+    connect_argo_entrypoint: String,
     chief: bool,
 }
 
@@ -87,9 +87,9 @@ impl PlannedEnvironment {
                 let thinking = options.map(|options| options.trigger.thinking.as_str()).filter(|value| *value != "default");
                 super::agent_args(&env, model, thinking)
             }
-            None => vec!["--extension".into(), self.connect_bot_entrypoint.clone()],
+            None => vec!["--extension".into(), self.connect_argo_entrypoint.clone()],
         };
-        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_bot_entrypoint: self.connect_bot_entrypoint })
+        Ok(RestoreEnvironment { business, chief: self.chief, args, connect_argo_entrypoint: self.connect_argo_entrypoint })
     }
 }
 
@@ -144,14 +144,14 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
 enum SavedFileError<'a> {
     Missing(&'a str),
     Mismatch,
-    Unreadable(HerdrError),
+    Unreadable(HostError),
 }
 
 async fn verified_saved_file<'a>(selected: &'a HistorySelection, kind: &str) -> Result<Option<(&'a str, String)>, SavedFileError<'a>> {
     let Some(file) = selected.session_file.as_deref().or(selected.startup_identity_path.as_deref())
         .or_else(|| std::path::Path::new(&selected.session_id).is_absolute().then_some(selected.session_id.as_str()))
         else { return Ok(None); };
-    match crate::herdr::read_existing_native(file, kind).await {
+    match crate::agent_host::read_existing_native(file, kind).await {
         Ok(Some(native)) if native.session_id == selected.session_id => Ok(Some((file, native.cwd))),
         Ok(Some(_)) => Err(SavedFileError::Mismatch),
         Ok(None) => Err(SavedFileError::Missing(file)),
@@ -260,7 +260,7 @@ async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelect
 }
 
 async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {
-    use crate::herdr::herdr_host::StartError;
+    use crate::agent_host::host::StartError;
     use super::startup::{self, Destination, RestoreError, RestoreFailure};
     let mut feedback = degradation::Feedback::default();
     let id = selected.session_id.as_str();
@@ -299,7 +299,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
         // entrypoint restore the selected runtime directory before Suite hooks.
         let args = &mut environment.args;
         if let Some(index) = args.windows(2).position(|pair| pair[0] == "--extension"
-            && crate::docks::same_path(&pair[1], &environment.connect_bot_entrypoint)) {
+            && crate::docks::same_path(&pair[1], &environment.connect_argo_entrypoint)) {
             args[..index + 2].rotate_right(2);
         }
         args.push(format!("--cwd={cwd}"));
@@ -307,7 +307,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let name = &selected.display_title;
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.agent_id, false).map_err(Error::Chief)?; }
-    let restored_agent = match startup::restore(state.herdr.agent_host(), &state.launches,
+    let restored_agent = match startup::restore(state.agent_host.launcher(), &state.launches,
         Destination { cwd: Some(cwd), title: name, kind }, &selected.agent_id, id, load, environment).await
     {
         Ok(restored_agent) => restored_agent,
@@ -321,7 +321,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
                 RestoreFailure::Focus(error) => ("focus", error),
             };
             let uncertain = effect == super::HarnessStartOutcome::Unknown
-                || matches!(error, HerdrError::Timeout(_)) && stage != "focus"
+                || matches!(error, HostError::Timeout(_)) && stage != "focus"
                 || stage == "start" && effect == super::HarnessStartOutcome::Started;
             if uncertain {
                 return feedback.unconfirmed(stage, &error);
@@ -335,7 +335,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     feedback.start = Some(super::HarnessStartOutcome::Started);
     let actual_cwd = &restored_agent.actual_cwd;
     let message = feedback.restored_message(actual_cwd, fallback);
-    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_agent.target.is_some() { "focused" } else { "confirmed" },"matchCount":0,"actualCwd":actual_cwd,
+    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_agent.focused { "focused" } else { "confirmed" },"matchCount":0,"actualCwd":actual_cwd,
         "agentId":selected.agent_id,"sessionId":restored_agent.session_id,"sessionFile":restored_agent.session_file,
         "requestedSessionId":id,"message":message})))
 }
@@ -379,12 +379,12 @@ mod degradation {
 
         fn fallback_environment(&mut self, notice: &'static str, reason: String, harness: Harness, associated_scope: Option<ExtensionScope>, entrypoint: &str) -> PlannedEnvironment {
             self.record("extensions", reason,
-                "保持 harness 原生默认扩展发现，并显式加载必需的 connect-bot；不装配来源 Task 的其他扩展或 Suite 资源。".into(),
+                "保持 harness 原生默认扩展发现，并显式加载必需的 connect-argo；不装配来源 Task 的其他扩展或 Suite 资源。".into(),
                 Some(Notice::DefaultEnvironment(notice)));
             for id in associated_scope.into_iter().flat_map(|scope| scope.required_ids(harness)) {
                 self.record("extension", format!("当前恢复未装配角色扩展「{id}」。"), "使用默认环境，不装配此角色扩展。".into(), None);
             }
-            PlannedEnvironment { selected: None, chief: false, connect_bot_entrypoint: entrypoint.to_owned() }
+            PlannedEnvironment { selected: None, chief: false, connect_argo_entrypoint: entrypoint.to_owned() }
         }
 
         pub(super) async fn environment_args(&mut self, state: &AppState, selected: EnvironmentSelection<'_>, kind: &str, source: &SourceTask) -> EnvironmentPlan {
@@ -392,10 +392,10 @@ mod degradation {
             if selected.launch_options.as_ref().is_some_and(|options| options.harness != harness) {
                 return Err(("launch-harness-mismatch", "发起时的 harness 类型与所选历史不一致；尚未恢复。".into()));
             }
-            let catalog = state.tasks.catalog().map_err(|error| ("connect-bot-unavailable", error.message()))?;
-            let connect = catalog.connect_bot(harness).map_err(|error| ("connect-bot-unavailable", error.message()))?;
-            connect.check_entrypoint().map_err(|error| ("connect-bot-unavailable", error))?;
-            let entrypoint = connect.entrypoint.to_str().ok_or(("connect-bot-unavailable", "connect-bot 入口不是 UTF-8 路径。".to_owned()))?;
+            let catalog = state.tasks.catalog().map_err(|error| ("connect-argo-unavailable", error.message()))?;
+            let connect = catalog.connect_argo(harness).map_err(|error| ("connect-argo-unavailable", error.message()))?;
+            connect.check_entrypoint().map_err(|error| ("connect-argo-unavailable", error))?;
+            let entrypoint = connect.entrypoint.to_str().ok_or(("connect-argo-unavailable", "connect-argo 入口不是 UTF-8 路径。".to_owned()))?;
             if matches!(source, Some(Ok(task)) if task.harness != harness) {
                 return Err(("task-harness-mismatch", "来源 Task 的 harness 类型与所选历史不一致；尚未恢复。".into()));
             }
@@ -483,14 +483,14 @@ mod degradation {
                 (suite, ExecutionRole::from(task.task_type))
             };
             let scope = associated_scope.unwrap_or_else(|| role.into());
-            let env = self.environment(&catalog, harness, scope, &state.herdr);
+            let env = self.environment(&catalog, harness, scope, &state.agent_host);
             Ok(PlannedEnvironment {
                 selected: Some(SelectedEnvironment { harness, suite, env }),
-                chief: false, connect_bot_entrypoint: entrypoint.to_owned(),
+                chief: false, connect_argo_entrypoint: entrypoint.to_owned(),
             })
         }
 
-        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, harness: Harness, scope: ExtensionScope, herdr: &crate::herdr::HerdrClient) -> crate::tasks::catalog::ResolvedEnvConfig {
+        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, harness: Harness, scope: ExtensionScope, host: &crate::agent_host::HostClient) -> crate::tasks::catalog::ResolvedEnvConfig {
             use crate::tasks::catalog::{ExtensionKind, ResolvedEnvConfig};
             for id in scope.required_ids(harness) {
                 if !catalog.extensions.iter().any(|extension| extension.id == id) {
@@ -503,8 +503,8 @@ mod degradation {
                     .filter(|extension| extension.applies_to(harness, scope) && extension.kind == ExtensionKind::Fixed)
                     .cloned().collect(),
             };
-            crate::herdr::native_status::select_host(herdr, &mut env);
-            env.extensions.retain_mut(|extension| extension.is_connect_bot() || match extension.check_entrypoint() {
+            crate::agent_host::native_status::select_host(host, &mut env);
+            env.extensions.retain_mut(|extension| extension.is_connect_argo() || match extension.check_entrypoint() {
                 Ok(()) => true,
                 Err(reason) => {
                     self.skip_extension(std::mem::take(&mut extension.label), reason);
@@ -570,9 +570,9 @@ mod degradation {
             value
         }
 
-        pub(super) fn unconfirmed(&self, stage: &str, error: &HerdrError) -> Result<Value, Error> {
+        pub(super) fn unconfirmed(&self, stage: &str, error: &HostError) -> Result<Value, Error> {
             Err(Error::ResumeFailure(self.response(json!({"outcome":"unconfirmed","stage":stage,"code":"restore-unconfirmed",
-                "admissionTimedOut":matches!(error, HerdrError::Timeout(crate::herdr::launch::ADMISSION_WAIT)),
+                "admissionTimedOut":matches!(error, HostError::Timeout(crate::agent_host::launch::ADMISSION_WAIT)),
                 "detail":error.message(),"message":UNCONFIRMED,
                 "progress":{"startSubmitted":self.start != Some(crate::agents::HarnessStartOutcome::NotStarted),"conversationConfirmed":false,"focused":false},
             }))))
@@ -598,13 +598,13 @@ mod degradation {
                 (_, "execution-association-invalid" | "agent-role-conflict") => "恢复失败，会话角色与执行记录不一致。".into(),
                 (_, "launch-harness-mismatch") => "恢复失败，会话的 Harness 类型与发起记录不一致。".into(),
                 (_, "task-harness-mismatch") => "恢复失败，会话的 Harness 类型与来源 Task 不一致。".into(),
-                ("settings", "connect-bot-unavailable") => format!("恢复失败，connect-bot 不可用。{detail}").into(),
+                ("settings", "connect-argo-unavailable") => format!("恢复失败，connect-argo 不可用。{detail}").into(),
                 ("settings", _) => format!("恢复失败，Suite 不可用。{detail}").into(),
                 ("cwd", _) => format!("恢复失败，无法确定可用的工作目录。{detail}。").into(),
                 ("workspace", _) => format!("恢复失败，{detail}").into(),
                 ("tab", _) => "恢复失败，无法创建终端。".into(),
                 ("start", _) if self.start == Some(crate::agents::HarnessStartOutcome::Started) =>
-                    "harness 已启动但未就绪。请检查终端和 connect-bot 扩展，避免重复启动。".into(),
+                    "harness 已启动但未就绪。请检查终端和 connect-argo 扩展，避免重复启动。".into(),
                 ("start", _) => "恢复失败，无法启动 Harness。".into(),
                 ("confirm", "native-session-mismatch") => "恢复失败，实际会话与所选记录不一致。".into(),
                 _ => "恢复失败，无法验证实际会话。".into(),

@@ -16,11 +16,10 @@ function samePreview(left?: ScriptOutputObservation, right?: ScriptOutputObserva
 const Reads = createContext<ReadonlyMap<string, PreviewRead>>(emptyPreviewReads)
 const WatchNode = createContext<((id: string) => () => void) | undefined>(undefined)
 
-export function ScriptPreviews({ agentId, tools, active, historical = false, nodesVisible = false, children }: {
+export function ScriptPreviews({ agentId, tools, active, nodesVisible = false, children }: {
   agentId: string
   tools?: ConsoleTool[]
   active: boolean
-  historical?: boolean
   nodesVisible?: boolean
   children: ReactNode
 }) {
@@ -37,13 +36,13 @@ export function ScriptPreviews({ agentId, tools, active, historical = false, nod
   const attempts = useMemo(() => {
     const pending = new Map<string, boolean>()
     for (const tool of tools ?? []) {
-      if (tool.dispatchAttempt) pending.set(tool.dispatchAttempt.attemptId, !historical && tool.status !== 'done')
+      if (tool.dispatchAttempt) pending.set(tool.dispatchAttempt.attemptId, tool.status !== 'done')
     }
     if (nodesVisible) {
       for (const id of expanded) if (!pending.has(id)) pending.set(id, false)
     }
     return JSON.stringify([...pending])
-  }, [tools, historical, expanded, nodesVisible])
+  }, [tools, expanded, nodesVisible])
   const reads = useScriptOutputPreviews(agentId, attempts, active)
   return <WatchNode.Provider value={watch}><Reads.Provider value={reads}>{children}</Reads.Provider></WatchNode.Provider>
 }

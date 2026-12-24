@@ -1,6 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { WorkflowMap } from '../../controllers/schedulerController'
 import { orderedMapNodeIds } from './mapNodeOrder'
+import { NodePolicyIcons, NodePolicyLegend, nodePolicyLabel } from './NodePolicyIcons'
 import './map-graph.css'
 
 // Every node is included, even if it has no edges. Shared display ordering puts
@@ -9,7 +10,7 @@ function positions(map: WorkflowMap, nodeHeight: number) {
   const levels = new Map<string, number>()
   const rows = new Map<number, number>()
   return orderedMapNodeIds(map).map((id) => {
-    const column = map.nodes[id].blocked_by.reduce((level, parent) => Math.max(level, levels.get(parent)! + 1), 0)
+    const column = map.nodes[id].blocked_by.reduce((level, parent) => Math.max(level, (levels.get(parent) ?? -1) + 1), 0)
     levels.set(id, column)
     const row = rows.get(column) ?? 0
     rows.set(column, row + 1)
@@ -53,7 +54,9 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
     if (!viewport) return
     const measure = () => {
       const { width: measuredWidth, height: measuredHeight } = viewport.getBoundingClientRect()
-      if (measuredWidth > 0 && measuredHeight > 0) setSize({ width: measuredWidth, height: measuredHeight })
+      if (measuredWidth <= 0 || measuredHeight <= 0) return
+      setSize(previous => previous.width === measuredWidth && previous.height === measuredHeight
+        ? previous : { width: measuredWidth, height: measuredHeight })
     }
     measure()
     if (typeof ResizeObserver === 'undefined') {
@@ -66,9 +69,10 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
   }, [nodes.length === 0])
 
   // A new Map starts fitted. Resizing also restores an overview without moving focus.
-  useLayoutEffect(() => {
+  const fit = useCallback(() => {
     setView(constrain({ scale: fitScale, x: 0, y: 0 }, size, width, height))
-  }, [nodes, size, fitScale, width, height])
+  }, [size, fitScale, width, height])
+  useLayoutEffect(fit, [nodes, fit])
 
   const revealNode = useCallback((id: string) => {
     const node = byId.get(id)
@@ -93,7 +97,21 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
 
   if (nodes.length === 0) return <p className="scheduler-graph-empty">此 Map 没有 node。</p>
 
+  function zoom(factor: number) {
+    const scale = Math.max(fitScale, Math.min(2, view.scale * factor))
+    const ratio = scale / view.scale
+    setView(constrain({ scale, x: size.width / 2 + (view.x - size.width / 2) * ratio,
+      y: size.height / 2 + (view.y - size.height / 2) * ratio }, size, width, height))
+  }
+
   return <div className="scheduler-graph">
+    <div className="scheduler-graph-controls">
+      <NodePolicyLegend />
+      <button type="button" aria-label="缩小依赖图" disabled={view.scale <= fitScale} onClick={() => zoom(0.8)}>−</button>
+      <span>{Math.round(view.scale * 100)}%</span>
+      <button type="button" aria-label="放大依赖图" disabled={view.scale >= 2} onClick={() => zoom(1.25)}>+</button>
+      <button type="button" onClick={fit}>适应画布</button>
+    </div>
     <div className="scheduler-graph-viewport" ref={viewportRef} data-dragging={dragging || undefined}>
       <svg viewBox={`0 0 ${size.width} ${size.height}`} role="group" aria-label="Map 依赖图"
         onPointerDown={(event) => {
@@ -124,28 +142,33 @@ export function MapGraph({ map, selectedId, onSelect, botProblems = {} }: {
         </marker></defs>
         <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
           {nodes.flatMap((target) => map.nodes[target.id].blocked_by.map((sourceId, index) => {
-            const source = byId.get(sourceId)!
+            const source = byId.get(sourceId)
+            if (!source) return null
             const x1 = source.x + nodeWidth, y1 = source.y + nodeHeight / 2, x2 = target.x, y2 = target.y + nodeHeight / 2
             const middle = (x1 + x2) / 2
             const related = sourceId === selectedId || target.id === selectedId
             return <path key={`${target.id}-${index}`} role="img" aria-label={`${sourceId} → ${target.id}`}
               className={`scheduler-graph-edge${related ? ' scheduler-graph-edge-related' : ''}`}
-              d={`M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`}
+              d={source.x < target.x
+                ? `M ${x1} ${y1} C ${middle} ${y1}, ${middle} ${y2}, ${x2} ${y2}`
+                : `M ${x1} ${y1} h 16 V ${target.y - 16} H ${x2 - 16} V ${y2} h 16`}
               markerEnd={`url(#${markerId})`} />
           }))}
           {nodes.map(({ id, x, y }) => <foreignObject key={id} x={x} y={y} width={nodeWidth} height={nodeHeight}>
-            <button type="button" className={`scheduler-node${prerequisites.has(id) || successors.has(id) ? ' scheduler-node-related' : ''}`}
+            <button type="button" className={`work-option scheduler-node${prerequisites.has(id) || successors.has(id) ? ' scheduler-node-related' : ''}`}
               aria-pressed={selectedId === id} aria-label={`${map.nodes[id].title} ${id}`}
-              data-end-node={String(map.nodes[id].end_node ?? false)} data-approval-mode={map.nodes[id].end_node ? undefined : map.nodes[id].auto_approved === false ? 'manual' : 'auto'}
+              aria-description={nodePolicyLabel(map.nodes[id])}
               onFocus={() => revealNode(id)} onClick={() => onSelect(id)}>
-              {!map.nodes[id].end_node && map.nodes[id].auto_approved === false && <svg className="scheduler-node-shape" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
-                <polygon points="7,1 93,1 99,13 99,87 93,99 7,99 1,87 1,13" vectorEffect="non-scaling-stroke" />
-              </svg>}
-              <strong title={map.nodes[id].title}>{map.nodes[id].title}</strong><span className="scheduler-node-id-label" title={id}>{id}</span>
-              {map.nodes[id].end_node && <small className="scheduler-node-relation">结束节点 · 交给用户</small>}
-              {prerequisites.has(id) && <small className="scheduler-node-relation">直接前置</small>}
-              {successors.has(id) && <small className="scheduler-node-relation">直接后继</small>}
-              {botProblems[id] && <small className="scheduler-node-problem">{botProblems[id]}</small>}
+              <strong title={map.nodes[id].title}>{map.nodes[id].title}</strong>
+              <span className="scheduler-node-notes">
+                {prerequisites.has(id) && <small className="scheduler-node-relation">直接前置</small>}
+                {successors.has(id) && <small className="scheduler-node-relation">直接后继</small>}
+                {botProblems[id] && <small className="scheduler-node-problem" title={botProblems[id]}>{botProblems[id]}</small>}
+              </span>
+              <span className="scheduler-node-footer">
+                <span className="scheduler-node-id-label" title={id}>{id}</span>
+                <NodePolicyIcons node={map.nodes[id]} />
+              </span>
             </button>
           </foreignObject>)}
         </g>

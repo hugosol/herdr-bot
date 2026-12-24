@@ -1,35 +1,64 @@
 .config-panel {
-  --config-rule: 1px solid color-mix(in srgb, var(--nier-control) 50%, var(--nier-raised));
+  --config-rule: 1px solid color-mix(in srgb, var(--nier-control) 60%, var(--nier-raised));
   --config-pad: 16px;
   --config-gap: 16px;
   gap: var(--config-gap);
 }
 .config-panel .inspector-heading h1 { font-size: 24px; letter-spacing: .04em; text-shadow: none; }
 .config-panel .nier-title-letter { animation: none; }
+.config-panel .inspector-meta { flex: none; margin-left: auto; font-size: 13px; }
 .config-panel .inspector-meta strong { color: var(--nier-negative); }
-.config-panel__snapshot { margin: -8px 0 0; color: var(--nier-muted); }
-.config-panel .inspector-sheet { border: var(--config-rule); }
-.config-panel .inspector-bar { border-bottom: 0; min-height: 56px; font-size: 16px; }
-.config-panel .inspector-bar h2 { margin: 0; font: inherit; }
-.config-panel .inspector-bar > span { color: var(--nier-muted); font-size: 14px; font-weight: 400; }
-.config-panel .inspector-bar .nier-button { margin-left: auto; }
+.config-panel__snapshot { margin: -8px 0 0; color: var(--nier-muted); font-size: 13px; }
+.config-panel .inspector-sheet { border: var(--config-rule); border-top: 2px solid var(--nier-border); }
+.config-panel .inspector-bar, .config-panel :is(.environment-group, .config-browser) > summary {
+  min-height: 56px;
+  padding: 6px var(--config-pad);
+  gap: 6px 10px;
+  background: var(--nier-surface);
+  border-bottom: var(--config-rule);
+  font-size: 16px;
+}
+.config-panel .inspector-bar h2 { display: flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font: inherit; }
+.config-icon { flex: none; vertical-align: middle; }
+.inspector-bar h2 .config-icon, .environment-group > summary .config-icon--suite, .config-icon--file { width: 19px; height: 19px; }
+.config-icon--running { animation: config-spin .8s linear infinite; }
+@keyframes config-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .config-icon--running { animation: none; } }
+.config-panel .nier-button { gap: 6px; }
+.config-panel .nier-button[data-variant='quiet'] { padding-inline: 8px; font-size: 13px; }
+.config-panel .config-filter[aria-pressed='true'] { background: var(--nier-muted); color: var(--nier-raised); }
+.config-panel .config-bulk { color: var(--nier-info); }
 .config-panel code { font: 14px/1.5 var(--nier-code-font); }
 .config-panel summary {
+  display: flex;
   box-sizing: border-box;
   min-height: 44px;
-  align-content: center;
+  align-items: center;
+  gap: 8px;
   padding: 8px var(--config-pad);
   font-weight: 600;
   cursor: pointer;
+  list-style: none;
+  transition: background-color var(--nier-motion);
 }
-.config-panel summary::marker { color: var(--nier-muted); font-size: 12px; }
-.config-panel summary:active { background: var(--nier-surface); }
+.config-panel summary::-webkit-details-marker { display: none; }
+.config-panel summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.config-panel details[open] > summary::before { transform: rotate(45deg); }
 .config-panel summary:not(.config-detail > summary) > span {
-  margin-left: 6px;
   color: var(--nier-muted);
-  font: 400 13px/1.5 "Segoe UI", sans-serif;
+  font: 400 13px/1.5 'Segoe UI', sans-serif;
   font-variant-numeric: tabular-nums;
 }
+.config-panel summary:active { background: var(--nier-control); }
 /* Two inspection panes share the canvas: 5/12 + 7/12 of (width - 16px), plus one gutter. */
 .config-columns { display: grid; align-items: start; gap: var(--config-gap); grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1060px) {
@@ -38,15 +67,17 @@
     max-height: clamp(480px, 60dvh, 820px);
     overflow: auto;
     scroll-padding-top: 64px;
+    scrollbar-color: var(--nier-line) var(--nier-surface);
+    scrollbar-width: thin;
   }
   .config-columns .inspector-bar { position: sticky; top: 0; z-index: 1; }
   .config-diagnostics [data-kind='required'] ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
   .config-diagnostics [data-kind='required'] li:nth-child(2) { border-top: none; }
 }
-.config-list, .environment-group, .config-diagnostics > details + details { border-top: var(--config-rule); }
+.config-list, .config-diagnostics > details + details { border-top: var(--config-rule); }
 .config-list { position: relative; padding-bottom: 4px; }
-.config-list > .nier-button { position: absolute; right: 4px; top: 0; color: var(--nier-info); }
-.config-list > details > summary { padding-right: 100px; }
+.config-list > .nier-button { position: absolute; right: 4px; top: 0; }
+.config-list > details > summary { padding-right: 108px; }
 .config-branch > summary { min-height: 36px; padding-block: 6px; font-family: var(--nier-code-font); }
 .config-list > details > .config-branch, .config-list > details > .config-sources { padding: 0 var(--config-pad) 6px; }
 .config-list > details > .config-branch > summary, .config-sources summary { padding-inline: 0; }
@@ -54,60 +85,76 @@
 .config-detail > summary {
   display: grid;
   grid-template-columns: 10px minmax(0, 1fr) auto;
-  align-items: center;
   gap: 4px 10px;
-  padding: 8px 0 8px 16px;
+  padding: 8px 6px 8px 16px;
   font-weight: 400;
-  list-style: none;
 }
-.config-detail > summary::-webkit-details-marker { display: none; }
-.config-detail > summary::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--nier-muted);
-  border-bottom: 1.5px solid var(--nier-muted);
-  transform: rotate(-45deg);
-}
-.config-detail[open] > summary::before { transform: rotate(45deg); }
+.config-detail[open] > summary { background: var(--nier-surface); }
 .config-detail[open] .config-name code { font-weight: 600; }
 .config-name, .config-legend > span, .environment-method { display: flex; align-items: center; gap: 4px; }
 .config-name, .config-name code { min-width: 0; }
 .config-required { color: var(--nier-info); font: 700 15px/1 var(--nier-code-font); }
 .environment-method { flex: none; color: var(--nier-muted); }
 .config-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px var(--config-pad); border-top: var(--config-rule); color: var(--nier-muted); font-size: 13px; }
-.config-sources .config-detail > summary { grid-template-columns: 10px minmax(0, 2fr) minmax(0, 3fr); padding-left: 0; }
+.config-sources .config-detail > summary { grid-template-columns: 10px minmax(0, 2fr) minmax(0, 3fr); padding-left: 6px; }
 .config-source-head { display: flex; justify-content: space-between; padding: 4px var(--config-pad); color: var(--nier-muted); font-size: 13px; }
 .config-effective { text-align: right; white-space: pre-wrap; font: 14px/1.5 var(--nier-code-font); }
-.config-comparison, .environment-dependency dl { padding: 12px; margin: 0 0 8px; background: var(--nier-surface); }
-.config-badge { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 2px 7px; background: var(--nier-warning-bg); color: var(--nier-warning); font: 500 13px/1.5 "Segoe UI", sans-serif; }
+.config-comparison, .environment-dependency dl, .suite-results { padding: 12px; margin: 0 0 8px; background: var(--nier-surface); border-top: var(--config-rule); }
+.config-badge { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; box-sizing: border-box; padding: 2px 7px; background: var(--nier-warning-bg); color: var(--nier-warning); font: 500 13px/1.5 'Segoe UI', sans-serif; }
 .config-badge--info { background: var(--nier-info-bg); color: var(--nier-info); }
 .config-comparison > .config-badge { margin-left: 8px; }
+.config-badge[data-state='unchecked'] { background: transparent; color: var(--nier-muted); }
+.config-badge[data-state='passed'] { background: var(--nier-positive-bg); color: var(--nier-positive); }
+.config-badge:is([data-state='failed'], [data-state='invalid'], .config-badge--error) { background: var(--nier-negative-bg); color: var(--nier-negative); }
 
-.config-environment .config-badge[data-state='unchecked'] { background: transparent; color: var(--nier-muted); }
-.config-environment .config-badge[data-state='passed'] { background: var(--nier-positive-bg); color: var(--nier-positive); }
-.config-environment :is([data-state='failed'], [data-state='invalid']) { background: var(--nier-negative-bg); color: var(--nier-negative); }
+/* A folded branch inherits the most severe visible result, not a sum of repeated diagnostics. */
+.config-panel :is([data-severity='warning'], details:has([data-severity='warning'])) {
+  --issue: var(--nier-warning);
+  --issue-tint: var(--nier-warning-bg);
+}
+.config-panel :is([data-severity='error'], details:has([data-severity='error'])) {
+  --issue: var(--nier-negative);
+  --issue-tint: var(--nier-negative-bg);
+}
+.config-panel details:not(.config-detail):has([data-severity]) > summary { color: var(--issue); }
+.config-panel details:not(:has([data-severity])) > summary > .config-icon--warning { display: none; }
+.config-panel :is(.config-detail[data-severity] > summary, li[data-severity], .inspector-note[data-severity]) {
+  background: color-mix(in srgb, var(--issue-tint) 68%, var(--nier-raised));
+  box-shadow: inset 3px 0 var(--issue);
+}
+.config-panel :is(.config-detail[data-severity] > summary, li[data-severity]) :is(.config-name, .suite-name, code:first-child),
+.config-detail[data-severity] > summary::before { color: var(--issue); }
+.config-panel .config-blockers { border-top-color: var(--nier-negative); }
+.config-panel .environment-dependency.is-located > summary { outline: 2px solid var(--nier-info); outline-offset: -2px; background: var(--nier-info-bg); }
+.environment-progress { padding: 10px var(--config-pad) 0; color: var(--nier-muted); font-size: 13px; }
+.environment-progress strong { color: var(--nier-detail-label); }
+.environment-progress + .inspector-note:not([role]) { padding-top: 4px; font-size: 13px; }
 .environment-dependency + .environment-dependency, .environment-suite, .environment-confirm li { border-top: var(--config-rule); }
-.environment-suite, .environment-confirm li { padding: 8px var(--config-pad); }
 .environment-origin { margin-left: 8px; color: var(--nier-warning); }
-.environment-message { margin: 4px 0 0; color: var(--nier-negative); white-space: pre-wrap; }
+.environment-message { margin: 4px 0; color: var(--nier-negative); white-space: pre-wrap; }
 .environment-dependency dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
 .environment-dependency dt, .config-diagnostics dt { color: var(--nier-detail-label); }
 .environment-dependency dd, .config-diagnostics dd { margin: 0; white-space: pre-wrap; }
 .environment-dependency pre { margin: 0; padding: 8px 12px; max-height: 20rem; overflow: auto; white-space: pre-wrap; background: var(--nier-raised); font: 14px/1.5 var(--nier-code-font); }
 .environment-dependency pre:empty::before { content: '无输出'; color: var(--nier-muted); }
-.environment-suite h3 { margin: 0 0 4px; font-size: inherit; }
+.environment-suite > summary { padding-inline: var(--config-pad); }
+.suite-name { font-weight: 600; }
+.suite-name code { color: var(--nier-muted); }
 .environment-dependencies { display: flex; gap: 4px 16px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
-.dock-dialog.environment-confirm { width: min(44rem, calc(100% - 2rem)); color: var(--nier-ink); }
+.environment-dependencies li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.environment-dependencies .nier-button { color: var(--nier-info); text-align: left; }
+.environment-dependencies code { white-space: normal; }
+.dock-dialog.environment-confirm { width: min(44rem, calc(100% - 2rem)); color: var(--nier-ink); overflow-wrap: anywhere; border-top: 4px solid var(--nier-warning); }
+.environment-confirm .dock-dialog__hint { padding: 10px 12px; background: var(--nier-warning-bg); color: var(--nier-warning); }
 .environment-confirm ul { overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
-.environment-confirm li { padding-inline: 0; color: var(--nier-muted); }
-.environment-confirm .environment-command { display: block; margin: 4px 0; color: var(--nier-ink); white-space: pre-wrap; }
+.environment-confirm li { padding: 12px 0; color: var(--nier-muted); font-size: 13px; }
+.environment-confirm li strong { color: var(--nier-ink); font-size: 15px; }
+.environment-confirm .environment-command { display: block; padding: 10px; margin: 6px 0; background: var(--nier-surface); color: var(--nier-ink); white-space: pre-wrap; }
 .config-environment [tabindex='0']:focus-visible { outline: 2px solid var(--nier-info); outline-offset: -2px; }
 
-.config-tasks li strong, .config-diagnostics :is([data-kind='required'], [data-kind='error']) summary { color: var(--nier-negative); }
-.config-diagnostics :is([data-kind='conflict'], [data-kind='unset'], [data-kind='dependency']) summary { color: var(--nier-warning); }
-.config-diagnostics ul { list-style: none; padding: 0 var(--config-pad); margin: 0; }
+.config-diagnostics ul { list-style: none; padding: 0 var(--config-pad) 8px; margin: 0; }
 .config-diagnostics li { padding: 8px 0 12px; }
+.config-diagnostics li[data-severity] { padding-inline: 12px; }
 .config-diagnostics li + li { border-top: var(--config-rule); }
 .config-diagnostics li > code, .config-comparison > code { font-weight: 600; }
 .config-diagnostics p { margin: 0; }
@@ -119,10 +166,17 @@
 
 .config-index { display: flex; min-width: 0; padding-inline: var(--config-pad); gap: 4px; overflow-x: auto; border-bottom: var(--config-rule); }
 .config-index .nier-button { flex: none; font-size: 13px; border: 0; border-bottom: 2px solid transparent; }
-.config-index .nier-button[aria-pressed='true'] { border-bottom-color: var(--nier-ink); font-weight: 600; }
-.config-panel__path { margin: 0; padding: 12px var(--config-pad); color: var(--nier-muted); font: 14px/1.5 var(--nier-code-font); }
+.config-index .nier-button[aria-pressed='true'] { border-bottom-color: var(--nier-ink); font-weight: 600; background: var(--nier-surface); }
+.config-panel__path { margin: 0; padding: 12px var(--config-pad) 4px; color: var(--nier-muted); font: 14px/1.5 var(--nier-code-font); }
+.config-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 6px var(--config-pad); color: var(--nier-muted); font-size: 13px; }
+.config-tools p { margin: 0 auto 0 0; }
+.config-search { display: flex; align-items: center; gap: 8px; width: min(100%, 26rem); padding-inline: 10px; box-sizing: border-box; background: var(--nier-surface); border: var(--nier-control-edge); }
+.config-search:focus-within { outline: 2px solid var(--nier-info); }
+.config-search input { width: 100%; min-width: 0; min-height: 42px; border: 0; outline: 0; background: transparent; color: var(--nier-ink); font: inherit; font-size: 16px; }
+.config-panel__file .config-bulk { margin-left: auto; }
 .config-panel__file > .config-panel__tree { padding: 0 var(--config-pad) 12px; }
 .config-panel__tree { min-width: 0; font: 14px/1.5 var(--nier-code-font); }
+.config-panel__tree mark { background: var(--nier-ink); color: var(--nier-raised); }
 .config-panel__group > summary { min-height: var(--inspector-row-height); padding: 6px 4px; }
 .config-panel__file > .config-panel__tree > details + details { margin-top: 4px; border-top: var(--config-rule); }
 .config-panel__value { display: grid; grid-template-columns: minmax(0, min(32%, 16rem)) minmax(0, 1fr); gap: 0 16px; padding: 4px 4px 4px var(--inspector-indent); margin: 0; }
@@ -130,26 +184,31 @@
 .config-panel__value dd { margin: 0; white-space: pre-wrap; }
 .config-panel__value dd:empty::after { content: '""'; color: var(--nier-muted); }
 @media (hover: hover) {
-  .config-panel summary:hover, .config-panel__value:hover { background: var(--nier-surface); }
+  .config-panel summary:hover, .config-panel__value:hover { background-color: color-mix(in srgb, var(--nier-control) 42%, transparent); }
+  .config-panel .nier-button:enabled:hover { background: var(--nier-ink); color: var(--nier-raised); }
+  .config-panel .nier-button[data-variant='primary']:enabled:hover { background: var(--nier-muted); }
 }
 @media (max-width: 720px), (any-pointer: coarse) {
   .config-branch > summary { min-height: 44px; }
 }
 @media (max-width: 720px) {
   .config-panel { --config-pad: 12px; --config-gap: 12px; }
-  .config-panel .inspector-meta { order: 0; flex: none; margin-left: auto; }
-  .config-panel .inspector-bar { gap: 4px 8px; }
-  .config-panel .inspector-bar > span { font-size: 13px; }
-  .config-tasks .inspector-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-  .config-tasks .inspector-bar .nier-button { grid-column: 2; grid-row: 1 / 3; }
-  .config-tasks .inspector-bar > span:not([role]) { grid-column: 1 / -1; }
+  .config-panel .inspector-meta { order: 0; }
+  .config-panel .inspector-bar { gap: 4px; }
+  .config-panel .inspector-bar .nier-button { font-size: 13px; padding-inline: 6px; }
   .config-branch > .config-sources { padding-left: 6px; margin-left: 3px; }
-  .config-sources .config-detail > summary { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-  .config-sources .config-detail > summary > .config-name { max-width: calc(100% - 18px); }
+  .config-sources .config-detail > summary { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+  .config-sources .config-detail > summary > .config-name { max-width: calc(100% - 20px); }
   .config-effective { margin-left: auto; max-width: 100%; text-align: left; }
   .environment-dependency dl, .config-diagnostics dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .environment-dependency dt:not(:first-child), .config-diagnostics dl > div + div { margin-top: 8px; }
+  .environment-dependency dt:not(:first-child), .config-diagnostics dl > div + div { margin-top: 4px; }
   .config-panel__value { display: flex; flex-wrap: wrap; gap: 2px 8px; padding-block: 5px; }
   .config-panel__value dt { flex: none; min-width: min(44%, 10rem); max-width: 100%; font-weight: 600; }
   .config-panel__value dd { flex: 1 0 auto; max-width: 100%; }
+}
+@media (max-width: 395px) {
+  .config-environment .inspector-bar h2 { flex-basis: 100%; }
+  .config-environment .inspector-bar { justify-content: space-between; }
+  .config-panel .config-detail > summary { padding-left: 6px; column-gap: 6px; }
+  .config-panel .config-badge { font-size: 12px; padding-inline: 4px; }
 }

@@ -15,6 +15,10 @@ pub mod browse;
 pub mod create;
 pub mod git;
 pub mod watch;
+mod occupancy;
+pub(crate) mod worktree;
+
+use std::collections::{HashMap, HashSet};
 
 use std::fs;
 use std::io;
@@ -55,8 +59,9 @@ pub enum DockError {
     NotADirectory,
     /// 路径存在但无法访问（权限、坏的链接目标等）。
     Inaccessible(io::Error),
-    /// 同一目录已经登记。
-    AlreadyRegistered,
+    AlreadyRegistered(String),
+    DirectoryRegistered(String),
+    InvalidOrder,
     /// 要取消的目录不在登记列表中。
     NotRegistered,
     /// 登记文件存在但无法读取。
@@ -77,7 +82,9 @@ impl DockError {
             Self::NotFound => "path-not-found",
             Self::NotADirectory => "not-a-directory",
             Self::Inaccessible(_) => "path-inaccessible",
-            Self::AlreadyRegistered => "already-registered",
+            Self::AlreadyRegistered(_) => "already-registered",
+            Self::DirectoryRegistered(_) => "directory-already-registered",
+            Self::InvalidOrder => "invalid-dock-order",
             Self::NotRegistered => "not-registered",
             Self::Unreadable(_) => "registry-unreadable",
             Self::Corrupt(_) => "registry-corrupt",
@@ -94,7 +101,9 @@ impl DockError {
             Self::NotFound => "该路径在服务器上不存在。".to_string(),
             Self::NotADirectory => "该路径不是目录。".to_string(),
             Self::Inaccessible(error) => format!("无法访问该路径：{error}"),
-            Self::AlreadyRegistered => "该 Dock ID 已登记；如需更换本机目录请使用重新绑定。".to_string(),
+            Self::AlreadyRegistered(id) => format!("该 Dock ID 已登记：{id}。如需更换本机目录请使用重新绑定。"),
+            Self::DirectoryRegistered(id) => format!("该目录已登记为 Dock：{id}。"),
+            Self::InvalidOrder => "排序必须包含当前全部 Dock，且每个 Dock 只能出现一次。请刷新列表后重试。".to_string(),
             Self::NotRegistered => "该 Dock ID 未在本机登记绑定。".to_string(),
             Self::Unreadable(error) => {
                 format!("读取 Dock 登记列表失败：{error}。原登记文件未被修改。")
@@ -113,6 +122,8 @@ impl DockError {
 pub struct Docks {
     registry_file: PathBuf,
     files: FileStore,
+    // 绑定在 Git 操作期间不能被改绑或取消；FileStore 的协调范围只覆盖文件操作。
+    bindings: tokio::sync::Mutex<()>,
 }
 
 impl Docks {
@@ -120,6 +131,7 @@ impl Docks {
         Self {
             registry_file,
             files: FileStore::default(),
+            bindings: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -136,13 +148,31 @@ impl Docks {
 
     /// 登记一个真实存在的服务器目录；成功返回登记后的完整列表。
     pub async fn register(&self, id: &str, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
-        let id = checked_id(id)?;
-        let candidate = canonical_candidate(input)?;
+        let _guard = self.bindings.lock().await;
+        self.insert(checked_id(id)?, input, None)
+    }
+
+    fn insert(&self, id: String, input: &str, after: Option<&RegisteredDock>) -> Result<Vec<RegisteredDock>, DockError> {
+        let path = canonical_candidate(input)?;
         self.change(|docks| {
-            if docks.iter().any(|entry| entry.id == id) {
-                return Err(DockError::AlreadyRegistered);
+            check_available(docks, &id, &path)?;
+            let index = match after {
+                Some(source) => docks.iter().position(|dock| dock == source).ok_or(DockError::NotRegistered)? + 1,
+                None => docks.len(),
+            };
+            docks.insert(index, RegisteredDock { id, path });
+            Ok(())
+        })
+    }
+
+    pub(crate) fn reorder(&self, ids: Vec<String>) -> Result<Vec<RegisteredDock>, DockError> {
+        self.change(|docks| {
+            if ids.len() != docks.len() { return Err(DockError::InvalidOrder); }
+            let positions: HashMap<_, _> = ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+            if positions.len() != docks.len() || docks.iter().any(|dock| !positions.contains_key(&dock.id)) {
+                return Err(DockError::InvalidOrder);
             }
-            docks.push(RegisteredDock { id, path: candidate });
+            docks.sort_unstable_by_key(|dock| positions[&dock.id]);
             Ok(())
         })
     }
@@ -150,10 +180,12 @@ impl Docks {
     /// Rebind an existing immutable ID without creating a directory.
     pub async fn rebind(&self, id: &str, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
         let id = checked_id(id)?;
+        let _guard = self.bindings.lock().await;
         let candidate = canonical_candidate(input)?;
         self.change(|docks| {
-            let entry = docks.iter_mut().find(|entry| entry.id == id).ok_or(DockError::NotRegistered)?;
-            entry.path = candidate;
+            let index = docks.iter().position(|entry| entry.id == id).ok_or(DockError::NotRegistered)?;
+            check_directory(docks, &id, &candidate)?;
+            docks[index].path = candidate;
             Ok(())
         })
     }
@@ -165,6 +197,11 @@ impl Docks {
 
     /// 取消一个登记；不检查目录是否仍然存在，也不删除任何目录或文件。
     pub async fn unregister(&self, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
+        let _guard = self.bindings.lock().await;
+        self.remove(input)
+    }
+
+    fn remove(&self, input: &str) -> Result<Vec<RegisteredDock>, DockError> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
             return Err(DockError::Required);
@@ -212,9 +249,24 @@ impl Docks {
     }
 }
 
-/// 登记项必须有非空 ID 和路径；唯一性只约束 ID，不约束目录。
+fn check_directory(docks: &[RegisteredDock], id: &str, path: &str) -> Result<(), DockError> {
+    let key = path_key(path);
+    if let Some(existing) = docks.iter().find(|dock| dock.id != id && path_key(&dock.path) == key) {
+        return Err(DockError::DirectoryRegistered(existing.id.clone()));
+    }
+    Ok(())
+}
+
+fn check_available(docks: &[RegisteredDock], id: &str, path: &str) -> Result<(), DockError> {
+    if docks.iter().any(|dock| dock.id == id) {
+        return Err(DockError::AlreadyRegistered(id.to_owned()));
+    }
+    check_directory(docks, id, path)
+}
+
 fn validate(docks: &[RegisteredDock]) -> Result<(), DockError> {
-    let mut seen = Vec::with_capacity(docks.len());
+    let mut seen = HashSet::with_capacity(docks.len());
+    let mut paths = HashSet::with_capacity(docks.len());
     for entry in docks {
         if entry.path.trim().is_empty() {
             return Err(DockError::Corrupt("登记项缺少路径".to_string()));
@@ -222,10 +274,12 @@ fn validate(docks: &[RegisteredDock]) -> Result<(), DockError> {
         if entry.id.trim().is_empty() || entry.id != entry.id.trim() {
             return Err(DockError::Corrupt("登记项需要非空 Dock ID；旧登记格式不受支持，请显式提供路径和 Dock ID".to_string()));
         }
-        if seen.contains(&entry.id) {
+        if !seen.insert(&entry.id) {
             return Err(DockError::Corrupt("登记项包含重复 Dock ID".to_string()));
         }
-        seen.push(entry.id.clone());
+        if !paths.insert(path_key(&entry.path)) {
+            return Err(DockError::Corrupt("同一目录不能登记为多个 Dock".to_string()));
+        }
     }
     Ok(())
 }
@@ -292,6 +346,10 @@ pub(crate) fn same_path(left: &str, right: &str) -> bool {
     path_key(left) == path_key(right)
 }
 
+fn contains_path(root: &str, candidate: &str) -> bool {
+    Path::new(&path_key(candidate)).starts_with(path_key(root))
+}
+
 #[derive(Debug)]
 pub(crate) enum LookupError { Registry(DockError), Browse(browse::BrowseError) }
 
@@ -301,22 +359,98 @@ pub(crate) async fn registered_dock(state: &crate::AppState, requested: &str) ->
     browse::registered_root(&docks, requested).map(str::to_owned).map_err(LookupError::Browse)
 }
 
+/// Server-installed folder opener. Receives only the checked, absolute Windows folder path.
+#[derive(Clone)]
+pub struct ExplorerLauncher(pub std::sync::Arc<dyn Fn(String) -> io::Result<()> + Send + Sync>);
+
+#[cfg(windows)]
+fn explore_folder(folder: &str) -> io::Result<()> {
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
+        UI::{
+            Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW},
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
+    };
+
+    // Give the Shell a folder, not an explorer.exe command line. This worker has no message loop.
+    let path: Vec<u16> = folder.encode_utf16().chain([0]).collect();
+    let mut request = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows_sys::w!("explore"),
+        lpFile: path.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: Both terminated strings live through the call. Balance each successful COM
+    // initialization on this same thread, including S_FALSE, after capturing the OS error.
+    unsafe {
+        let hr = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+        if hr < 0 {
+            return Err(io::Error::other(format!("初始化 Windows Shell 失败：{hr:#x}")));
+        }
+        let result = if ShellExecuteExW(&mut request) == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        };
+        CoUninitialize();
+        result
+    }
+}
+
+#[cfg(not(windows))]
+fn explore_folder(_: &str) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub(crate) enum OpenRootError {
+    Registry(DockError),
+    Root(browse::BrowseError),
+    Launch(io::Error),
+}
+
+pub(crate) async fn open_root(
+    docks: &Docks,
+    id: &str,
+    launcher: Option<ExplorerLauncher>,
+) -> Result<(), OpenRootError> {
+    if id.trim().is_empty() {
+        return Err(OpenRootError::Registry(DockError::IdRequired));
+    }
+    let root = docks.resolve(id).await.map_err(OpenRootError::Registry)?;
+    tokio::task::spawn_blocking(move || {
+        // A saved binding can use forward slashes. The Shell needs native separators without \\?\.
+        let canonical = browse::checked_root(&root).map_err(OpenRootError::Root)?;
+        let folder = display_path(&canonical);
+        match launcher {
+            Some(ExplorerLauncher(launch)) => launch(folder),
+            None => explore_folder(&folder),
+        }.map_err(OpenRootError::Launch)
+    })
+    .await
+    .map_err(|error| OpenRootError::Launch(io::Error::other(error)))?
+}
+
 pub(crate) enum CreationError {
     Registry(DockError), NotConfigured(std::sync::Arc<str>), Create(create::CreateDockError), TaskFailed,
     Registration { path: String, error: DockError },
 }
 
 pub(crate) async fn create_dock(state: &crate::AppState, id: String, name: String) -> Result<Vec<RegisteredDock>, CreationError> {
-    if id.trim().is_empty() { return Err(CreationError::Registry(DockError::IdRequired)); }
+    let id = checked_id(&id).map_err(CreationError::Registry)?;
+    let _guard = state.docks.bindings.lock().await;
     let docks = state.docks.list().await.map_err(CreationError::Registry)?;
-    if docks.iter().any(|dock| dock.id == id.trim()) { return Err(CreationError::Registry(DockError::AlreadyRegistered)); }
+    if docks.iter().any(|dock| dock.id == id) { return Err(CreationError::Registry(DockError::AlreadyRegistered(id))); }
     let parent = state.create_parent_directory.clone().map_err(CreationError::NotConfigured)?;
     let timeout = state.git_timeout;
     let sync_state = state.sync_state.clone();
     let created = tokio::task::spawn_blocking(move || create::create_and_init(&parent, &name, sync_state.command(timeout))).await
         .map_err(|_| CreationError::TaskFailed)?.map_err(CreationError::Create)?;
     let path = display_path(&created);
-    let docks = state.docks.register(&id, &path).await.map_err(|error| CreationError::Registration { path, error })?;
+    let docks = state.docks.insert(id, &path, None).map_err(|error| CreationError::Registration { path, error })?;
+    drop(_guard);
     state.dock_watch.reconcile(&docks).await;
     Ok(docks)
 }

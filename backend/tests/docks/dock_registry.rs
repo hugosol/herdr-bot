@@ -176,11 +176,82 @@ async fn registers_an_existing_directory_and_rejects_ineligible_paths() {
         &docks_of(&get_over_tcp(server.addr(), "/api/docks").await),
         &[dock.clone()],
     );
-    let alias = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":"second-id","path":dock}).to_string()).await;
-    assert_eq!(alias.status, 200, "distinct IDs may share a directory: {}", alias.body);
-    assert_same_directories(&docks_of(&alias), &[dock.clone(), dock]);
-    let document: Value = serde_json::from_str(&alias.body).unwrap();
-    assert_eq!(document["docks"][1]["id"], "second-id");
+}
+
+#[tokio::test]
+async fn register_and_rebind_report_the_owner_of_an_occupied_directory_even_through_aliases() {
+    let dir = TempDir::new("dock directory aliases");
+    let project = dir.path().join("project");
+    let other = dir.path().join("other");
+    let alias = dir.path().join("alias");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&other).unwrap();
+    #[cfg(windows)]
+    assert!(Command::new("cmd").args(["/C", "mklink", "/J"])
+        .arg(&alias).arg(&project).status().unwrap().success());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&project, &alias).unwrap();
+
+    let registry = dir.path().join("docks.json");
+    let server = TestServer::start(&config_with_registry(&registry)).await;
+    for (id, path) in [("team/project", &project), ("other", &other)] {
+        let input = json!({"id":id, "path":path}).to_string();
+        let response = post_json_over_tcp(server.addr(), "/api/docks", &input).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let before = fs::read(&registry).unwrap();
+    for (method, id, path, code) in [
+        ("POST", "team/project", &project, "already-registered"),
+        ("POST", "second-id", &project, "directory-already-registered"),
+        ("POST", "second-id", &alias, "directory-already-registered"),
+        ("PUT", "other", &project, "directory-already-registered"),
+        ("PUT", "other", &alias, "directory-already-registered"),
+    ] {
+        let input = json!({"id":id, "path":path}).to_string();
+        let response = common::request_json_over_tcp(server.addr(), method, "/api/docks", Some(&input)).await;
+        assert_rejected(&response, 409, code);
+        let error: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(error["existingId"], "team/project");
+        assert_eq!(fs::read(&registry).unwrap(), before);
+    }
+    assert_same_directories(&docks_of(&get_over_tcp(server.addr(), "/api/docks").await), &[project, other]);
+}
+
+#[tokio::test]
+async fn ordering_requires_a_complete_permutation_of_the_current_dock_ids() {
+    let dir = TempDir::new("dock invalid order");
+    let registry = dir.path().join("docks.json");
+    let server = TestServer::start(&config_with_registry(&registry)).await;
+    for id in ["alpha", "beta"] {
+        let path = dir.path().join(id);
+        fs::create_dir(&path).unwrap();
+        let input = json!({"id":id, "path":path}).to_string();
+        let response = post_json_over_tcp(server.addr(), "/api/docks", &input).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+    }
+    let before = fs::read(&registry).unwrap();
+    for request in [
+        json!({}),
+        json!({"ids":"beta,alpha"}),
+        json!({"ids":["beta", 1]}),
+        json!({"ids":[]}),
+        json!({"ids":["beta"]}),
+        json!({"ids":["beta", "beta"]}),
+        json!({"ids":["beta", "unknown"]}),
+        json!({"ids":["beta", "alpha", "extra"]}),
+    ] {
+        let response = common::request_json_over_tcp(
+            server.addr(), "PUT", "/api/docks/order", Some(&request.to_string()),
+        ).await;
+        assert!(!(200..300).contains(&response.status), "{request}: {}", response.body);
+        let error: Value = serde_json::from_str(&response.body).unwrap();
+        assert!(error["code"].is_string() && error["message"].is_string(), "{error}");
+        assert_eq!(fs::read(&registry).unwrap(), before, "{request}");
+    }
+    assert_same_directories(
+        &docks_of(&get_over_tcp(server.addr(), "/api/docks").await),
+        &[dir.path().join("alpha"), dir.path().join("beta")],
+    );
 }
 
 /// 一个真实初始化的 Git 工作树根目录可以登记；普通目录登记不初始化 Git，也不扫描、聚合嵌套仓库。
@@ -449,18 +520,33 @@ async fn two_callers_share_the_registry_and_it_survives_a_real_process_restart()
     )
     .await;
     assert_eq!(response.status, 200, "登记应成功：{}", response.body);
-    let caller_a = docks_of(&get_over_tcp(first.addr(), "/api/docks").await);
-    let caller_b = docks_of(&get_over_tcp(first.addr(), "/api/docks").await);
-    assert_same_directories(&caller_a, &[dock.clone()]);
-    assert_same_directories(&caller_b, &[dock.clone()]);
+    let other = dir.path().join("second");
+    fs::create_dir(&other).unwrap();
+    let added = post_json_over_tcp(
+        first.addr(), "/api/docks", &json!({"id":"second", "path":other}).to_string(),
+    ).await;
+    assert_same_directories(&docks_of(&added), &[dock.clone(), other.clone()]);
+    let order = json!({"ids":["second", dock]}).to_string();
+    let reordered = common::request_json_over_tcp(first.addr(), "PUT", "/api/docks/order", Some(&order)).await;
+    assert!((200..300).contains(&reordered.status), "{}", reordered.body);
+    let result: Value = serde_json::from_str(&reordered.body).unwrap();
+    let previous: Value = serde_json::from_str(&added.body).unwrap();
+    assert_eq!(result["creation"], previous["creation"]);
+    assert_eq!(result["docks"][0]["id"], "second");
+    assert_eq!(result["docks"][1]["id"], json!(dock));
+    let expected = [other, dock.clone()];
+    for _ in 0..2 {
+        let listed = get_over_tcp(first.addr(), "/api/docks").await;
+        assert_same_directories(&docks_of(&listed), &expected);
+        assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap(), result);
+    }
     drop(first);
 
-    // 同一个配置文件启动的第二个真实进程：登记列表来自磁盘，而不是上一个进程的内存。
+    // 同一个配置文件启动的第二个真实进程：登记顺序和绑定都来自磁盘。
     let restarted = Panel::start(&config_path);
-    assert_same_directories(
-        &docks_of(&get_over_tcp(restarted.addr(), "/api/docks").await),
-        &[dock.clone()],
-    );
+    let listed = get_over_tcp(restarted.addr(), "/api/docks").await;
+    assert_same_directories(&docks_of(&listed), &expected);
+    assert_eq!(serde_json::from_str::<Value>(&listed.body).unwrap(), result);
 
     // 重启后的进程仍可取消登记，且取消后原目录与文件未受影响。
     let response = common::request_json_over_tcp(restarted.addr(), "DELETE", "/api/docks", Some(&json!({ "id": dock }).to_string()))

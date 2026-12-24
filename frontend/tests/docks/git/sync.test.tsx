@@ -326,7 +326,7 @@ describe('按现有 upstream 安全 Sync', () => {
     await openChanges(user)
 
     // 有普通待提交变更：Commit 是主操作；Sync 不出现。
-    expect(screen.getByTestId('commit-button')).toHaveTextContent('Commit')
+    expect(screen.getByTestId('commit-button')).toHaveTextContent('提交全部变更')
     expect(screen.queryByTestId('sync-button')).not.toBeInTheDocument()
     expect(screen.getByTestId('sync-state')).toHaveTextContent(
       'Sync 只对干净工作树可用',
@@ -571,7 +571,7 @@ describe('按现有 upstream 安全 Sync', () => {
 
     first.unmount()
     render(<App />)
-    expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
     expect(requests.syncs).toHaveLength(1)
     pendingSync!(jsonResponse(200, accepted()))
     expect(requests.syncs).toHaveLength(1)

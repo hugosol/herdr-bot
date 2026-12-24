@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource } from '../support/fakeSessionEventSource'
 
@@ -26,8 +27,7 @@ const page = {
 
 function mockHistoryFetch(reply: (url: string, init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') return Response.json({ agents: [] })
-    return reply(url, init)
+    return emptyTaskCatalog(url, init) ?? reply(url, init)
   })
 }
 

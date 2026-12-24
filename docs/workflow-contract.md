@@ -1,12 +1,20 @@
 # Map Run：长期需求与契约
 
-> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+当前 Map 用[文件变量](../GLOSSARY.md#map-变量模型)交接上下文，设计取舍见 [ADR 0038](adr/0038-map-file-variable-bindings.md)。定义格式和启动 API 见 [scheduler](../meta-data/docs/scheduler.md)，处理报告和补交材料见[运行说明](../meta-data/docs/workflow-runtime.md)，验证见[文件变量交接验收](workflow-runtime.md#文件变量交接验收)。
+
+- 结构正确的定义可以保存。依赖环、变量来源冲突和子调用接口错误由显式检查及正式启动前的检查报告。启动检查以实际采用的定义为准。
+- 同一次调用内，一个变量只绑定一次。文本输入各自生成文件，已有文件不复制。scheduler 手动发起时须填齐必需输入。对已发起的调用，管理者只补交未绑定的公开输入，缺少必需输入只阻止使用它的节点派发。
+- 依赖决定先后，文件映射决定材料。原地修改不重报。一次尝试的可完成报告按本地成果名累计候选文件。管理者 `complete` 时一次性绑定，`finish` 时按公开输出交付。
+
+## 旧版 Run 需求索引（历史）
+
+> 以下 P1 至 P70、操作步骤、接口和验收方法保留原版语境。旧 manager 工具、工作流页面、输入就绪确认、可替换的文件登记及三文件账本不适用于 pi-durable。旧记录不能作为当前定义或发起参数。
 
 本页承接 Map Run 的需求、职责、可观察承诺与重要取舍；它与下列长期参考共同构成维护入口，不需要设计草稿、实施票据或历史会话才能解释规则。编号 P1–P70 是稳定的需求追溯标识，**不是完成状态**。契约内容已批准不表示产品、真实 Agent 或人工验收已通过。
 
 - 用户：从[日常使用](../meta-data/docs/usage.md)进入 [scheduler 定义与发起](../meta-data/docs/scheduler.md)，在 [workflow 观察与故障速查](../meta-data/docs/workflow-runtime.md#故障处理速查先看现场再向管理者表达意图)处理现场。
 - 接入维护者：[运行接口、记录与配置](../meta-data/docs/workflow-runtime.md#公开接口与持久字段参考)，以及同页各动作、report、collect 协议。
-- 角色扩展维护者：[角色动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)、[公共调用方与取消边界](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界)。实际源码在独立 pi-pidgin，不能用本文或入口文件存在代替部署与注入证据。
+- 角色扩展维护者：[角色动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)、[公共调用方与取消边界](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界)。实际源码在独立 Pi-Babel，不能用本文或入口文件存在代替部署与注入证据。
 - 验证者：[测试安全与入口](agents/testing.md)、[单节点真实闭环](workflow-runtime.md#单节点真实宿主闭环验收)、[真实双材料汇合与通知取证](workflow-fan-in-acceptance.md)、[故障指南实演与 H2](workflow-runtime.md#可重复演练与-h2-证据要求)。
 
 ## 需求与责任
@@ -22,7 +30,7 @@
 | 管理者 Agent | 独占状态操作，先按 Map 输入要求读取与语义核实材料，在对话中澄清并确认 Run 输入就绪，再读取记录与材料判断交接，显式派发、完成、恢复或结束；不把报告、停轮、退出当完成，不强制持续续轮。不是业务 node。 |
 | 节点 Agent | 在定义 Dock 做工作，以 report 随时保存并通知进展、问题、失败或成果，必填 body 与 boolean canComplete，可选 outputs（id 与本机绝对地址 path）。成果交接时先主动 approve，再 report；批准与报告正交，报告不需要发送确认。自动模式主动批准，人工模式仅原生确认中的显式 Yes 批准。批准不制造报告、不通知 manager、不推进流程，也不冻结正文；管理者仍须显式 complete。 |
 | 后端 | 检查同机来源、有效 Agent 接入资格与 Run/执行归属、依赖和状态；串行同 Run 业务动作，保存当前事实与历史，提供报告和 collect。模型判断不能替代这些约束。 |
-| Herdr／Harness／toolkit | Herdr 托管原生 Agent 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 保留原生 Session 与请求取消边界，经共享 Agent 接入上下文取得业务身份及凭据；调用依赖有效 connect-bot 接入，不向模型暴露凭据。 |
+| Herdr／Harness／toolkit | Herdr 托管原生 Agent 与输入提交，各 Task 选择的 omp 或 pi 执行；toolkit 保留原生 Session 与请求取消边界，经共享 Agent 接入上下文取得业务身份及凭据；调用依赖有效 connect-argo 接入，不向模型暴露凭据。 |
 | Run、workflow | 同一 Map 可有多个独立 Run。workflow 在待启动阶段展示可编辑副本的只读预览，保存发起参数，并提供校验和正式启动；开始执行后观察冻结定义与运行事实、定位或恢复已关联 Agent，并允许人类重命名 Run。不自动派发或接管历史执行。 |
 
 新启动 omp / pi 的文件可能尚未落盘（pi 在首次用户或助手消息出现后创建文件）；仅对官方引用、绝对标准原生路径、实际 NotFound 与已报告 cwd 的组合接受路径内身份，文件存在时仍以文件头为准。这是显式命名约定信任而非文件头验证；照常先关联再提交指示。仅凭可信历史保存的同一路径与 ID 可以定位未落盘当前 Agent，新进程恢复仍须确认原身份；身份冲突拒绝，不自动改绑、轮询或补关联旧 Run。见 [ADR 0014](adr/0014-unpersisted-omp-startup-identity.md)。
@@ -34,7 +42,7 @@
 Run 预启动后处于待启动阶段，不生成节点执行事实；已开始执行的 Run 保持 running、paused、completed，node 保持 pending、running、failed、completed。ready、blocked 和 canFinish 从当前事实与本 Run 的冻结 Map 派生，不保存第二套生命周期。completed 表示结果可交接并满足依赖，不表示 Agent 退出。详细准入见[批准动作矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵)。
 
 - 预启动分配身份并复制 Map，不要求发起配置完整，也不创建 Agent 或执行脚本。scheduler 的待启动记录在重启后仍可编辑和正式启动；chief、Trigger、子 Run 的自动准备不提供绕过原调用授权的页面启动入口。正式启动必须校验当前副本与发起参数；校验失败保留同一 ID、目录与编辑内容，不发生执行效果。
-- 正式启动整图预检必须通过；必需文件暂缺不阻止启动管理者，已提供的无效文件仍拒绝。新 Run 从 inputsReady=false 开始，管理者须先按 map_input_rule.description 的非文件总体要求与各项 map_input_rule.files[].description 核实全部输入、对话澄清并通过 prepare_inputs 确认，之后才允许 dispatch/retry；嵌套子 Run 同样适用。Run 文件绑定可经管理者整批替换，已派发的 execution 输入仍冻结；保存定义则允许外部绑定未完善。空图可保存但不能启动。只支持当前唯一格式；Dock 与文件引用升级使用显式离线迁移，不做运行时旧格式兼容或角色猜测。
+- 正式启动整图预检必须通过；必需文件暂缺不阻止启动管理者，已提供的无效文件仍拒绝。新 Run 从 inputsReady=false 开始，管理者须先按 map_input_rule.description 的非文件总体要求与各项 map_input_rule.files[].description 核实全部输入、对话澄清并通过 prepare_inputs 确认，之后才允许 dispatch/retry；嵌套子 Run 同样适用。Run 文件绑定可经管理者整批替换，已派发的 execution 输入仍冻结；保存定义则允许外部绑定未完善。空图可保存但不能启动。Dock 与文件引用只支持当前格式，不做运行时旧格式兼容或角色猜测。
 - 正式启动冻结本次校验通过的同一份 Map 内容和发起配置，由此生成节点事实、名称与位置绑定；之后修改候选副本不改变执行规则。冻结定义与三份运行记录都落盘后才启动管理者；有 Agent 的执行先保存原生身份关联，再提交初始指示。每次 dispatch/retry 创建独立执行，不以新 Tab 证明原生身份隔离。部署应确认 omp 未启用 autoResume，不改原生存储目录。
 - Task 固定职能、公共 Prompt 角色指引和本次工作输入分开。管理者和节点收到本次要求原文及适用的命名文件地址，不自动获得 Bot 指南、整图、上游聊天或材料正文。字段和词典替换规则见[派发](../meta-data/docs/workflow-runtime.md#管理者显式批量派发)。
 - 依赖边不传文件。按命名接口交接，dispatch/retry 冻结规则与实际地址，不冻结正文。生产者仍负责授权、安全写入、防覆盖和完整读回；消费者按本次地址读取并核实业务内容，不追踪旧或新执行替换地址。[统一文件交接约定](../meta-data/docs/workflow-runtime.md#统一文件交接约定)定义具体规则。
@@ -132,7 +140,7 @@ Run 预启动后处于待启动阶段，不生成节点执行事实；已开始�
 | P57 | 图区分待启动副本与冻结 Map；待启动副本损坏不隐藏准备信息，已开始执行后不消费候选修改；旧 Run 副本丢失或损坏不伪造历史图。 | [历史降级](../meta-data/docs/workflow-runtime.md#发起与观察) |
 | P58 | manager 角色随 manager Task 启用，node 角色随节点派发及关联 Resume 启用，不同 node cwd 下读取稳定配置。 | [部署检查](../meta-data/docs/workflow-runtime.md#角色归属与来源集成检查) |
 | P59 | 实际 Agent 通过公共 Prompt 获得角色指引，工具参数不暴露自报身份/归属。 | [角色矩阵](../meta-data/docs/workflow-runtime.md#角色责任与批准动作矩阵) |
-| P60 | 扩展经公共能力工作、支持取消；业务调用依赖有效 connect-bot 接入及后端角色授权，不依赖私有原生实现。 | [公共能力](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界) |
+| P60 | 扩展经公共能力工作、支持取消；业务调用依赖有效 connect-argo 接入及后端角色授权，不依赖私有原生实现。 | [公共能力](../meta-data/docs/workflow-runtime.md#角色调用方及公共能力的部署边界) |
 | P61 | 报告投递诊断含 Run/报告/目标/结果/原因，不重复正文；诊断失败不撤销/重投。 | [诊断](../meta-data/docs/workflow-runtime.md#节点报告与独立通知) |
 | P62 | 真实 A/B→C 中 C 确实读取两份指定材料，三产物符合启动前独立预期，不能用手改事实替代。 | [真实汇合](workflow-fan-in-acceptance.md) |
 | P63 | 前置交接后可继续收尾，manager 显式推进 complete/dispatch/finish；干预如实记录。 | [活动顺序](workflow-fan-in-acceptance.md#显式交接产物与活动顺序p6201p6301) |

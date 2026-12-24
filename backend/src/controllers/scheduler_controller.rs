@@ -112,12 +112,24 @@ pub async fn list_maps(axum::extract::State(state): axum::extract::State<crate::
     result(scheduler::maps::list_maps(state).await)
 }
 
+pub async fn check_map(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || scheduler::maps::check::check_source(&state, &name)).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => HttpError(scheduler::DirectoryError {
+            code: "map-read-failed", message: format!("Map 检查失败：{error}"),
+        }).into_response(),
+    }
+}
+
 pub async fn preflight_run(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     axum::extract::Path(name): axum::extract::Path<String>,
     input: CommandJson<runs::preflight::RunPreflightRequest, PreflightRun>,
 ) -> Response {
-    match runs::launch::inspect(&state, &name, None, &input.value, runs::launch::Scope::Scheduler, None, &[]).await {
+    match runs::launch::inspect(&state, &name, None, &input.value, None, &[]).await {
         Ok(_) => Json(serde_json::json!({"valid":true})).into_response(),
         Err(failure) => HttpError(runs::RunError::Preflight(failure)).into_response(),
     }

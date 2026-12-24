@@ -530,7 +530,7 @@ mod launch {
         }));
         let server = TestServer::start(&Config::load(&source).unwrap()).await;
         let original = json!({"name":"Fixture", "harness":"pi-durable", "model":"gpt-6.2-sol"});
-        for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-bot"]))] {
+        for (field, value) in [("suite", json!("pi-tools")), ("skill", json!("teach")), ("extensions", json!(["pi-connect-argo"]))] {
             let mut task = original.clone();
             task[field] = value.clone();
             let response = post_json_over_tcp(server.addr(), "/api/tasks", &task.to_string()).await;
@@ -598,7 +598,7 @@ mod launch {
             task("durable-worker", "pi-durable", "normal", "gpt-6.2-sol")
         ]}).to_string()).unwrap();
         for relative in ["owned-omp/extensions/herdr-omp-agent-state.ts", "owned-toolkit/entrypoints/omp/model-cost.ts",
-            "owned-toolkit/entrypoints/omp-auto/manager-agent.ts", "owned-toolkit/entrypoints/omp-auto/connect-bot.ts"] {
+            "owned-toolkit/entrypoints/omp-auto/manager-agent.ts", "owned-toolkit/entrypoints/omp-auto/connect-argo.ts"] {
             let path = fixture.path(relative);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "export default function() {};").unwrap();
@@ -607,12 +607,18 @@ mod launch {
         fs::write(config.scheduler.bot_directory.join("worker.json"), json!({"id":"worker", "name":"Worker",
             "when":"", "description":"", "input_rule":"", "output_rule":"", "task_id":"durable-worker"}).to_string()).unwrap();
         fs::create_dir_all(&config.scheduler.map_directory).unwrap();
-        fs::write(config.scheduler.map_directory.join("owned.json"), json!({"title":"Owned", "description":"", "nodes":{
-            "A":{"title":"Worker", "bot_id":"worker", "input":"", "blocked_by":[], "dock":"selected"}
+        fs::write(config.scheduler.map_directory.join("owned.json"), json!({"title":"Owned", "description":"", "variables":[], "nodes":{
+            "A":{"title":"Worker", "bot_id":"worker", "input_message":"", "blocked_by":[], "dock":"selected"}
         }}).to_string()).unwrap();
         let server = TestServer::start(&config).await;
         let response = post_json_over_tcp(server.addr(), "/api/docks", &json!({"id":"selected", "path":fixture.path("dock")}).to_string()).await;
         assert_eq!(response.status, 200, "{}", response.body);
+        for (task_id, label) in [("chief-bot", "Chief"), ("durable-worker", "Agent")] {
+            let preview = post_json_over_tcp(server.addr(), "/api/agents/preview", &json!({"dock":"selected", "taskId":task_id}).to_string()).await;
+            assert_eq!(preview.status, 200, "{}", preview.body);
+            let preview: Value = serde_json::from_str(&preview.body).unwrap();
+            assert_eq!(preview["name"], format!("{label} · {}", preview["agentNo"].as_str().unwrap()));
+        }
         let chief = post_json_over_tcp(server.addr(), "/api/agents", r#"{"dock":"selected","taskId":"chief-bot","agentNo":"a7f3c2"}"#).await;
         assert_eq!(chief.status, 400, "{}", chief.body);
         assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "task-role-retired");
@@ -683,10 +689,10 @@ mod launch {
         let mut owned = Vec::new();
         for (input, name, dock, model, thinking, text) in [
             (json!({"taskId":"pi-durable-test", "agentNo":"a7f3c2"}),
-                "[pi-durable-test] north · a7f3c2", "north", "mechanical", "medium", "Default directive"),
+                "Agent · a7f3c2", "north", "mechanical", "medium", "Default directive"),
             (json!({"taskId":"pi-durable-test", "dockId":"south", "agentNo":"00a1b2", "quickTitle":"  overridden {agent.no}  ",
                 "prompt":"New directive\nLine two", "input":"  Typed input\t尾  ", "model":"gpt-6.3-astra", "thinking":"max"}),
-                "[pi-durable-test] south · overridden {agent.no}", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
+                "Agent · overridden {agent.no}", "south", "other", "max", "New directive\nLine two\n\n  Typed input\t尾  "),
         ] {
             let response = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &input.to_string())).await.unwrap();
             assert_eq!(response.status, 201, "{}", response.body);

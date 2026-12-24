@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 import type {
   ConnectionStatus,
   SessionFeed,
@@ -62,6 +63,8 @@ function mockFetch(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       const method = init?.method ?? 'GET'
+      const catalog = emptyTaskCatalog(input, init)
+      if (catalog) return catalog
       calls.push({ url, method })
       return (
         (url.pathname === '/api/agents/console' && method === 'GET'
@@ -107,6 +110,7 @@ describe('跨流程回归：文件功能不改变既有行为', () => {
     const user = userEvent.setup()
     render(<App sessionFeed={feed} />)
 
+    await user.click(screen.getByTestId('tab-console'))
     expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('shutdown-countdown')).toBeVisible()
     expect(screen.getByTestId('shutdown-takeover')).toBeVisible()

@@ -3,6 +3,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
@@ -64,9 +65,8 @@ function recordingFetch(reply: (url: string) => Promise<Response> | Response) {
   const calls: string[] = []
   const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
-      return jsonResponse(200, { agents: [] })
-    }
+    const catalog = emptyTaskCatalog(input, init)
+    if (catalog) return catalog
     calls.push(url)
     return reply(url)
   })

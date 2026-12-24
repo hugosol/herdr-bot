@@ -1,0 +1,48 @@
+.scheduler-policy-automatic, .scheduler-policy-close { color: var(--nier-warning); }
+.scheduler-policy-manual { color: var(--nier-info); }
+.scheduler-policy-keep, .scheduler-policy-handoff { color: var(--nier-muted); }
+.scheduler-policy-icon { display: block; flex: none; }
+/* Follow the workbench sweep for hover, keyboard focus and persistent selection. */
+.scheduler .work-option :is(.scheduler-node-policy-icons, .scheduler-node-notes, .scheduler-node-id-label) {
+  --light: calc(var(--sweep, 0) * 100%);
+  --nier-warning: color-mix(in srgb, var(--scheduler-warning), #ffdb80 var(--light));
+  --nier-info: color-mix(in srgb, var(--scheduler-accent), #9cdaff var(--light));
+  --nier-muted: color-mix(in srgb, var(--scheduler-muted), var(--nier-raised) var(--light));
+}
+.scheduler-node-policy-icons, .scheduler-policy-mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+}
+.scheduler-node-policy-icons { position: relative; margin-inline-start: auto; }
+.scheduler-node-policy-icons:hover::after,
+.scheduler button:focus-visible .scheduler-node-policy-icons::after {
+  content: attr(data-label);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 3px);
+  z-index: 1;
+  padding: 3px 7px;
+  white-space: nowrap;
+  background: var(--nier-ink);
+  color: var(--nier-surface);
+  font: 13px/1.5 var(--nier-code-font);
+  pointer-events: none;
+}
+.scheduler-policy-legend { display: contents; }
+.scheduler .scheduler-policy-legend summary {
+  margin-inline-end: auto;
+  min-height: 36px;
+  color: var(--nier-muted);
+}
+.scheduler-policy-legend > div {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-block: 4px;
+  font-size: 13px;
+}
+.scheduler-policy-legend:not([open]) > div { display: none; }

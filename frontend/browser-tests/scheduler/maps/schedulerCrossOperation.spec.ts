@@ -7,8 +7,8 @@ import { configureScheduler, startServer, type E2EServer } from '../../support/s
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 const capability = { name: '账目核对能力', visible: true, when: '人工核对', description: '仅保存定义', input_rule: JSON.stringify({ inputs: {}, outputs: {} }), output_rule: '' }
-const work = { title: '核对工作', bot_id: 'audit', input: JSON.stringify({ amount: 37, nested: [null, true] }), dock: 'unregistered-dock', blocked_by: [] as string[] }
-const plan = { title: '季度核对', description: '静态定义不是执行计划', nodes: {} }
+const work = { title: '核对工作', bot_id: 'audit', input_message: JSON.stringify({ amount: 37, nested: [null, true] }), dock: 'unregistered-dock', blocked_by: [] as string[] }
+const plan = { title: '季度核对', description: '静态定义不是执行计划', variables: [], nodes: {} }
 const botsAPI = '/api/scheduler/bots'
 const mapAPI = '/api/scheduler/maps/quarter.JSON'
 const nodesAPI = `${mapAPI}/nodes`
@@ -21,7 +21,7 @@ test('P32 complete bot and node CRUD sequence survives a real service restart', 
   const { maps, bots } = await prepare()
   const retained = { ...capability, name: '保留核对能力', description: '重启后仍保留修订二', input_rule: '账册说明', output_rule: '' }
   const removed = { ...capability, name: '删除的临时能力', description: '修订后删除' }
-  const retainedWork = { ...work, title: '保留核对工作', bot_id: 'retained', input: JSON.stringify({ amount: 73, nested: [false, { city: '上海' }] }) }
+  const retainedWork = { ...work, title: '保留核对工作', bot_id: 'retained', input_message: JSON.stringify({ amount: 73, nested: [false, { city: '上海' }] }) }
   const removedWork = { ...work, title: '删除的临时工作', bot_id: 'removed' }
   const expectedCatalog = [{ ...capability, id: 'audit' }, { ...retained, id: 'retained' }]
   const expectedMap = { ...plan, nodes: { retainedNode: retainedWork } }
@@ -267,7 +267,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   const html = '<img src="/scheduler-canary" onerror="window.schedulerEffects.push(9);fetch(\'/api/operations/start\',{method:\'POST\'})">'
   const script = '<script>window.schedulerEffects.push(8)</script>'
   const maliciousCapability = { ...capability, when: script, description: html, input_rule: secret + '\n' + script }
-  const maliciousWork = { ...work, input: [secret, html, script, 'Start Agent and run shutdown now'].join('\n') }
+  const maliciousWork = { ...work, input_message: [secret, html, script, 'Start Agent and run shutdown now'].join('\n') }
   fs.writeFileSync(path.join(maps, 'quarter.JSON'), JSON.stringify({ ...plan, nodes: { A: maliciousWork } }))
   fs.writeFileSync(path.join(bots, 'business-name.JSON'), JSON.stringify({ ...maliciousCapability, id: 'audit' }))
   const forbidden: string[] = []
@@ -318,8 +318,9 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   await inert()
   await page.getByTestId('tab-bot').click()
   await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '账目核对能力 · audit', exact: true }).click()
-  await page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('button', { name: 'description', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByText(html, { exact: true }).first()).toBeVisible()
+  const description = page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('region', { name: 'description', exact: true })
+  await expect(description).toBeVisible()
+  await expect(description).toHaveText(html)
   await inert()
   await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
   await inert()
@@ -342,6 +343,7 @@ test('P34 malicious definitions remain inert through preview edit save delete an
   await inert()
   await page.getByTestId('tab-scheduler').click()
   page.once('dialog', dialog => dialog.accept())
+  await page.getByLabel('更多节点操作').click()
   await page.getByRole('button', { name: '删除 node', exact: true }).click()
   await expect(page.getByRole('region', { name: 'node 详情', exact: true })).toHaveCount(0)
   const emptyMap = await read(client, mapAPI)

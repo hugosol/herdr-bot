@@ -1,0 +1,73 @@
+.operation-confirmation {
+  --approval-height: 100dvh;
+  --approval-top: 0px;
+  --approval-gutter: var(--nier-panel-pad);
+  --approval-rule: 1px solid color-mix(in srgb, var(--nier-line) 52%, transparent);
+  --approval-space: clamp(4px, calc(var(--approval-height) * .04 - 6px), 16px);
+  box-sizing: border-box;
+  inset-block: var(--approval-top) calc(100% - var(--approval-top) - var(--approval-height));
+  width: min(38rem, 100% - 24px);
+  max-width: none;
+  max-height: calc(var(--approval-height) - 24px);
+  padding: 0;
+  overflow: hidden;
+  border: var(--nier-panel-edge);
+  border-radius: var(--nier-panel-radius);
+  color: var(--nier-ink);
+  background: var(--nier-raised);
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.operation-confirmation::backdrop { background: rgb(35 34 30 / 48%); }
+.operation-confirmation[open] { display: flex; flex-direction: column; }
+.operation-confirmation > header, .operation-confirmation > footer {
+  flex: none;
+  padding: var(--approval-space) var(--approval-gutter);
+}
+.operation-confirmation > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-bottom: var(--approval-rule);
+}
+.operation-confirmation h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.operation-confirmation > header .nier-button { grid-column: 2; grid-row: 1 / span 2; width: 44px; margin-right: -10px; font-size: 22px; line-height: 1; }
+.approval-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--approval-space) var(--approval-gutter);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+}
+.operation-confirmation p { margin: 0; }
+.operation-confirmation pre {
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.65 var(--nier-code-font);
+}
+.operation-confirmation [role="alert"] { color: var(--nier-negative); margin-bottom: 12px; }
+.operation-confirmation > footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: var(--approval-rule);
+}
+.operation-confirmation > footer span { margin-right: auto; font-size: 13px; }
+@media (max-width: 360px) {
+  .operation-confirmation { --approval-gutter: 12px; }
+  .operation-confirmation > footer { gap: 4px; }
+  .operation-confirmation > footer .nier-button { padding-inline: 4px; }
+}

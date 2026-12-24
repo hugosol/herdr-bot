@@ -4,6 +4,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
@@ -39,9 +40,8 @@ describe('会话观察流中的自动关机', () => {
     const cancelled = { phase: 'cancelled', monitoredAgentIds: [], arrangementId: 'automatic-a', serverTime }
     const fetchDouble = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
-        return Response.json({ agents: [] })
-      }
+      const catalog = emptyTaskCatalog(input, init)
+      if (catalog) return catalog
       if (url === '/api/shutdown/monitor') {
         return new Response(JSON.stringify({ outcome: 'selected', shutdown: selected }))
       }
@@ -86,8 +86,8 @@ describe('会话观察流中的自动关机', () => {
     await user.click(screen.getByTestId('shutdown-result-back'))
     expect(screen.queryByRole('dialog', { name: '关机' })).not.toBeInTheDocument()
     expect(screen.getByTestId('panel-agent')).toBeVisible()
-    expect(fetchDouble.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
-      ['/api/agents/console', 'GET'],
+    expect(fetchDouble.mock.calls.filter(([url]) => String(url).startsWith('/api/shutdown/'))
+      .map(([url, init]) => [url, init?.method ?? 'GET'])).toEqual([
       ['/api/shutdown/monitor', 'POST'],
       ['/api/shutdown/cancel', 'POST'],
     ])

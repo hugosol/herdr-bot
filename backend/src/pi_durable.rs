@@ -36,7 +36,7 @@ const DATABASE: &str = "conversation.sqlite";
 
 pub(crate) mod history;
 mod map;
-pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, native_map_runtime, start_map, supported_thinking};
+pub(crate) use map::{SchedulerMap, check_map_runtime, map_receipt, start_map, supported_thinking};
 pub(crate) mod native;
 mod external_task;
 
@@ -245,7 +245,7 @@ impl LaunchRequest {
                 if !agents::is_valid_agent_no(&agent_no) {
                     return Err(Error::Invalid("agent-no-invalid", "短编号必须为 6 个小写十六进制字符。".into()));
                 }
-                let name = agents::render_agent_name(&task.name, &dock_id, &agent_no, quick_title.as_deref());
+                let name = agents::console_task_name(task.task_type, quick_title.as_deref().unwrap_or(&agent_no))?;
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }
@@ -590,7 +590,7 @@ enum RuntimeEvent {
     Conversation { conversation_id: Option<u64>, messages: Vec<Message>, tools: Vec<ToolSummary>, streaming_text: String, working: bool },
     Operation { operation_id: String, conversation_id: u64, operation: serde_json::Value },
     NativeProjection { calls: Vec<serde_json::Value>, confirmations: Vec<serde_json::Value>, #[serde(default)] phases: Vec<serde_json::Value> },
-    ApprovalAnswered { command_id: u64, accepted: bool, #[serde(default)] error: Option<native::WireError> },
+    ApprovalAnswered { command_id: u64, #[serde(flatten)] reply: ApprovalReply },
     NativeNodeResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     NativeChiefReportResult { command_id: u64, ok: bool, #[serde(default)] value: serde_json::Value, error: Option<native::WireError> },
     InputAccepted { command_id: u64, submission_id: u64 },
@@ -656,10 +656,20 @@ async fn confirm(State(state): State<AppState>, AgentPath(id): AgentPath<String>
     if request.confirmation_id.trim().is_empty() || request.confirmation_id.len() > 128 {
         return rejected(StatusCode::BAD_REQUEST, "invalid-console-approval", "审批标识必须非空且不得超过 128 字节。");
     }
-    match agent.answer_native_approval(&request.confirmation_id, request.approved, request.parameters.as_ref()).await {
-        Ok(true) => {}
-        Ok(false) => return rejected(StatusCode::CONFLICT, "console-approval-unavailable", "该审批已关闭或不接受此决定。"),
-        Err(response) => return response,
+    if agent.status.borrow().confirmations.as_ref().is_some_and(|items| items.iter().any(|item| {
+        item["confirmationId"] == request.confirmation_id && item["delegation"].is_object()
+    })) {
+        return rejected(StatusCode::CONFLICT, "console-approval-unavailable", "请在委派发起窗口确认本次配置或拒绝委派。");
+    }
+    let reply = agent.request_approval(|command_id| Command::Approval {
+        command_id, confirmation_id: &request.confirmation_id, approved: request.approved, parameters: request.parameters.as_ref(),
+    }).await;
+    match reply {
+        Ok(ApprovalReply { error: Some(error), .. }) => return rejected_owned(StatusCode::BAD_REQUEST, "console-parameter-invalid", error.message),
+        Ok(ApprovalReply { accepted: false, .. }) => return rejected(StatusCode::CONFLICT, "console-approval-unavailable", "该审批已关闭或不接受此决定。"),
+        Ok(_) => {}
+        Err(ApprovalError::NotReady) => return rejected(StatusCode::CONFLICT, "console-run-not-ready", "该 Agent 运行实例当前不接受审批答复。"),
+        Err(ApprovalError::Unconfirmed) => return rejected(StatusCode::BAD_GATEWAY, "console-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。"),
     }
     Json(serde_json::json!({"agentId":id,"runId":request.run_id,"confirmationId":request.confirmation_id,"approved":request.approved})).into_response()
 }
@@ -679,7 +689,7 @@ async fn start_prepared(state: &AppState, prepared: PreparedLaunch) -> Result<wa
     let runtime = Arc::clone(&state.pi_durable);
     let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
     let config = launch_config(&runtime, purpose).map_err(StartError::Configuration)?.clone();
-    let id = crate::herdr::secure_id().map_err(|_| StartError::Identity)?;
+    let id = crate::agent_host::secure_id().map_err(|_| StartError::Identity)?;
     let runtime_kind = RuntimeKind::selected(purpose, &config);
     let metadata = Metadata { agent_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
         runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions: None };
@@ -884,18 +894,33 @@ struct ActiveAgent<'a> {
     initial_input_failure: Option<&'a InputResult>,
 }
 
+impl View {
+    fn active(&self) -> bool {
+        match self.status {
+            Status::Ready | Status::Aborting | Status::Releasing | Status::ReleaseUnconfirmed => true,
+            Status::Failed => self.failure.as_ref().is_some_and(|failure| failure.exit_unconfirmed),
+            _ => false,
+        }
+    }
+}
+
+impl Runtime {
+    pub(crate) fn collect_occupied_cwds(&self, cwds: &mut Vec<String>) {
+        let agents = self.agents.lock().unwrap();
+        cwds.extend(agents.values().filter_map(|agent| {
+            let view = agent.status.borrow();
+            (view.status == Status::Starting || view.active()).then(|| agent.cwd.clone())
+        }));
+    }
+}
+
 async fn active_agents(State(state): State<AppState>) -> Response {
     #[derive(Serialize)]
     struct Listing<'a> { agents: Vec<ActiveAgent<'a>> }
     let registry = state.pi_durable.agents.lock().unwrap();
     let views: Vec<_> = registry.values().map(|agent| agent.status.borrow()).collect();
     let mut agents: Vec<_> = views.iter().filter_map(|view| {
-        let active = match view.status {
-            Status::Ready | Status::Aborting | Status::Releasing | Status::ReleaseUnconfirmed => true,
-            Status::Failed => view.failure.as_ref().is_some_and(|failure| failure.exit_unconfirmed),
-            _ => false,
-        };
-        if !active { return None; }
+        if !view.active() { return None; }
         Some(ActiveAgent {
             agent_id: &view.agent_id, run_id: &view.run_id, conversation_id: view.conversation_id?,
             name: &view.name, model: &view.model, thinking: view.thinking,
@@ -958,6 +983,11 @@ enum Command<'a> {
     Focus { command_id: u64, conversation_id: u64 },
     Abort { command_id: u64 },
     Approval { command_id: u64, confirmation_id: &'a str, approved: bool, #[serde(skip_serializing_if = "Option::is_none")] parameters: Option<&'a serde_json::Value> },
+    DelegationDecision {
+        command_id: u64, confirmation_id: &'a str, request_id: &'a str,
+        #[serde(flatten)] decision: &'a native::DelegationDecision,
+    },
+    DelegationReceipt { command_id: u64, confirmation_id: &'a str, request_id: &'a str },
     Resume,
 }
 
@@ -978,7 +1008,10 @@ enum InputResult {
     Failed { code: &'static str, message: &'static str },
 }
 
-struct ApprovalReply { accepted: bool, error: Option<native::WireError> }
+#[derive(Deserialize)]
+struct ApprovalReply { accepted: bool, approved: Option<bool>, error: Option<native::WireError> }
+
+enum ApprovalError { NotReady, Unconfirmed }
 
 struct Pending<'a, T> { id: u64, entries: &'a PendingReplies<T> }
 impl<T> Drop for Pending<'_, T> {
@@ -998,7 +1031,7 @@ pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim
         if text.trim().is_empty() || text.len() > MAX_INPUT {
             return Err(MessageError::NativeRejected("invalid-console-input"));
         }
-        let request_id = crate::herdr::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
+        let request_id = crate::agent_host::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
         if let Some(claim_id) = claim_id {
             let _membership = state.chief.membership.lock().await;
             state.chief.authorize(agent_id, |current| {
@@ -1092,34 +1125,27 @@ fn focus_receipt(agent: &Agent, conversation_id: u64) -> Response {
 }
 
 impl Agent {
-    async fn answer_native_approval(&self, confirmation_id: &str, approved: bool, parameters: Option<&serde_json::Value>) -> Result<bool, Response> {
+    async fn request_approval<'a>(&self, command: impl FnOnce(u64) -> Command<'a>) -> Result<ApprovalReply, ApprovalError> {
         let command_id = self.next_command.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel::<ApprovalReply>();
         self.approval_replies.lock().unwrap().insert(command_id, tx);
         let _pending = Pending { id: command_id, entries: &self.approval_replies };
         let stdin = Arc::clone(&self.stdin);
         let status = self.status.clone();
-        let command = Command::Approval { command_id, confirmation_id, approved, parameters };
-        let bytes = encode_command(&command).expect("serializable approval command");
+        let bytes = encode_command(&command(command_id)).expect("serializable approval command");
         let write = tokio::task::spawn_blocking(move || -> io::Result<bool> {
             let mut stdin = stdin.lock().unwrap();
             if status.borrow().status != Status::Ready { return Ok(false); }
             stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(&bytes)?;
             Ok(true)
         });
-        match tokio::time::timeout(INPUT_TIMEOUT, async {
-            match write.await.ok()?.ok()? {
-                true => rx.await.ok().map(Ok),
-                false => Some(Err(())),
+        tokio::time::timeout(INPUT_TIMEOUT, async {
+            match write.await {
+                Ok(Ok(true)) => rx.await.map_err(|_| ApprovalError::Unconfirmed),
+                Ok(Ok(false)) => Err(ApprovalError::NotReady),
+                _ => Err(ApprovalError::Unconfirmed),
             }
-        }).await {
-            Ok(Some(Ok(reply))) => match reply.error {
-                Some(error) => Err(rejected_owned(StatusCode::BAD_REQUEST, "console-parameter-invalid", error.message)),
-                None => Ok(reply.accepted),
-            },
-            Ok(Some(Err(()))) => Err(rejected(StatusCode::CONFLICT, "console-run-not-ready", "该 Agent 运行实例当前不接受审批答复。")),
-            _ => Err(rejected(StatusCode::BAD_GATEWAY, "console-approval-unconfirmed", "尚未确认审批答复；可重送同一决定。")),
-        }
+        }).await.unwrap_or(Err(ApprovalError::Unconfirmed))
     }
 
     async fn focus_conversation(&self, conversation_id: u64) -> Result<bool, Response> {
@@ -1312,7 +1338,7 @@ fn not_found() -> Response {
 impl Agent {
     fn new(metadata: history::StoredAgent, resume_conversation: Option<u64>, chief: Arc<crate::chief::Authority>) -> io::Result<Arc<Self>> {
         let Metadata { agent_id: id, conversation_id, launch_run_id, launch, cwd, source_task_id, launch_options, purpose, runtime_kind, instructions, .. } = metadata;
-        let run_id = crate::herdr::secure_id()?;
+        let run_id = crate::agent_host::secure_id()?;
         let initial = View {
             agent_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
             focused_conversation_id: resume_conversation.map(|_| conversation_id),
@@ -1565,9 +1591,9 @@ impl Agent {
                 });
                 Ok(())
             }
-            RuntimeEvent::ApprovalAnswered { command_id, accepted, error } if self.runtime_kind == RuntimeKind::Native => {
+            RuntimeEvent::ApprovalAnswered { command_id, reply } if self.runtime_kind == RuntimeKind::Native => {
                 if let Some(sender) = self.approval_replies.lock().unwrap().remove(&command_id) {
-                    let _ = sender.send(ApprovalReply { accepted, error });
+                    let _ = sender.send(reply);
                 }
                 Ok(())
             }
@@ -1709,6 +1735,34 @@ fn encode_command(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
     Ok(line)
+}
+
+fn read_receipt_event(
+    runtime: &Runtime, storage: &Path, id: &str, run_id: &str, mode: &str, mut init: serde_json::Value,
+) -> Result<RuntimeEvent, Failure> {
+    let config = runtime.config.as_ref().ok_or_else(|| FailureCode::StorageIncomplete.failure())?;
+    let executable = resolve_node(&config.node).ok_or_else(|| FailureCode::NodeNotFound.failure())?;
+    check_cli(&runtime.cli)?;
+    let mut reader = WindowsOwnedRuntime::spawn(&executable, storage, &[runtime.cli.as_os_str(), OsStr::new(mode)])
+        .map_err(|error| FailureCode::NodeStartFailed.io(error))?;
+    let result = (|| {
+        init["agentId"] = id.into();
+        init["runId"] = run_id.into();
+        init["database"] = serde_json::json!(storage.join(DATABASE));
+        init["commandId"] = 1.into();
+        init["runtimeKind"] = serde_json::json!(RuntimeKind::Native);
+        let bytes = encode_command(&init).map_err(|_| FailureCode::InvalidProtocol.failure())?;
+        reader.stdin.take().expect("runtime stdin").write_all(&bytes).map_err(|error| FailureCode::InvalidProtocol.io(error))?;
+        let stdout = reader.stdout.take().expect("runtime stdout");
+        let frame = read_frame(&mut BufReader::new(stdout), &mut Vec::new())?;
+        if frame.agent_id != id || frame.run_id != run_id { return Err(FailureCode::InvalidProtocol.failure()); }
+        match frame.event {
+            RuntimeEvent::Error { code } => Err(code.failure()),
+            event => Ok(event),
+        }
+    })();
+    reader.release(EXIT_TIMEOUT).map_err(|error| FailureCode::ObservationFailed.io(error))?;
+    result
 }
 
 fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<Frame, Failure> {

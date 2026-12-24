@@ -2,7 +2,7 @@
 
 源码版和发布版首次启动时，都在 `pi-argonauts.toml` 旁生成 `config.toml`。自定义部署以主配置中的 `local_file` 为准。启动后打开 `http://127.0.0.1:18787`。
 
-**已有部署先停服备份**。若使用 `config.local.toml`，将它重命名为 `config.toml`。若两个文件都存在，先核对并合并设置，不要覆盖。服务不读取旧文件名，也不自动转换旧声明和入口覆盖。启动新版前，按源码版 `docs/usage.md` 的“升级前检查”或发布版 `GETTING-STARTED.md` 的“升级并保留数据”离线迁移保留的旧文件。
+已有安装请先停服，备份 `config.toml`、定义和运行数据。发布版的更新步骤见 `GETTING-STARTED.md` 的“升级并保留数据”。
 
 ## 准备对话目录
 
@@ -12,14 +12,14 @@
 
 ```toml
 [core.agent]
-toolkit = 'D:/Tools/pi-pidgin'
+toolkit = 'D:/Tools/pi-babel'
 
 [core.agent.harnesses]
 omp = 'D:/Agents/omp/agent'
 pi = 'D:/Agents/pi/agent'
 ```
 
-`toolkit` 指向 pi-pidgin 根目录，`omp` 和 `pi` 指向各自的原生数据目录。`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
+`toolkit` 指向 Pi-Babel 根目录，`omp` 和 `pi` 指向各自的原生数据目录。`core.agent.pi-durable.auth_file` 默认从 Pi 目录派生为 `${core.agent.harnesses.pi}/auth.json`。只填写路径，不要把凭据内容放进 TOML。
 
 保存后重启，再看 **Config**。启动只补缺，不覆盖已填值。相对路径以填写它的配置文件所在目录为基准。要改端口、宿主或数据目录，在本机文件覆盖 `pi-argonauts.toml` 中对应的键。提示词使用的 `core.values.api_url` 随实际监听地址变化，无需填写。
 
@@ -61,7 +61,7 @@ command = 'node-dev'
 | --- | --- |
 | `core.operations.streaming` | 仅填写可信的 streaming 项目目录。启动与停止按钮分别执行其中的 `start-all.bat` 和 `shutdown-all.bat`。 |
 | `core.roots.dock_parent` | 新建 Dock 的父目录，必须已经存在。浏览和登记已有 Dock 不需要它。 |
-| `core.agent.pi-durable.native_workflow.module` | 使用原生 chief 或 Map 时，在 pi-pidgin 运行 `bun run build:native-workflow -- --outfile D:/Tools/native/durable-workflow.mjs`，填入产物的完整路径。 |
+| `core.agent.pi-durable.native_workflow.module` | 使用原生 chief 或 Map 时，在 Pi-Babel 运行 `bun run build:native-workflow -- --outfile D:/Tools/native/durable-workflow.mjs`，填入产物的完整路径。 |
 | `core.server.proxy` | 不用代理就保留占位符。使用时填写带端口、无凭据的代理地址，例如 `http://127.0.0.1:10808`。pi-durable 只支持 HTTP 代理。 |
 
 各 Suite 所需的工具、路径及安装说明见对应包的 `setup.md`。启动不会安装工具，也不会批量执行声明中的探测命令。

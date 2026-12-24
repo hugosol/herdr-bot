@@ -1,6 +1,6 @@
 //! HTTP adapters for Run history and manager/node tools.
 use crate::{AppState, runs, pi_durable::native};
-use axum::{Json, extract::{State, Path}};
+use axum::{Json, extract::{State, Path}, response::{IntoResponse, Response}};
 use super::{extractors::{CommandAction, CommandJson}, responses::{HttpError, runs::RunResponse}};
 
 
@@ -45,24 +45,62 @@ use super::{extractors::{CommandAction, CommandJson}, responses::{HttpError, run
 
 
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MapPreview {
+    expected_map_source: Option<String>,
+    expected_manager_task: Option<crate::tasks::Task>,
+    quick_title: Option<String>,
+    #[serde(flatten)]
+    options: runs::preflight::RunPreflightRequest,
+}
+
 pub(crate) async fn preview_map_launch(
     State(state): State<AppState>, Path(map): Path<String>,
-    input: CommandJson<runs::preflight::RunPreflightRequest, super::extractors::catalog::PreflightRun>,
-) -> Result<Json<runs::launch::Preview>, HttpError<runs::RunError>> {
-    runs::launch::preview_shared(&state, map, input.value).await.map(Json).map_err(HttpError)
+    input: CommandJson<MapPreview, super::extractors::catalog::PreflightRun>,
+) -> Response {
+    let MapPreview { options, expected_map_source, expected_manager_task, quick_title } = input.value;
+    let quick_title = match crate::agents::normalize_quick_title(quick_title) {
+        Ok(title) => title,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    runs::launch::preview_shared(&state, map, options, expected_map_source, expected_manager_task.as_ref(), quick_title)
+        .await.map(Json).map_err(HttpError).into_response()
 }
 
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Approval { approved: bool }
-
-pub(crate) async fn commit_map_launch(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<Approval>)
-    -> Result<Json<serde_json::Value>, HttpError<runs::RunError>> {
-    runs::launch::commit(state, id, input.approved).await.map(Json).map_err(HttpError)
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum Approval {
+    Direct { approved: bool },
+    Delegation {
+        #[serde(flatten)]
+        target: native::DelegationTarget,
+        #[serde(flatten)]
+        decision: native::DelegationDecision,
+    },
 }
-pub(crate) async fn map_launch_receipt(State(state): State<AppState>, Path(id): Path<String>)
+
+fn invalid_launch() -> HttpError<runs::RunError> {
+    HttpError(runs::RunError::Invalid(serde_json::json!({"code":"console-parameter-invalid","message":"发起请求格式无效。"})))
+}
+
+pub(crate) async fn commit_launch(
+    State(state): State<AppState>, Path(id): Path<String>, input: Result<Json<Approval>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<serde_json::Value>, HttpError<runs::RunError>> {
+    match input.map_err(|_| invalid_launch())?.0 {
+        Approval::Direct { approved } => runs::launch::commit(state, id, approved).await,
+        Approval::Delegation { target, decision } => native::delegation(&state, id, target, Some(decision)).await,
+    }.map(Json).map_err(HttpError)
+}
+
+pub(crate) async fn launch_receipt(State(state): State<AppState>, Path(id): Path<String>, uri: axum::http::Uri)
     -> Result<Json<serde_json::Value>, HttpError<runs::RunError>> {
-    runs::launch::receipt(&state, &id).await.map(Json).map_err(HttpError)
+    if uri.query().is_some_and(|query| !query.is_empty()) {
+        let target = axum::extract::Query::try_from_uri(&uri).map_err(|_| invalid_launch())?.0;
+        native::delegation(&state, id, target, None).await
+    } else {
+        runs::launch::receipt(&state, &id).await
+    }.map(Json).map_err(HttpError)
 }
 
 pub(crate) struct NodeContextAction;

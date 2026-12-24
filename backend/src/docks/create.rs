@@ -87,18 +87,8 @@ pub(super) fn create_and_init(
     name: &str,
     command: GitCommand<'_>,
 ) -> Result<PathBuf, CreateDockError> {
-    if parent.as_os_str().is_empty() || !parent.is_absolute() {
-        return Err(CreateDockError::ParentNotAbsolute(parent.to_path_buf()));
-    }
     let store = FileStore::default();
-    let target = store.with(&[parent.to_path_buf()], |files| {
-        validate_parent(files, parent)?;
-        let name = validate_name(name)?;
-        let parent = files.canonicalize(parent).map_err(|error| CreateDockError::ParentInaccessible {
-            path: parent.to_path_buf(),
-            error,
-        })?;
-        let target = parent.join(&name);
+    let target = with_target(parent, name, |files, target| {
         match files.create_dir(&target) {
             Ok(()) => Ok(target),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -106,10 +96,7 @@ pub(super) fn create_and_init(
             }
             Err(error) => Err(CreateDockError::CreateFailed { path: target, error }),
         }
-    }).map_err(|error| CreateDockError::ParentInaccessible {
-        path: parent.to_path_buf(),
-        error,
-    })??;
+    })?;
 
     let initialized = command.run(&target, &["init"]).map_err(|error| {
         CreateDockError::GitInitFailed {
@@ -130,10 +117,32 @@ pub(super) fn create_and_init(
         .map_err(|error| CreateDockError::FinalizeFailed { path: target, error })
 }
 
-fn validate_parent(files: &FileAccess, parent: &Path) -> Result<(), CreateDockError> {
-    if parent.as_os_str().is_empty() || !parent.is_absolute() {
+pub(super) fn worktree_target(parent: &Path, name: &str) -> Result<PathBuf, CreateDockError> {
+    with_target(parent, name, |files, path| match files.symlink_metadata(&path) {
+        Ok(_) => Err(CreateDockError::AlreadyExists { path }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path),
+        Err(error) => Err(CreateDockError::ParentInaccessible { path, error }),
+    })
+}
+
+fn with_target(
+    parent: &Path,
+    name: &str,
+    prepare: impl FnOnce(&FileAccess, PathBuf) -> Result<PathBuf, CreateDockError>,
+) -> Result<PathBuf, CreateDockError> {
+    if !parent.is_absolute() {
         return Err(CreateDockError::ParentNotAbsolute(parent.to_path_buf()));
     }
+    let inaccessible = |error| CreateDockError::ParentInaccessible { path: parent.to_path_buf(), error };
+    FileStore::default().with(&[parent.to_path_buf()], |files| {
+        validate_parent(files, parent)?;
+        let name = validate_name(name)?;
+        let root = files.canonicalize(parent).map_err(inaccessible)?;
+        prepare(files, root.join(name))
+    }).map_err(inaccessible)?
+}
+
+fn validate_parent(files: &FileAccess, parent: &Path) -> Result<(), CreateDockError> {
     let metadata = files.metadata(parent).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => CreateDockError::ParentNotFound(parent.to_path_buf()),
         _ => CreateDockError::ParentInaccessible {

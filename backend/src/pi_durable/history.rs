@@ -14,6 +14,14 @@ struct HistoryItem {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct HistoryRow {
+    #[serde(flatten)]
+    item: HistoryItem,
+    first_recorded_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HistoryView {
     #[serde(flatten)]
     item: HistoryItem,
@@ -100,22 +108,25 @@ pub(super) fn validate_workflow(metadata: &StoredAgent) -> Result<(), Failure> {
 }
 
 // All callers run on blocking workers. Never hold the SQLite connection while consulting Node.
-pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredAgent>, Failure> {
-    let handle = tokio::runtime::Handle::current();
+pub(super) fn load_stored(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredAgent>, Failure> {
     let key = id.to_owned();
-    let stored = handle.block_on(runtime.db.call(move |db| -> anyhow::Result<_> {
+    let stored = tokio::runtime::Handle::current().block_on(runtime.db.call(move |db| -> anyhow::Result<_> {
         let mut stmt = db.prepare_cached(&format!("SELECT {COLUMNS} FROM inner_agents WHERE agent_id=?"))?;
         let mut rows = stmt.query([key])?;
         rows.next()?.map(from_row).transpose()
     })).map_err(|_| FailureCode::StorageCorrupt.failure())?;
-    if let Some(agent) = stored {
-        validate_workflow(&agent)?;
+    if let Some(agent) = &stored {
+        validate_workflow(agent)?;
         if !storage.exists() { return Err(FailureCode::StorageMissing.failure()); }
-        return Ok(Some(agent));
     }
-    if !storage.join(map::PENDING_METADATA).is_file() { return Ok(None); }
+    Ok(stored)
+}
+
+pub(super) fn load_available(runtime: &Runtime, storage: &Path, id: &str) -> Result<Option<StoredAgent>, Failure> {
+    let stored = load_stored(runtime, storage, id)?;
+    if stored.is_some() || !storage.join(map::PENDING_METADATA).is_file() { return Ok(stored); }
     let (agent, recorded) = map::recover_metadata(runtime, storage, id)?;
-    handle.block_on(runtime.db.call(move |db| {
+    tokio::runtime::Handle::current().block_on(runtime.db.call(move |db| {
         agent.insert(db, recorded).map(|_| Some(agent))
     })).map_err(|_| FailureCode::StorageInitialization.failure())
 }
@@ -131,6 +142,7 @@ const PAGE_SIZE: usize = 50;
 pub(super) struct HistoryQuery {
     page: Option<usize>,
     q: Option<String>,
+    purpose: Option<TaskType>,
 }
 
 #[derive(Serialize)]
@@ -143,23 +155,32 @@ struct Page<T> {
     total_pages: usize,
 }
 
-fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<StoredAgent>> {
+fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(StoredAgent, i64)>> {
+    // SQLite IS matches the NULL stored for ordinary Agents, distinct from omitting the filter.
+    const MATCHING: &str = "FROM inner_agents WHERE (?1 OR purpose IS ?2) AND (?3='' OR instr(lower(name), ?3))";
+    let (all_purposes, purpose) = match query.purpose {
+        None => (true, None),
+        Some(TaskType::Normal) => (false, None),
+        Some(TaskType::Chief) => (false, Some("chief")),
+        Some(TaskType::Manager) => (false, Some("manager")),
+    };
     let search = query.q.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
     let tx = db.transaction()?;
-    let total: usize = if search.is_empty() {
+    let total: usize = if all_purposes && search.is_empty() {
         tx.query_row("SELECT count(*) FROM inner_agents", [], |r| r.get(0))?
     } else {
-        tx.query_row("SELECT count(*) FROM inner_agents WHERE instr(lower(name), ?)", [&search], |r| r.get(0))?
+        tx.query_row(&format!("SELECT count(*) {MATCHING}"), params![all_purposes, purpose, search], |r| r.get(0))?
     };
     let pages = total.div_ceil(PAGE_SIZE).max(1);
     let page = query.page.unwrap_or(1).clamp(1, pages);
     let mut agents = Vec::with_capacity(total.min(PAGE_SIZE));
     if total > 0 {
-        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS} FROM inner_agents
-            WHERE ?1='' OR instr(lower(name), ?1)
-            ORDER BY first_recorded_at DESC, agent_id LIMIT ?2 OFFSET ?3"))?;
-        let mut rows = stmt.query(params![search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
-        while let Some(row) = rows.next()? { agents.push(from_row(row)?); }
+        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at {MATCHING}
+            ORDER BY first_recorded_at DESC, agent_id LIMIT ?4 OFFSET ?5"))?;
+        let mut rows = stmt.query(params![all_purposes, purpose, search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
+        while let Some(row) = rows.next()? {
+            agents.push((from_row(row)?, row.get("first_recorded_at")?));
+        }
     }
     tx.commit()?;
     Ok(Page { agents, page, page_size: PAGE_SIZE, total, total_pages: pages })
@@ -168,18 +189,18 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<St
 pub(super) async fn list(State(state): State<AppState>, Query(query): Query<HistoryQuery>) -> Response {
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.as_ref() else {
-        return Json(Page::<HistoryItem> { agents: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
+        return Json(Page::<HistoryRow> { agents: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
     };
     let root = config.data_directory.clone();
     let Ok(page) = runtime.db.call(move |db| read_page(db, query)).await else {
         return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response();
     };
     match tokio::task::spawn_blocking(move || {
-        let agents = page.agents.into_iter().map(|metadata| {
+        let agents = page.agents.into_iter().map(|(metadata, first_recorded_at)| {
             let status = status(&runtime, &root.join(&metadata.agent_id), &metadata.agent_id);
-            HistoryItem { metadata, status }
+            HistoryRow { item: HistoryItem { metadata, status }, first_recorded_at }
         }).collect();
-        Page::<HistoryItem> { agents, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
+        Page::<HistoryRow> { agents, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
     }).await {
         Ok(page) => Json(page).into_response(),
         Err(_) => (StatusCode::BAD_GATEWAY, Json(FailureCode::ObservationFailed.failure())).into_response(),
@@ -230,7 +251,7 @@ fn transcript(executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent
 fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &StoredAgent, conversation_id: u64) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
     let mut stderr = reader.stderr.take().unwrap();
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
-    let run_id = crate::herdr::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
+    let run_id = crate::agent_host::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
     let mut stdin = reader.stdin.take().unwrap();
     let mut init = serde_json::json!({"agentId":agent.agent_id, "runId":run_id,
         "database":storage.join(DATABASE), "conversationId":agent.anchor_conversation_id.unwrap_or(agent.conversation_id)});

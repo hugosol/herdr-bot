@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from 'react'
+import { useRef, type ReactNode, type RefObject } from 'react'
 import { NierButton } from '../app/NierButton'
 import './history.css'
 
@@ -19,8 +19,9 @@ type Search = {
   onCompositionEnd?: (value: string) => void
 }
 
-export function HistoryToolbar({ search, count, pagination }: {
+export function HistoryToolbar({ search, children, count, pagination }: {
   search?: Search
+  children?: ReactNode
   count?: string
   pagination?: Pagination
 }) {
@@ -41,6 +42,7 @@ export function HistoryToolbar({ search, count, pagination }: {
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6"><path d="M4 4l12 12M4 16L16 4" /></svg>
       </NierButton>}
     </div>}
+    {children}
     {count && <p role="status">{count}</p>}
     {pagination && <HistoryPagination {...pagination} position="top" />}
   </div>

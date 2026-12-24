@@ -12,15 +12,46 @@ async function prepare() {
   const bots = path.join(server.cwd, 'meta-data', 'bots')
   fs.mkdirSync(maps, { recursive: true })
   fs.mkdirSync(bots, { recursive: true })
-  fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行、汇合与独立工作', description: 'A、B 汇合到 C；D 独立。', nodes: {
-    A: { title: '准备甲', bot_id: 'shared', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '准备乙', bot_id: 'shared', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
-    C: { title: '汇合', bot_id: 'shared', input: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
-    D: { title: '独立工作', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+  fs.writeFileSync(path.join(maps, 'parallel.json'), JSON.stringify({ title: '并行、汇合与独立工作', description: 'A、B 汇合到 C；D 独立。', variables: [], nodes: {
+    A: { title: '准备甲', bot_id: 'shared', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '准备乙', bot_id: 'shared', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
+    C: { title: '汇合', bot_id: 'shared', input_message: JSON.stringify({ result: '核对两项准备' }), dock: 'unregistered-dock', blocked_by: ['A', 'B'] },
+    D: { title: '独立工作', bot_id: 'shared', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   fs.writeFileSync(path.join(bots, 'shared.json'), JSON.stringify({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。', description: '只读能力说明。', input_rule: JSON.stringify({ inputs: { city: '目标城市。' }, outputs: { summary: '核对摘要。' } }), output_rule: '' }))
   return server
 }
+
+test('quick policy changes are local until saved, cancellable and protected on node switch', async ({ page }, info) => {
+  const running = await prepare()
+  const file = path.join(running.cwd, 'meta-data', 'workflow-maps', 'parallel.json')
+  const before = fs.readFileSync(file, 'utf8')
+  await page.goto(running.baseURL)
+  await page.getByTestId('tab-scheduler').click()
+  await page.getByRole('button', { name: '并行、汇合与独立工作' }).click()
+  const graph = page.getByRole('group', { name: 'Map 依赖图' })
+  const node = graph.getByRole('button', { name: '准备甲 A' })
+  await node.click()
+  const details = page.getByRole('region', { name: 'node 详情' })
+  const action = (name: string) => details.getByRole('button', { name, exact: true })
+  await action('自动批准').click()
+  await expect(action('人工批准')).toBeEnabled()
+  await action('取消').click()
+  await expect(action('自动批准')).toBeEnabled()
+  await action('保持打开').click()
+  await expect(action('自动关闭')).toBeEnabled()
+  await action('自动批准').click()
+  page.once('dialog', dialog => dialog.dismiss())
+  await graph.getByRole('button', { name: '准备乙 B' }).click()
+  await expect(action('人工批准')).toBeVisible()
+  expect(fs.readFileSync(file, 'utf8')).toBe(before)
+  await action('保存').click()
+  await expect(node).toHaveAccessibleDescription('人工批准 · 自动关闭')
+  await expect(action('保存')).toHaveCount(0)
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
+  expect(saved.nodes.A).toMatchObject({ ...JSON.parse(before).nodes.A, auto_approved: false, auto_close: true })
+  await page.screenshot({ path: info.outputPath('saved-policy.png'), fullPage: true })
+})
 
 async function rectangle(locator: Locator) {
   const box = await locator.boundingBox()
@@ -73,16 +104,18 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await page.setViewportSize({ width: 390, height: 844 })
   const running = await prepare()
   await page.goto(running.baseURL)
-  await page.getByRole('button', { name: '展开导航' }).press('Enter')
-  await page.getByTestId('tab-scheduler').click()
   // Bound traversal by the actual controls, not an incidental fixed Tab count.
   const tabTo = async (target: Locator, reverse = false) => {
+    await expect(target).toBeVisible()
     const controls = await page.locator('button, input, summary, [tabindex="0"]').count()
     for (let count = 0; count <= controls && !(await target.evaluate(el => el === document.activeElement)); count++) {
       await page.keyboard.press(reverse ? 'Shift+Tab' : 'Tab')
     }
     await expect(target).toBeFocused()
   }
+  const menu = page.getByRole('button', { name: '展开导航' })
+  await tabTo(page.getByTestId('tab-scheduler'))
+  await page.keyboard.press('Enter')
   const file = page.getByRole('button', { name: '并行、汇合与独立工作', exact: true })
   await tabTo(file)
   await expect(file).toBeFocused()
@@ -104,19 +137,30 @@ test('P4 P30 narrow screen keyboard reaches node list and bot details and return
   await expect(details.getByRole('heading', { name: '准备乙', exact: true })).toBeVisible()
   await expect(details.getByText('B', { exact: true })).toBeVisible()
   await expect(details.getByTestId('node-input')).toContainText('北京')
+  await tabTo(menu)
+  await page.keyboard.press('Enter')
   await tabTo(page.getByTestId('tab-bot'))
   await page.keyboard.press('Enter')
   const botRow = page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true })
   await tabTo(botRow)
   await page.keyboard.press('Enter')
   const bot = page.getByRole('region', { name: 'Bot 预览', exact: true })
-  await expect(bot.getByText('共享核对能力', { exact: true })).toBeVisible()
-  await tabTo(bot.getByRole('button', { name: 'input_rule', exact: true }))
-  await page.keyboard.press('Enter')
-  await bot.getByRole('region', { name: 'input_rule', exact: true }).scrollIntoViewIfNeeded()
-  await expect(bot.getByRole('region', { name: 'input_rule', exact: true })).toBeInViewport()
+  await expect(bot.getByRole('heading', { name: '共享核对能力', exact: true })).toBeVisible()
+  await expect(botRow).toBeHidden()
+  const input = bot.getByRole('region', { name: 'input_rule', exact: true })
+  await expect(input).toContainText('目标城市。')
+  await input.scrollIntoViewIfNeeded()
+  await expect(input).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('narrow-bot-details.png'), fullPage: true })
+  const raw = bot.getByLabel('Bot 原始定义')
+  await expect(raw).toBeHidden()
+  await tabTo(bot.getByRole('button', { name: '查看 JSON', exact: true }))
+  await page.keyboard.press('Enter')
+  await expect(raw).toBeVisible()
+  expect(JSON.parse(await raw.innerText())).toMatchObject({ id: 'shared', name: '共享核对能力', when: '需要核对城市时。' })
+  await tabTo(menu)
+  await page.keyboard.press('Enter')
   await tabTo(page.getByTestId('tab-scheduler'))
   await page.keyboard.press('Space')
   await expect(bot).toHaveCount(0)
@@ -162,8 +206,8 @@ test('filtering to no matches preserves the current Map and selected node withou
 
 test('list graph and prerequisite navigation share selection and Map changes reset reading state', async ({ page }) => {
   const running = await prepare()
-  fs.writeFileSync(path.join(running.cwd, 'meta-data', 'workflow-maps', 'other.json'), JSON.stringify({ title: '另一计划', description: '', nodes: {
-    X: { title: '其他工作', bot_id: 'shared', input: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
+  fs.writeFileSync(path.join(running.cwd, 'meta-data', 'workflow-maps', 'other.json'), JSON.stringify({ title: '另一计划', description: '', variables: [], nodes: {
+    X: { title: '其他工作', bot_id: 'shared', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   await page.goto(running.baseURL)
   await page.getByTestId('tab-scheduler').click()
@@ -178,10 +222,12 @@ test('list graph and prerequisite navigation share selection and Map changes res
   await graph.getByRole('button', { name: '汇合 C', exact: true }).click()
   await expect(nodes.getByRole('button', { name: '汇合 C', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(details.getByTestId('node-input')).toContainText('核对两项准备')
+  await page.getByText('更多配置', { exact: true }).click()
   await details.getByRole('button', { name: '查看前置节点 准备乙 B', exact: true }).click()
   await expect(details.getByTestId('node-input')).toContainText('北京')
   await expect(nodes.getByRole('button', { name: '准备乙 B', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(graph.getByRole('button', { name: '准备乙 B', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByText('更多配置', { exact: true }).click()
   await details.getByRole('button', { name: '查看后继节点 汇合 C', exact: true }).click()
   await expect(nodes.getByRole('button', { name: '汇合 C', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(graph.getByRole('button', { name: '汇合 C', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -217,7 +263,6 @@ test.describe('touch node access', () => {
   test('narrow screen touch opens node and bot details', async ({ page }, testInfo) => {
     const running = await prepare()
     await page.goto(running.baseURL)
-    await page.getByRole('button', { name: '展开导航' }).tap()
     await page.getByTestId('tab-scheduler').tap()
     await page.getByRole('button', { name: '并行、汇合与独立工作', exact: true }).tap()
     const nodes = page.getByRole('region', { name: '节点列表', exact: true })
@@ -226,9 +271,10 @@ test.describe('touch node access', () => {
     await node.tap()
     const details = page.getByRole('region', { name: 'node 详情', exact: true })
     await expect(details.getByTestId('node-input')).toContainText('上海')
+    await page.getByRole('button', { name: '展开导航' }).tap()
     await page.getByTestId('tab-bot').tap()
     await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '共享核对能力 · shared', exact: true }).tap()
-    await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByText('共享核对能力', { exact: true })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('heading', { name: '共享核对能力', exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('narrow-touch-details.png'), fullPage: true })
   })
 })

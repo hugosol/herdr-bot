@@ -1,6 +1,6 @@
 //! 浏览器侧 Task 管理与创建意图和会话事件写入的来源边界（P45）。
 //!
-//! Task 管理与“从 Dock 发起 Agent”不是 connect-bot 会话登记：它们不读取 TCP 来源，局域网设备
+//! Task 管理与“从 Dock 发起 Agent”不是 connect-argo 会话登记：它们不读取 TCP 来源，局域网设备
 //! 可直接使用，不需要 Agent 接入凭据。会话事件写入仍只接受本机来源（ADR 0004、0021）。
 //!
 //! 本文件在同一个公开 HTTP 路由上，用同一个受控来源分别观察两种能力：来源是 RFC 5737 的文档
@@ -92,7 +92,7 @@ async fn lan_source_manages_tasks_and_launches_agents_but_cannot_write_session_e
     fs::write(herdr.path().join("launch_endpoint.txt"), local.addr().to_string()).unwrap();
     let lan = from_source(&app, LAN_SOURCE);
 
-    // Task 读取与新增对局域网来源开放：这是与 connect-bot 会话写入不同的产品能力。
+    // Task 读取与新增对局域网来源开放：这是与 connect-argo 会话写入不同的产品能力。
     let (status, body) = send(lan.clone(), "GET", "/api/tasks", None).await;
     assert_eq!(
         status,

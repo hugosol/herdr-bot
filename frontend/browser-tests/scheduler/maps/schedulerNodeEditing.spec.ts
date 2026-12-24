@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { expectNoHorizontalOverflow, openNodeJson, showMapDirectory, showMapNodes } from '../../support/ui'
+import { clickMainTab, expectNoHorizontalOverflow, openNodeJson, showMapDirectory, showMapNodes } from '../../support/ui'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
@@ -7,13 +7,13 @@ import { startServer, type E2EServer } from '../../support/support'
 
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
-const audit = { title: '独立审计', bot_id: 'missing-audit-template', input: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] }, dock: 'unregistered-dock', bot: 'unregistered-bot' }), dock: 'unregistered-dock', blocked_by: [] as string[] }
-const original = { title: '保留 Map 标题', description: '保留 Map 说明', nodes: {
-  B: { title: '保留的工作', bot_id: 'other', input: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
-  C: { title: '保留的后继', bot_id: 'summary', input: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: ['B'] },
-  D: { title: '保留的独立工作', bot_id: 'independent', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] as string[] },
+const audit = { title: '独立审计', bot_id: 'missing-audit-template', input_message: JSON.stringify({ id: 'business-id', extra: { list: [1, null, { approved: false }] }, dock: 'unregistered-dock', bot: 'unregistered-bot' }), dock: 'unregistered-dock', blocked_by: [] as string[] }
+const original = { title: '保留 Map 标题', description: '保留 Map 说明', variables: [], nodes: {
+  B: { title: '保留的工作', bot_id: 'other', input_message: JSON.stringify({ nested: { order: ['keep', null, 7], enabled: true } }), dock: 'unregistered-dock', blocked_by: [] as string[] },
+  C: { title: '保留的后继', bot_id: 'summary', input_message: JSON.stringify({ untouched: [{ count: 9 }, null] }), dock: 'unregistered-dock', blocked_by: ['B'] },
+  D: { title: '保留的独立工作', bot_id: 'independent', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] as string[] },
 } }
-const nodeContent = (node: Record<string, unknown>) => Object.fromEntries(Object.entries({ input_rule: [], output_rule: [], ...node }).filter(([key]) => !['dock', 'auto_approved', 'auto_close', 'end_node'].includes(key)))
+const nodeContent = (node: Record<string, unknown>) => Object.fromEntries(Object.entries({ inputs: {}, outputs: {}, ...node }).filter(([key]) => !['dock', 'auto_approved', 'auto_close', 'end_node'].includes(key)))
 const inventory = (root: string) => Object.fromEntries(fs.readdirSync(root).sort().map(name => [name, fs.readFileSync(path.join(root, name), 'utf8')]))
 async function setup(page: Page, source: unknown = original) {
   server = await startServer({ herdr: {}, separateCwd: true })
@@ -43,10 +43,8 @@ async function save(page: Page, id: string, content: unknown, revision: unknown,
   return page.request.post(`${server!.baseURL}/api/scheduler/maps/${name}/nodes/save`, { data: { id, content: typeof content === 'string' ? content : JSON.stringify(content), revision, create } })
 }
 
-// S1/S2/S4, P5/P31: actual edits must survive reload without turning an
-// omitted rule or prose-only output into a required public file.
-test('public Map rules save and reload independently without inventing files', async ({ page }) => {
-  const base = { title: '公开规则样例', description: '保留用途原文', nodes: {} }
+test('public Map variables, defaults and in-place delivery survive save and reload', async ({ page }) => {
+  const base = { title: '公开规则样例', description: '保留用途原文', variables: [], inputs: {}, outputs: {}, nodes: {} }
   const root = await setup(page, base)
   const untouched = inventory(root)['untouched.json']
   const reopen = async () => {
@@ -56,12 +54,9 @@ test('public Map rules save and reload independently without inventing files', a
   }
   const openRules = () => page.getByRole('button', { name: '编辑 Map 公开规则', exact: true }).click()
   const form = page.getByRole('form', { name: 'Map 公开规则', exact: true })
-  const input = form.getByRole('checkbox', { name: '声明 Map 输入规则', exact: true })
-  const output = form.getByRole('checkbox', { name: '声明 Map 输出规则', exact: true })
-  const inputProse = form.getByRole('textbox', { name: 'Map 输入要求 Markdown', exact: true })
-  const inputFiles = form.getByRole('textbox', { name: 'Map 文件输入声明 JSON', exact: true })
-  const outputProse = form.getByRole('textbox', { name: 'Map 输出说明 Markdown', exact: true })
-  const outputFiles = form.getByRole('textbox', { name: 'Map 文件输出声明 JSON', exact: true })
+  const variables = form.getByRole('textbox', { name: 'variables JSON', exact: true })
+  const inputs = form.getByRole('textbox', { name: 'inputs JSON', exact: true })
+  const outputs = form.getByRole('textbox', { name: 'outputs JSON', exact: true })
   const commitRules = async (expected: object) => {
     await form.getByRole('button', { name: '保存公开规则', exact: true }).click()
     await expect(form).toHaveCount(0)
@@ -71,50 +66,88 @@ test('public Map rules save and reload independently without inventing files', a
   }
 
   await openRules()
-  await expect(input).not.toBeChecked()
-  await expect(output).not.toBeChecked()
-  await expect(inputFiles).toBeDisabled()
-  await expect(outputFiles).toBeDisabled()
-  await input.check()
-  await output.check()
-  await inputProse.fill('**先确认范围**\n\n保留尾随空格。  \n')
-  await inputFiles.fill('[{"id":"brief","required":false,"description":"参考附件"}]')
-  await outputProse.fill('**交付核对记录**')
-  await outputFiles.fill('[{"id":"brief","description":"已核对记录"}]')
-  await commitRules({ ...base,
-    map_input_rule: { description: '**先确认范围**\n\n保留尾随空格。  \n', files: [{ id: 'brief', required: false, description: '参考附件' }] },
-    map_output_rule: { description: '**交付核对记录**', files: [{ id: 'brief', description: '已核对记录' }] },
-  })
-
+  await expect(variables).toHaveValue('[]')
+  await expect(inputs).toHaveValue('{}')
+  await expect(outputs).toHaveValue('{}')
+  const configured = { ...base,
+    variables: [{ id: 'document', description: '待核对材料' }, { id: 'focus', default: { text: '保留尾随空格。  \n' } }],
+    inputs: { brief: { variable: 'document', mode: 'file', required: true }, direction: { variable: 'focus', mode: 'text', required: false } },
+    outputs: { result: 'document' },
+  }
+  await variables.fill(JSON.stringify(configured.variables))
+  await inputs.fill(JSON.stringify(configured.inputs))
+  await outputs.fill(JSON.stringify(configured.outputs))
+  await commitRules(configured)
   await reopen()
-  const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
-  await expect(preview.getByText('先确认范围', { exact: true })).toBeVisible()
-  await expect(preview.getByText('已核对记录', { exact: false })).toBeVisible()
+  const files = page.getByRole('tab', { name: '文件流转', exact: true })
+  const nodes = page.getByRole('tab', { name: '节点视图', exact: true })
+  const document = page.getByRole('button', { name: '文件 document', exact: true })
+  const detail = page.getByRole('complementary', { name: '文件详情', exact: true })
+  await files.click()
+  await document.click()
+  await expect(detail).toContainText('待核对材料')
+  await expect(detail).toContainText('document → 流程交付 result')
+  await page.getByRole('button', { name: '文件 focus', exact: true }).click()
+  await expect(detail).toContainText('流程输入 direction（可选 · 文本）')
+  await nodes.click()
   await openRules()
-  await expect(input).toBeChecked()
-  await expect(output).toBeChecked()
-  await expect(inputProse).toHaveValue('**先确认范围**\n\n保留尾随空格。  \n')
-  expect(JSON.parse(await inputFiles.inputValue())).toEqual([{ id: 'brief', required: false, description: '参考附件' }])
-  expect(JSON.parse(await outputFiles.inputValue())).toEqual([{ id: 'brief', description: '已核对记录' }])
-  await input.uncheck()
-  await outputProse.fill('交给用户继续对话，不交付文件。')
-  await outputFiles.fill('[]')
-  await commitRules({ ...base, map_output_rule: { description: '交给用户继续对话，不交付文件。', files: [] } })
-
+  await expect(variables).toBeEnabled()
+  expect(JSON.parse(await variables.inputValue())).toEqual(configured.variables)
+  expect(JSON.parse(await inputs.inputValue())).toEqual(configured.inputs)
+  expect(JSON.parse(await outputs.inputValue())).toEqual(configured.outputs)
+  await outputs.fill('{}')
+  await commitRules({ ...configured, outputs: {} })
   await reopen()
-  await expect(preview.getByText('交给用户继续对话，不交付文件。', { exact: true })).toBeVisible()
+  await files.click()
+  await document.click()
+  await expect(detail).toContainText('待核对材料')
+  await expect(detail).not.toContainText('流程交付 result')
+  await nodes.click()
   await openRules()
-  await expect(input).not.toBeChecked()
-  await expect(output).toBeChecked()
-  await expect(outputFiles).toHaveValue('[]')
-  await output.uncheck()
+  await variables.fill('[]')
+  await inputs.fill('{}')
   await commitRules(base)
   expect(server!.herdrCalls()).toEqual([])
 })
 
+test('quick policy changes stay local until saved and leave the node definition intact', async ({ page }) => {
+  const configured = { ...audit, auto_approved: false, auto_close: true, end_node: false,
+    dock: { type: 'dynamic', input_id: 'source' }, inputs: { source: 'document' }, outputs: { result: 'summary' } }
+  const root = await setup(page, { ...original, variables: [{ id: 'document' }, { id: 'summary' }], nodes: { ...original.nodes, A: configured } })
+  const before = inventory(root)
+  const list = page.getByRole('region', { name: '节点列表', exact: true })
+  const selected = list.getByRole('button', { name: '独立审计 A', exact: true })
+  const details = page.getByRole('region', { name: 'node 详情', exact: true })
+  const policy = (name: string) => details.getByRole('button', { name, exact: true })
+  await selected.click()
+  await policy('人工批准').click()
+  await expect(policy('自动批准')).toBeVisible()
+  await expect(policy('人工批准')).toHaveCount(0)
+  await expect(details.getByTestId('node-input')).toHaveText(audit.input_message)
+  await expect(selected).toHaveAccessibleDescription('人工批准 · 自动关闭')
+  await policy('取消').click()
+  await expect(policy('保存')).toHaveCount(0)
+  await policy('人工批准').click()
+  await expect(policy('自动批准')).toBeEnabled()
+  await policy('自动关闭').click()
+  await expect(policy('保持打开')).toBeVisible()
+  page.once('dialog', dialog => dialog.dismiss())
+  await list.getByRole('button', { name: '保留的工作 B', exact: true }).click()
+  await expect(selected).toHaveAttribute('aria-pressed', 'true')
+  expect(inventory(root)).toEqual(before)
+  await policy('保存').click()
+  await expect(selected).toHaveAccessibleDescription('自动批准 · 保持打开')
+  await expect(policy('保存')).toHaveCount(0)
+  const persisted = await readMap(page)
+  expect(persisted.nodes.A).toEqual({ ...configured, auto_approved: true, auto_close: false })
+  expect(JSON.parse(inventory(root)['work.JSON']).nodes.A).toEqual(persisted.nodes.A)
+  expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
+})
+
 test('dynamic dock editor saves no preset and reloads all unrelated node fields', async ({ page }) => {
-  const configured = { ...audit, end_node: false, auto_approved: false, auto_close: true, input_rule: [{ id: 'source', type: 'file', path: 'input.txt', dock_id: 'materials-dock' }], output_rule: [{ id: 'result' }] }
-  const root = await setup(page, { ...original, nodes: { ...original.nodes, A: configured } })
+  const configured = { ...audit, end_node: false, auto_approved: false, auto_close: true, inputs: { source: 'document' }, outputs: { result: 'summary' } }
+  const variables = [{ id: 'document', default: { path: 'input.txt', dock_id: 'materials-dock' } }, { id: 'summary' }]
+  const root = await setup(page, { ...original, variables, nodes: { ...original.nodes, A: configured } })
   const before = inventory(root)
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A', exact: true }).click()
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
@@ -135,7 +168,7 @@ test('dynamic dock editor saves no preset and reloads all unrelated node fields'
   await page.getByTestId('tab-scheduler').click()
   await page.locator('[data-map-file="work.JSON"]').click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A', exact: true }).click()
-  await expect(page.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('dynamic · 每次执行时指定，尚未指定 Dock')
+  await expect(page.getByRole('region', { name: 'node 配置概览', exact: true })).toContainText('Dock：执行时指定')
   await page.getByRole('button', { name: '修改 node', exact: true }).click()
   await expect(page.getByRole('radio', { name: '手动动态 Dock', exact: true })).toBeChecked()
   await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveCount(0)
@@ -145,14 +178,16 @@ test('dynamic dock editor saves no preset and reloads all unrelated node fields'
   expect(server!.herdrCalls()).toEqual([])
 })
 
-test('input-driven dynamic dock editor validates the local input and persists the declaration', async ({ page }, info) => {
+test('input-driven dynamic dock accepts unresolved names for checking and lets the user repair them', async ({ page }, info) => {
   const configured = { ...audit, end_node: false, auto_approved: false, auto_close: true,
-    input_rule: [
-      { id: 'registered-repo', type: 'file', path: 'registered-dock.json', dock_id: 'materials-dock' },
-      { id: 'second-registration', type: 'file', path: 'second-dock.json', dock_id: 'materials-dock' },
-    ], output_rule: [{ id: 'result' }],
+    inputs: { 'registered-repo': 'registration', 'second-registration': 'alternate' }, outputs: { result: 'summary' },
   }
-  const root = await setup(page, { ...original, nodes: { ...original.nodes, A: configured } })
+  const variables = [
+    { id: 'registration', default: { path: 'registered-dock.json', dock_id: 'materials-dock' } },
+    { id: 'alternate', default: { path: 'second-dock.json', dock_id: 'materials-dock' } },
+    { id: 'summary' },
+  ]
+  const root = await setup(page, { ...original, variables, nodes: { ...original.nodes, A: configured } })
   const before = inventory(root)
   const selectNode = () => page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '独立审计 A', exact: true }).click()
   const edit = page.getByRole('button', { name: '修改 node', exact: true })
@@ -170,11 +205,17 @@ test('input-driven dynamic dock editor validates the local input and persists th
   await mode.check()
   await saveButton.click()
   await expect(page.getByRole('alert').filter({ hasText: '请填写动态 Dock 的节点输入 ID' })).toBeVisible()
-  await source.fill('registered-dock.json')
-  await saveButton.click()
-  await expect(page.getByRole('alert').filter({ hasText: '必须存在于本节点的 input_rule' })).toBeVisible()
   expect(requests).toEqual([])
   expect(inventory(root)).toEqual(before)
+  await source.fill('registration')
+  await saveButton.click()
+  await expect(form).toHaveCount(0)
+  expect((await readMap(page)).nodes.A.dock).toEqual({ type: 'dynamic', input_id: 'registration' })
+  await page.getByRole('button', { name: '检查', exact: true }).click()
+  const diagnostics = page.getByRole('region', { name: 'Map 检查结果' })
+  await expect(diagnostics.getByRole('listitem').filter({ hasText: 'node-dock-input-invalid' })).toContainText('registration')
+  await edit.click()
+  await expect(source).toHaveValue('registration')
   await source.fill('registered-repo')
   const dock = { type: 'dynamic', input_id: 'registered-repo' }
   const dockEditor = form.locator('.scheduler-dock-setting')
@@ -190,8 +231,8 @@ test('input-driven dynamic dock editor validates the local input and persists th
   await page.setViewportSize(desktop)
   await saveButton.click()
   await expect(form).toHaveCount(0)
-  expect(requests).toHaveLength(1)
-  expect(JSON.parse(requests[0].content)).toEqual({ ...configured, dock })
+  expect(requests).toHaveLength(2)
+  expect(JSON.parse(requests[1].content)).toEqual({ ...configured, dock })
   expect((await readMap(page)).nodes.A).toEqual({ ...configured, dock })
   expect(JSON.parse(inventory(root)['work.JSON']).nodes.A).toEqual({ ...configured, dock })
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
@@ -201,8 +242,8 @@ test('input-driven dynamic dock editor validates the local input and persists th
   await page.locator('[data-map-file="work.JSON"]').click()
   await selectNode()
   const declaration = page.getByRole('region', { name: 'node 配置概览', exact: true })
-  await expect(declaration).toContainText('dynamic · 来自节点输入 registered-repo')
-  await expect(declaration).not.toContainText('每次执行时指定')
+  await expect(declaration).toContainText('Dock：来自节点输入 registered-repo')
+  await expect(declaration).not.toContainText('执行时指定')
   await declaration.locator('.scheduler-dock-setting').screenshot({ path: info.outputPath('input-driven-dock-declaration.png') })
   await edit.click()
   await expect(mode).toBeChecked()
@@ -261,7 +302,7 @@ test('editing a real node keeps identity, open parameters and all non-target def
   await expect(id).toHaveAttribute('readonly', '')
   expect(JSON.parse(await (await openNodeJson(page)).inputValue())).toEqual(nodeContent(audit))
   await expect(page.getByRole('textbox', { name: 'Dock', exact: true })).toHaveValue(audit.dock)
-  const changed = { title: '审计新版本', bot_id: '', input: JSON.stringify({ id: 'edited-business-id', undeclared: { children: [null, true, { amount: 13 }] }, dock: 'unknown', bot: 'absent' }), dock: 'unregistered-dock', blocked_by: ['C'] }
+  const changed = { title: '审计新版本', bot_id: '', input_message: JSON.stringify({ id: 'edited-business-id', undeclared: { children: [null, true, { amount: 13 }] }, dock: 'unknown', bot: 'absent' }), dock: 'unregistered-dock', blocked_by: ['C'] }
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(changed), null, 3))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -289,7 +330,7 @@ test('registered Bot Markdown guidance does not constrain, complete or validate 
   const botsBefore = inventory(bots)
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()
   await page.getByRole('button', { name: '新增 node', exact: true }).click()
-  const content = { ...audit, bot_id: 'declared-inputs', input: '' }
+  const content = { ...audit, bot_id: 'declared-inputs', input_message: '' }
   await page.getByLabel('node_id', { exact: true }).fill('open-parameters')
   await page.getByRole('textbox', { name: 'Dock', exact: true }).fill(content.dock)
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(content)))
@@ -300,9 +341,9 @@ test('registered Bot Markdown guidance does not constrain, complete or validate 
   expect(created).toMatchObject({ ...original, nodes: { ...original.nodes, 'open-parameters': content } })
   expect(Object.keys(created.nodes).sort()).toEqual(['B', 'C', 'D', 'open-parameters'])
   const edit = await draft(page, 'open-parameters')
-  expect((await save(page, 'open-parameters', { ...content, input: JSON.stringify({}) }, edit.revision, false)).ok()).toBe(true)
+  expect((await save(page, 'open-parameters', { ...content, input_message: JSON.stringify({}) }, edit.revision, false)).ok()).toBe(true)
   const edited = await readMap(page)
-  expect(edited).toMatchObject({ ...original, nodes: { ...original.nodes, 'open-parameters': { ...content, input: JSON.stringify({}) } } })
+  expect(edited).toMatchObject({ ...original, nodes: { ...original.nodes, 'open-parameters': { ...content, input_message: JSON.stringify({}) } } })
   expect(Object.keys(edited.nodes).sort()).toEqual(['B', 'C', 'D', 'open-parameters'])
   expect(inventory(root)['untouched.json']).toBe(before['untouched.json'])
   expect(inventory(bots)).toEqual(botsBefore)
@@ -329,7 +370,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
     const missing: Record<string, unknown> = { ...audit }; delete missing[key]
     cases.push({ raw: JSON.stringify(missing), diagnostic: key })
   }
-  for (const [key, value] of [['title', null], ['title', 5], ['bot_id', []], ['input', []], ['input', null], ['dock', 7], ['dock', null], ['blocked_by', null], ['blocked_by', {}], ['blocked_by', [7]]] as const) {
+  for (const [key, value] of [['title', null], ['title', 5], ['bot_id', []], ['input_message', []], ['input_message', null], ['dock', 7], ['dock', null], ['blocked_by', null], ['blocked_by', {}], ['blocked_by', [7]]] as const) {
     cases.push({ raw: JSON.stringify({ ...audit, [key]: value }), diagnostic: key })
   }
   for (const item of cases) {
@@ -355,7 +396,7 @@ test('strict node JSON rejects top-level identity, missing fields, wrong types a
       expect(inventory(root)).toEqual(before)
     }
   }
-  const validEmpty = { title: '', bot_id: '', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
+  const validEmpty = { title: '', bot_id: '', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
   await (await openNodeJson(page)).fill(JSON.stringify(nodeContent(validEmpty)))
   await page.getByRole('button', { name: '保存 node', exact: true }).click()
   await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
@@ -408,24 +449,23 @@ test('same-Map duplicates and concurrent creates are rejected without overwrite 
   expect(inventory(root)['work.JSON']).toBe(winnerBytes)
 })
 
-// P14 P15 S2: reject the full candidate Map, not just the submitted node.
-// B -> C already exists; adding C -> B creates a real multi-node cycle.
-// Successful A/B parallel, C join and D independent have prescribed edges.
-test('node saves preserve Map schema rules and reject unknown, self and cyclic dependencies without repairing edges', async ({ page }) => {
+test('node saves preserve unknown, self and cyclic dependencies until explicitly repaired', async ({ page }) => {
   const root = await setup(page), before = inventory(root)
-  let edit = await draft(page)
-  for (const [content, diagnostic] of [[{ ...audit, blocked_by: ['missing'] }, '未知 node'], [{ ...audit, blocked_by: ['A'] }, '自身']] as const) {
-    const response = await save(page, 'A', content, edit.revision)
-    expect(response.ok()).toBe(false)
-    expect((await response.json()).message).toContain(diagnostic)
-    expect(inventory(root)).toEqual(before)
+  const inspect = async () => (await page.request.post(server!.baseURL + '/api/scheduler/maps/work.JSON/check')).json()
+  for (const [index, parent] of ['missing', 'A'].entries()) {
+    const edit = await draft(page, index ? 'A' : null)
+    const response = await save(page, 'A', { ...audit, blocked_by: [parent] }, edit.revision, !index)
+    expect(response.ok()).toBe(true)
+    expect((await readMap(page)).nodes.A.blocked_by).toEqual([parent])
+    expect((await inspect()).issues).toContainEqual(expect.objectContaining({ code: 'dependency-invalid', nodeId: 'A', sources: [parent] }))
   }
-  const cycle = await save(page, 'B', { ...original.nodes.B, blocked_by: ['C'] }, edit.revision, false)
-  expect(cycle.ok()).toBe(false)
-  expect((await cycle.json()).message).toContain('依赖环')
-  expect(inventory(root)).toEqual(before)
-  expect((await save(page, 'A', audit, edit.revision)).ok()).toBe(true)
-  edit = await draft(page, 'C')
+  const cycle = await save(page, 'B', { ...original.nodes.B, blocked_by: ['C'] }, (await draft(page, 'B')).revision, false)
+  expect(cycle.ok()).toBe(true)
+  expect((await inspect()).issues).toContainEqual(expect.objectContaining({ code: 'dependency-cycle', sources: ['B', 'C'] }))
+  for (const [id, content] of [['A', audit], ['B', original.nodes.B]] as const) {
+    expect((await save(page, id, content, (await draft(page, id)).revision, false)).ok()).toBe(true)
+  }
+  const edit = await draft(page, 'C')
   const joined = { ...original.nodes.C, blocked_by: ['A', 'B'] }
   expect((await save(page, 'C', joined, edit.revision, false)).ok()).toBe(true)
   const saved = await readMap(page)
@@ -442,7 +482,7 @@ test('node saves preserve Map schema rules and reject unknown, self and cyclic d
     { value: { ...original, description: [] }, diagnostic: 'description' },
     { value: { ...original, nodes: [] }, diagnostic: 'nodes' },
     { value: { ...original, nodes: { B: ['title', 'bot', {}, []] } }, diagnostic: 'B' },
-    { value: { ...original, nodes: { ...original.nodes, D: { ...original.nodes.D, input: [] } } }, diagnostic: 'input' },
+    { value: { ...original, nodes: { ...original.nodes, D: { ...original.nodes.D, input_message: [] } } }, diagnostic: 'input_message' },
   ]
   for (const key of Object.keys(original)) {
     const missing: Record<string, unknown> = { ...original }; delete missing[key]
@@ -490,7 +530,7 @@ test('another node or external editor changing the whole Map rejects old drafts 
       expect(Object.keys(saved.nodes).sort()).toEqual(['A', 'B', 'C', 'D'])
       await other.close()
     } else if (mode === 'external-change') {
-      fs.writeFileSync(file, JSON.stringify({ ...source, nodes: { ...source.nodes, B: { ...original.nodes.B, input: JSON.stringify({ external: [null, 19] }) } } }) + '\n')
+      fs.writeFileSync(file, JSON.stringify({ ...source, nodes: { ...source.nodes, B: { ...original.nodes.B, input_message: JSON.stringify({ external: [null, 19] }) } } }) + '\n')
     } else fs.unlinkSync(file)
     const newer = inventory(root)
     await page.getByRole('button', { name: '保存 node', exact: true }).click()
@@ -556,8 +596,7 @@ test('modified node drafts confirm return, Map and page switches, application re
     if (!create) await expect(page.getByRole('button', { name: '展开导航' })).toBeVisible()
     for (const action of ['map', 'file', 'bot-tab', 'refresh', 'tab', 'keyboard-tab', 'server', 'browser']) {
       if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
-      if (!create && !await page.getByRole('tab', { name: 'scheduler', exact: true }).count()) await page.getByRole('button', { name: '展开导航' }).click()
-      await page.getByTestId('tab-scheduler').click()
+      await clickMainTab(page, 'scheduler')
       const back = page.getByRole('button', { name: '返回 Map', exact: true })
       if (await back.isVisible()) await back.click()
       await showMapDirectory(page)
@@ -582,20 +621,24 @@ test('modified node drafts confirm return, Map and page switches, application re
         const acceptedDialog = await accepted
         expect(acceptedDialog.type()).toBe('beforeunload')
         await acceptedDialog.accept(); await loaded
-        await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+        await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
         await browserPage.detach()
       } else {
         const exit = async () => {
           if (action === 'file' || action === 'refresh') await showMapDirectory(page)
           if (action === 'keyboard-tab') { await page.getByTestId('tab-scheduler').focus(); await page.keyboard.press('Home') }
-          else if (action === 'tab') await page.getByTestId('tab-tasks').click()
+          else if (action === 'tab') await page.getByTestId('tab-console').click()
           else if (action === 'server') await page.getByTestId('server-button').click()
-          else if (action === 'bot-tab') await page.getByTestId('tab-bot').click()
+          else if (action === 'bot-tab') await clickMainTab(page, 'bot')
           else if (action === 'file') await page.locator('[data-map-file="untouched.json"]').click()
           else await page.getByRole('button', { name: ({ map: '返回 Map', refresh: '刷新全部' } as Record<string, string>)[action], exact: true }).click()
         }
         page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.dismiss() })
         await exit()
+        if (!create && action === 'bot-tab') {
+          await page.keyboard.press('Escape')
+          await expect(page.getByRole('tab', { name: 'bot', exact: true })).toHaveCount(0)
+        }
         await expect(page.getByLabel('node_id', { exact: true })).toHaveValue(create ? 'navigation-draft' : 'B')
         await expect((await openNodeJson(page))).toHaveValue(raw)
         page.once('dialog', dialog => { expect(dialog.type()).toBe('confirm'); return dialog.accept() })
@@ -603,8 +646,8 @@ test('modified node drafts confirm return, Map and page switches, application re
         await expect(page.getByRole('form', { name: 'node 编辑', exact: true })).toHaveCount(0)
         if (action === 'file') await expect(page.locator('[data-map-file="untouched.json"]')).toHaveAttribute('aria-pressed', 'true')
         else if (action === 'bot-tab') await expect(page.getByRole('region', { name: '共享 Bot 列表', exact: true })).toBeVisible()
-        else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-        else if (action === 'keyboard-tab') await expect(page.getByTestId(create ? 'tab-console' : 'tab-tasks')).toHaveAttribute('aria-selected', 'true')
+        else if (action === 'tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+        else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
         else if (action === 'server') await expect(page.getByTestId('server-page')).toBeVisible()
         else await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toBeVisible()
       }

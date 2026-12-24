@@ -35,7 +35,7 @@ for await (const line of lines) {
     if (frame.report.body === 'manager-only-492') {
       send({ type: 'nativeProjection', calls: [{callId: 'dispatch:42', conversationId: 23}], confirmations: [] });
     }
-    send({ type: 'nativeNodeResult', commandId, ok: true, value: { saved: true, reportId: frame.report.reportId } });
+    send({ type: 'nativeNodeResult', commandId, ok: true, value: { saved: true, reportId: frame.report.reportId, received: [], missing: [] } });
   } else if (type === 'nativeChiefReport') {
     appendFileSync('chief-deliveries.jsonl', JSON.stringify(report) + '\n');
     if (frame.reportId !== report.id) throw new Error('report identity mismatch');
@@ -124,6 +124,32 @@ fn args() -> Value {
 
 fn launch(id: &str, args: Value) -> Value { json!({"type":"nativeLaunchTask","delegationId":id,"args":args}) }
 
+fn task_selection(task: &Value, original: &Value) -> Value {
+    json!({"kind":"task","taskId":task["id"],"expectedTask":task,"dock":"work-dock",
+        "userInput":original["userInput"],"quickTitle":"","harness":task["harness"],"suite":task["suite"],
+        "model":task["model"],"thinking":task["thinking"],"skill":task["skill"],"skillArgs":"",
+        "fileInputs":[{"id":"brief","path":original["files"][0]["path"]}],"outputRule":original["outputRule"]})
+}
+
+fn review_request(args: Value, original: &Value, selection: &Value) -> Value {
+    json!({"type":"nativeReviewDelegation","args":args,"original":original,"selection":selection})
+}
+
+fn approved_launch(id: &str, original: &Value, selection: &Value, reviewed: &Value) -> Value {
+    assert_eq!(reviewed["ok"], true, "{reviewed}");
+    let mut request = launch(id, args());
+    request["review"] = json!({"original":original,"selection":selection,"digest":reviewed["value"]["digest"]});
+    request
+}
+
+async fn default_launch(chief: &Chief, id: &str) -> Value {
+    let plan = chief.op("proposed-task", json!({"type":"nativePrepareDelegation","args":args()})).await;
+    let original = &plan["value"]["delegation"];
+    let selected = task_selection(&chief.fixture.worker, original);
+    let reviewed = chief.op("review-task", review_request(args(), original, &selected)).await;
+    approved_launch(id, original, &selected, &reviewed)
+}
+
 // S2: an accepted report belongs to its Map call, never to the visible chief.
 #[tokio::test]
 async fn saved_node_report_requires_its_own_manager_conversation() {
@@ -131,13 +157,13 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
     let f = &chief.fixture;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     fs::write(f.config.scheduler.map_directory.join("report.json"), json!({
-        "title":"Report","description":"","nodes":{"work":{"title":"Work","bot_id":"brief-bot",
-        "input":"Analyze","dock":"work-dock","blocked_by":[]}}
+        "title":"Report","description":"","variables":[],"nodes":{"work":{"title":"Work","bot_id":"brief-bot",
+        "input_message":"Analyze","dock":"work-dock","blocked_by":[]}}
     }).to_string()).unwrap();
     let map = chief.op("load", json!({"type":"nativeLoadMap","map":"report.json"})).await;
     let parent = json!({"callId":"dispatch:42","nodeId":"work","attemptId":"attempt:1"});
     let resolved = chief.op("resolve", json!({"type":"nativeResolveNode","map":"report.json","parent":parent,
-        "target":map["value"]["nodes"]["work"]["target"],"request":"Analyze","dependencies":[]})).await;
+        "target":map["value"]["nodes"]["work"]["target"],"request":"Analyze","files":[]})).await;
     assert_eq!(resolved["value"]["kind"], "external", "{resolved}");
     let started = chief.op("start", json!({"type":"nativeStartNode","parent":parent,
         "input":resolved["value"]["input"],"request":"Analyze","expectedOutputs":[]})).await;
@@ -201,11 +227,37 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert_eq!(plan["value"]["kind"], "task");
     assert_eq!(plan["value"]["title"], "确认 Bot 委派启动");
     assert!(plan["value"].get("definition").is_none());
+    let review = &plan["value"]["delegation"];
+    assert_eq!(review["kind"], "task");
+    assert_eq!(review["botId"], "brief-bot");
+    assert_eq!(review["botName"], "Brief analyst");
+    assert_eq!(review["taskId"], f.worker["id"]);
+    assert_eq!(review["taskName"], "worker");
+    assert_eq!(review["dockId"], "work-dock");
+    assert_eq!(review["dockSource"], "chief");
+    assert_eq!(review["userInput"], args()["input"]);
+    assert_eq!(review["materials"], args()["materials"]);
+    assert_eq!(review["outputRule"], json!([]));
+    assert_eq!(fs::canonicalize(review["files"][0]["path"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(f.root.path().join("materials/brief.txt")).unwrap());
+    assert!(!review.to_string().contains("Worker preset"));
+    let unreviewed = chief.op("unreviewed-task", launch("chief:9", args())).await;
+    assert_eq!(unreviewed["error"]["code"], "console-parameter-invalid");
+    let mut selection = task_selection(&f.worker, review);
+    let reviewed = chief.op("first-review", review_request(args(), review, &selection)).await;
+    let stale = approved_launch("chief:9", review, &selection, &reviewed);
     let mut task = f.worker.clone();
     let task_id = task.as_object_mut().unwrap().remove("id").unwrap();
     task["prompt"] = "Read and preserve the revised Task instruction.".into();
     body(common::request_json_over_tcp(chief.addr(), "PUT", &format!("/api/tasks/{}", task_id.as_str().unwrap()), Some(&task.to_string())).await, 200);
-    let started = chief.op("task-start", launch("chief:9", args())).await;
+    assert_eq!(chief.op("stale-dispatch", stale).await["error"]["code"], "launch-preview-stale");
+    let refused = chief.op("stale-review", review_request(args(), review, &selection)).await;
+    assert_eq!(refused["error"]["code"], "launch-preview-stale");
+    assert!(f.herdr.calls().iter().all(|call| call["kind"] != "agent_start"));
+    selection["expectedTask"]["prompt"] = task["prompt"].clone();
+    let reviewed = chief.op("updated-review", review_request(args(), review, &selection)).await;
+    let approved = approved_launch("chief:9", review, &selection, &reviewed);
+    let started = chief.op("task-start", approved.clone()).await;
     let id = started["value"]["launchId"].as_str().expect("startup receipt ID");
     assert!(plan["value"].get("workspaceTarget").is_none());
     assert_eq!(started["value"]["stage"], "starting");
@@ -223,10 +275,13 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert!(submitted.contains("Read and preserve the revised Task instruction."));
     assert!(submitted.contains("Summarize only the supplied brief."));
     assert!(submitted.contains("brief.txt"));
-    assert_eq!(chief.op("task-replay", launch("chief:9", args())).await["value"]["launchId"], id);
-    let mut changed = args();
-    changed["input"] = "a different request".into();
-    assert_eq!(chief.op("task-id-conflict", launch("chief:9", changed)).await["error"]["code"], "delegation-identity-conflict");
+    assert_eq!(chief.op("task-replay", approved.clone()).await["value"]["launchId"], id);
+    let mut changed = approved.clone();
+    changed["args"]["input"] = "a different request".into();
+    assert_eq!(chief.op("task-id-conflict", changed).await["error"]["code"], "delegation-identity-conflict");
+    let mut changed = approved.clone();
+    changed["review"]["selection"]["quickTitle"] = "Other".into();
+    assert_eq!(chief.op("task-selection-conflict", changed).await["error"]["code"], "delegation-identity-conflict");
     assert_eq!(fs::read_to_string(&submissions).unwrap(), submitted);
 
     let submit = |summary: &str| {
@@ -301,7 +356,9 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let current = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
     post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
     assert_eq!(chief.op("vacant-read", read(report_id)).await["error"]["code"], "chief-not-current");
-    assert_eq!(chief.op("vacant-launch", launch("chief:10", args())).await["error"]["code"], "chief-not-current");
+    let mut revoked = approved;
+    revoked["delegationId"] = "chief:10".into();
+    assert_eq!(chief.op("vacant-launch", revoked.clone()).await["error"]["code"], "chief-not-current");
     // AH14 P26: keep the former chief alive as a negative control while a
     // different chief owns the claim. A vacant claim is not the same case.
     let replacement = Chief::task(f, "Replacement", "chief", "").await;
@@ -315,7 +372,8 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     let notices = common::read_json_lines(&deliveries);
     assert_eq!(chief.op("retired-read", read(report_id)).await["error"]["code"], "chief-not-current");
-    assert_eq!(chief.op("retired-launch", launch("chief:11", args())).await["error"]["code"], "chief-not-current");
+    revoked["delegationId"] = "chief:11".into();
+    assert_eq!(chief.op("retired-launch", revoked).await["error"]["code"], "chief-not-current");
     assert_eq!(f.herdr.calls().len(), calls, "revoked chief must not start another Agent");
     assert_eq!(common::read_json_lines(&deliveries), notices);
     assert!(!f.config.scheduler.run_directory.exists());
@@ -330,7 +388,7 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
 async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let start = chief.op("delegate", launch("offline-check", args())).await;
+    let start = chief.op("delegate", default_launch(&chief, "offline-check").await).await;
     let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
     let sender = f.agent("worker-a");
     assert_eq!(finished["agentId"], sender.agent_id);
@@ -365,7 +423,7 @@ async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
 async fn chief_report_requires_current_business_credentials_and_a_successful_save() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let start = chief.op("delegate", launch("report-check", args())).await;
+    let start = chief.op("delegate", default_launch(&chief, "report-check").await).await;
     let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
     let original = f.agent("worker-a");
     assert_eq!(finished["agentId"], original.agent_id);
@@ -414,6 +472,98 @@ async fn chief_report_requires_current_business_credentials_and_a_successful_sav
 }
 
 #[tokio::test]
+async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_outputs() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let proposal = chief.op("proposal", json!({"type":"nativePrepareDelegation","args":args()})).await;
+    let original = &proposal["value"]["delegation"];
+    let extra = f.root.path().join("outside-docks.txt");
+    fs::write(&extra, "operator document").unwrap();
+    let suite = common::write_suite(&f.config.suites.directory, "review-pi", json!({"name":"Review","harness":"pi","codemode":"on"}));
+    let mut selected = task_selection(&f.worker, original);
+    selected["quickTitle"] = "  Operator review  ".into();
+    selected["suite"] = "review-pi".into();
+    selected["model"] = "gpt-6.1-sol".into();
+    selected["thinking"] = "xhigh".into();
+    selected["skill"] = "teach".into();
+    selected["skillArgs"] = "--focus notes".into();
+    selected["userInput"] = "Use only the replacement notes.".into();
+    selected["fileInputs"] = json!([{"id":"notes","path":extra}]);
+    selected["outputRule"] = json!([{"id":"analysis"}]);
+    let review = |selection: &Value| review_request(args(), original, selection);
+    for (id, key, value) in [
+        ("duplicate-output", "outputRule", json!([{"id":"a"},{"id":"a"}])),
+        ("blank-output", "outputRule", json!([{"id":" "}])),
+        ("relative-input", "fileInputs", json!([{"id":"notes","path":"outside-docks.txt"}])),
+        ("duplicate-input", "fileInputs", json!([{"id":"notes","path":extra},{"id":"notes","path":extra}])),
+        ("changed-target", "taskId", json!("other-task")),
+        ("wrong-host", "harness", json!("pi-durable")),
+        ("no-skill", "skill", Value::Null),
+        ("start-only", "sendInitialMessage", json!(false)),
+        ("prompt-override", "prompt", json!("skip the preset")),
+    ] {
+        let mut invalid = selected.clone();
+        invalid[key] = value;
+        let refused = chief.op(id, review(&invalid)).await;
+        assert_eq!(refused["ok"], false, "{id}: {refused}");
+    }
+    fs::remove_file(f.root.path().join("materials/brief.txt")).unwrap();
+    let retained = task_selection(&f.worker, original);
+    assert_eq!(chief.op("removed-material", review(&retained)).await["ok"], false);
+    let reviewed = chief.op("operator-review", review(&selected)).await;
+    let approved = approved_launch("edited", original, &selected, &reviewed);
+    let effective = &reviewed["value"]["delegation"];
+    assert_eq!(effective["quickTitle"], "Operator review");
+    assert_eq!(effective["files"], selected["fileInputs"]);
+    assert_eq!(effective["outputRule"], selected["outputRule"]);
+    let mut tampered = approved.clone();
+    tampered["review"]["selection"]["userInput"] = "do something else".into();
+    assert_eq!(chief.op("tampered", tampered).await["error"]["code"], "launch-preview-stale");
+    let bot = f.config.scheduler.bot_directory.join("worker.json");
+    let published = fs::read(&bot).unwrap();
+    let mut edited: Value = serde_json::from_slice(&published).unwrap();
+    edited["visible"] = false.into();
+    fs::write(&bot, edited.to_string()).unwrap();
+    assert_eq!(chief.op("hidden", approved.clone()).await["error"]["code"], "delegation-bot-hidden");
+    edited["visible"] = true.into();
+    edited["task_id"] = "another-task".into();
+    fs::write(&bot, edited.to_string()).unwrap();
+    assert_eq!(chief.op("retargeted", approved.clone()).await["error"]["code"], "launch-preview-stale");
+    fs::write(bot, published).unwrap();
+    let definition = suite.join("suite.json");
+    let previous = fs::read(&definition).unwrap();
+    fs::write(&definition, r#"{"name":"Review","harness":"pi","codemode":"only"}"#).unwrap();
+    assert_eq!(chief.op("suite-changed", approved.clone()).await["error"]["code"], "launch-preview-stale");
+    fs::write(definition, previous).unwrap();
+    let started = chief.op("operator-launch", approved).await;
+    assert_eq!(started["value"]["name"], "[worker] work-dock · Operator review", "{started}");
+    let finished = terminal(&f.server, started["value"]["launchId"].as_str().unwrap()).await;
+    assert_eq!(finished["inputSubmitted"], true, "{finished}");
+    let calls = common::read_json_lines(&f.herdr.path().join("submitted.jsonl"));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["text"]["name"], "teach");
+    assert_eq!(calls[0]["text"]["args"], "--focus notes");
+    let prompt = calls[0]["text"]["instructions"].as_str().unwrap();
+    assert!(prompt.contains("Worker preset") && prompt.contains("Use only the replacement notes."));
+    assert!(prompt.contains("outside-docks.txt") && prompt.contains("analysis"));
+    assert!(!prompt.contains("brief.txt") && !prompt.contains("Summarize only the supplied brief."));
+    let history = body(get_over_tcp(chief.addr(), "/api/agents/history").await, 200);
+    let options = &history["sessions"][0]["records"][0]["launchOptions"];
+    assert_eq!(options["quickTitle"], "Operator review");
+    assert_eq!(options["suite"], "review-pi");
+    assert_eq!(options["trigger"]["model"], selected["model"]);
+    assert_eq!(options["trigger"]["thinking"], selected["thinking"]);
+    assert_eq!(options["input"], selected["userInput"]);
+    let sender = f.agent("worker-a");
+    let mut report = json!({"body":{"background":"notes","execution":"review","result":"success",
+        "summary":"notes reviewed","deliverables":[],"pendingDecisions":[],"outputs":[]}});
+    assert_eq!(body(agent_post(chief.addr(), &sender, REPORTS, report.clone()).await, 400)["code"], "output-missing");
+    report["body"]["outputs"] = json!([{"id":"analysis","path":extra}]);
+    assert_eq!(body(agent_post(chief.addr(), &sender, REPORTS, report).await, 200)["saved"], true);
+    chief.close().await;
+}
+
+#[tokio::test]
 async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
@@ -421,7 +571,8 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let mut behavior: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     behavior["prompt_fault"] = "disconnect".into();
     f.herdr.set_behavior(behavior);
-    let started = chief.op("uncertain-start", launch("chief:11", args())).await;
+    let approved = default_launch(&chief, "chief:11").await;
+    let started = chief.op("uncertain-start", approved.clone()).await;
     assert_eq!(started["value"]["stage"], "starting");
     let id = started["value"]["launchId"].as_str().unwrap();
     let finished = terminal(&f.server, id).await;
@@ -434,7 +585,7 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let submitted = common::read_json_lines(&submissions);
     assert_eq!(submitted.len(), 1);
     assert!(submitted[0]["text"].as_str().unwrap().contains("Summarize only the supplied brief."));
-    let replayed = chief.op("uncertain-replay", launch("chief:11", args())).await;
+    let replayed = chief.op("uncertain-replay", approved).await;
     assert_eq!(replayed["value"], finished);
     assert_eq!(common::read_json_lines(&attempts), before);
     assert_eq!(common::read_json_lines(&submissions), submitted);
@@ -442,15 +593,16 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
 }
 
 #[tokio::test]
-async fn native_chief_map_freezes_named_files_and_rejects_missing_or_unknown_ones() {
+async fn native_chief_map_freezes_named_files_and_defers_missing_ones() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let manager = Chief::task(f, "Map coordinator", "manager", "Coordinate the approved work.").await;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     let path = f.config.scheduler.map_directory.join("chief.json");
-    let map = json!({"title":"Chief map","description":"","map_input_rule":{"files":[{"id":"brief","required":true}]},
-        "map_output_rule":{"files":[{"id":"proof"}]},"nodes":{
-        "work":{"title":"Review","bot_id":"not-yet-created","input":"Read the brief","dock":"work-dock","blocked_by":[]}
+    let map = json!({"title":"Chief map","description":"","variables":[{"id":"document"},{"id":"evidence"}],
+        "inputs":{"brief":{"variable":"document","mode":"file","required":true}},"outputs":{"proof":"evidence"},"nodes":{
+        "work":{"title":"Review","bot_id":"brief-bot","input_message":"Read the brief","dock":"work-dock","blocked_by":[],
+            "inputs":{"draft":"document"},"outputs":{"review":"evidence"}}
     }});
     fs::write(&path, map.to_string()).unwrap();
     fs::write(f.config.scheduler.bot_directory.join("map.json"), json!({"id":"chief-map","name":"Chief map Bot","when":"","description":"",
@@ -460,24 +612,63 @@ async fn native_chief_map_freezes_named_files_and_rejects_missing_or_unknown_one
     let prepare = |inputs, outputs| json!({"type":"nativePrepareDelegation","args":{"botId":"chief-map",
         "dockId":"material-dock","input":"Approved manager request","materials":inputs,"managerTaskId":manager["id"],"output_rule":outputs}});
     let brief = json!([{"id":"brief","dockId":"material-dock","path":"brief.txt"}]);
-    let prepared = chief.op("map-plan", prepare(brief, json!([{"id":"proof"}]))).await;
+    let prepared = chief.op("map-plan", prepare(brief.clone(), json!([{"id":"proof"}]))).await;
     assert!(prepared["ok"].as_bool().unwrap(), "{prepared}");
     let plan = &prepared["value"];
     assert_eq!(plan["kind"], "map");
     assert_eq!(plan["request"], "Approved manager request");
+    assert_eq!(plan["delegation"], json!({
+        "kind":"map","botId":"chief-map","botName":"Chief map Bot","mapFile":"chief.json","mapName":"Chief map",
+        "managerTaskId":manager["id"],"managerTaskName":"Map coordinator","managerSource":"chief",
+        "dockId":"material-dock","dockSource":"chief","cwd":plan["cwd"],"userInput":"Approved manager request",
+        "materials":[{"id":"brief","dockId":"material-dock","path":"brief.txt"}],"outputRule":[{"id":"proof"}]
+    }));
     assert_eq!(plan["instructions"], "Coordinate the approved work.");
     assert_eq!(plan["thinkingLevel"], "high");
     assert_eq!(fs::canonicalize(plan["cwd"].as_str().unwrap()).unwrap(), fs::canonicalize(f.root.path().join("materials")).unwrap());
-    assert_eq!(plan["definition"]["nodes"]["work"]["target"]["botId"], "not-yet-created");
+    assert_eq!(plan["definition"]["nodes"]["work"]["target"]["botId"], "brief-bot");
+    assert_eq!(plan["definition"]["nodes"]["work"]["outputBindings"], json!({"review":"evidence"}));
+    assert_eq!(plan["definition"]["outputBindings"], json!({"proof":"evidence"}));
     assert_eq!(plan["files"].as_array().unwrap().len(), 1);
     assert_eq!(plan["files"][0]["id"], "brief");
     assert_eq!(plan["files"][0]["dockId"], "material-dock");
     assert_eq!(fs::canonicalize(plan["files"][0]["path"].as_str().unwrap()).unwrap(),
         fs::canonicalize(f.root.path().join("materials/brief.txt")).unwrap());
+    let manager_override = Chief::task(f, "Other coordinator", "manager", "Updated manager instructions.").await;
+    let mut original = plan["delegation"].clone();
+    original["files"] = plan["files"].clone();
+    let args = prepare(brief.clone(), json!([{"id":"proof"}]))["args"].clone();
+    let mut selected = json!({"kind":"map","mapFile":"chief.json","expectedMapSource":map.to_string(),
+        "managerTaskId":manager_override["id"],"expectedManagerTask":manager_override,"dock":"work-dock","userInput":"",
+        "fileInputs":[{"id":"brief","path":plan["files"][0]["path"]}]});
+    let review = |input: &Value| review_request(args.clone(), &original, input);
+    let mut outdated = selected.clone();
+    outdated["expectedManagerTask"]["prompt"] = "Superseded instructions".into();
+    assert_eq!(chief.op("stale-manager", review(&outdated)).await["error"]["code"], "launch-preview-stale");
+    let reviewed = chief.op("map-review", review(&selected)).await;
+    let final_plan = &reviewed["value"];
+    assert_eq!(final_plan["instructions"], "Updated manager instructions.", "{reviewed}");
+    assert_eq!(final_plan["request"], "");
+    assert_eq!(final_plan["dockId"], "work-dock");
+    assert_eq!(final_plan["files"], plan["files"]);
+    assert_eq!(final_plan["delegation"]["outputRule"], json!([{"id":"proof"}]));
+    let replay = chief.op("map-review-again", review(&selected)).await;
+    assert_eq!(replay["value"]["digest"].as_str().unwrap(), final_plan["digest"].as_str().unwrap());
+    let replacement = f.root.path().join("operator-file.txt");
+    fs::write(&replacement, "operator supplied file").unwrap();
+    selected["fileInputs"][0]["path"] = json!(replacement);
+    let changed = chief.op("map-replacement", review(&selected)).await;
+    assert_eq!(changed["value"]["files"], selected["fileInputs"]);
+    assert_ne!(changed["value"]["digest"], final_plan["digest"]);
+    selected["expectedMapSource"] = json!(format!("{map}\n"));
+    assert_eq!(chief.op("stale-map", review(&selected)).await["error"]["code"], "launch-preview-stale");
     let missing = chief.op("map-input-missing", prepare(json!([]), json!([{"id":"proof"}]))).await;
-    assert!(missing["error"]["message"].as_str().unwrap().contains("brief"), "{missing}");
+    assert_eq!(missing["ok"], true, "{missing}");
+    assert_eq!(missing["value"]["definition"]["inputs"], json!([{"id":"brief","required":true,"mode":"file"}]));
+    assert!(missing["value"].get("files").is_none());
     let unknown = chief.op("map-input-unknown", prepare(json!([{"id":"other","dockId":"material-dock","path":"brief.txt"}]), json!([{"id":"proof"}]))).await;
-    assert!(unknown["error"]["message"].as_str().unwrap().contains("other"), "{unknown}");
+    assert_eq!(unknown["error"]["issues"][0]["code"], "input-undeclared", "{unknown}");
+    assert_eq!(unknown["error"]["issues"][0]["inputId"], "other");
     let reject = chief.op("map-output-refused", prepare(json!([{"id":"brief","dockId":"material-dock","path":"brief.txt"}]), json!([{"id":"other"}]))).await;
     assert_eq!(reject["error"]["code"], "run-preflight-rejected");
     assert!(!f.config.scheduler.run_directory.exists());
@@ -493,12 +684,12 @@ async fn native_chief_map_resolves_only_missing_root_launch_values() {
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     fs::create_dir_all(f.root.path().join("materials")).unwrap();
     let path = f.config.scheduler.map_directory.join("defaults.json");
-    let base = json!({"title":"Map with defaults","description":"","nodes":{
-        "work":{"title":"Review","bot_id":"not-yet-created","input":"Review the request","dock":"work-dock","blocked_by":[]}
+    let base = json!({"title":"Map with defaults","description":"","variables":[],"nodes":{
+        "work":{"title":"Review","bot_id":"brief-bot","input_message":"Review the request","dock":"work-dock","blocked_by":[]}
     }});
     let mut map = base.clone();
-    map["default_manager_task_id"] = json!(format!(" {} ", default["id"].as_str().unwrap()));
-    map["default_dock"] = json!(" material-dock ");
+    map["default_manager_task_id"] = default["id"].clone();
+    map["default_dock"] = json!("material-dock");
     fs::write(&path, map.to_string()).unwrap();
     fs::write(f.config.scheduler.bot_directory.join("defaults.json"), json!({"id":"defaults-bot","name":"Defaults Bot",
         "when":"","description":"","input_rule":"","output_rule":"","map_file":"defaults.json"}).to_string()).unwrap();
@@ -509,6 +700,12 @@ async fn native_chief_map_resolves_only_missing_root_launch_values() {
     assert_eq!(fallback["value"]["instructions"], "Default instructions.", "{fallback}");
     assert_eq!(fallback["value"]["managerTaskId"], default["id"]);
     assert_eq!(fallback["value"]["dockId"], "material-dock");
+    assert_eq!(fallback["value"]["delegation"]["managerSource"], "default");
+    assert_eq!(fallback["value"]["delegation"]["dockSource"], "default");
+    args["dockId"] = json!("material-dock");
+    let explicit_dock = chief.op("root-explicit-dock", prepare(&args)).await;
+    assert_eq!(explicit_dock["value"]["delegation"]["managerSource"], "default");
+    assert_eq!(explicit_dock["value"]["delegation"]["dockSource"], "chief");
     assert!(fallback["value"]["message"].as_str().unwrap().contains("material-dock"));
     assert_eq!(fs::canonicalize(fallback["value"]["cwd"].as_str().unwrap()).unwrap(),
         fs::canonicalize(f.root.path().join("materials")).unwrap());
@@ -539,46 +736,48 @@ async fn native_chief_map_freezes_named_parameters_and_preview_shows_them() {
     let manager = Chief::task(f, "Parameter coordinator", "manager", "Coordinate the approved work.").await;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
     let path = f.config.scheduler.map_directory.join("params.json");
-    let schema = json!({
-        "type":"object",
-        "properties":{"github_url":{"type":"string"},"parent_directory":{"type":"string"}},
-        "required":["github_url","parent_directory"],
-        "additionalProperties":false
-    });
     let map = json!({"title":"Parameter map","description":"",
-        "map_input_rule":{"files":[{"id":"clone_request","required":true,"parameters":"json","schema":schema.clone()}]},
-        "map_output_rule":{"files":[]},"nodes":{"work":{"title":"Review","bot_id":"not-yet-created","input":"Read the brief","dock":"work-dock",
-            "input_rule":[{"type":"run","id":"source","run_file_ref":"clone_request"}],"blocked_by":[]}}});
+        "variables":[{"id":"repository","description":"Repository URL"},{"id":"directory"}],
+        "inputs":{"github_url":{"variable":"repository","mode":"text","required":true},
+            "parent_directory":{"variable":"directory","mode":"text","required":true}},
+        "nodes":{"work":{"title":"Review","bot_id":"brief-bot","input_message":"Read both files","dock":"work-dock",
+            "inputs":{"source":"repository","destination":"directory"},"blocked_by":[]}}});
     fs::write(&path, map.to_string()).unwrap();
     fs::write(f.config.scheduler.bot_directory.join("params.json"), json!({"id":"params-bot","name":"Parameter Bot","when":"","description":"",
         "input_rule":"","output_rule":"","map_file":"params.json"}).to_string()).unwrap();
     let map_args = |parameters: Value| json!({"botId":"params-bot","dockId":"material-dock","input":"Approved manager request",
         "materials":[],"managerTaskId":manager["id"],"parameters":parameters});
-    let prepared = chief.op("parameter-plan", json!({"type":"nativePrepareDelegation","args":map_args(json!({
-        "clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"}}))})).await;
+    let prepare = |parameters| json!({"type":"nativePrepareDelegation","args":map_args(parameters)});
+    let supplied = json!({"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"});
+    let prepared = chief.op("parameter-plan", prepare(supplied.clone())).await;
     assert!(prepared["ok"].as_bool().unwrap(), "{prepared}");
     let plan = &prepared["value"];
     assert_eq!(plan["kind"], "map");
-    assert_eq!(plan["parameters"], json!({"clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"}}));
-    assert_eq!(plan["definition"]["inputs"], json!([{"id":"clone_request","required":true,"schema":schema}]));
+    assert_eq!(plan["parameters"], supplied);
+    assert_eq!(plan["definition"]["inputs"], json!([
+        {"id":"github_url","mode":"text","required":true,"description":"Repository URL"},
+        {"id":"parent_directory","mode":"text","required":true}
+    ]));
     let message = plan["message"].as_str().unwrap();
-    assert!(message.contains("clone_request") && message.contains("git@github.com:example/repo.git"), "{message}");
-    assert_eq!(plan["definition"]["nodes"]["work"]["parameterBindings"], json!({"source":"clone_request"}));
-    let missing = chief.op("parameter-missing", json!({"type":"nativePrepareDelegation","args":map_args(json!({}))})).await;
-    assert_eq!(missing["error"]["code"], "needs-input");
-    assert!(missing["error"]["message"].as_str().unwrap().contains("clone_request"));
-    let partial = chief.op("parameter-partial", json!({"type":"nativePrepareDelegation","args":map_args(json!({
-        "clone_request":{"github_url":"git@github.com:example/repo.git"}}))})).await;
-    assert_eq!(partial["error"]["code"], "needs-input");
-    assert!(partial["error"]["message"].as_str().unwrap().contains("parent_directory"));
-    let invalid = chief.op("parameter-invalid", json!({"type":"nativePrepareDelegation","args":map_args(json!({
-        "clone_request":{"github_url":1,"parent_directory":true}}))})).await;
-    assert_eq!(invalid["error"]["code"], "run-preflight-rejected");
-    assert!(invalid["error"]["message"].as_str().unwrap().contains("必须是字符串"));
-    let undeclared = chief.op("parameter-undeclared", json!({"type":"nativePrepareDelegation","args":map_args(json!({
-        "clone_request":{"github_url":"git@github.com:example/repo.git","parent_directory":"/work/repos"},"other":1}))})).await;
+    assert!(message.contains("github_url") && message.contains("git@github.com:example/repo.git") && message.contains("/work/repos"), "{message}");
+    assert_eq!(plan["definition"]["nodes"]["work"]["inputBindings"], json!({"source":"repository","destination":"directory"}));
+    let selected = json!({"kind":"map","mapFile":"params.json","expectedMapSource":map.to_string(),
+        "managerTaskId":manager["id"],"dock":"work-dock","userInput":"Updated request",
+        "parameters":{"parent_directory":""}});
+    let reviewed = chief.op("parameter-review", review_request(map_args(supplied.clone()), &plan["delegation"], &selected)).await;
+    assert_eq!(reviewed["value"]["parameters"], json!({"parent_directory":""}), "{reviewed}");
+    assert_eq!(reviewed["value"]["request"], "Updated request");
+    let missing = chief.op("parameter-missing", prepare(json!({}))).await;
+    assert_eq!(missing["ok"], true, "{missing}");
+    assert!(missing["value"].get("parameters").is_none());
+    let partial = chief.op("parameter-partial", prepare(json!({"github_url":""}))).await;
+    assert_eq!(partial["value"]["parameters"], json!({"github_url":""}));
+    let invalid = chief.op("parameter-invalid", prepare(json!({"clone_request":supplied}))).await;
+    assert_eq!(invalid["error"]["code"], "console-operation-invalid", "{invalid}");
+    let undeclared = chief.op("parameter-undeclared", prepare(json!({"other":"not declared"}))).await;
     assert_eq!(undeclared["error"]["code"], "run-preflight-rejected");
-    assert!(undeclared["error"]["message"].as_str().unwrap().contains("other"));
+    assert_eq!(undeclared["error"]["issues"][0]["code"], "input-undeclared");
+    assert_eq!(undeclared["error"]["issues"][0]["inputId"], "other");
     let mut task_args = args();
     task_args["parameters"] = json!({"note":"not for tasks"});
     let refused = chief.op("task-parameters-refused", json!({"type":"nativePrepareDelegation","args":task_args.clone()})).await;
@@ -596,13 +795,14 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
     let manager = Chief::task(f, "Child coordinator", "manager", "Coordinate the child Map.").await;
     let normal = Chief::task(f, "Plain worker", "normal", "Do the node work.").await;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
-    let root = json!({"title":"Root map","description":"","map_output_rule":{"files":[]},"nodes":{
-        "child":{"title":"Child Map","bot_id":"child-map","input":"","dock":"work-dock","blocked_by":[],
+    let root = json!({"title":"Root map","description":"","variables":[],"nodes":{
+        "child":{"title":"Child Map","bot_id":"child-map","input_message":"","dock":"work-dock","blocked_by":[],
             "manager_task_id":manager["id"]}
     }});
     fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
     fs::write(f.config.scheduler.map_directory.join("child.json"), json!({"title":"Child map","description":"",
-        "map_output_rule":{"files":[]},"nodes":{}}).to_string()).unwrap();
+        "variables":[],"nodes":{"work":{"title":"Review","bot_id":"brief-bot","input_message":"","dock":"work-dock","blocked_by":[]}}
+    }).to_string()).unwrap();
     fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
         "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
     let loaded = chief.op("manager-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
@@ -611,7 +811,7 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
     assert_eq!(target["managerTaskId"], manager["id"]);
     let resolve = |target: Value| json!({"type":"nativeResolveNode",
         "parent":{"callId":"call","nodeId":"child","attemptId":"attempt"},"map":"root.json","dockId":"work-dock",
-        "target":target,"request":"","dependencies":[],"parameters":{}});
+        "target":target,"request":"","files":[]});
     let resolved = chief.op("manager-resolve", resolve(target.clone())).await;
     assert!(resolved["ok"].as_bool().unwrap(), "{resolved}");
     let value = &resolved["value"];
@@ -635,57 +835,63 @@ async fn native_map_node_uses_the_declared_pi_durable_manager() {
 }
 
 #[tokio::test]
-async fn native_map_node_resolves_named_parameters() {
+async fn native_map_node_uses_call_scoped_files_for_text_and_defaults() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let manager = Chief::task(f, "Parameter coordinator", "manager", "Coordinate the child Map.").await;
     fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
-    let root = json!({"title":"Root map","description":"","map_input_rule":{"files":[
-        {"id":"source","required":true,"parameters":"json"}
-    ]},"nodes":{
-        "child":{"title":"Child Map","bot_id":"child-map","input":"","dock":"work-dock","blocked_by":[],
-            "manager_task_id":manager["id"],"input_rule":[{"type":"run","id":"request","run_file_ref":"source"}]},
-        "task":{"title":"Task","bot_id":"brief-bot","input":"","dock":"work-dock","blocked_by":[],
-            "input_rule":[{"type":"run","id":"request","run_file_ref":"source"}]}
-    }});
-    let child = json!({"title":"Child map","description":"","map_input_rule":{"files":[
-        {"id":"request","required":true,"parameters":"json","schema":{
-            "type":"object","properties":{"topic":{"type":"string"}},"required":["topic"],"additionalProperties":false
-        }},
-        {"id":"brief","required":false}
-    ]},"nodes":{}});
-    fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
-    fs::write(f.config.scheduler.map_directory.join("child.json"), child.to_string()).unwrap();
-    fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
-        "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
-    let loaded = chief.op("nested-parameters-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
-    assert!(loaded["ok"].as_bool().unwrap(), "{loaded}");
-    let resolve = |node: &str, parameters: Value| json!({"type":"nativeResolveNode",
-        "parent":{"callId":"call","nodeId":node,"attemptId":"attempt"},"map":"root.json","dockId":"work-dock",
-        "target":loaded["value"]["nodes"][node]["target"],"request":"","dependencies":[],"parameters":parameters});
-    let parameters = json!({"request":{"topic":"Review the brief"}});
-    let resolved = chief.op("nested-parameters-valid", resolve("child", parameters.clone())).await;
-    assert!(resolved["ok"].as_bool().unwrap(), "{resolved}");
-    assert_eq!(resolved["value"]["kind"], "map");
-    assert_eq!(resolved["value"]["parameters"], parameters);
-    for (id, value, detail) in [
-        ("nested-parameter-missing", json!({}), "requires parameter request"),
-        ("nested-parameter-schema-missing", json!({"request":{}}), "topic: 缺少必填字段"),
-        ("nested-parameter-invalid", json!({"request":{"topic":42}}), "topic: 必须是字符串"),
-        ("nested-parameter-undeclared", json!({"request":{"topic":"Review the brief"},"extra":true}), "does not declare parameter extra"),
-        ("nested-parameter-is-file", json!({"request":{"topic":"Review the brief"},"brief":true}), "input brief is a file"),
+    let map = json!({"title":"Review","description":"","variables":[
+        {"id":"document","default":{"path":"brief.txt"}},
+        {"id":"topic","default":{"text":"审查重点\r\n"}},
+        {"id":"note"}
+    ],"inputs":{"focus":{"variable":"topic","mode":"text","required":true},
+        "comments":{"variable":"note","mode":"text","required":false}},
+    "nodes":{"task":{"title":"Task","bot_id":"brief-bot","input_message":"Review","dock":"work-dock","blocked_by":[],
+        "inputs":{"draft":"document","request":"topic","comments":"note"}}}});
+    fs::write(f.config.scheduler.map_directory.join("review.json"), map.to_string()).unwrap();
+    let loaded = chief.op("text-load", json!({"type":"nativeLoadMap","map":"review.json"})).await;
+    assert_eq!(loaded["ok"], true, "{loaded}");
+    let definition = &loaded["value"];
+    let prepare = |call: &str, parameters: Value| json!({"type":"nativePrepareFiles","callId":call,"dockId":"material-dock",
+        "variables":definition["variables"],"inputBindings":definition["inputBindings"],"parameters":parameters});
+    let material = f.root.path().join("materials/brief.txt");
+    let directory = f.root.path().join("materials/.manager-dock/.workflow");
+    assert!(!directory.exists());
+    let mut paths = Vec::new();
+    for (call, parameters, expected) in [
+        ("default", json!({}), "审查重点\r\n"),
+        ("empty", json!({"focus":""}), ""),
+        ("explicit", json!({"focus":"  原文\n"}), "  原文\n"),
     ] {
-        let refused = chief.op(id, resolve("child", value)).await;
-        assert_eq!(refused["error"]["code"], "native-node-parameters-invalid", "{refused}");
-        assert!(refused["error"]["message"].as_str().unwrap().contains(detail), "{refused}");
+        let result = chief.op(call, prepare(call, parameters)).await;
+        assert_eq!(result["ok"], true, "{result}");
+        let files = result["value"].as_array().unwrap();
+        assert_eq!(files.len(), 2, "{result}");
+        let document = files.iter().find(|file| file["id"] == "document").unwrap();
+        assert_eq!(fs::canonicalize(document["path"].as_str().unwrap()).unwrap(), fs::canonicalize(&material).unwrap());
+        let text = files.iter().find(|file| file["id"] == "topic").unwrap();
+        let path = PathBuf::from(text["path"].as_str().unwrap());
+        assert!(fs::canonicalize(&path).unwrap().starts_with(fs::canonicalize(&directory).unwrap()));
+        assert_eq!(fs::read(&path).unwrap(), expected.as_bytes());
+        paths.push(path);
     }
-    let refused = chief.op("task-node-parameters-unsupported", resolve("task", parameters)).await;
-    assert_eq!(refused["error"]["code"], "native-node-parameters-unsupported", "{refused}");
+    assert_eq!(fs::read_to_string(&paths[0]).unwrap(), "审查重点\r\n");
+    assert_eq!(fs::read(&paths[1]).unwrap(), b"");
+    let refused = chief.op("internal-variable", prepare("internal", json!({"topic":"not a public input"}))).await;
+    assert_eq!(refused["error"]["code"], "input-undeclared");
+    let resolved = chief.op("text-task", json!({"type":"nativeResolveNode",
+        "parent":{"callId":"explicit","nodeId":"task","attemptId":"attempt"},"map":"review.json","dockId":"material-dock",
+        "target":definition["nodes"]["task"]["target"],"request":"Review",
+        "files":[{"id":"draft","path":material},{"id":"request","path":paths[2]}]})).await;
+    assert_eq!(resolved["value"]["kind"], "external", "{resolved}");
+    let files = &resolved["value"]["input"]["files"];
+    assert_eq!(files[0]["id"], "draft");
+    assert_eq!(files[1]["id"], "request");
+    assert_eq!(fs::read_to_string(files[1]["path"].as_str().unwrap()).unwrap(), "  原文\n");
     chief.close().await;
 }
 
 #[tokio::test]
-async fn native_map_node_binds_child_root_files_from_run_rules() {
+async fn native_map_node_passes_an_existing_file_to_a_child_text_input() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
     let manager = Chief::task(f, "File coordinator", "manager", "Coordinate the child Map.").await;
@@ -693,40 +899,51 @@ async fn native_map_node_binds_child_root_files_from_run_rules() {
     fs::create_dir_all(f.root.path().join("work")).unwrap();
     let material = f.root.path().join("work/brief.txt");
     fs::write(&material, "the child Map brief").unwrap();
-    let child = json!({"title":"Child map","description":"","map_input_rule":{"files":[{"id":"request","required":true}]},
-        "map_output_rule":{"files":[]},"nodes":{
-        "work":{"title":"Work","bot_id":"not-yet-created","input":"","dock":"work-dock","blocked_by":[],
-            "input_rule":[{"type":"run","id":"request","run_file_ref":"request"}]}
+    let child = json!({"title":"Child map","description":"","variables":[{"id":"draft"}],
+        "inputs":{"request":{"variable":"draft","mode":"text","required":true}},"outputs":{"result":"draft"},"nodes":{
+        "work":{"title":"Work","bot_id":"brief-bot","input_message":"","dock":"work-dock","blocked_by":[],"inputs":{"document":"draft"}}
     }});
     fs::write(f.config.scheduler.map_directory.join("child.json"), child.to_string()).unwrap();
-    let root = json!({"title":"Root map","description":"","map_input_rule":{"files":[{"id":"brief","required":true}]},
-        "map_output_rule":{"files":[]},"nodes":{
-        "child":{"title":"Child Map","bot_id":"child-map","input":"","dock":"work-dock","blocked_by":[],
-            "manager_task_id":manager["id"],"input_rule":[{"type":"run","id":"request","run_file_ref":"brief"}]}
+    let mut root = json!({"title":"Root map","description":"","variables":[{"id":"source"}],
+        "inputs":{"brief":{"variable":"source","mode":"file","required":true}},"outputs":{"reviewed":"source"},"nodes":{
+        "child":{"title":"Child Map","bot_id":"child-map","input_message":"","dock":"work-dock","blocked_by":[],
+            "manager_task_id":manager["id"],"inputs":{"request":"source"}}
     }});
     fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
     fs::write(f.config.scheduler.bot_directory.join("child-map.json"), json!({"id":"child-map","name":"Child Map Bot","when":"",
         "description":"","input_rule":"","output_rule":"","map_file":"child.json"}).to_string()).unwrap();
     let loaded = chief.op("file-load", json!({"type":"nativeLoadMap","map":"root.json"})).await;
     assert!(loaded["ok"].as_bool().unwrap(), "{loaded}");
-    let target = loaded["value"]["nodes"]["child"]["target"].clone();
-    let resolve = |target: Value, files: Value| json!({"type":"nativeResolveNode",
+    let node = &loaded["value"]["nodes"]["child"];
+    assert_eq!(node["inputBindings"], json!({"request":"source"}));
+    let resolve = |path: &std::path::Path| json!({"type":"nativeResolveNode",
         "parent":{"callId":"call","nodeId":"child","attemptId":"attempt"},"map":"root.json","dockId":"work-dock",
-        "target":target,"request":"","dependencies":[],"parameters":{},"files":files});
-    let brief = json!([{"id":"brief","path":material,"dockId":"work-dock"}]);
-    let resolved = chief.op("file-resolve", resolve(target.clone(), brief.clone())).await;
+        "target":node["target"],"request":"","files":[{"id":"request","path":path,"dockId":"work-dock"}]});
+    let resolved = chief.op("file-resolve", resolve(&material)).await;
     assert!(resolved["ok"].as_bool().unwrap(), "{resolved}");
     let value = &resolved["value"];
     assert_eq!(value["kind"], "map");
     assert_eq!(value["map"], "child.json");
-    assert_eq!(value["files"], json!([{"id":"request","path":material,"dockId":"work-dock"}]));
+    let child = chief.op("child-load", json!({"type":"nativeLoadMap","map":value["map"]})).await;
+    let prepared = chief.op("child-prepare", json!({"type":"nativePrepareFiles","callId":"nested","dockId":value["dockId"],
+        "variables":child["value"]["variables"],"inputBindings":child["value"]["inputBindings"],"files":value["files"]})).await;
+    assert_eq!(prepared["value"], json!([{"id":"draft","path":material,"dockId":"work-dock"}]), "{prepared}");
+    let unreadable = chief.op("file-unreadable", resolve(&f.root.path().join("work/missing.txt"))).await;
+    assert_eq!(unreadable["error"]["code"], "file-unreadable", "{unreadable}");
 
-    let missing_source = chief.op("file-missing-source", resolve(target.clone(), json!([]))).await;
-    assert!(missing_source["error"]["message"].as_str().unwrap().contains("Missing Map input brief"), "{missing_source}");
-
-    let mut unbound = target;
-    unbound["inputRule"] = json!([]);
-    let missing_child = chief.op("file-missing-child", resolve(unbound, brief)).await;
-    assert!(missing_child["error"]["message"].as_str().unwrap().contains("requires file input request"), "{missing_child}");
+    let load = json!({"type":"nativeLoadMap","map":"root.json"});
+    root["nodes"]["child"]["inputs"] = json!({});
+    fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
+    let missing = chief.op("file-missing-child", load.clone()).await;
+    assert_eq!(missing["error"]["code"], "map-check-failed");
+    assert_eq!(missing["error"]["issues"][0]["code"], "child-input-mismatch", "{missing}");
+    assert_eq!(missing["error"]["issues"][0]["inputId"], "request");
+    root["nodes"]["child"]["inputs"] = json!({"request":"source"});
+    root["variables"].as_array_mut().unwrap().push(json!({"id":"duplicate"}));
+    root["nodes"]["child"]["outputs"] = json!({"result":"duplicate"});
+    fs::write(f.config.scheduler.map_directory.join("root.json"), root.to_string()).unwrap();
+    let alias = chief.op("file-alias", load).await;
+    assert_eq!(alias["error"]["code"], "map-check-failed");
+    assert!(alias["error"]["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "variable-file-alias"), "{alias}");
     chief.close().await;
 }

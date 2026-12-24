@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
 import { startServer, writeSuite, type TaskView, type E2EServer } from '../support/support'
-import { jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
+import { expectNoHorizontalOverflow, jsonPost, saveTask, selectAgentOption, switchToTaskList } from '../support/ui'
 
 /** 只取 Task 字段，忽略后端生成的标识。 */
 function fieldsOf(task: TaskView) {
@@ -70,6 +70,8 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   const selector = launch.getByTestId('task')
   await expect(headings).toHaveText(['Root', 'Z first', 'A second', 'Beta', 'Lower', 'Remove'])
 
+  const issues = page.getByRole('group', { name: 'Task 定义异常', exact: true })
+  await expect(issues).toHaveCount(0)
   await createOpen(page)
   await page.getByTestId('task-name').fill('New root')
   await page.getByTestId('task-next').click()
@@ -127,6 +129,8 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   // 已显示的行此时仍指向旧 ID。发起和编辑都必须说明冲突，不能选中其中一份。
   const duplicate = JSON.stringify({ tasks: [{ ...other, id: shared.id }] })
   const broken = '{"tasks":['
+  const unreadable = path.join(writeSuite(server, { id: 'bad-source', name: 'Bad source', harness: 'omp' }), 'tasks.json')
+  fs.mkdirSync(unreadable)
   fs.writeFileSync(beta, duplicate)
   fs.writeFileSync(alpha, broken)
   await row('Root').getByTestId('task-launch-agent').click()
@@ -144,6 +148,19 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await expect(page.getByTestId('task-feedback')).toContainText(/root.*冲突.*Root.*Beta/)
   await expect(page.getByTestId('task-dialog')).toBeHidden()
   await expect(headings).toHaveText(['Lower', 'New root'])
+  const conflict = issues.getByRole('listitem').filter({ hasText: 'Task ID 冲突' })
+  await expect(conflict.getByText(shared.id, { exact: true })).toBeVisible()
+  for (const [name, file, item] of [[shared.name, root, 2], [other.name, beta, 1]] as const) {
+    const origin = conflict.getByText(name, { exact: true }).locator('..')
+    expect(path.normalize(await origin.locator('code').innerText())).toBe(file)
+    await expect(origin).toContainText(`第 ${item} 项`)
+  }
+  const corrupt = issues.getByRole('listitem').filter({ hasText: '文件损坏' })
+  expect(path.normalize(await corrupt.locator('code').innerText())).toBe(alpha)
+  await expect(corrupt).toContainText('JSON 格式或 Task 字段无效')
+  const blocked = issues.getByRole('listitem').filter({ hasText: '无法读取' })
+  expect(path.normalize(await blocked.locator('code').innerText())).toBe(unreadable)
+  await expect(blocked).toContainText('必须是普通文件')
   await page.getByTestId('tasks').screenshot({ path: testInfo.outputPath('bundle-task-conflict.png') })
   expect(read(root)).toBe(rootAfter)
 
@@ -151,17 +168,30 @@ test('根和两个 Suite 的 Task 先汇总再分组，原位写回并在重号�
   await page.getByTestId('task-prompt').fill('Still writable')
   await saveTask(page)
   await expect(page.getByTestId('task-dialog')).toBeHidden()
+  await expect(page.getByTestId('task-feedback')).toHaveText('已保存 Task：Lower')
+  await expect(conflict).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expectNoHorizontalOverflow(page)
+  await issues.screenshot({ path: testInfo.outputPath('bundle-task-issues-mobile.png') })
+  const summary = issues.getByText('Task 定义异常', { exact: true })
+  await summary.click()
+  await expect(conflict).toBeHidden()
+  await summary.press('Enter')
+  await expect(conflict).toBeVisible()
+  await page.setViewportSize({ width: 1440, height: 1500 })
   const edited = { ...lower, prompt: 'Still writable' }
   expect(JSON.parse(read(root))).toEqual({ tasks: [edited, shared, created] })
   expect(read(alpha)).toBe(broken)
   expect(read(beta)).toBe(duplicate)
 
+  fs.rmdirSync(unreadable)
   fs.writeFileSync(alpha, alphaAfter)
   fs.writeFileSync(beta, betaAfter)
   await page.reload()
   await page.getByTestId('tab-tasks').click()
   await switchToTaskList(page)
   await expect(headings).toHaveText(remaining)
+  await expect(issues).toHaveCount(0)
   await expect(row('Lower').getByTestId('task-prompt-view')).toHaveText('Still writable')
   await list.screenshot({ path: testInfo.outputPath('bundle-task-recovered.png') })
   await row('Root').getByTestId('task-launch-agent').click()

@@ -35,7 +35,7 @@ const { version } = metadata.packages.find(pkg => pkg.name === 'pi-argonauts');
 const stem = `pi-argonauts-${version}-windows-x64`;
 const common = [
     'pi-argonauts.exe', 'pi-argonauts.toml',
-    'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host', 'scripts',
+    'setup.toml', 'setup.md', 'GETTING-STARTED.md', 'static', 'lib', 'agent-host',
 ];
 const archives = new Map([
     [`${stem}.zip`, [...common, 'meta-data']],
@@ -60,7 +60,6 @@ try {
     const defaults = join(stage, 'defaults.tar');
     run('git', ['archive', '--format=tar', '-o', defaults, 'HEAD', '--',
         'pi-argonauts.toml', 'setup.toml', 'setup.md', 'docs/GETTING-STARTED.md',
-        'scripts/migrate-pi-argonauts.py',
         'meta-data/tasks.json', 'meta-data/task-options.toml', 'meta-data/triggers.json',
         'meta-data/bots', 'meta-data/workflow-maps', 'meta-data/suites', 'meta-data/scripts', 'meta-data/docs']);
     run(join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', defaults], dir);

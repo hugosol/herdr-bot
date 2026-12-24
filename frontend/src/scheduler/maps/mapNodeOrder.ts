@@ -1,13 +1,15 @@
 import type { WorkflowMap } from '../../controllers/schedulerController'
 
-// Display dependency levels, not an execution schedule. The API validates the DAG;
-// preserving definition order within each level keeps parallel nodes predictable.
+// Keep definition order within each level. Cyclic nodes stay visible even if
+// they never reach the ready queue; missing prerequisites have no graph edge.
 export function orderedMapNodeIds(map: WorkflowMap): string[] {
   const ids = Object.keys(map.nodes)
   const levels = new Map(ids.map(id => [id, 0]))
-  const remaining = new Map(ids.map(id => [id, map.nodes[id].blocked_by.length]))
+  const remaining = new Map(ids.map(id => [id, 0]))
   const dependents = new Map<string, string[]>()
   for (const id of ids) for (const prerequisite of map.nodes[id].blocked_by) {
+    if (!remaining.has(prerequisite)) continue
+    remaining.set(id, remaining.get(id)! + 1)
     const next = dependents.get(prerequisite) ?? []
     next.push(id)
     dependents.set(prerequisite, next)

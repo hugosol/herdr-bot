@@ -14,7 +14,7 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argona
     config.tasks.metadata_file = root.path().join("options.toml");
     let integration = root.path().join("required-pi-integration.ts");
     std::fs::write(&integration,"throw new Error('must not execute during validation')").unwrap();
-    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-connect-bot'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
+    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[harnesses]]\nid = 'pi'\nlabel = 'Pi'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ pi = ['high'] }}\n[[extensions]]\nid = 'pi-connect-argo'\nlabel = 'Required connection'\nharness = 'pi'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"pi-history-agent","firstRecordedAt":1}],
         "sessions":[{"agentId":"pi-history-agent","sessionId":"pi-old-exact","sessionName":"Old Pi","harness":"pi","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]

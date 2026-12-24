@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -21,9 +22,8 @@ describe('App（Pi-Argonauts 主界面）', () => {
 
   it('点击「启动」提交请求并显示执行完成反馈', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
-        return Response.json({ agents: [] })
-      }
+      const catalog = emptyTaskCatalog(input, init)
+      if (catalog) return catalog
       if (String(input) !== '/api/operations/start' || init?.method !== 'POST') {
         throw new Error('未知请求：' + input)
       }

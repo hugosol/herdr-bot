@@ -16,7 +16,7 @@
 
 ## 准备依赖
 
-- `core.chat.toolkit` 指向 [hugosol/pi-pidgin](https://github.com/hugosol/pi-pidgin) 根目录。在该目录执行 `bun install --frozen-lockfile`。Suite 直接加载 `entrypoints/pi-auto/codebase-tools.ts`，无需单独编译。
+- `core.agent.toolkit` 指向 [hugosol/pi-babel](https://github.com/hugosol/pi-babel) 根目录。在该目录执行 `bun install --frozen-lockfile`。Suite 直接加载 `entrypoints/pi-auto/codebase-tools.ts`，无需单独编译。
 - 将仓库放到 `features.suite.extensions.pi_extensions` 下，目录名保留为 `pi-web-access`。在 `pi-web-access` 根目录使用 Node.js 22.19 或更高版本执行 `npm ci`。本包直接加载 `index.ts`，无需构建 `dist`。只用 `pi install` 全局安装不会自动填好这个路径。
 - 下载 Windows x64 的 `codebase-memory-mcp-ui-windows-amd64.zip` 并解压。`mcp.json` 传入 `--ui=true --port=9749`，选带 UI 的版本。
 

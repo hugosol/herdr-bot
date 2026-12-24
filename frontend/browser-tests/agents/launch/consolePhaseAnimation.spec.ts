@@ -85,9 +85,11 @@ test('console:phase locates the first failed branch only on request and keeps a 
     await page.setViewportSize({ width: 1600, height: 1100 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     const frames = [frame('launched'), allowFailures.promise.then(() => frame('failed'))]
-    const refresh = allowRefresh.promise.then(() => frame('failed', 5))
+    const refresh = allowRefresh.promise.then(() => ({ ...frame('failed'),
+      messages: [{ entryId: 2, role: 'assistant', text: '构建检查已刷新。' }] }))
     const { focusBodies } = await routeAgent(page, agent, () => frames.shift() ?? refresh)
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'console', exact: true }).click()
     const tree = page.getByRole('region', { name: '会话树' })
     const toggle = page.getByRole('button', { name: '会话树', exact: true })
     const badge = page.getByRole('button', { name: '2 失败', exact: true })
@@ -117,15 +119,17 @@ test('console:phase locates the first failed branch only on request and keeps a 
 
     await badge.click()
     await expect(branch).toHaveAttribute('aria-expanded', 'true')
-    await expect(target).toHaveAttribute('aria-current', 'true')
+    await expect(target).not.toHaveAttribute('aria-current')
+    await expect(details).toHaveAttribute('data-detached', 'true')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).toHaveAttribute('aria-current', 'true')
     await expect(target).toBeInViewport()
-    expect(focusBodies).toEqual([{ runId, conversationId: 5 }])
-    await expect(tree.getByRole('button', { name: '根 conversation' })).toContainText('2 失败')
+    expect(focusBodies).toEqual([])
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).toContainText('2 失败')
     for (const name of ['构建', '构建检查', '发布', '发布检查']) {
       await expect(tree.getByRole('button', { name: `Map manager ${name}`, exact: true })).toContainText('1 失败')
     }
     await expect(target).not.toContainText('工具中')
-    await expect(draft).toHaveValue('')
+    await expect(draft).toHaveValue('留在 Chief 的草稿')
     const review = details.getByLabel('节点 review 执行失败')
     const body = details.getByRole('group', { name: '节点 review 的详情' })
     await expect(body.getByText('构建检查报告', { exact: true })).toBeVisible()
@@ -137,7 +141,7 @@ test('console:phase locates the first failed branch only on request and keeps a 
     await expect(review).toBeVisible()
     await expect(body).toBeHidden()
     await expect(badge).toBeVisible()
-    expect(focusBodies).toEqual([{ runId, conversationId: 5 }])
+    expect(focusBodies).toEqual([])
   } finally {
     allowFailures.resolve()
     allowRefresh.resolve()
@@ -153,8 +157,9 @@ test('console:phase conversation edges animate only while generating or using to
   try {
     const { focusBodies, abortRequests } = await routeAgent(page, initial.agent, () => snapshot)
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'console', exact: true }).click()
     const tree = page.getByRole('region', { name: '会话树' })
-    const root = tree.getByRole('button', { name: '根 conversation' })
+    const root = tree.getByRole('button', { name: 'conversation', exact: true })
     const running = tree.getByRole('button', { name: 'Map manager 运行流程' })
     const waiting = tree.getByRole('button', { name: 'Map manager 等待流程' })
     await expect(running).toHaveAttribute('data-phase', 'tools')

@@ -60,7 +60,6 @@ pub struct ConfigOnly {
     pub listen_addr: SocketAddr,
     pub(crate) static_directory: PathBuf,
     pub(crate) files: std::sync::Arc<[ConfigFile]>,
-    pub(crate) task_file: Option<PathBuf>,
     pub(crate) suite_directory: Option<PathBuf>,
     pub(crate) roots: Roots,
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -129,19 +128,14 @@ impl Deployment<'_> {
             merge_local(&mut merged, table.clone(), "", &mut local_keys);
         }
         let local_base = self.local.and_then(Path::parent).unwrap_or(base);
-        let mut location =
-            |key: &str, fallback: &Path| {
-                keys::resolve_path(&merged, key, fallback, |field| {
-                    if local_keys.contains(field) { local_base } else { base }
-                })
-                .map_err(|_| {
-                    let source = if local_keys.contains(key) { self.local.unwrap() } else { self.source };
-                    diagnostics.push(Diagnostic::problem(key, "无法定位 Task 来源，诊断不完整。", source));
-                })
-                .ok()
-            };
-        let task_file = location("tasks.storage_file", &super::storage_file_by_default());
-        let suite_directory = location("suites.directory", &SuitesConfig::default().directory);
+        let suite_directory = keys::resolve_path(&merged, "suites.directory", &SuitesConfig::default().directory, |key| {
+            if local_keys.contains(key) { local_base } else { base }
+        })
+        .map_err(|_| {
+            let source = if local_keys.contains("suites.directory") { self.local.unwrap() } else { self.source };
+            diagnostics.push(Diagnostic::problem("suites.directory", "无法定位 Suite 目录，环境检测不完整。", source));
+        })
+        .ok();
         let mut listen_addr = keys::listen_addr(&merged)
             .or_else(|| keys::listen_addr(self.main))
             .context("仅配置模式缺少可用的 core.server.listen_addr")?;
@@ -176,7 +170,6 @@ impl Deployment<'_> {
             static_directory,
             files: files.into(),
             diagnostics,
-            task_file,
             suite_directory,
         }))
     }
@@ -202,7 +195,7 @@ impl Config {
         diagnostics.push(node_problem(&error));
         Ok(ConfigOnly {
             listen_addr, static_directory: self.static_directory.clone(), files: self.source.files.clone(),
-            task_file: Some(self.tasks.storage_file.clone()), suite_directory: Some(self.suites.directory.clone()),
+            suite_directory: Some(self.suites.directory.clone()),
             roots: self.roots.clone(), diagnostics,
         })
     }

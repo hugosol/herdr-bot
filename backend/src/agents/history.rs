@@ -257,7 +257,7 @@ fn persist(
                 && saved.agent_id.as_ref().is_none_or(|id| id == &selected.agent_id)
                 && saved.file.iter().chain(&saved.startup_path).all(|path| session_file
                     .as_deref()
-                    .is_some_and(|actual| crate::herdr::launch::same_launch_path(path, actual))),
+                    .is_some_and(|actual| crate::agent_host::launch::same_launch_path(path, actual))),
             "continuation restore conflicts with historical Agent ownership"
         );
         if saved.agent_id.is_none() {
@@ -353,7 +353,7 @@ fn resolve_group(
                 current = parent_session_id
             }
             Some(ForkSource::Root { .. }) => {
-                let id = crate::herdr::secure_id()?;
+                let id = crate::agent_host::secure_id()?;
                 db.execute(
                     "INSERT INTO agents (agent_id,root_harness,root_session_id,first_recorded_at) VALUES (?,?,?,?)",
                     params![id, harness, current, now],

@@ -35,9 +35,7 @@ test('顶层标签、Task 预设选择和下拉文字对比度', async ({ page }
   server = await startServer()
   await page.goto(server.baseURL)
 
-  await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
-
-  await page.getByTestId('tab-tasks').click()
+  await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('task-empty')).toBeVisible()
   await page.getByTestId('task-create-open').click()
   const dialog = page.getByTestId('task-dialog')

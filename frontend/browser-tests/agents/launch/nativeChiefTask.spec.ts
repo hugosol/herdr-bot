@@ -96,21 +96,43 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     expect(launched.ok(), await launched.text()).toBe(true)
     const identity = await launched.json()
     const agentUrl = server.baseURL + '/api/agents/console/' + identity.agentId
-    await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '确认委派 · Direct Task Bot', exact: true })).toBeVisible()
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
-    await page.getByRole('button', { name: '拒绝本次操作', exact: true }).click()
+    await page.getByRole('button', { name: '拒绝委派', exact: true }).click()
+    await page.getByRole('button', { name: '确认拒绝', exact: true }).click()
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(page.getByText('已拒绝本次操作。', { exact: true })).toBeVisible()
     await expect.poll(async () => (await (await page.request.get(agentUrl)).json()).confirmations).toEqual([])
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
     await page.getByRole('textbox', { name: '消息', exact: true }).fill('TASK-DELEGATE-APPROVE')
     await page.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toBeVisible()
-    await expect(page.getByLabel('完整操作预览', { exact: true })).toContainText(args.input)
+    const dialog = page.getByRole('dialog', { name: '确认委派 · Direct Task Bot' })
+    const requirement = dialog.getByRole('textbox', { name: '本次要求' })
+    await expect(requirement).toHaveValue(args.input)
+    await expect(dialog.getByRole('radio', { name: '仅启动' })).toHaveCount(0)
+    await requirement.fill('TASK-REVIEWED-INPUT')
+    const outside = path.join(directory, 'outside-dock.txt')
+    fs.writeFileSync(outside, 'Reference material')
+    await dialog.getByRole('button', { name: '添加材料' }).click()
+    await dialog.getByLabel('材料名称 1').fill('brief')
+    await dialog.getByLabel('绝对路径 1').fill(outside)
+    await dialog.getByLabel('交付名称 1').fill('edited-result')
     const pending = (await (await page.request.get(agentUrl)).json()).confirmations[0]
+    expect(pending.delegation).toMatchObject({ kind: 'task', botId: args.botId, userInput: args.input })
     const edited = await page.request.put(server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
     expect(edited.ok(), await edited.text()).toBe(true)
     await page.screenshot({ path: info.outputPath('native-chief-task-approval.png'), fullPage: true })
-    await page.getByRole('button', { name: '批准本次操作', exact: true }).click()
-    const duplicate = await page.request.post(agentUrl + '/confirm', { data: { runId: identity.runId, confirmationId: pending.confirmationId, approved: true } })
+    const confirm = dialog.getByRole('button', { name: '确认发起', exact: true })
+    await confirm.click()
+    await expect(dialog.getByText(/变化|已变更|已更新/).first()).toBeVisible()
+    await expect(requirement).toHaveValue('TASK-REVIEWED-INPUT')
+    expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(0)
+    const sent = page.waitForRequest('**/api/workflow/launches/*/commit')
+    await confirm.click()
+    const decision = await sent
+    expect(decision.postDataJSON()).toMatchObject({ confirmationId: pending.confirmationId, approved: true,
+      selection: { kind: 'task', taskId: leaf.id, userInput: 'TASK-REVIEWED-INPUT' } })
+    const duplicate = await page.request.post(decision.url(), { data: decision.postDataJSON() })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
     const historyUrl = server.baseURL + '/api/agents/console/history/' + identity.agentId
@@ -131,7 +153,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     const transcript = page.getByRole('region', { name: '对话阅读区' })
     await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     await delegation.click()
-    await expect(tree.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).toHaveAttribute('aria-current', 'true')
     await expect(page.getByRole('region', { name: '执行详情' })).toHaveCount(0)
     await expect(transcript.getByText('委派调用已返回，未等待业务完成。', { exact: true })).toHaveCount(2)
     let workerId = ''
@@ -147,7 +169,12 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     expect(server.herdrCalls().find(call => call.kind === 'agent_start')).toMatchObject({ agent_kind: harness, args: expect.arrayContaining([entrypoint]) })
     fs.writeFileSync(artifact, 'Controlled direct Task report\n')
     const body = { background: args.input, execution: 'Original Task at chief-task-dock', result: 'success', summary: 'TASK-REPORT-CONTENT',
-      deliverables: [artifact], pendingDecisions: [], outputs: [{ id: 'result', path: artifact }] }
+      deliverables: [artifact], pendingDecisions: [], outputs: [{ id: 'edited-result', path: artifact }] }
+    const oldRules = await postAsAgent(server, '/api/chief/reports', fixtureAgentConnection(server, { agentId: workerId }), {
+      body: { ...body, outputs: [{ id: 'result', path: artifact }] },
+    })
+    expect(oldRules.ok).toBe(false)
+    expect((await oldRules.json()).code).toBe('undeclared-output')
     const saved = await postAsAgent(server, '/api/chief/reports', fixtureAgentConnection(server, { agentId: workerId }), { body })
     expect(saved.ok, await saved.clone().text()).toBe(true)
     const submitted = await saved.json()
@@ -164,6 +191,8 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     const history = await (await page.request.get(historyUrl)).json()
     expect(history.messages.filter((message: { role: string; text: string }) => message.role === 'user' && message.text.startsWith('Chief report\n'))).toHaveLength(1)
     expect(JSON.stringify(requests)).toContain('TASK-REPORT-CONTENT')
+    expect(JSON.stringify(requests)).toContain('TASK-REVIEWED-INPUT')
+    expect(JSON.stringify(requests)).toContain('outside-dock.txt')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
     expect(pageRequests.filter(request => request.startsWith('POST ') && request.endsWith('/input'))).toEqual([

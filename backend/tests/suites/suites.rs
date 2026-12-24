@@ -51,6 +51,7 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
     let list = get(&server, "/api/suites").await;
     let valid = json!([{"id":"Good_1","name":"Tools","harness":"omp","skills":[],"extensions":[]}]);
     assert_eq!(list["suites"], valid);
+    assert_eq!(list["nativeNames"], json!({"Good_1":{"mcp":["private"]}}));
     let errors = list["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 3, "{list}");
     for (id, file) in [("broken", "suite.json"), ("bad-native", "dap.json"), ("invalid-utf8", "mcp.json")] {
@@ -60,6 +61,7 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
     let tasks = get(&server, "/api/tasks").await;
     assert_eq!(tasks["options"]["suites"], valid);
     assert!(tasks["options"].get("mcp").is_none());
+    assert!(tasks["options"].get("nativeNames").is_none());
     for key in ["mcp", "lsp", "dap", "extensions"] {
         assert!(list.get(key).is_none(), "{list}");
     }
@@ -88,6 +90,33 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
 }
 
 #[tokio::test]
+async fn setup_returns_only_existing_setup_text_and_requires_a_suite() {
+    let root = TempDir::new("Suite setup documents");
+    let config = config(&root);
+    let server = TestServer::start(&config).await;
+    let package = write_suite(&config.suites.directory, "tools", json!({"name":"Tools", "harness":"omp"}));
+    let path = "/api/suites/tools/setup";
+    fs::write(package.join("private.md"), "not a setup file").unwrap();
+    let editor = get(&server, "/api/suites/tools").await;
+    assert_eq!(get(&server, path).await, json!({"files":{}}));
+    assert!(!package.join("setup.toml").exists());
+    assert!(!package.join("setup.md").exists());
+
+    fs::write(package.join("setup.toml"), "").unwrap();
+    assert_eq!(get(&server, path).await, json!({"files":{"setup.toml":""}}));
+    let toml = "# 待修复\r\n[broken\r\n";
+    let markdown = "初始化  \r\n\t保留缩进\r\n";
+    fs::write(package.join("setup.toml"), toml).unwrap();
+    fs::write(package.join("setup.md"), markdown).unwrap();
+    assert_eq!(get(&server, path).await, json!({"files":{"setup.toml":toml,"setup.md":markdown}}));
+    assert_eq!(get(&server, "/api/suites/tools").await, editor);
+
+    fs::remove_file(package.join("suite.json")).unwrap();
+    api(&server, "GET", path, None, 404).await;
+    api(&server, "GET", "/api/suites/bad.id/setup", None, 400).await;
+}
+
+#[tokio::test]
 async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files() {
     let root = TempDir::new("raw native documents");
     let config = config(&root);
@@ -102,6 +131,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     }});
     let list = api(&server, "POST", "/api/suites", Some(payload.clone()), 200).await;
     assert_eq!(list, get(&server, "/api/suites").await);
+    assert_eq!(list["nativeNames"], json!({"tools":{"mcp":["tool"],"lsp":["rust"],"dap":["rust"]}}));
     assert_eq!(list["suites"], json!([{"id":"tools","name":"调试","harness":"omp","skills":[],"extensions":[]}]));
     assert_eq!(list["errors"], json!([]));
     api(&server, "POST", "/api/suites", Some(payload), 409).await;
@@ -118,12 +148,14 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
         assert_eq!(fs::read_to_string(package.join(file)).unwrap(), text);
     }
     let update = json!({"id":"tools", "files":{"lsp.json":{"text":"", "hash":raw["files"]["lsp.json"]["hash"]}}});
-    api(&server, "PUT", path, Some(update), 200).await;
+    let removed = api(&server, "PUT", path, Some(update), 200).await;
+    assert_eq!(removed["nativeNames"], json!({"tools":{"mcp":["tool"],"dap":["rust"]}}));
     assert!(!package.join("lsp.json").exists());
     assert!(get(&server, path).await["files"].get("lsp.json").is_none());
     let edited = "{ \"servers\": {}, \"extra\": \"新配置\" }\n";
     let add = json!({"id":"tools", "files":{"lsp.json":{"text":edited,"hash":null}}});
-    api(&server, "PUT", path, Some(add), 200).await;
+    let empty = api(&server, "PUT", path, Some(add), 200).await;
+    assert_eq!(empty["nativeNames"], removed["nativeNames"]);
     assert_eq!(fs::read_to_string(package.join("lsp.json")).unwrap(), edited);
     assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
@@ -147,6 +179,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     assert_eq!(deleted["suites"], json!([]));
     assert_eq!(deleted["errors"], json!([]));
     assert_eq!(deleted["fixedExtensions"], list["fixedExtensions"]);
+    assert!(deleted.get("nativeNames").is_none());
     api(&server, "GET", path, None, 404).await;
     for file in ["suite.json", "mcp.json", "lsp.json", "dap.json", "tasks.json", "setup.toml", "setup.md"] {
         assert!(!package.join(file).exists());
@@ -171,6 +204,10 @@ async fn removal_rejects_non_regular_managed_paths_before_deleting_any_files() {
         let dir = package.join(blocked);
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("keep"), "private").unwrap();
+        if *blocked != "tasks.json" {
+            let error = api(&server, "GET", &format!("{path}/setup"), None, 400).await;
+            assert_eq!(error["code"], "invalid-suite");
+        }
         let deletion = json!({"revision":preview["revision"].as_str().unwrap()});
         let error = api(&server, "DELETE", &path, Some(deletion), 400).await;
         assert_eq!(error["code"], "invalid-suite");
@@ -274,7 +311,7 @@ async fn suite_ids_are_harness_independent_but_validated_on_reads_and_writes() {
     }
     assert_eq!(get(&server, path).await, before);
     let mut escape = json!({"id":"Plain_1-pi", "files":{}});
-    for file in ["../suite.json", "other.txt", "private.json", "sub/suite.json"] {
+    for file in ["../suite.json", "other.txt", "private.json", "sub/suite.json", "setup.toml", "setup.md"] {
         escape["files"] = json!({(file):{"text":"{}","hash":null}});
         api(&server, "PUT", path, Some(escape.clone()), 400).await;
     }
@@ -467,8 +504,8 @@ fn shared_metadata(root: &TempDir, config: &mut pi_argonauts::Config) -> String 
     let mut metadata: toml::Value = toml::from_str(&fs::read_to_string(common::test_metadata_file()).unwrap()).unwrap();
     let extensions = metadata["extensions"].as_array_mut().unwrap();
     extensions.retain(|extension| extension["kind"].as_str() == Some("fixed"));
-    let connect = extensions.iter_mut().find(|extension| extension["id"].as_str() == Some("pi-connect-bot")).unwrap();
-    connect["entrypoint"] = toml::Value::String("${features.suite.extensions.pi_extensions}/connect-bot.ts".into());
+    let connect = extensions.iter_mut().find(|extension| extension["id"].as_str() == Some("pi-connect-argo")).unwrap();
+    connect["entrypoint"] = toml::Value::String("${features.suite.extensions.pi_extensions}/connect-argo.ts".into());
     let raw = toml::to_string(&metadata).unwrap();
     fs::write(&config.tasks.metadata_file, &raw).unwrap();
     raw
@@ -483,7 +520,7 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     let listing = get(&server, "/api/suites").await;
     let fixed = listing["fixedExtensions"].as_array().unwrap();
     for host in ["omp", "pi"] {
-        for (suffix, roles) in [("connect-bot", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
+        for (suffix, roles) in [("connect-argo", json!(["standalone","node","chief-delegated"])), ("node-agent", json!(["node"])), ("chief-report", json!(["chief-delegated"]))] {
             let id = format!("{host}-{suffix}");
             let option = fixed.iter().find(|option| option["id"] == id).unwrap();
             assert_eq!(option["harness"], host);
@@ -491,8 +528,8 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
             assert_eq!(option["roles"], roles);
         }
     }
-    let connect = fixed.iter().find(|option| option["id"] == "pi-connect-bot").unwrap();
-    assert_eq!(Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-bot.ts"));
+    let connect = fixed.iter().find(|option| option["id"] == "pi-connect-argo").unwrap();
+    assert_eq!(Path::new(connect["entrypoint"].as_str().unwrap()), root.path().join("unavailable dependencies/connect-argo.ts"));
     let pi = json!({"name":"Tools", "harness":"pi","codemode":"on", "extensions":[
         "${features.suite.extensions.pi_extensions}/pi-web-access/index.ts","packages with spaces/entry.ts"
     ]});
@@ -500,11 +537,11 @@ async fn suite_paths_save_without_resources_and_fixed_catalog_preserves_roles() 
     assert_eq!(saved["fixedExtensions"], listing["fixedExtensions"]);
     assert_eq!(saved["suites"][0]["extensions"], pi["extensions"]);
     let raw = get(&server, "/api/suites/tools").await;
-    fs::write(&config.tasks.metadata_file, metadata.replace("connect-bot.ts", "replacement.ts")).unwrap();
+    fs::write(&config.tasks.metadata_file, metadata.replace("connect-argo.ts", "replacement.ts")).unwrap();
     let current = get(&server, "/api/suites").await;
     assert_eq!(current["suites"], saved["suites"]);
     assert_eq!(get(&server, "/api/suites/tools").await, raw);
-    assert!(current["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-bot" && Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
+    assert!(current["fixedExtensions"].as_array().unwrap().iter().any(|entry| entry["id"] == "pi-connect-argo" && Path::new(entry["entrypoint"].as_str().unwrap()) == root.path().join("unavailable dependencies/replacement.ts")));
     let tasks = get(&server, "/api/tasks").await;
     let fixed = tasks["options"]["extensions"].as_array().unwrap();
     assert!(!fixed.is_empty());
@@ -528,7 +565,7 @@ async fn invalid_response_catalogs_reject_all_suite_writes_before_persistence() 
     for damage in [
         "invalid TOML [".to_owned(),
         metadata.replace("${features.suite.extensions.pi_extensions}", "${}"),
-        metadata.replace("${features.suite.extensions.pi_extensions}/connect-bot.ts", ""),
+        metadata.replace("${features.suite.extensions.pi_extensions}/connect-argo.ts", ""),
     ] {
         fs::write(&config.tasks.metadata_file, damage).unwrap();
         for (method, url, body) in [

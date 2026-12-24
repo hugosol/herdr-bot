@@ -228,12 +228,30 @@ for (const profile of PROFILES) {
           await expect(task).toBeDisabled()
         } else await expect(task).toBeEnabled()
         await page.keyboard.press('Tab')
-        const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
-        await expect(title).toBeFocused()
-        await page.keyboard.press('Tab')
         await expect(dockField).toBeFocused()
-        await page.keyboard.press('Shift+Tab')
+        const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
+        const close = dialog.getByTestId('agent-launch-close')
+        const submit = dialog.getByTestId('agent-launch-submit')
+        await expect(title).toHaveAttribute('placeholder', '快捷标题（可选）')
+        await close.press('Tab')
         await expect(title).toBeFocused()
+        await page.keyboard.press('Shift+Tab')
+        await expect(close).toBeFocused()
+        await page.keyboard.press('Tab')
+        await expect(title).toBeFocused()
+        const field = (await title.boundingBox())!
+        const action = (await submit.boundingBox())!
+        const cancel = (await close.boundingBox())!
+        expect(action.y).toBeCloseTo(cancel.y)
+        if (profile.isMobile) {
+          expect(field.y + field.height).toBeLessThanOrEqual(cancel.y)
+          expect(field.x).toBeCloseTo(cancel.x)
+          expect(field.x + field.width).toBeCloseTo(action.x + action.width)
+        } else {
+          expect(field.y).toBeCloseTo(action.y)
+          expect(field.x).toBeGreaterThanOrEqual(cancel.x + cancel.width)
+          expect(field.x + field.width).toBeLessThanOrEqual(action.x)
+        }
         // Even a direct focus request cannot move focus behind a native modal.
         await page.getByTestId('server-button').focus()
         await expect(title).toBeFocused()
@@ -269,7 +287,7 @@ for (const profile of PROFILES) {
       expect(server.herdrTabs()).toEqual([])
     })
 
-    test(`${profile.label}浏览器完成 Task 管理与从 Dock 发起 Agent`, { tag: '@time-contract' }, async ({ page }) => {
+    test(`${profile.label}浏览器完成 Task 管理与从 Dock 发起 Agent`, { tag: '@time-contract' }, async ({ page }, info) => {
       server = await startServer({
         herdr: {
           behavior: { agent_start_delay_ms: 2_000, prompt_delay_ms: 1_500 },
@@ -401,9 +419,12 @@ for (const profile of PROFILES) {
       await activate(dialog.getByTestId('agent-launch-submit'), profile.hasTouch)
 
       // “正在启动”是稳定阶段：受控 harness 未就绪前绝不提交初始输入。
-      await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
+      const progress = dialog.getByLabel('发起进度')
+      await expect(progress).toContainText('启动终端正在启动')
       if (profile.isMobile) await page.setViewportSize(profile.viewport)
       await expectDialogInsideViewport(dialog)
+      await expect(progress).toBeInViewport({ ratio: 1 })
+      await expectNoHorizontalOverflow(page)
       await expect
         .poll(
           () => server?.herdrCalls().filter((call) => call.kind === 'agent_start').length ?? 0,
@@ -415,7 +436,7 @@ for (const profile of PROFILES) {
       expect(server.herdrCalls().filter((call) => call.kind === 'connect_input')).toHaveLength(0)
 
       // 就绪后才进入“正在提交初始指示”；提交确认前没有成功文案。
-      await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在提交初始指示', {
+      await expect(progress).toContainText('正在提交初始指示', {
         timeout: 10_000,
       })
       await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
@@ -426,6 +447,8 @@ for (const profile of PROFILES) {
       )
       await expect(dialog.getByTestId('agent-result-name')).toHaveText(previewName)
       await expect(dialog.getByTestId('agent-result-dock')).toHaveText(cwd)
+      await expect(progress).toBeInViewport({ ratio: 1 })
+      await page.screenshot({ path: info.outputPath('launch-complete.png') })
 
       // 外部记录独立证明名称、目录与一次多行投递。
       const tabs = server.herdrTabs()
@@ -479,13 +502,13 @@ test.describe('移动尺寸失败结果', () => {
     await dialog.getByTestId('agent-launch-submit').tap()
 
     // 在最终失败前能看到启动、一次提交。
-    const stage = dialog.getByTestId('agent-launch-stage')
-    await expect(stage).toHaveText('正在启动')
-    await expect(dialog.getByRole('progressbar')).toBeInViewport({ ratio: 1 })
-    await expect(stage).toHaveText('正在提交初始指示', { timeout: 10_000 })
+    const progress = dialog.getByLabel('发起进度')
+    await expect(progress).toContainText('启动终端正在启动')
+    await expect(progress).toBeInViewport({ ratio: 1 })
+    await expect(progress).toContainText('正在提交初始指示', { timeout: 10_000 })
     const failure = dialog.getByTestId('agent-launch-failure')
     await expect(failure).toBeVisible({ timeout: 20_000 })
-    await expect(dialog.getByRole('progressbar')).toBeHidden()
+    await expect(progress).toContainText('初始指示被拒绝')
     await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
     await expect(failure.getByText(/Agent 已接入.*提交初始指示/)).toBeInViewport()
     await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 1 })

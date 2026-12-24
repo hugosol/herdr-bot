@@ -14,6 +14,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 import { createSseSessionFeed } from '../../src/sessions/sseSessionFeed'
 import { FakeSessionEventSource, resetFakeEventSources } from '../support/fakeSessionEventSource'
 
@@ -84,9 +85,8 @@ describe('多页面经由各自的观察连接收敛', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) === '/api/agents/console' && (init?.method ?? 'GET') === 'GET') {
-          return Response.json({ agents: [] })
-        }
+        const catalog = emptyTaskCatalog(input, init)
+        if (catalog) return catalog
         const body = typeof init?.body === 'string' ? init.body : null
         calls.push({ url: String(input), body })
         const target = body === null ? { selected: false } : (JSON.parse(body) as { selected: boolean })

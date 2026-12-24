@@ -1,8 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from '@playwright/test'
-import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { expect, test, type TestInfo } from '@playwright/test'
+import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { jsonPost } from '../../support/ui'
+import { installCreateBot, mapFile, release, stages } from '../../scheduler/bots/createBot'
 
 const rootMap = 'scheduler-root.json'
 const childMap = 'scheduler-child.json'
@@ -24,16 +26,13 @@ function messageText(content: ProviderRequest['messages'][number]['content']) {
 
 test.use({ hasTouch: true })
 
-// Mechanism only: the loopback provider selects tools, and controlled Herdr records the Pi/OMP launch.
-// The authenticated fixture node writes and reports its file; no installed host, Suite extension, or real model runs.
-for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens a native manager with an external ${harness} node (controlled mechanism)`, async ({ page }, info) => {
+async function withNativeScheduler(harness: 'pi' | 'omp', info: TestInfo, run: (fixture: {
+  server: E2EServer; requests: ProviderRequest[]; followUpInput: string; followUpReply: string
+}) => Promise<void>) {
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
   const server = await startServer({ herdr: {} })
   const directory = path.dirname(server.localConfigPath)
-  const dock = path.join(directory, 'scheduler-dock')
-  const artifact = path.join(dock, 'result.txt')
-  const outputs = [{ id: 'result', path: artifact }]
   const requests: ProviderRequest[] = []
   const followUpInput = `Child manager follow-up ${harness}.`
   const followUpReply = `Child manager follow-up reply ${harness}.`
@@ -56,7 +55,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       { name: 'run', args: { action: 'dispatch', nodeId } },
       { name: 'collect', args: {} },
       { name: 'run', args: { action: 'complete', nodeId, reason: 'Accept the collected file.' } },
-      { name: 'run', args: { action: 'finish', outputs } },
+      { name: 'run', args: { action: 'finish' } },
       ...(nodeId === 'worker' ? [
         { name: 'approve', args: {} },
         { name: 'report', args: { body: 'The child Map delivered the external result.', can_complete: true } },
@@ -73,6 +72,33 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     response.end(frame(delta, null) + frame({}, command ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
   })
   try {
+    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
+    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', reasoning: true,
+        compat: { supportsReasoningEffort: true, thinkingFormat: 'openai' } }],
+    } } }))
+    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "scheduler-model"\nlabel = "Scheduler fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["low"] }\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
+      '\n[core.agent.pi-durable]' +
+      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+    await run({ server, requests, followUpInput, followUpReply })
+  } finally {
+    try {
+      await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
+      await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
+    } finally {
+      try { await server.cleanup() } finally { await provider.close() }
+    }
+  }
+}
+
+// Mechanism only: the loopback provider selects tools, and controlled Herdr records the Pi/OMP launch.
+// The authenticated fixture node writes and reports its file; no installed host, Suite extension, or real model runs.
+for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens a native manager with an external ${harness} node (controlled mechanism)`,
+  async ({ page }, info) => withNativeScheduler(harness, info, async ({ server, requests, followUpInput, followUpReply }) => {
+    const dock = path.join(path.dirname(server.localConfigPath), 'scheduler-dock')
+    const artifact = path.join(dock, 'result.txt')
+    const outputs = [{ id: 'result', path: artifact }]
     fs.mkdirSync(dock)
     const definitions = path.join(server.cwd, 'meta-data')
     const maps = path.join(definitions, 'workflow-maps')
@@ -83,15 +109,6 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const entrypoint = path.join(definitions, 'scheduler-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
     writeSuite(server, { id: suite, name: 'Scheduler fixture', harness, extensions: [entrypoint] })
-    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
-    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
-      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', reasoning: true,
-        compat: { supportsReasoningEffort: true, thinkingFormat: 'openai' } }],
-    } } }))
-    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "scheduler-model"\nlabel = "Scheduler fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["low"] }\n')
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
-      '\n[core.agent.pi-durable]' +
-      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-scheduler-' + harness
     const sessionFile = path.join(dock, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')
@@ -125,9 +142,9 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       fs.writeFileSync(path.join(bots, id + '.json'), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', ...target }))
     }
     function writeMap(file: string, title: string, nodeId: string, nodeTitle: string, botId: string, input: string, managerTaskId?: string) {
-      fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', map_output_rule: { files: [{ id: 'result' }] },
-        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input, dock: 'scheduler-dock', blocked_by: [],
-          auto_approved: true, output_rule: [{ id: 'result' }], ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
+      fs.writeFileSync(path.join(maps, file), JSON.stringify({ title, description: '', variables: [{ id: 'delivery' }], outputs: { result: 'delivery' },
+        nodes: { [nodeId]: { title: nodeTitle, bot_id: botId, input_message: input, dock: 'scheduler-dock', blocked_by: [],
+          auto_approved: true, outputs: { result: 'delivery' }, ...(managerTaskId ? { manager_task_id: managerTaskId } : {}) } } }))
     }
     writeBot('scheduler-nested', { map_file: childMap })
     writeBot('scheduler-external', { task_id: leaf })
@@ -137,30 +154,36 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await page.goto(endpoint)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     await page.getByRole('button', { name: mapTitle, exact: true }).click()
-    await page.getByRole('button', { name: '开始', exact: true }).click()
+    await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
     await page.getByRole('combobox', { name: '管理者 Dock' }).selectOption('scheduler-dock')
     await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(requestText)
-    await page.getByRole('button', { name: '校验启动配置', exact: true }).click()
-    await expect(page.getByText(/配置校验通过/)).toBeVisible()
-    await page.getByRole('button', { name: '发起流程', exact: true }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText(requestText)
+    await expect(dialog.getByRole('textbox', { name: '本次要求' })).toHaveValue(requestText)
     expect(requests).toEqual([])
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([])
+    const preview = page.waitForResponse(`${endpoint}/api/scheduler/maps/${rootMap}/launch-preview`)
     const commitResponse = page.waitForResponse(response => response.url().startsWith(endpoint + '/api/workflow/launches/') &&
       response.url().endsWith('/commit') && response.request().method() === 'POST')
-    await dialog.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    await dialog.getByRole('button', { name: '确认发起', exact: true }).click()
+    const checked = await preview
+    expect(checked.request().postDataJSON()).toMatchObject({ managerTaskId: manager, dock: 'scheduler-dock', userInput: requestText,
+      expectedMapSource: fs.readFileSync(path.join(maps, rootMap), 'utf8') })
+    const { title, previewId } = await checked.json()
+    expect(title).toMatch(/^Native scheduler Map · [0-9a-f]{6}$/)
     const committed = await commitResponse
+    expect(committed.url()).toBe(`${endpoint}/api/workflow/launches/${previewId}/commit`)
+    expect(committed.request().postDataJSON()).toEqual({ approved: true })
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
     expect(launch.kind).toBe('console')
-    expect(launch.agent).toMatchObject({ purpose: 'manager', thinking: 'low' })
+    expect(launch.agent).toMatchObject({ name: title, purpose: 'manager', thinking: 'low' })
     const identity = launch.agent
     const agentUrl = `${endpoint}/api/agents/console/${identity.agentId}`
     const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
     await expect(consoleTab).toHaveAttribute('aria-selected', 'true')
-    await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: title, exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '拒绝委派', exact: true })).toHaveCount(0)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
       expect.objectContaining({ agent_kind: harness, args: expect.arrayContaining([entrypoint]) }),
     ])
@@ -187,22 +210,23 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const report = await postWorkflowFixture(server, '/api/workflow/node/report', { agentId, body: reportBody, canComplete: true, outputs })
     expect(report.ok, await report.text()).toBe(true)
     const tree = page.getByRole('region', { name: '会话树' })
-    const rootEdge = tree.getByRole('button', { name: '根 conversation', exact: true })
-    const childEdge = tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true })
+    const rootEdge = tree.getByRole('button', { name: 'conversation', exact: true })
+    const childEdge = tree.getByRole('button', { name: 'Map manager Gather results', exact: true })
     const transcript = page.getByRole('list', { name: '对话正文' })
     const details = page.getByRole('region', { name: '执行详情' })
-    const nested = details.getByLabel('节点 Gather results nested 已完成', { exact: true })
-    const worker = details.getByLabel('节点 Prepare file worker 已完成', { exact: true })
+    const nested = details.getByLabel('节点 Gather results nested 已交接', { exact: true })
+    const worker = details.getByLabel('节点 Prepare file worker 已交接', { exact: true })
     const showTools = page.getByRole('button', { name: '显示工具详情', exact: true })
     const dispatch = transcript.locator('summary').filter({ hasText: /dispatch.*done/ })
     async function observeCompletedRoot() {
       await expect(rootEdge).toHaveAttribute('aria-current', 'true')
-      await expect(rootEdge).toContainText('根')
+      await expect(rootEdge.getByText('conversation', { exact: true })).toBeVisible()
+      await expect(rootEdge).not.toContainText(mapTitle)
       await expect(rootEdge).toContainText('已结束')
       await expect(childEdge.getByText('Gather results', { exact: true })).toBeVisible()
       await expect(childEdge).toContainText('已结束')
       await expect(tree.getByText(/nested|worker|Prepare file/)).toHaveCount(0)
-      await expect(details.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(details.getByRole('heading', { name: mapTitle + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toBeVisible()
       await expect(nested).toContainText('Gather results')
       await expect(worker).toHaveCount(0)
@@ -210,10 +234,10 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     async function observeCompletedChild() {
       await expect(childEdge).toHaveAttribute('aria-current', 'true')
       await expect(transcript).toContainText('"role":"manager and node"')
-      await expect(details.getByRole('heading', { name: childMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(details.getByRole('heading', { name: 'Native scheduler child · 已结束', exact: true })).toBeVisible()
       await expect(nested).toHaveCount(0)
       await expect(worker).toContainText('Prepare file')
-      await expect(worker).toContainText('已完成')
+      await expect(worker).toContainText('已交接')
       await expect(showTools).toBeVisible()
       await expect(dispatch).toBeHidden()
       const historyBefore = historyReads.length
@@ -226,6 +250,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       await expect(workerDetails).toContainText('已收集')
       await expect(workerDetails.getByText(reportBody, { exact: true })).toBeVisible()
       await expect(workerDetails).toContainText('Task')
+      await workerDetails.getByText('技术详情', { exact: true }).click()
       await expect(workerDetails.getByText('worker', { exact: true })).toBeVisible()
       await expect(workerDetails.getByText('agentId', { exact: true })).toBeVisible()
       await expect(workerDetails.getByText(context!.agentId, { exact: true })).toBeVisible()
@@ -280,16 +305,17 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     // The native nested execution is represented by the child Map's edge, so the
     // retained root path is the root edge plus the child conversation edge.
     await expect(rootEdge).toBeVisible()
-    await expect(tree.getByRole('listitem', { name: 'Map manager ' + childMap })).toBeVisible()
+    await expect(tree.getByRole('listitem', { name: 'Map manager Gather results' })).toBeVisible()
     await showTools.click()
     await expect(dispatch).toBeVisible()
 
-    // P6: a real page refresh restores the focused conversation while the run
-    // lives; the page does not fall back to the root body.
+    // P6: reopening Console after a refresh restores the focused conversation
+    // while the run lives, without falling back to the root body.
     await page.reload()
-    await expect(tree.getByRole('button', { name: 'Map manager ' + childMap, exact: true }))
+    await consoleTab.click()
+    await expect(tree.getByRole('button', { name: 'Map manager Gather results', exact: true }))
       .toHaveAttribute('aria-current', 'true')
-    await expect(tree.getByRole('button', { name: '根 conversation', exact: true })).not.toHaveAttribute('aria-current')
+    await expect(tree.getByRole('button', { name: 'conversation', exact: true })).not.toHaveAttribute('aria-current')
     await expect(transcript).toContainText('"role":"manager and node"')
     await expect(transcript).not.toContainText('"request":"' + requestText + '"')
 
@@ -316,7 +342,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       const inspect = page.getByRole('button', { name: '执行详情', exact: true })
       await inspect.tap()
-      await expect(drawer.getByRole('heading', { name: rootMap + ' · 已结束', exact: true })).toBeVisible()
+      await expect(drawer.getByRole('heading', { name: mapTitle + ' · 已结束', exact: true })).toBeVisible()
       await expect(nested).toBeVisible()
       await expect(tree).toBeHidden()
       await page.screenshot({ path: info.outputPath('07-root.png') })
@@ -357,7 +383,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     })
     await nested.click()
     await details.getByText('调用信息', { exact: true }).click()
-    await details.getByRole('button', { name: '进入子 Map ' + childMap, exact: true }).click()
+    await details.getByRole('button', { name: '进入子 Map Native scheduler child', exact: true }).click()
     await expect(childEdge).toHaveAttribute('aria-current', 'true')
     await expect(composer).toHaveValue('')
 
@@ -417,7 +443,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const resumed = await resumedResponse
     expect(resumed.ok(), await resumed.text()).toBe(true)
     const reopened = await resumed.json()
-    expect(reopened).toMatchObject({ agentId: identity.agentId, conversationId: identity.conversationId })
+    expect(reopened).toMatchObject({ agentId: identity.agentId, conversationId: identity.conversationId, name: title })
     expect(reopened.runId).not.toBe(identity.runId)
     expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
     await rootEdge.click()
@@ -427,9 +453,89 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
-  } finally {
-    await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
-    await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
-    try { await server.cleanup() } finally { await provider.close() }
-  }
-})
+  }))
+
+test('无关联 Bot previews and commits edited Map parameters to the native scheduler',
+  async ({ page }, info) => withNativeScheduler('pi', info, async ({ server, requests }) => {
+    const maps = installCreateBot(server)
+    const source = 'create-task-v2.json'
+    const replacement = 'create-task-script-type.json'
+    for (const file of [source, replacement]) fs.copyFileSync(path.join(release, 'workflow-maps', file), path.join(maps, file))
+    fs.appendFileSync(server.configPath, `\n[core.roots]\nmeta_data = '${path.dirname(maps)}'\n`)
+    const manager = 'task-18ee08eb121a3bd4-0'
+    fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [
+      { id: manager, name: 'Local manager', taskType: 'manager', harness: 'pi-durable', model: 'scheduler-model', thinking: 'low', skill: null, prompt: managerPrompt },
+      ...stages.map(({ task, node }) => ({ id: task, name: node, taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })),
+    ] }))
+    await server.restart()
+    const endpoint = server.baseURL
+    for (const id of ['default/bot-playground', 'hugosol/pi-argonauts']) {
+      const dock = path.join(server.cwd, id)
+      fs.mkdirSync(dock, { recursive: true })
+      await jsonPost(endpoint, '/api/docks', { id, path: dock })
+    }
+    await page.goto(endpoint)
+    await page.getByTestId('tab-scheduler').click()
+    await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
+    await page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Bot', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })
+    const title = dialog.getByRole('textbox', { name: '快捷标题' })
+    const quickTitle = '脚本类型审查'
+    const name = `创建bot-V2 · ${quickTitle}`
+    await title.fill(`  ${quickTitle}  `)
+    await expect(dialog.getByText(name, { exact: true })).toBeVisible()
+    await title.press('Enter')
+    await expect(title).toHaveValue(quickTitle)
+    const ref = dialog.getByRole('textbox', { name: '文本输入 target_ref', exact: true })
+    await expect(dialog.getByRole('textbox', { name: '文本输入 target_type', exact: true })).toHaveValue('map')
+    await expect(ref).toHaveValue(source)
+    await ref.fill(replacement)
+    await dialog.getByRole('button', { name: '恢复原值 target_ref' }).click()
+    await expect(ref).toHaveValue(source)
+    await ref.fill(replacement)
+    await expect(dialog.getByRole('group', { name: '参数 target_type' })).toContainText('入口带入')
+    await expect(dialog.getByRole('group', { name: '参数 target_ref' })).toContainText('已修改')
+    expect(requests).toEqual([])
+    const preview = page.waitForResponse(`${endpoint}/api/scheduler/maps/${mapFile}/launch-preview`)
+    const commit = page.waitForResponse(response => response.url().startsWith(endpoint + '/api/workflow/launches/') &&
+      response.url().endsWith('/commit') && response.request().method() === 'POST')
+    await dialog.getByRole('button', { name: '确认发起', exact: true }).click()
+    const reviewed = await preview
+    expect(reviewed.ok(), await reviewed.text()).toBe(true)
+    expect(reviewed.request().postDataJSON().parameters).toEqual({ target_type: 'map', target_ref: replacement })
+    const { previewId } = await reviewed.json()
+    const committed = await commit
+    expect(committed.url()).toBe(`${endpoint}/api/workflow/launches/${previewId}/commit`)
+    expect(committed.ok(), await committed.text()).toBe(true)
+    const launch = await committed.json()
+    expect(launch).toMatchObject({ kind: 'console', agent: { purpose: 'manager' } })
+    await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(() => {
+      const input = requests[0]?.messages.find(message => message.role === 'user')
+      return input && JSON.parse(messageText(input.content).split('\n')[1])
+    }).toMatchObject({ role: 'manager', map: mapFile })
+    const response = await page.request.get(`${endpoint}/api/agents/console/${launch.agent.agentId}`)
+    expect(response.ok(), await response.text()).toBe(true)
+    const state = await response.json()
+    const [call] = state.workflow.calls
+    expect(call.mapTitle).toBe(mapFile)
+    const bindings = call.bindings.map(({ id, path }: { id: string; path: string }) => [id, fs.readFileSync(path, 'utf8')])
+    expect(Object.fromEntries(bindings)).toEqual({ target_type: 'map', target_ref: replacement })
+    expect(JSON.stringify(requests[0].messages)).not.toContain(quickTitle)
+    const heading = page.getByRole('heading', { name, exact: true })
+    await expect(heading).toBeVisible()
+    await page.getByRole('button', { name: '释放会话', exact: true }).click()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
+
+    const definition = path.join(maps, mapFile)
+    fs.writeFileSync(definition, JSON.stringify({ ...JSON.parse(fs.readFileSync(definition, 'utf8')), title: '改名后的流程' }))
+    await page.getByRole('tab', { name: '历史', exact: true }).click()
+    const search = page.getByRole('searchbox', { name: '查找历史' })
+    await search.fill('改名后的流程')
+    await expect(page.getByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
+    await search.fill(quickTitle)
+    await page.getByRole('button', { name: `Resume ${name}`, exact: true }).click()
+    await expect(heading).toBeVisible()
+    await page.getByRole('button', { name: '释放会话', exact: true }).click()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
+  }))

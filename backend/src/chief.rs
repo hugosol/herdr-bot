@@ -14,7 +14,7 @@ pub(crate) struct Claim {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     pub phase: String,
-    // A durable claim cannot be exercised by a connect-bot registration.
+    // A durable claim cannot be exercised by a connect-argo registration.
     #[serde(skip)]
     pub durable: bool,
 }
@@ -201,16 +201,16 @@ pub(crate) async fn locate(state: &AppState) -> Result<serde_json::Value, crate:
     let claim = get_current(state).await.map_err(Error::Chief)?
         .filter(|claim| claim.phase == "registered").ok_or_else(unavailable)?;
     let agent_id = claim.agent_id.as_deref().ok_or_else(unavailable)?;
-    let verified = state.sessions.verify_target(agent_id).await
+    let verified = state.sessions.verify_instance(agent_id).await
         .map_err(|error| Error::Internal("chief-lookup-failed", error.message()))?.ok_or_else(unavailable)?;
-    let target = {
+    let instance = {
         let _membership = state.chief.membership.lock().await;
         if !state.chief.current().map_err(Error::Chief)?.is_some_and(|current| current.claim_id == claim.claim_id && current.phase == "registered") {
             return Err(unavailable());
         }
-        state.sessions.current_target(agent_id, verified).await.ok_or_else(unavailable)?
+        state.sessions.current_instance(agent_id, verified).await.ok_or_else(unavailable)?
     };
-    target.focus().await
+    instance.focus().await
         .map_err(|error| Error::Internal("chief-focus-failed", error.message()))?;
     Ok(serde_json::json!({"outcome":"located","matchCount":1,"message":"已定位到当前 chief 的终端。"}))
 }

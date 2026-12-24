@@ -354,14 +354,14 @@ async fn diff_sides_apply_the_preview_limit_independently() {
 
     fs::write(root.join("exact.txt"), exact).unwrap();
     fs::write(root.join("old-over.txt"), too_large).unwrap();
-    fs::write(root.join("new-over.txt"), "tiny\n").unwrap();
+    fs::write(root.join("new-over.HTML"), "tiny\n").unwrap();
     fs::write(root.join("binary-new.txt"), "plain old\n").unwrap();
     fs::write(root.join("binary-old.txt"), b"\0binary old\n").unwrap();
     git(&root, &["add", "--all"]);
     git(&root, &["commit", "--quiet", "-m", "initial"]);
 
     fs::write(root.join("old-over.txt"), "tiny\n").unwrap();
-    fs::write(root.join("new-over.txt"), too_large).unwrap();
+    fs::write(root.join("new-over.HTML"), too_large).unwrap();
     fs::write(root.join("binary-new.txt"), b"\0binary new\n").unwrap();
     fs::write(root.join("binary-old.txt"), "plain new\n").unwrap();
 
@@ -392,7 +392,7 @@ async fn diff_sides_apply_the_preview_limit_independently() {
     assert_eq!(payload["complete"], json!(false));
 
     // 旧侧很小、新侧超限：同样不渲染完整 diff。
-    let response = get_over_tcp(server.addr(), &diff_url(&root, "new-over.txt", None)).await;
+    let response = get_over_tcp(server.addr(), &diff_url(&root, "new-over.HTML", None)).await;
     assert_eq!(response.status, 200, "{}", response.body);
     let payload = body(&response);
     assert_text_side(&payload, "old", "tiny\n", 5);
@@ -447,7 +447,7 @@ async fn diff_sides_apply_the_preview_limit_independently() {
         .collect();
     for path in [
         "old-over.txt",
-        "new-over.txt",
+        "new-over.HTML",
         "binary-new.txt",
         "binary-old.txt",
     ] {

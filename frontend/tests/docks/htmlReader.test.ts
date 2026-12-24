@@ -33,6 +33,7 @@ describe('HTML 阅读模式文档', () => {
   <a id="external-link" href="https://example.com/article">external</a>
   <a id="file-link" href="file:///C:/secret.html">file</a>
   <a id="anchor" href="#section">anchor</a>
+  <a id="script-link" href="java&#10;script:alert(1)" target="_self">script</a>
   <div onclick="window.__pwned=1" style="background-image:url(https://outside.example/a.png)">text</div>
 </body></html>`
 
@@ -55,6 +56,7 @@ describe('HTML 阅读模式文档', () => {
       'https://example.com/article',
     )
     expect(document.querySelector('#file-link')?.hasAttribute('href')).toBe(false)
+    expect(document.querySelector('#script-link')?.hasAttribute('href')).toBe(false)
     expect(document.querySelector('#anchor')?.getAttribute('href')).toBe('#section')
     expect(document.querySelector('base')?.getAttribute('href')).toBe(PAGE_URL)
     expect(
@@ -79,11 +81,14 @@ describe('HTML 阅读模式链接', () => {
     expect(classifyHtmlReaderLink('0006-next.html', PAGE_URL)).toEqual({
       kind: 'dock',
       path: 'lessons/0006-next.html',
+      fragment: '',
     })
-    expect(classifyHtmlReaderLink('../homework/evidence.html', PAGE_URL)).toEqual({
+    expect(classifyHtmlReaderLink('../homework/evidence.HTM?print=1#section', PAGE_URL)).toEqual({
       kind: 'dock',
-      path: 'homework/evidence.html',
+      path: 'homework/evidence.HTM',
+      fragment: '#section',
     })
+    expect(classifyHtmlReaderLink('../../outside.html', PAGE_URL).kind).toBe('blocked')
     expect(classifyHtmlReaderLink('https://example.com/article', PAGE_URL)).toEqual({
       kind: 'external',
       url: 'https://example.com/article',

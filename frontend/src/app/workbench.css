@@ -1,11 +1,11 @@
-/* Task cards and the scheduler graph use the wider workbench. */
+/* Card grids and the scheduler graph use the wider workbench. */
 .panel:has(> .tabpanel:not([hidden]) > .workbench) {
   width: min(100%, 1320px);
   min-height: 0;
   margin-block: 0;
   padding: 24px;
 }
-.panel:has(> .tabpanel:not([hidden]) > :is(.tasks, .scheduler-workspace)) { width: min(100%, 1600px); }
+.panel:has(> .tabpanel:not([hidden]) > :is(.tasks, .suites-panel, .scheduler-workspace)) { width: min(100%, 1600px); }
 .workbench {
   --work-pad: 20px;
   min-width: 0;
@@ -33,13 +33,13 @@
 .work-visibility span { width: 12px; height: 12px; border: 1px solid currentColor; }
 .work-visibility[aria-pressed='true'] span { background: var(--nier-info); border-color: var(--nier-info); }
 .workbench .entity-group { margin: 0 0 16px; }
-.workbench .entity-group > summary, .workbench .suites-group header {
+.workbench .entity-group > summary {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px;
   background: var(--nier-surface); font-weight: 600; font-size: 14px;
 }
 .workbench .entity-group > summary > [aria-hidden]::before { content: '+'; }
 .workbench .entity-group[open] > summary > [aria-hidden]::before { content: '−'; }
-.workbench .entity-group__count, .workbench .suites-group header > span {
+.workbench .entity-group__count {
   flex: none; margin-left: auto; font-weight: 400; font-size: 13px; color: var(--nier-muted); font-variant-numeric: tabular-nums;
 }
 .workbench .work-option .entity-group__count { color: inherit; }
@@ -76,8 +76,6 @@
   .work-filters :is(input, select) { font-size: 16px; }
 }
 @media (max-width: 359px) {
-  .suites-panel .work-heading .work-actions { order: 2; flex: 1 0 100%; }
-  .suites-panel .work-heading .nier-button { flex: 1; }
   .work-results { gap: 4px; }
   .work-results .nier-button { padding-inline: 6px; }
 }

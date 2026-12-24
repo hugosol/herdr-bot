@@ -3,9 +3,9 @@ use serde_json::json;
 
 use crate::{
     AppState,
-    herdr::herdr_host::StartError,
+    agent_host::host::StartError,
     agents::startup::{self, Destination, LaunchSelection, StartedTask, TaskStartFailure},
-    herdr::launch::LaunchRole,
+    agent_host::launch::LaunchRole,
     runs::launch::DurableInput,
     scheduler::maps::OutputRule,
     tasks::{Task, TaskType, catalog::{ExecutionRole, ExtensionScope, ResolvedPreset}},
@@ -79,7 +79,7 @@ impl PreparedTask {
             Purpose::EndNode => ExtensionScope::from(ExecutionRole::Standalone),
         };
         let mut preset = catalog.resolve_for_scope(&task, scope).map_err(|e| e.message())?;
-        crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+        crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
         preset.env.check_entrypoints()?;
         preset.env.suite_args = state.tasks.prepare_environment(&task, cwd.as_ref()).map_err(|e| e.message())?;
         if skill_args.is_some() && preset.trigger.native_skill.is_none() {
@@ -105,9 +105,9 @@ impl PreparedTask {
         self.preset.env.check_entrypoints().map_err(before)?;
         let text = self.text(purpose, background, request, output_rule);
         let name = crate::agents::render_agent_name(&self.task.name, dock_id, &crate::agents::new_agent_no(), None);
-        let started = startup::start_task(state.herdr.agent_host(), &state.launches,
+        let started = startup::start_task(state.agent_host.launcher(), &state.launches,
             Destination { cwd: Some(cwd), title: &name, kind: self.task.harness.label() }, &self.preset, &self.task,
-            LaunchSelection { role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
+            LaunchSelection { events: None, role: match purpose { Purpose::Node => LaunchRole::Business, Purpose::EndNode => LaunchRole::Standalone },
                 dock_id: Some(dock_id),
                 quick_title: None, input: Some(request.input.clone()), retro: None,
                 send_initial_message: true, skill_args: self.skill_args.clone(), origin: None },

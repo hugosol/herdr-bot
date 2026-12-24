@@ -39,11 +39,11 @@ core.agent.pi-durable.native_workflow.module = '/*unset*/'
 `
 
 for (const mode of ['normal', 'config-only']) {
-  test(`Config rereads Suite Task issues without changing the startup snapshot (${mode})`, async ({ page }, testInfo) => {
+  test(`Config preserves the startup snapshot across navigation and browser reloads (${mode})`, async ({ page }, testInfo) => {
     const configOnly = mode === 'config-only'
     const server = await startServer({
       separateCwd: true, nodePath: configOnly ? './missing/node.exe' : process.execPath,
-      firstRunSetup: `${agentSetup}[features.diagnostics.config]\nfeatures.diagnostics.workspace_note = 'startup-note'\n`,
+      firstRunSetup: `${agentSetup}[features.diagnostics.config]\nfeatures.diagnostics.workspace_note = 'startup-note'\nfeatures.diagnostics.api_token = 'PRIVATE-CREDENTIAL'\n`,
     })
     try {
       const sourceRequests: string[] = []
@@ -55,13 +55,11 @@ for (const mode of ['normal', 'config-only']) {
           sourceRequests.push(`${request.method()} ${pathname}`)
         }
       })
-      const tasks = page.getByRole('region', { name: 'Task 定义' })
       const local = page.getByRole('region', { name: /config\.toml$/ })
       const startup = page.getByRole('group', { name: configOnly ? '阻止正常启动' : '待填项' })
-      const reread = tasks.getByRole('button', { name: '重新读取 Task 定义' })
       const config = page.getByRole('tab', { name: 'config', exact: true })
-      const secret = /PRIVATE-PROMPT|PRIVATE-BROKEN-CONTENT|PRIVATE-CREDENTIAL/
-      async function readConfig(open: () => Promise<unknown>, count: number, screenshot: string) {
+      const secret = /PRIVATE-CREDENTIAL|changed-on-disk/
+      async function readConfig(open: () => Promise<unknown>, screenshot: string) {
         const before = fs.readFileSync(server.localConfigPath, 'utf8')
         const changes: string[] = []
         const watcher = fs.watch(path.dirname(server.localConfigPath), (event, name) => {
@@ -73,7 +71,6 @@ for (const mode of ['normal', 'config-only']) {
           const result = await response
           expect(result.ok()).toBe(true)
           expect(await result.text()).not.toMatch(secret)
-          await expect(tasks.getByRole('status')).toHaveText(`最近一次读取：${count ? `${count} 个问题` : '未发现问题'}`)
           await expect(startup.getByText(configOnly ? 'environment.core.node' : 'features.translate.root', { exact: true })).toBeVisible()
           await showFile(page, path.basename(server.localConfigPath))
           await expect(local.getByText('startup-note', { exact: true })).toBeVisible()
@@ -91,47 +88,47 @@ for (const mode of ['normal', 'config-only']) {
       await page.setViewportSize({ width: 1280, height: 1000 })
       const goto = () => page.goto(server.baseURL)
       if (!configOnly) await goto()
-      await readConfig(configOnly ? goto : () => config.click(), 0, 'initial')
-      const packageFile = (id: string) => path.join(writeSuite(server, { id, name: id, harness: 'omp' }), 'tasks.json')
-      const alpha = packageFile('alpha')
-      const beta = packageFile('beta')
-      const broken = packageFile('broken')
-      const task = {
-        id: 'shared-id', name: 'Alpha task', harness: 'omp', taskType: 'normal',
-        model: 'default', thinking: 'default', skill: null, prompt: 'PRIVATE-PROMPT',
+      await readConfig(configOnly ? goto : () => config.click(), 'initial')
+      const browser = page.getByRole('group', { name: '配置浏览' })
+      const filter = page.getByRole('region', { name: '配置诊断' }).getByRole('button', { name: '仅看异常' })
+      const search = browser.getByRole('searchbox', { name: '搜索配置键' })
+      await filter.click()
+      await expect(startup.getByText(configOnly ? 'environment.core.node' : 'features.translate.root', { exact: true })).toBeVisible()
+      await local.getByText('core', { exact: true }).click()
+      await search.fill('diagnostics.workspace')
+      await expect(local.getByText('startup-note')).toBeVisible()
+      if (!configOnly) {
+        await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+        await config.click()
+        await expect(filter).toHaveAttribute('aria-pressed', 'false')
+        await expect(search).toHaveValue('')
+        await expect(local.getByText('startup-note')).toBeVisible()
+        await expect(local.getByText('core', { exact: true }).locator('xpath=ancestor::details[1]')).toHaveJSProperty('open', false)
+        const note = local.getByText('startup-note')
+        await note.evaluate(element => element.scrollIntoView({ block: 'end' }))
+        await expect(note).toBeInViewport()
+        // Keep the navigation target in view: clicking a remote tab would first scroll the page away from the note.
+        const trigger = page.getByRole('tab', { name: 'trigger', exact: true })
+        await expect(trigger).toBeInViewport({ ratio: 1 })
+        const top = await page.evaluate(() => window.scrollY)
+        expect(top).toBeGreaterThan(0)
+        await trigger.click()
+        await config.click()
+        await expect(note).toBeInViewport()
+        await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(top)
+        for (const request of sourceRequests.splice(0)) expect(request).toBe('GET /api/config/source')
       }
-      const sibling = { ...task, id: 'sibling', name: 'Sibling' }
-      const other = { ...task, name: 'Beta task' }
-      fs.writeFileSync(alpha, JSON.stringify({ tasks: [task] }))
-      fs.writeFileSync(beta, JSON.stringify({ tasks: [sibling, other] }))
-      fs.writeFileSync(broken, '{"credential":"PRIVATE-CREDENTIAL","tasks":[{"prompt":"PRIVATE-BROKEN-CONTENT"')
-      await readConfig(() => reread.click(), 2, 'task-issues')
-      const conflict = tasks.getByRole('listitem').filter({ hasText: 'shared-id' })
-      await expect(conflict).toContainText('Task ID 冲突')
-      async function expectPath(row: Locator, expected: string) {
-        const source = row.getByText(/tasks\.json$/)
-        await expect(source).toBeVisible()
-        expect(path.normalize(await source.innerText())).toBe(expected)
-      }
-      for (const [name, file, index] of [['Alpha task', alpha, 1], ['Beta task', beta, 2]] as const) {
-        const origin = conflict.getByText(name, { exact: true }).locator('..')
-        await expectPath(origin, file)
-        await expect(origin).toContainText(`第 ${index} 项`)
-      }
-      await expectPath(tasks.getByRole('listitem').filter({ hasText: '文件损坏' }), broken)
-      await page.setViewportSize({ width: 320, height: 900 })
-      await tasks.screenshot({ path: testInfo.outputPath(`${mode}-task-issues-mobile.png`), animations: 'disabled' })
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
-      await page.setViewportSize({ width: 1280, height: 1000 })
-
-      if (!configOnly) await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
-      fs.writeFileSync(beta, JSON.stringify({ tasks: [sibling, { ...other, id: 'repaired-id' }] }))
-      fs.writeFileSync(broken, JSON.stringify({ tasks: [] }))
       const original = fs.readFileSync(server.localConfigPath, 'utf8')
       fs.writeFileSync(server.localConfigPath, original.replace('startup-note', 'changed-on-disk'))
       expect(fs.readFileSync(server.localConfigPath, 'utf8')).toContain('changed-on-disk')
-      await readConfig(configOnly ? () => reread.click() : () => config.click(), 0, 'tasks-repaired')
-      await expect(tasks.getByRole('listitem')).toHaveCount(0)
+      await readConfig(async () => {
+        await page.reload()
+        if (!configOnly) await config.click()
+        await expect(browser).toHaveJSProperty('open', false)
+      }, 'reloaded')
+      await expect(filter).toHaveAttribute('aria-pressed', 'false')
+      await expect(search).toHaveValue('')
+      await expect(local.getByText('data', { exact: true })).toBeVisible()
       await local.screenshot({ path: testInfo.outputPath(`${mode}-startup-values.png`), animations: 'disabled' })
     } finally {
       await server.cleanup()
@@ -317,7 +314,7 @@ test('a failed mode request leaves navigation and business feeds offline', async
   }
 })
 
-test('Config follows Scheduler and displays original per-file configuration read-only', async ({ page }, testInfo) => {
+test('Config follows Trigger and displays original per-file configuration read-only', async ({ page }, testInfo) => {
   const server = await startServer({ separateCwd: true })
   try {
     const longNote = 'configpathsegment'.repeat(18) + 'end'
@@ -337,7 +334,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     fs.writeFileSync(server.localConfigPath, changedLocal)
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
+    await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const configResponse = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/config/source' && response.request().method() === 'GET')
     await page.keyboard.press('ArrowRight')
@@ -347,7 +344,7 @@ test('Config follows Scheduler and displays original per-file configuration read
     const response = await configResponse
     expect(response.ok()).toBe(true)
     const { files } = await response.json() as { files: { path: string }[] }
-    expect(files.map(file => path.normalize(file.path)).sort()).toEqual([server.configPath, server.localConfigPath, server.metadataFile].map(file => path.normalize(file)).sort())
+    expect(files.map(file => path.normalize(file.path)).sort()).toEqual([server.configPath, server.localConfigPath].map(file => path.normalize(file)).sort())
 
     const panel = page.getByRole('tabpanel', { name: 'config', exact: true })
     const group = (configPath: string) => panel.getByRole('region', {
@@ -357,12 +354,12 @@ test('Config follows Scheduler and displays original per-file configuration read
     const value = (scope: Locator, key: string) => scope.getByText(key, { exact: true }).locator('xpath=following-sibling::dd[1]')
     const mainGroup = group(server.configPath)
     const localGroup = group(server.localConfigPath)
-    const taskOptions = group(server.metadataFile)
     await expect(panel.getByRole('group', { name: '配置浏览' })).not.toHaveAttribute('open', '')
     const selectFile = (file: string) => showFile(page, path.basename(file))
     await selectFile(server.configPath)
-    const rootItems = await mainGroup.locator(':scope > .config-panel__tree > *').evaluateAll(nodes =>
-      nodes.map(node => ({ grouped: node.tagName === 'DETAILS', label: node.firstElementChild?.textContent })))
+    const rootItems = await mainGroup.evaluate(file => Array.from(file.querySelectorAll('dt, summary'))
+      .filter(node => node.closest('dl, details')?.parentElement?.closest('section, details') === file)
+      .map(node => ({ grouped: node.tagName === 'SUMMARY', label: node.textContent })))
     const firstGroup = rootItems.findIndex(item => item.grouped)
     expect(firstGroup).toBeGreaterThan(0)
     expect(rootItems.slice(0, firstGroup).map(item => item.label)).toEqual(expect.arrayContaining(['static_directory', 'local_file']))
@@ -375,39 +372,35 @@ test('Config follows Scheduler and displays original per-file configuration read
     await selectFile(server.localConfigPath)
     await expect(mainGroup).toBeHidden()
     await expect(value(localGroup, 'data')).toHaveText('${core.roots.project}/.data')
-    await expect(localGroup.locator(':scope > .config-panel__tree > details > summary')).toHaveText(['core', 'features'])
+    await expect(localGroup.locator('summary').filter({ hasText: /^(core|features)$/ })).toHaveText(['core', 'features'])
     await expect(value(localGroup.getByText('mcp', { exact: true }).locator('..'), 'codebase_memory_mcp')).toHaveText('${core.roots.project}/tools')
     await expect(value(localGroup, 'meta_data')).toHaveText('${core.roots.project}/meta-data')
     await expect(value(localGroup, 'workspace_note')).toHaveText('config-browser-workspace')
     await expect(value(localGroup, 'browser_note')).toHaveText(longNote)
-    await selectFile(server.metadataFile)
-    await expect(taskOptions.getByText('${core.roots.browser_extensions}/omp-herdr-agent-state.ts', { exact: true })).toBeVisible()
-    const harnessesSummary = taskOptions.getByText('harnesses', { exact: true })
-    const harnesses = harnessesSummary.locator('..')
-    const firstHarness = harnesses.getByText('[0]', { exact: true }).locator('..')
-    const firstHarnessLabel = value(firstHarness, 'label')
-    await expect(value(firstHarness, 'id')).toHaveText('omp')
-    await expect(firstHarnessLabel).toHaveText('oh-my-pi')
-    const secondHarness = harnesses.getByText('[1]', { exact: true }).locator('..')
-    await expect(value(secondHarness, 'id')).toHaveText('pi')
-    expect(await harnessesSummary.evaluate(node => node.getBoundingClientRect().height)).toBeLessThan(44)
-    await harnessesSummary.focus()
+    const browser = panel.getByRole('group', { name: '配置浏览' })
+    const search = browser.getByRole('searchbox', { name: '搜索配置键' })
+    await browser.getByRole('button', { name: '收起全部' }).click()
+    await expect(value(localGroup, 'workspace_note')).toBeHidden()
+    await search.fill('VALUES.Work')
+    await expect(localGroup.getByRole('definition')).toHaveText('config-browser-workspace')
+    await expect(localGroup.getByRole('definition')).toBeVisible()
+    await browser.screenshot({ path: testInfo.outputPath('config-key-search.png'), animations: 'disabled' })
+    await search.clear()
+    await expect(value(localGroup, 'workspace_note')).toBeHidden()
+    await browser.getByRole('button', { name: '展开全部' }).click()
+    await expect(value(localGroup, 'workspace_note')).toBeVisible()
+    const valuesSummary = localGroup.getByText('values', { exact: true })
+    await valuesSummary.focus()
     await page.keyboard.press('Enter')
-    await expect(firstHarness).not.toBeVisible()
-    await expect(localGroup).toBeHidden()
+    await expect(value(localGroup, 'browser_note')).toBeHidden()
     await page.keyboard.press('Enter')
-    await expect(firstHarness).toBeVisible()
-    await harnesses.screenshot({ path: testInfo.outputPath('config-harnesses.png'), animations: 'disabled' })
+    await expect(value(localGroup, 'browser_note')).toBeVisible()
     await page.evaluate(() => window.scrollTo(0, 0))
     await expect(panel.getByRole('textbox')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('config-desktop.png'), animations: 'disabled' })
 
-    const metadata = fs.readFileSync(server.metadataFile, 'utf8')
-    fs.writeFileSync(server.metadataFile, metadata.replace("label = 'oh-my-pi'", "label = 'config-browser-omp'"))
     await page.reload()
     await config.click()
-    await selectFile(server.metadataFile)
-    await expect(firstHarnessLabel).toHaveText('config-browser-omp')
     await selectFile(server.configPath)
     await expect(value(mainGroup.getByText('suites', { exact: true }).locator('..'), 'directory')).toHaveText('${core.roots.meta_data}/suites')
     await selectFile(server.localConfigPath)
@@ -425,21 +418,26 @@ test('Config follows Scheduler and displays original per-file configuration read
     await expect(openNavigation).toBeVisible()
     const title = panel.getByRole('heading', { level: 1 })
     expect(await title.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
-    await selectFile(server.metadataFile)
+    await selectFile(server.configPath)
     const shortcuts = panel.getByRole('navigation', { name: '定位配置文件' }).getByRole('button')
     await expect(shortcuts).toHaveCount(files.length)
-    for (const target of [...await shortcuts.all(), harnessesSummary]) {
+    for (const target of [...await shortcuts.all(), mainGroup.getByText('suites', { exact: true })]) {
       const bounds = await target.boundingBox()
       expect(bounds?.height).toBeGreaterThanOrEqual(44)
       expect(bounds?.width).toBeGreaterThanOrEqual(44)
     }
+    await search.fill('suites.directory')
     await panel.getByRole('button', { name: path.basename(server.localConfigPath), exact: true }).press('Enter')
+    await expect(search).toHaveValue('')
     await expect(localGroup.getByRole('heading')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(search).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(browser.getByRole('button', { name: '收起全部' })).toBeFocused()
     await page.keyboard.press('Tab')
     const core = localGroup.getByText('core', { exact: true })
     await expect(core).toBeFocused()
     await expect(core).toBeInViewport({ ratio: 1 })
-    await expect(core).toHaveCSS('outline-style', 'solid')
     await page.keyboard.press('Enter')
     await expect(value(localGroup, 'browser_note')).toBeHidden()
     await core.click({ position: { x: 20, y: 41 } })

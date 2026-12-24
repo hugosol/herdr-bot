@@ -226,7 +226,14 @@ pub(crate) async fn file(
     path: String,
 ) -> Result<FileView, ReadError> {
     let registered = super::registered_dock(state, requested).await.map_err(ReadError::Dock)?;
-    let limit = state.preview_limit_bytes;
+    let extension = path.trim().trim_end_matches(['/', '\\']).rsplit_once('.');
+    let limit = if extension.is_some_and(|(_, ext)| {
+        ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
+    }) {
+        state.html_preview_limit_bytes
+    } else {
+        state.preview_limit_bytes
+    };
     tokio::task::spawn_blocking(move || read_file(&registered, &path, limit))
         .await
         .map_err(|_| ReadError::Interrupted("读取文件的任务异常结束，无法确认文件内容。"))?

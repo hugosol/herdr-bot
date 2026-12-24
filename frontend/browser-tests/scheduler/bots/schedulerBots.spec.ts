@@ -22,10 +22,10 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
   fs.writeFileSync(path.join(bots, 'different-filename.json'), weatherBytes)
   const quotaBytes = JSON.stringify({ id: 'quota', name: '额度恢复时间', when: '<img src=x onerror="window.templateExecuted=true">', description: '<script>window.templateExecuted=true</script>', input_rule: JSON.stringify({ inputs: { account: '仅作说明的账户名称。' }, outputs: { reset: '预计恢复时间；不是实际结果。' } }), output_rule: '' })
   fs.writeFileSync(path.join(bots, 'quota-description.json'), quotaBytes)
-  const mapBytes = JSON.stringify({ title: '业务核对', description: '只读定义', nodes: {
-    A: { title: '查询上海', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '核对额度', bot_id: 'quota', input: JSON.stringify({ account: 'not-a-real-account' }), dock: 'unregistered-dock', blocked_by: ['A'] },
-    C: { title: '查询北京', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
+  const mapBytes = JSON.stringify({ title: '业务核对', description: '只读定义', variables: [], nodes: {
+    A: { title: '查询上海', bot_id: 'weather', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '核对额度', bot_id: 'quota', input_message: JSON.stringify({ account: 'not-a-real-account' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+    C: { title: '查询北京', bot_id: 'weather', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: [] },
   } })
   fs.writeFileSync(path.join(maps, 'work.json'), mapBytes)
   await page.goto(server.baseURL)
@@ -38,9 +38,8 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
     for (const text of ['weather', '目的地天气摘要', '出行前需要了解目的地天气时。']) {
       await expect(capability.getByText(text, { exact: true })).toBeVisible()
     }
-    await capability.getByRole('button', { name: 'description', exact: true }).click()
     await expect(capability.getByRole('region', { name: 'description', exact: true })).toHaveText('整理天气及穿衣建议；不预订行程。')
-    await capability.getByRole('button', { name: 'input_rule', exact: true }).click()
+    await expect(capability.getByText('当前 output_rule：空文本', { exact: true })).toBeVisible()
     for (const text of ['city', '需要查询的城市名称。', 'date', '计划出行日期。', 'forecast', '温度、降水和穿衣建议的文本摘要。']) {
       await expect(capability.getByRole('region', { name: 'input_rule', exact: true })).toContainText(text)
     }
@@ -49,7 +48,20 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
     await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toHaveCount(0)
   }
   await expectWeather()
+  const directory = (await listing.boundingBox())!
+  const preview = (await capability.boundingBox())!
+  expect(directory.x + directory.width).toBeLessThanOrEqual(preview.x)
+  const when = (await capability.getByRole('region', { name: 'when', exact: true }).boundingBox())!
+  const description = (await capability.getByRole('region', { name: 'description', exact: true }).boundingBox())!
+  expect(when.x + when.width).toBeLessThanOrEqual(description.x)
   await page.screenshot({ path: testInfo.outputPath('bot-preview.png'), fullPage: true })
+  await capability.getByRole('button', { name: '查看 JSON', exact: true }).click()
+  const raw = capability.getByLabel('Bot 原始定义', { exact: true })
+  await expect(raw).toBeVisible()
+  expect(JSON.parse(await raw.innerText())).toEqual(weather)
+  await capability.getByRole('button', { name: '返回能力说明', exact: true }).click()
+  await expect(raw).toBeHidden()
+  await expectWeather()
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '业务核对', exact: true }).click()
   for (const node of ['查询上海 A', '查询北京 C']) {
@@ -71,10 +83,8 @@ test('P2 P3 catalog previews match exact shared identities referenced by nodes',
   for (const text of ['额度恢复时间', '<img src=x onerror="window.templateExecuted=true">']) {
     await expect(capability.getByText(text, { exact: true })).toBeVisible()
   }
-  await capability.getByRole('button', { name: 'description', exact: true }).click()
   await expect(capability.getByRole('region', { name: 'description', exact: true })).toHaveText('<script>window.templateExecuted=true</script>')
   await expect(capability.locator('img, script')).toHaveCount(0)
-  await capability.getByRole('button', { name: 'input_rule', exact: true }).click()
   for (const text of ['account', '仅作说明的账户名称。', 'reset', '预计恢复时间；不是实际结果。']) {
     await expect(capability.getByRole('region', { name: 'input_rule', exact: true })).toContainText(text)
   }
@@ -106,12 +116,12 @@ test('P6 P16 configured config-relative bots are independent and reusable across
   fs.mkdirSync(wrongCwd)
   fs.writeFileSync(path.join(wrongCwd, 'not-weather.JSON'), JSON.stringify({ ...weather, name: '工作目录错误能力' }))
   fs.writeFileSync(path.join(bots, 'plan-decoy.txt'), 'not a Map')
-  fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify({ title: '第一张计划', description: '', nodes: {
-    A: { title: '上海天气', bot_id: 'weather', input: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
-    B: { title: '北京天气', bot_id: 'weather', input: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: ['A'] },
+  fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify({ title: '第一张计划', description: '', variables: [], nodes: {
+    A: { title: '上海天气', bot_id: 'weather', input_message: JSON.stringify({ city: '上海' }), dock: 'unregistered-dock', blocked_by: [] },
+    B: { title: '北京天气', bot_id: 'weather', input_message: JSON.stringify({ city: '北京' }), dock: 'unregistered-dock', blocked_by: ['A'] },
   } }))
-  fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ title: '第二张计划', description: '', nodes: {
-    C: { title: '广州天气', bot_id: 'weather', input: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
+  fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify({ title: '第二张计划', description: '', variables: [], nodes: {
+    C: { title: '广州天气', bot_id: 'weather', input_message: JSON.stringify({ city: '广州' }), dock: 'unregistered-dock', blocked_by: [] },
   } }))
   configureScheduler(server, { map_directory: 'plans', bot_directory: 'capabilities' })
   await server.restart()

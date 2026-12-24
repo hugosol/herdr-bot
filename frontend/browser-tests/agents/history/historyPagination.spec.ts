@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { appendFileSync } from 'node:fs'
 import { postAsAgent, registerAgent, startServer, type E2EServer } from '../../support/support'
 import { blockHistoryReads, historyAgent, seedConsoleHistory } from '../../support/history'
+import { clickMainTab } from '../../support/ui'
 
 // Approved seams: S1 real delivered browser and S2 independent HTTP client.
 // Disk fixtures are time-boundary inputs, not an assertion side channel.
@@ -40,7 +41,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     try {
       const page = await context.newPage()
       await page.goto(server.baseURL)
-      await page.getByRole('tab', { name: 'agent', exact: true }).click()
+      await clickMainTab(page, 'agent')
       await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
       await page.getByRole('button', { name: '查看 Agent 历史' }).click()
       await names(page, range(123, 74))
@@ -137,38 +138,74 @@ for (const width of [1280, 390]) {
     server = await startServer()
     appendFileSync(server.localConfigPath, "\n[core.agent.pi-durable]\nauth_file = 'auth.json'\n")
     await server.restart()
+    const midnight = await page.evaluate(() => new Date(2000, 0, 1).getTime())
+    const longTitle = 'Report 0 Review %_ ' + 'longTitle'.repeat(16)
     const records = Array.from({ length: 101 }, (_, index) => ({
-      agentId: index.toString(16).padStart(32, '0'), name: `Report ${index} Review ${index % 2 ? 'AX' : '%_'}`,
-      dockId: 'dock-only', firstRecordedAt: 946684800000 - index * 1000,
+      agentId: index.toString(16).padStart(32, '0'), name: index === 0 ? longTitle : `Report ${index} Review ${index % 2 ? 'AX' : '%_'}`,
+      purpose: index === 0 ? 'chief' as const : index === 2 ? 'manager' as const : null,
+      dockId: 'dock-only', firstRecordedAt: midnight - index * 1000,
     }))
     seedConsoleHistory(server, records)
     const reads: URL[] = []
+    const transcripts: string[] = []
     page.on('request', request => {
       const url = new URL(request.url())
       if (url.pathname === '/api/agents/console/history') reads.push(url)
+      if (url.pathname.startsWith('/api/agents/console/history/')) transcripts.push(url.pathname)
     })
     await page.setViewportSize({ width, height: 844 })
     await page.goto(server.baseURL)
-    await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+    const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
+    await consoleTab.click()
+    await expect(consoleTab).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     const history = page.getByRole('region', { name: 'Console 历史' })
     const search = history.getByRole('searchbox', { name: '查找历史' })
     const bottom = pager(page, '底部')
-    const rows = history.getByRole('button', { name: /^Report / })
+    const filters = history.getByRole('group', { name: '会话用途' })
+    const all = filters.getByRole('button', { name: '全部' })
+    const rows = history.getByRole('list', { name: '历史 Agent' }).getByRole('listitem')
+    const titles = rows.locator('.console-history-title')
     await expect(rows).toHaveCount(50)
+    await expect(all).toHaveAttribute('aria-pressed', 'true')
+    await expect(history.getByRole('heading', { level: 3 })).toHaveText(['2000年1月1日', '1999年12月31日'])
+    await expect(rows.first().locator('time')).toHaveText('00:00')
+    await expect(rows.nth(1).locator('time')).toHaveText('23:59')
+    const title = titles.first()
+    const resume = rows.first().getByRole('button', { name: `Resume ${longTitle}`, exact: true })
+    await expect(title).toHaveText(longTitle)
+    await expect(resume).toBeInViewport()
+    const fullyWrapped = () => title.evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getClientRects().length > 1 && element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight
+    })
+    if (width === 1280) {
+      await expect(title).toHaveCSS('text-overflow', 'ellipsis')
+      expect(await title.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+      await title.hover()
+      await expect.poll(fullyWrapped).toBe(true)
+      await search.hover()
+      await expect.poll(fullyWrapped).toBe(false)
+      await rows.nth(1).getByRole('button').focus()
+      await page.keyboard.press('Shift+Tab')
+      await expect(resume).toBeFocused()
+    }
+    await expect.poll(fullyWrapped).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await expect(bottom).not.toBeInViewport()
     await bottom.getByRole('button', { name: '末页' }).click()
     await expect(history).toBeFocused()
     await expect(pager(page)).toContainText('第 3 / 3 页 · 共 101 条')
-    await expect(rows).toHaveAccessibleName('Report 100 Review %_')
+    await expect(titles).toHaveText('Report 100 Review %_')
     await expect(search).toBeInViewport()
     await search.fill('  rEvIeW %_  ')
     await expect(rows).toHaveCount(50)
-    await expect(rows.last()).toHaveAccessibleName('Report 98 Review %_')
+    await expect(titles.last()).toHaveText('Report 98 Review %_')
     await expect(bottom).toContainText('第 1 / 2 页 · 共 51 条')
     await bottom.getByRole('button', { name: '下一页' }).click()
     await expect(rows).toHaveCount(1)
-    await expect(rows).toHaveAccessibleName('Report 100 Review %_')
+    await expect(titles).toHaveText('Report 100 Review %_')
     await expect(rows).toBeInViewport()
     await expect(search).toHaveValue('  rEvIeW %_  ')
     await expect(pager(page)).toContainText('第 2 / 2 页 · 共 51 条')
@@ -177,18 +214,44 @@ for (const width of [1280, 390]) {
     ])
     await page.screenshot({ path: test.info().outputPath(`console-pagination-${width}.png`) })
     await pager(page).getByRole('button', { name: '上一页' }).click()
-    await expect(rows.first()).toHaveAccessibleName('Report 0 Review %_')
+    await expect(titles.first()).toHaveText(longTitle)
     await expect(rows.first()).toBeInViewport()
+
+    for (const [label, purpose, expected] of [
+      ['Chief', 'chief', [longTitle]],
+      ['Map', 'manager', ['Report 2 Review %_']],
+      ['Chat', 'normal', Array.from({ length: 49 }, (_, i) => `Report ${4 + 2 * i} Review %_`)],
+    ] as const) {
+      const filter = filters.getByRole('button', { name: label, exact: true })
+      await filter.click()
+      await expect(filter).toHaveAttribute('aria-pressed', 'true')
+      await expect(filters.getByRole('button', { pressed: true })).toHaveCount(1)
+      await expect(titles).toHaveText([...expected])
+      await expect(rows.first().getByText(label, { exact: true })).toBeVisible()
+      await expect(search).toHaveValue('  rEvIeW %_  ')
+      expect(reads.at(-1)?.searchParams.get('purpose')).toBe(purpose)
+    }
+    await history.getByRole('button', { name: '清空搜索' }).click()
+    await expect(bottom).toContainText('第 1 / 2 页 · 共 99 条')
+    await bottom.getByRole('button', { name: '下一页' }).click()
+    await expect(pager(page)).toContainText('第 2 / 2 页 · 共 99 条')
+    await expect(titles.first()).toHaveText('Report 52 Review %_')
+    expect(reads.at(-1)?.searchParams.get('purpose')).toBe('normal')
+    await all.click()
+    await expect(all).toHaveAttribute('aria-pressed', 'true')
+    await expect(bottom).toContainText('第 1 / 3 页 · 共 101 条')
+    expect(reads.at(-1)?.searchParams.has('purpose')).toBe(false)
     for (const excluded of [records[100].dockId, records[100].agentId]) {
       await search.fill(excluded)
-      await expect(history.getByText('没有匹配的历史。试试其他名称。')).toBeVisible()
+      await expect(history.getByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
       await expect(history.getByRole('navigation')).toHaveCount(0)
       await expect(rows).toHaveCount(0)
       await history.getByRole('button', { name: '清空搜索' }).click()
       await expect(search).toBeFocused()
       await expect(bottom).toContainText('第 1 / 3 页 · 共 101 条')
-      await expect(rows.last()).toHaveAccessibleName('Report 49 Review AX')
+      await expect(titles.last()).toHaveText('Report 49 Review AX')
     }
+    expect(transcripts).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }
@@ -226,7 +289,7 @@ test('history follows membership changes without polling and reopens with fresh 
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   await names(page, ['Added after exit', 'New independent arrival', ...range(123, 76)])
   await page.reload()
-  await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: 'task', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: 'agent', exact: true }).click()
   await expect(page.getByRole('heading', { name: '当前会话', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Agent 历史' })).toHaveCount(0)

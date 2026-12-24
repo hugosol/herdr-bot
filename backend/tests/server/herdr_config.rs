@@ -145,7 +145,7 @@ check_params = ['--version']
     let Startup::ConfigOnly(page) = Config::load_for_startup(&main).unwrap() else { panic!("invalid listener") };
     assert!(page.listen_addr.ip().is_loopback());
     let app = page.into_router();
-    for (method, route) in [("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/operations/start")] {
+    for (method, route) in [("GET", "/api/config"), ("GET", "/api/tasks"), ("GET", "/api/sessions/events"), ("POST", "/api/operations/start")] {
         let request = Request::builder().method(method).uri(route).body(Body::empty()).unwrap();
         assert_eq!(app.clone().oneshot(request).await.unwrap().status(), 404);
     }
@@ -173,36 +173,20 @@ check_params = ['--version']
     assert_eq!(dependencies[0]["required"], true);
     assert_eq!(dependencies[0]["checkParams"], serde_json::json!(["--version"]));
     assert!(dependencies[0].get("probe").is_none());
-    let task = |name: &str| serde_json::json!({"tasks":[{
-        "id":"shared", "name":name, "harness":"omp", "taskType":"normal",
-        "model":"default", "thinking":"default", "skill":null, "prompt":"hide-prompt"
-    }]});
-    for id in ["a", "b"] {
-        let path = root.join("packages").join(id);
-        fs::write(path.join("suite.json"), "{}").unwrap();
-        fs::write(path.join("tasks.json"), task(id).to_string()).unwrap();
-    }
     fs::create_dir(root.join("meta-data")).unwrap();
     let broken = root.join("meta-data").join("tasks.json");
     fs::write(&broken, r#"{"tasks":[{"harness":"hide-invalid-harness"}]}"#).unwrap();
     let data = read_config("/api/config/source").await;
-    assert_eq!(data["taskIssues"][0]["code"], "tasks-corrupt");
-    assert_eq!(data["taskIssues"][0]["path"], serde_json::json!(broken));
-    assert_eq!(data["taskIssues"][1], serde_json::json!({
-        "code":"task-id-conflict", "id":"shared", "sources":[
-            {"name":"a", "path":root.join("packages").join("a").join("tasks.json"), "index":0},
-            {"name":"b", "path":root.join("packages").join("b").join("tasks.json"), "index":0}
-        ]
-    }));
+    assert!(data.get("taskIssues").is_none());
+    let files = data["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["path"], serde_json::json!(main));
+    assert_eq!(files[1]["path"], serde_json::json!(machine));
     assert_eq!(fs::read_to_string(&machine).unwrap(), generated);
     let edited = generated.replace("bad-address", "127.0.0.1:0");
     fs::write(&machine, &edited).unwrap();
     fs::write(&broken, r#"{"tasks":[]}"#).unwrap();
-    fs::remove_file(root.join("packages").join("b").join("tasks.json")).unwrap();
-    let repaired = read_config("/api/config/source").await;
-    assert_eq!(repaired["taskIssues"], serde_json::json!([]));
-    assert_eq!(repaired["diagnostics"], data["diagnostics"]);
-    assert_eq!(repaired["files"], data["files"]);
+    assert_eq!(read_config("/api/config/source").await, data);
     assert_eq!(fs::read_to_string(&machine).unwrap(), edited);
     assert!(!root.join("state").exists());
     assert!(!data.to_string().contains("hide-"));

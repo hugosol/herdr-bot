@@ -1,61 +1,44 @@
-import { useEffect, useState } from 'react'
-import Markdown from 'react-markdown'
+import { useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { GroupOptions } from '../../app/entityGroups'
 import type { BotRevision } from '../../controllers/botController'
 import { useRunLaunchCatalog } from '../../workflow/launch/RunLaunchFields'
-import { groupOnlyRevision, loadMapRules, saveMapRules, type WorkflowMap } from '../../controllers/schedulerController'
+import { groupOnlyRevision, loadMapRules, parseDefinitionJson, saveMapRules } from '../../controllers/schedulerController'
 
-type RuleText = { declared: boolean; description: string; files: string }
-type Input = WorkflowMap['map_input_rule']
-type Output = WorkflowMap['map_output_rule']
+const fields = [
+  { name: 'variables', label: '文件变量', example: '[{"id":"document","description":"需求文档"}]', help: '每项填写 id，可加纯文本 description。默认值 default 可写 {"path":"docs/guide.md","dock_id":"team/docs"} 或 {"text":"原文"}。省略 dock_id 时使用管理者 Dock。' },
+  { name: 'inputs', label: '公开输入', example: '{"source":{"variable":"document","mode":"file","required":true}}', help: '用公开名绑定变量。mode 选 file 或 text，required 选 true 或 false。说明来自变量。' },
+  { name: 'outputs', label: '公开输出', example: '{"result":"document"}', help: '每个公开名都必须交付。原地修改时，输出可指向输入使用的同一变量。' },
+] as const
 
-const sides = {
-  input: {
-    toggle: '声明 Map 输入规则', prose: 'Map 输入要求 Markdown', files: 'Map 文件输入声明 JSON',
-    help: '输入文件项必须显式填写布尔 required，例如 {"id":"brief","required":true}。json 参数可附 schema 描述字段，例如 {"id":"options","required":true,"parameters":"json","schema":{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}}。',
-  },
-  output: {
-    toggle: '声明 Map 输出规则', prose: 'Map 输出说明 Markdown', files: 'Map 文件输出声明 JSON',
-    help: '输出文件项例如 {"id":"result"}；声明即必交，不填写 required。只有说明、不交付文件时使用 []。',
-  },
-}
+const emptyRules = { variables: '', inputs: '', outputs: '', manager: '', dock: '' }
 
-function ruleText(rule?: Input | Output): RuleText {
-  return { declared: rule !== undefined, description: rule?.description ?? '', files: JSON.stringify(rule?.files ?? [], null, 2) }
-}
-
-function RuleFields({ side, value, disabled, onChange }: { side: keyof typeof sides; value: RuleText; disabled: boolean; onChange: (value: RuleText) => void }) {
-  const labels = sides[side]
-  return <fieldset className="scheduler-rule-fieldset" disabled={disabled}>
-    <legend>{side === 'input' ? '输入规则' : '输出规则'}</legend>
-    <label className="scheduler-rule-toggle"><input type="checkbox" checked={value.declared} onChange={event => onChange({ ...value, declared: event.target.checked })} />{labels.toggle}</label>
-    <p>{labels.help}</p>
-    <label>{labels.prose}<textarea value={value.description} disabled={!value.declared} onChange={event => onChange({ ...value, description: event.target.value })} /></label>
-    <label>{labels.files}<textarea spellCheck={false} value={value.files} disabled={!value.declared} onChange={event => onChange({ ...value, files: event.target.value })} /></label>
-  </fieldset>
-}
-
-function rulePayload(rule: RuleText): { description: string; files: unknown } | undefined {
-  return rule.declared ? { description: rule.description, files: JSON.parse(rule.files) } : undefined
-}
-
-export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClose: () => void; onSaved: () => void }) {
-  const [input, setInput] = useState(() => ruleText())
-  const [output, setOutput] = useState(() => ruleText())
+export function MapRulesEditor({ file, onClose, onSaved, draftState }: {
+  file: string; onClose: () => void; onSaved: () => void; draftState?: Ref<{ dirty: boolean; busy: boolean }>
+}) {
+  const [initial, setInitial] = useState(emptyRules)
+  const [text, setText] = useState(emptyRules)
   const [revision, setRevision] = useState<BotRevision | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [manager, setManager] = useState('')
-  const [dock, setDock] = useState('')
+  const { manager, dock } = text
+  useImperativeHandle(draftState, () => ({
+    dirty: manager !== initial.manager || dock !== initial.dock || fields.some(({ name }) => text[name] !== initial[name]),
+    busy,
+  }), [text, initial, busy])
   const catalog = useRunLaunchCatalog(true, 0)
   useEffect(() => {
     let cancelled = false
     void loadMapRules(file).then(draft => {
       if (!cancelled) {
-        setInput(ruleText(draft.map_input_rule))
-        setOutput(ruleText(draft.map_output_rule))
-        setManager(draft.default_manager_task_id?.trim() ?? '')
-        setDock(draft.default_dock?.trim() ?? '')
+        const values = {
+          variables: JSON.stringify(draft.variables, null, 2),
+          inputs: JSON.stringify(draft.inputs ?? {}, null, 2),
+          outputs: JSON.stringify(draft.outputs ?? {}, null, 2),
+          manager: draft.default_manager_task_id ?? '',
+          dock: draft.default_dock ?? '',
+        }
+        setInitial(values)
+        setText(values)
         setRevision(draft.revision)
       }
     }, failure => { if (!cancelled) setError(failure instanceof Error ? failure.message : '公开规则读取失败。') })
@@ -70,47 +53,42 @@ export function MapRulesEditor({ file, onClose, onSaved }: { file: string; onClo
     if (!revision || busy) return
     setBusy(true); setError(null)
     try {
-      await saveMapRules(file, { map_input_rule: rulePayload(input), map_output_rule: rulePayload(output),
-        default_manager_task_id: manager || undefined, default_dock: dock || undefined, revision })
+      await saveMapRules(file, {
+        variables: parseDefinitionJson(text.variables, 'variables'),
+        inputs: parseDefinitionJson(text.inputs, 'inputs'),
+        outputs: parseDefinitionJson(text.outputs, 'outputs'),
+        default_manager_task_id: manager || undefined, default_dock: dock || undefined, revision,
+      })
       onSaved()
     } catch (failure) { setError(failure instanceof Error ? failure.message : '公开规则保存失败。') }
     finally { setBusy(false) }
   }
   return <form className="scheduler-run-form" aria-label="Map 公开规则" onSubmit={event => { event.preventDefault(); void save() }}>
     <h3>Map 公开规则</h3>
-    <p>两侧分别按 ID 声明文件，ID 可以跨侧同名。说明可写 Markdown；逐文件说明写在各项 description，不填写本次实际地址。未勾选的规则不保存。</p>
+    <p>每个变量只取一个来源：公开输入、默认值或节点成果。公开输入可以使用同种方式的默认值。保存后可用「检查」核对引用与依赖。</p>
     <fieldset className="scheduler-rule-fieldset" disabled={!revision || busy || catalog.loading}>
       <legend>Map 发起默认值</legend>
-      <label>默认管理者 Task<select value={manager} onChange={event => setManager(event.target.value)}>
+      <label>默认管理者 Task<select value={manager} onChange={event => setText({ ...text, manager: event.target.value })}>
         <option value="">无默认管理者 Task</option>
         {manager && !catalog.tasks.some(task => task.id === manager) && <option value={manager} disabled>{manager}（不可用）</option>}
         <GroupOptions items={catalog.tasks} groupOf={task => task.group}>{task => <option key={task.id} value={task.id}>{task.name}</option>}</GroupOptions>
       </select></label>
-      <label>默认发起 Dock<select value={dock} onChange={event => setDock(event.target.value)}>
+      <label>默认发起 Dock<select value={dock} onChange={event => setText({ ...text, dock: event.target.value })}>
         <option value="">无默认发起 Dock</option>
         {dock && !catalog.docks.some(item => item.id === dock) && <option value={dock} disabled>{dock}（不可用）</option>}
         {catalog.docks.map(item => <option key={item.id} value={item.id}>{item.id} · {item.path}</option>)}
       </select></label>
     </fieldset>
     {catalog.error && <p role="alert">{catalog.error}</p>}
-    <RuleFields side="input" value={input} disabled={!revision || busy} onChange={setInput} />
-    <RuleFields side="output" value={output} disabled={!revision || busy} onChange={setOutput} />
+    {fields.map(({ name, label, help, example }) => <fieldset key={name} className="scheduler-rule-fieldset" disabled={!revision || busy}>
+      <legend>{label}</legend>
+      <p>{help}</p><code>{example}</code>
+      <label>{name} JSON<textarea rows={7} spellCheck={false} value={text[name]} onChange={event => setText({ ...text, [name]: event.target.value })} /></label>
+    </fieldset>)}
     {error && <p role="alert">{error}</p>}
     <div className="scheduler-actions">
       <button type="submit" disabled={!revision || busy}>保存公开规则</button>
       <button type="button" disabled={busy} onClick={onClose}>放弃公开规则编辑</button>
     </div>
   </form>
-}
-
-export function MapRulesSummary({ input, output }: { input: Input; output: Output }) {
-  if (!input && !output) return null
-  return <div className="scheduler-map-rules">{([['Map 输入规则', input], ['Map 输出规则', output]] as const).map(([label, rule]) => rule &&
-    <section key={label} aria-label={label} className="scheduler-details">
-      <h4>{label}</h4>
-      {rule.description?.trim() && <div className="scheduler-input-markdown"><Markdown skipHtml>{rule.description}</Markdown></div>}
-      {rule.files?.length ? <ul>{rule.files.map(file => <li key={file.id} className="scheduler-text">
-        <strong>{file.id}</strong>（{'required' in file && !file.required ? '可选' : '必需'}）{file.description && `：${file.description}`}
-      </li>)}</ul> : <p className="scheduler-help">未声明文件。</p>}
-    </section>)}</div>
 }

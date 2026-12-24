@@ -67,6 +67,64 @@ const REGISTERED_DOCKS = [
   { id: 'test/gamma', path: 'C:\\work\\gamma' },
 ]
 
+it('Task 定义异常列出文件原因及重号的每个来源，不受搜索和视图切换影响', async () => {
+  const user = userEvent.setup()
+  const sources = [
+    { name: '根定义', path: 'tasks.json', index: 0 },
+    { name: '随包定义', path: 'bundle/tasks.json', index: 2 },
+    { name: '同文件重号', path: 'bundle/tasks.json', index: 3 },
+  ]
+  const issues = [
+    { code: 'tasks-corrupt', path: 'broken/tasks.json', message: '第 3 行无效' },
+    { code: 'tasks-unreadable', path: 'locked/tasks.json', message: '拒绝访问' },
+    { code: 'task-id-conflict', id: 'duplicate', sources },
+  ]
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK], options: OPTIONS, issues }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  const summary = await screen.findByText('Task 定义异常', { selector: 'summary' })
+  const panel = within(summary.closest('details')!)
+  expect(panel.queryByRole('button', { name: /重读|重新读取/ })).not.toBeInTheDocument()
+  expect(panel.getByText('broken/tasks.json').closest('li')).toHaveTextContent(/文件损坏.*第 3 行无效/)
+  expect(panel.getByText('locked/tasks.json').closest('li')).toHaveTextContent(/无法读取.*拒绝访问/)
+  const conflict = within(panel.getByText('duplicate').closest('li')!)
+  expect(conflict.getByText('Task ID 冲突')).toBeVisible()
+  for (const source of sources) {
+    expect(conflict.getByText(source.name).nextElementSibling).toHaveTextContent(`${source.path} · 第 ${source.index + 1} 项`)
+  }
+
+  await user.type(screen.getByRole('searchbox', { name: '搜索 Task' }), '无匹配')
+  await user.click(screen.getByRole('button', { name: '切换到列表视图' }))
+  expect(screen.getByText(/没有匹配的 Task/)).toBeVisible()
+  expect(screen.getByText('拒绝访问')).toBeVisible()
+  await user.click(summary)
+  await user.click(screen.getByRole('button', { name: '切换到卡片视图' }))
+  expect(screen.getByText('拒绝访问')).not.toBeVisible()
+  await user.click(summary)
+  expect(screen.getByText('拒绝访问')).toBeVisible()
+})
+
+it('没有可用 Task 时仍显示定义异常，重新进入后按最新列表移除或恢复提示', async () => {
+  const failure = { code: 'tasks-corrupt', path: 'tasks.json', message: '格式无效' }
+  let issues = [failure]
+  mockTaskFetch(() => jsonResponse(200, { tasks: [], options: OPTIONS, issues }))
+  const props = { active: true, editRequest: null, onEditRequestHandled: () => {} }
+  const { rerender } = render(<TasksPanel {...props} />)
+  expect(await screen.findByText('暂无可用的 Task。')).toBeVisible()
+  await userEvent.setup().click(screen.getByText('Task 定义异常'))
+  expect(screen.getByText('格式无效')).not.toBeVisible()
+
+  issues = []
+  rerender(<TasksPanel {...props} active={false} />)
+  rerender(<TasksPanel {...props} />)
+  expect(await screen.findByText('尚未保存任何 Task。')).toBeVisible()
+  expect(screen.queryByText('Task 定义异常')).not.toBeInTheDocument()
+
+  issues = [failure]
+  rerender(<TasksPanel {...props} active={false} />)
+  rerender(<TasksPanel {...props} />)
+  expect(await screen.findByText('格式无效')).toBeVisible()
+})
+
 it('Task 可见性筛选与按钮一致，详情跳转取消筛选，重新进入恢复默认', async () => {
   const user = userEvent.setup()
   const tasks = [TASK, SECOND_TASK]
@@ -136,6 +194,56 @@ it('manager 卡片不提供独立 Agent 入口，仍可管理并打开编辑器'
   await user.click(actions.getByRole('button', { name: '编辑' }))
   const editor = within(await screen.findByRole('dialog', { name: '编辑 Task' }))
   expect(editor.getByTestId('task-type')).toHaveValue('manager')
+})
+
+it('只有未关联的普通 Task 能创建 Bot，关联冲突和管理角色不能发起创建', async () => {
+  const user = userEvent.setup()
+  const roles = ['manager', 'chief'].map(taskType => ({ ...TASK, id: taskType, name: taskType, taskType, harness: 'pi-durable' }))
+  const options = { ...OPTIONS, harnesses: [...OPTIONS.harnesses, 'pi-durable'],
+    thinking: { ...OPTIONS.thinking, 'pi-durable': { default: [] } } }
+  const bots = ['one', 'two'].map(id => ({ id, name: id, task_id: SECOND_TASK.id, visible: true,
+    when: '', description: '', input_rule: '', output_rule: '' }))
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, ...roles], options }), undefined, () => jsonResponse(200, { bots }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} onNavigate={vi.fn()} />)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  expect(await screen.findByRole('button', { name: '关联冲突' })).toBeDisabled()
+  const action = (name: string) => within(screen.getByRole('heading', { name }).closest('li')!).getByRole('button', { name: '无关联 Bot' })
+  expect(action(TASK.name)).toBeEnabled()
+  for (const role of roles) expect(action(role.name)).toBeDisabled()
+})
+
+it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之前的目标或要求', async () => {
+  const user = userEvent.setup()
+  const fields = ['target_type', 'target_ref']
+  mockTaskFetch(url => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, SECOND_TASK], options: OPTIONS })
+    if (url === '/api/scheduler/maps') return jsonResponse(200, { files: ['create-bot-v2.json'] })
+    const rules = {
+      variables: fields.map(id => ({ id })),
+      inputs: Object.fromEntries(fields.map(variable => [variable, { variable, mode: 'text', required: true }])),
+    }
+    const map = { title: '创建bot-V2', description: '', nodes: {}, ...rules }
+    if (url === '/api/scheduler/maps/create-bot-v2.json') return jsonResponse(200, map)
+    if (url === '/api/scheduler/maps/create-bot-v2.json/inputs') return jsonResponse(200, {
+      ...rules, revision: { file: 'create-bot-v2.json', original: JSON.stringify(map) },
+    })
+    return jsonResponse(404, { message: '未知请求' })
+  })
+  render(<App />)
+  await openTasks(user)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  async function launchFor(name: string) {
+    const row = (await screen.findByRole('heading', { name })).closest('li')!
+    await user.click(await within(row).findByRole('button', { name: '无关联 Bot' }))
+    return within(await screen.findByRole('dialog', { name: '发起 Map · 创建bot-V2' }))
+  }
+  const first = await launchFor(TASK.name)
+  expect(await first.findByLabelText('文本输入 target_ref')).toHaveValue(TASK.id)
+  await user.type(first.getByLabelText('本次要求'), '只读审查')
+  await user.click(await first.findByRole('button', { name: '管理 Task' }))
+  const second = await launchFor(SECOND_TASK.name)
+  expect(await second.findByLabelText('文本输入 target_ref')).toHaveValue(SECOND_TASK.id)
+  expect(second.getByLabelText('本次要求')).toHaveValue('')
 })
 
 it('切换 Task 视图保留搜索、Harness、可见性和分组折叠状态', async () => {

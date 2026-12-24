@@ -663,7 +663,7 @@ fn execute_locked(
     };
 
     // 2. 遵守仓库已有 pull 配置；不附加 strategy、不 stash、不隐式提交。
-    if let Err(error) = run_command(root, &["pull"], command) {
+    if let Err(error) = command.run_checked(root, &["pull"]) {
         return SyncOutcome::Failed {
             step: "pull",
             error,
@@ -690,7 +690,7 @@ fn execute_locked(
     // 3. 跳过 push 时没有新的写入，pull 后的观察就是最终状态。
     let (pushed, _, _) = after_pull;
     let (ahead, behind, tracking) = if pushed > 0 {
-        if let Err(error) = run_command(root, &["push"], command) {
+        if let Err(error) = command.run_checked(root, &["push"]) {
             return SyncOutcome::Failed {
                 step: "push",
                 error,
@@ -742,18 +742,9 @@ fn execute_locked(
 }
 
 fn fetch(root: &Path, upstream: &UpstreamRef, command: GitCommand<'_>) -> Result<(), GitError> {
-    run_command(root, &["fetch", &upstream.remote], command)
+    command.run_checked(root, &["fetch", &upstream.remote]).map(drop)
 }
 
-/// 运行一条同步命令；输出只在失败时保留，避免把成功输出伪装成页面事实。
-fn run_command(root: &Path, args: &[&str], command: GitCommand<'_>) -> Result<(), GitError> {
-    let output = command.run(root, args)?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(command_failed(&format!("git {}", args.join(" ")), &output))
-    }
-}
 
 impl WriteOutcome for CheckOutcome {
     fn termination_unconfirmed(&self) -> bool {

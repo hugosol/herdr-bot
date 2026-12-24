@@ -1,7 +1,8 @@
-import { listBots, type Bot } from '../controllers/botController'
+import { botKind, listBots, type Bot, type BotKind } from '../controllers/botController'
 import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
+import { isMapTextInputs, type MapTextInputs } from '../controllers/workflowController'
 import type { AgentLaunchOptions } from '../agents/AgentLaunchFields'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 
@@ -12,14 +13,12 @@ export type TaskLaunchSnapshot = (AgentLaunchOptions & { harness: 'omp' | 'pi' }
   (Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { harness: 'pi-durable' })
 export type MessageTarget = { type: 'current_chief' } | { type: 'agent'; agent_id: string }
 export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
-export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; dock?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>> }
+export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; dock?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: MapTextInputs }
 export type TriggerAction = BotAction | { kind: 'message'; target?: MessageTarget; input?: string }
-export type BotKind = 'task' | 'map' | 'script'
-export const BOT_KIND_NAMES = { task: 'Task', map: 'Map', script: 'Script' }
 
 export type CallBot = {
   type: 'call_bot'; bot_id: string; dock_id: string; input: string; file_inputs: TriggerFile[];
-  manager_task_id?: string; task_launch?: TaskLaunchSnapshot; parameters?: Record<string, Record<string, unknown>>;
+  manager_task_id?: string; task_launch?: TaskLaunchSnapshot; parameters?: MapTextInputs;
 }
 
 export type Trigger = {
@@ -71,15 +70,10 @@ function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
   }
 }
 
-function readParameters(value: unknown): Record<string, Record<string, unknown>> | undefined {
-  const parameters = object(value)
-  if (!parameters || !Object.values(parameters).every(item => object(item))) return
-  return parameters as Record<string, Record<string, unknown>>
-}
-
 export function readAction(value: unknown): TriggerAction | null {
   const action = object(value)
   if (action?.type === 'call_bot') {
+    if (action.parameters !== undefined && !isMapTextInputs(action.parameters)) return null
     const files: TriggerFile[] = []
     if (Array.isArray(action.file_inputs)) {
       for (const raw of action.file_inputs) {
@@ -90,7 +84,7 @@ export function readAction(value: unknown): TriggerAction | null {
       }
     }
     return { kind: 'bot', botId: string(action.bot_id), managerId: string(action.manager_task_id), dock: string(action.dock_id), input: string(action.input), files,
-      launch: readLaunch(action.task_launch), parameters: readParameters(action.parameters) }
+      launch: readLaunch(action.task_launch), parameters: action.parameters }
   }
   if (action?.type === 'send_message') {
     const raw = object(action.target)
@@ -171,14 +165,6 @@ export async function readTriggerMetadata(triggers: Trigger[], editableBots: boo
     for (const task of taskResult.tasks) tasks.set(task.id, task)
   } else if (taskResult !== null) errors.push(taskResult.kind === 'rejected' ? taskResult.message : 'Task 列表读取失败。')
   return { bots, tasks, maps, taskOptions, docks: docks?.kind === 'ok' ? docks.docks : null, errors }
-}
-
-export function botKind(bot: Bot | undefined): BotKind | undefined {
-  if (!bot) return
-  const fields = [bot.task_id, bot.map_file, bot.script]
-  const bindings = fields.filter(value => value != null)
-  if (bindings.length !== 1 || typeof bindings[0] !== 'string' || !bindings[0].trim()) return
-  return bot.task_id != null ? 'task' : bot.map_file != null ? 'map' : 'script'
 }
 
 export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind): boolean {

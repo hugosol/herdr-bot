@@ -67,10 +67,11 @@ countdown_seconds = 10
 [docks]
 create_parent_directory = '${core.roots.dock_parent}'
 
-# 单文件文本预览上限（可选，缺省 1048576 字节 = 1 MiB）。
-# 超限文件只显示大小与上限，不加载完整内容；HTML 阅读也沿用这个上限。
-# 零、负数、小数或字符串会让启动明确失败。
+# 普通文件预览及 Git 差异每一侧的上限（可选，缺省 1 MiB）。
+# 超限文件只显示大小与上限，不加载完整内容。两个上限均须为正整数，单位为字节。
 # preview_limit_bytes = 1048576
+# 仅文件浏览中的 .html、.htm 使用独立上限（可选，缺省 20 MiB），不影响 Git 差异。
+# html_preview_limit_bytes = 20971520
 # 每个 Dock 自动刷新合并事件的最小间隔（可选，缺省 10 秒）。
 # 没有等待窗口时立即刷新；窗口内的事件合并成一次补刷新。零、负数、小数或字符串会让启动明确失败。
 # refresh_interval_seconds = 10
@@ -90,7 +91,7 @@ create_parent_directory = '${core.roots.dock_parent}'
 [scheduler]
 map_directory = '${core.roots.meta_data}/workflow-maps'
 bot_directory = '${core.roots.meta_data}/bots'
-# collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-bot 的短上报预算独立。
+# collect 后端等待上限，默认 90 分钟，正整数秒；与 connect-argo 的短上报预算独立。
 # 角色调用方的公共 HTTP timeoutMs 必须大于此值 × 1000（默认建议 5460000ms）。
 # collect_wait_seconds = 5400
 # workflow 仅可见时在每轮查询完成后等待此间隔；默认 5 秒，正整数秒（最大 4294967295）。

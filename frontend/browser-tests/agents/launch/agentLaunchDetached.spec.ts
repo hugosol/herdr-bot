@@ -155,6 +155,11 @@ test('AH07 AH13 同一 Task 仅启动保留环境和登记，启动并发送才�
   await page.screenshot({ path: testInfo.outputPath('start-only.png') })
   await dialog.getByTestId('agent-launch-submit').click()
   await expect(dialog.getByTestId('agent-launch-success')).toContainText('无需发送初始指示')
+  const progress = dialog.getByLabel('发起进度')
+  await expect(progress).toContainText('Agent 已接入')
+  await expect(progress).toContainText('输入就绪已就绪')
+  await expect(progress).not.toContainText('提交初始指示')
+  await page.screenshot({ path: testInfo.outputPath('start-only-progress.png') })
   expect(callsOfKind('agent_start')).toEqual([expect.objectContaining({
     args: expect.arrayContaining([extension, 'deepseek/deepseek-flash', 'high']),
   })])
@@ -192,7 +197,7 @@ test('已受理的发起按 Esc 保持打开，点击关闭只结束观察，不
   await page.goto(server.baseURL)
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '关闭弹窗后继续的任务')
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
+  await expect(dialog.getByLabel('发起进度')).toContainText('启动终端正在启动')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await expect(dialog).toBeVisible()
@@ -216,7 +221,7 @@ test('浏览器断线后，已接受的发起继续完成且页面不假报成�
 
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '断线后继续的任务')
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
+  await expect(dialog.getByLabel('发起进度')).toContainText('启动终端正在启动')
   await expect
     .poll(() => callsOfKind('agent_start').length, { timeout: 10_000 })
     .toBe(1)
@@ -225,7 +230,7 @@ test('浏览器断线后，已接受的发起继续完成且页面不假报成�
   // 目标尚未就绪时断开观察：页面失去观察，但发起责任仍在后端。
   await context.setOffline(true)
   await expect(dialog.getByTestId('agent-observation-error')).toBeVisible({ timeout: 10_000 })
-  await expect(dialog.getByRole('progressbar')).toBeHidden()
+  await expect(dialog.getByLabel('发起进度')).not.toContainText(/正在启动|正在提交|等待接入|等待就绪/)
   await expect(dialog.getByTestId('agent-launch-success')).toHaveCount(0)
 
   // 独立客户端（不经过这个离线页面）查询到同一次发起完成，且只有一次提交。
@@ -256,7 +261,7 @@ test('AH07 刷新页面只失去观察，不取消发起，也不承诺找回结
 
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '刷新后继续的任务')
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText(
+  await expect(dialog.getByLabel('发起进度')).toContainText(
     '正在提交初始指示',
     { timeout: 10_000 },
   )
@@ -290,7 +295,7 @@ test('关闭页面只失去观察，已接受的发起仍在后端完成', async
 
   const dialog = await openAgentDialog(page, dock)
   const accepted = await submitAndCapture(page, dialog, '关闭页面后继续的任务')
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在启动')
+  await expect(dialog.getByLabel('发起进度')).toContainText('启动终端正在启动')
   await expect
     .poll(() => callsOfKind('agent_start').length, { timeout: 10_000 })
     .toBe(1)

@@ -67,6 +67,15 @@ pub(crate) mod scripts;
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalSource { Auto, Manual }
 
+/// Frozen execution facts, never interpreted as instructions for a new launch.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecordedInputRule {
+    File { id: String, path: String, #[serde(default, skip_serializing_if = "Option::is_none")] dock_id: Option<String> },
+    Node { id: String, source_node_ref: String, node_output_ref: String },
+    Run { id: String, run_file_ref: String },
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeExecution {
@@ -77,7 +86,7 @@ pub struct NodeExecution {
     pub dock_id: Option<String>,
     pub dock: String,
     #[serde(default)]
-    pub input_rule: Option<Vec<crate::scheduler::maps::InputRule>>,
+    pub input_rule: Option<Vec<RecordedInputRule>>,
     #[serde(default, deserialize_with = "crate::scheduler::optional_object_array")]
     pub output_rule: Option<Vec<crate::scheduler::maps::OutputRule>>,
     #[serde(default, deserialize_with = "crate::scheduler::optional_object_array")]
@@ -138,7 +147,7 @@ pub struct Run {
     pub(crate) origin: prelaunch::Origin,
     // Only runs transitioned from preparation have a separate frozen Map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) launch_options: Option<preflight::RunPreflightRequest>,
+    pub(crate) launch_options: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -170,19 +179,6 @@ impl Run {
 pub struct RunNaming {
     pub map_path: Vec<String>,
     pub node_titles: BTreeMap<String, String>,
-}
-
-impl RunNaming {
-    pub(crate) fn manager_title(&self) -> String {
-        let (current, ancestors) = self.map_path.split_last().expect("new Run has a Map title");
-        if ancestors.is_empty() {
-            format!("[M]{current}")
-        } else {
-            format!("[S]{current}-{}", ancestors.join("/"))
-        }
-    }
-
-    
 }
 
 pub(crate) struct AgentRunAssociation {
@@ -253,7 +249,7 @@ pub struct Effects {
     pub agent_name: Option<String>,
     pub agent_started: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness_start_outcome: Option<crate::herdr::HarnessStartOutcome>,
+    pub harness_start_outcome: Option<crate::agent_host::HarnessStartOutcome>,
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
@@ -280,7 +276,7 @@ pub struct StartupFailure {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum SavedRun<T> {
-    Prepared(prelaunch::Preparation),
+    Prepared(prelaunch::Preparation<serde_json::Value>),
     Execution(T),
 }
 
@@ -289,7 +285,7 @@ pub struct Runs {
     files: FileStore,
     active: Mutex<BTreeMap<String, Option<StartupFailure>>>,
     operations: Mutex<BTreeMap<String, std::sync::Arc<Mutex<()>>>>,
-    launch_epoch: std::sync::OnceLock<(String, tokio::time::Instant)>,
+    launch_epoch: std::sync::OnceLock<String>,
 }
 impl Runs {
     fn paths(state: &AppState, id: &str) -> [PathBuf; 3] {
@@ -463,8 +459,8 @@ fn error(kind: FailureKind, code: &str, message: &str) -> RunError {
 
 
 
-pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<preflight::RunPreflight, RunError> {
-    launch::inspect(state, map, None, input, launch::Scope::Trigger, None, &[]).await.map(|checked| checked.run).map_err(RunError::Preflight)
+pub(crate) async fn validate_map_start(state: &AppState, map: &str, input: &preflight::RunPreflightRequest) -> Result<(), preflight::PreflightFailure> {
+    launch::inspect(state, map, None, input, None, &[]).await.map(drop)
 }
 
 pub(crate) async fn start_map(state: &AppState, map: String, input: preflight::RunPreflightRequest, trigger_id: &str) -> Result<RootLaunch, RunError> {

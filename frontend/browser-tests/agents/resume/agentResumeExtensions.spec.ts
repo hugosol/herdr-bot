@@ -20,8 +20,8 @@ for (const harness of ['pi', 'omp']) {
     const selected = path.join(cwd, 'secondary-fixed.ts')
     fs.writeFileSync(fixed, "throw new Error('validation must never import this fixture')\n")
     fs.writeFileSync(selected, "throw new Error('validation must never import this fixture')\n")
-    const connect = path.join(root, 'extensions', `${harness}-connect-bot.ts`)
-    fs.writeFileSync(server.metadataFile, `skills = []\n[[harnesses]]\nid = '${harness}'\nlabel = '${harness}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'secondary-fixed'\nlabel = 'Secondary fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${selected}'\n[[extensions]]\nid = '${harness}-connect-bot'\nlabel = 'connect-bot'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${connect}'\n`)
+    const connect = path.join(root, 'extensions', `${harness}-connect-argo.ts`)
+    fs.writeFileSync(server.metadataFile, `skills = []\n[[harnesses]]\nid = '${harness}'\nlabel = '${harness}'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[extensions]]\nid = 'identity-fixed'\nlabel = 'Identity fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${fixed}'\n[[extensions]]\nid = 'secondary-fixed'\nlabel = 'Secondary fixed'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${selected}'\n[[extensions]]\nid = '${harness}-connect-argo'\nlabel = 'connect-argo'\nharness = '${harness}'\nkind = 'fixed'\nentrypoint = '${connect}'\n`)
     const nativeBuiltins = harness === 'pi' ? ['--extension', 'builtin:mcp', '--extension', 'builtin:tool-search', '--extension', 'builtin:codemode'] : []
     const id = `page-${harness}-filter-native`
     const native = path.join(cwd, 'original.jsonl')

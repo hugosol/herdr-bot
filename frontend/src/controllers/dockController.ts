@@ -25,13 +25,12 @@ export type DockCreation = {
  * - `unreachable`：没有得到可用响应（网络中断或响应无法解析），不能当成成功或失败。
  */
 export type DockResult =
-  | {
-      kind: 'ok'
-      docks: DockRegistration[]
-      creation: DockCreation
-    }
-  | { kind: 'rejected'; code: string; message: string }
+  | ({ kind: 'ok' } & DockList)
+  | ({ kind: 'rejected' } & DockError)
   | { kind: 'unreachable' }
+
+export type DockList = { docks: DockRegistration[]; creation: DockCreation }
+type DockError = { code: string; message: string; existingId?: string }
 
 /** 单个登记项的形状检查。 */
 function isDockRegistration(value: unknown): value is DockRegistration {
@@ -72,14 +71,15 @@ function isDockList(
 }
 
 /** 明确失败响应的形状检查。 */
-function isDockError(value: unknown): value is { code: string; message: string } {
+function isDockError(value: unknown): value is DockError {
   return (
     typeof value === 'object' &&
     value !== null &&
     'code' in value &&
     typeof value.code === 'string' &&
     'message' in value &&
-    typeof value.message === 'string'
+    typeof value.message === 'string' &&
+    (!('existingId' in value) || typeof value.existingId === 'string')
   )
 }
 
@@ -118,8 +118,14 @@ async function dockRequest(
   }
 
   return isDockError(payload)
-    ? { kind: 'rejected', code: payload.code, message: payload.message }
+    ? { kind: 'rejected', code: payload.code, message: payload.message, existingId: payload.existingId }
     : { kind: 'unreachable' }
+}
+
+export function describeDockFailure(result: Exclude<DockResult, { kind: 'ok' }>, action: string): string {
+  return result.kind === 'rejected'
+    ? result.message
+    : `无法确认 Dock ${action}结果：请求没有得到可用响应。`
 }
 
 /** 读取当前登记列表；每次进入文件列表都重新读取后端，不使用页面缓存。 */
@@ -127,29 +133,34 @@ export function fetchDocks(): Promise<DockResult> {
   return dockRequest('/api/docks')
 }
 
-/** 登记一个服务器目录；成功只意味着后端已经持久化。 */
+function changeDocks(url: string, method: 'POST' | 'DELETE' | 'PUT', body: object) {
+  return dockRequest(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
 export function registerDock(id: string, path: string): Promise<DockResult> {
-  return dockRequest('/api/docks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, path }),
-  })
+  return changeDocks('/api/docks', 'POST', { id, path })
 }
 
-/** 新建 Dock：提交稳定 ID 与目录名称，父目录由后端配置决定。 */
 export function createDock(id: string, name: string): Promise<DockResult> {
-  return dockRequest('/api/docks/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name }),
-  })
+  return changeDocks('/api/docks/create', 'POST', { id, name })
 }
 
-/** 取消登记；只移除登记项，不删除目录或文件。 */
 export function unregisterDock(id: string): Promise<DockResult> {
-  return dockRequest('/api/docks', {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id }),
-  })
+  return changeDocks('/api/docks', 'DELETE', { id })
+}
+
+export function createWorktree(id: string, branch: string): Promise<DockResult> {
+  return changeDocks('/api/docks/worktree', 'POST', { id, branch })
+}
+
+export function deleteWorktree({ id, path }: DockRegistration): Promise<DockResult> {
+  return changeDocks('/api/docks/worktree', 'DELETE', { id, path })
+}
+
+export function saveDockOrder(ids: string[]): Promise<DockResult> {
+  return changeDocks('/api/docks/order', 'PUT', { ids })
 }

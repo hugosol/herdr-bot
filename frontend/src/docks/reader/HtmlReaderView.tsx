@@ -1,18 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
-import {
-  fetchFile,
-  type BrowseResult,
-  type FileView,
-} from '../../controllers/dockBrowserController'
-import {
-  buildHtmlReaderDocument,
-  classifyHtmlReaderLink,
-  isHtmlPath,
-} from './htmlReader'
 import { NierButton } from '../../app/NierButton'
-import { readerAssetUrl } from '../../controllers/dockReaderController'
-import { replaceReaderLocation } from './readerLocation'
+import { fetchFile, type BrowseResult, type FileView } from '../../controllers/dockBrowserController'
+import { HtmlDocumentFrame, type HtmlPreviewProps } from './HtmlDocumentFrame'
+import { isHtmlPath } from './htmlReader'
+import {
+  pushReaderLocation,
+  readerDepth,
+  readerProgress,
+  replaceReaderLocation,
+  selectedReaderLocation,
+} from './readerLocation'
+import { trackReaderScroll, type ReaderScroll } from './readerScroll'
+import './htmlReader.css'
+
+/** 与阅读模式使用同一净化文档；预览不读取或更新 HTML 阅读位置。 */
+export function HtmlPreview(props: HtmlPreviewProps) {
+  return <div className="html-preview">
+    <HtmlDocumentFrame key={props.path} {...props} />
+  </div>
+}
 
 /** 阅读模式内的 HTML 文件读取；只有 HTML 文本能替换当前文档。 */
 function readFailure(result: BrowseResult<FileView>, path: string): string {
@@ -29,13 +36,19 @@ function readFailure(result: BrowseResult<FileView>, path: string): string {
   return `文件 ${path} 不是可阅读的 HTML 文本。`
 }
 
-/** 静态 HTML 阅读器；父页面维护链接与滚动，iframe 仍不允许执行脚本。 */
+type Destination = {
+  path: string
+  scrollY: number
+  fragment?: string
+}
+
+/** 整页阅读只管理自己的文档历史；退出后保留原有的文件浏览视图。 */
 export function HtmlReaderView({
   dock,
   dockId,
   initialPath,
   initialSource,
-  initialScrollY = 0,
+  initialScrollY,
   onClose,
 }: {
   dock: string
@@ -45,165 +58,146 @@ export function HtmlReaderView({
   initialScrollY?: number
   onClose: () => void
 }) {
-  const [current, setCurrent] = useState({ path: initialPath, source: initialSource ?? null, scrollY: initialScrollY })
-  const [loading, setLoading] = useState(initialSource === undefined)
-  const [error, setError] = useState<{ path: string; scrollY: number; message: string } | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const frameRef = useRef<HTMLIFrameElement>(null)
+  const [current, setCurrent] = useState<Destination & { source?: string }>(() => ({
+    path: initialPath,
+    source: initialSource,
+    scrollY: initialScrollY ?? readerProgress(dockId, initialPath),
+  }))
+  const [error, setError] = useState<{ target: Destination; push: boolean; message: string } | null>(null)
+  const [loading, setLoading] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
   const sequence = useRef(0)
-  const disposeFrame = useRef<(() => void) | null>(null)
+  const closing = useRef(false)
+  const scroll = useRef<ReaderScroll | null>(null)
 
-  const navigateTo = useCallback(
-    async (path: string, scrollY = 0) => {
-      if (!isHtmlPath(path)) {
-        setLoading(false)
-        setError({ path, scrollY, message: '只有 Dock 内的 HTML 文件可以在阅读模式中打开。' })
-        return
-      }
-      const run = ++sequence.current
-      setLoading(true)
-      setError(null)
-      setNotice(null)
-      const result = await fetchFile(dock, path)
-      if (sequence.current !== run) return
+  async function navigate(target: Destination, push: boolean) {
+    if (closing.current) return
+    const run = ++sequence.current
+    setError(null)
+    if (!isHtmlPath(target.path)) {
       setLoading(false)
-      if (result.kind === 'ok' && result.value.preview.kind === 'text') {
-        disposeFrame.current?.()
-        disposeFrame.current = null
-        setCurrent({ path, source: result.value.preview.content, scrollY })
-        replaceReaderLocation({ dockId, path, scrollY })
-        return
-      }
-      setError({ path, scrollY, message: readFailure(result, path) })
-    },
-    [dock, dockId],
-  )
-
-  useEffect(() => {
-    replaceReaderLocation({ dockId, path: initialPath, scrollY: initialScrollY })
-    if (initialSource === undefined) void navigateTo(initialPath, initialScrollY)
-    return () => {
-      sequence.current += 1
-      disposeFrame.current?.()
-      disposeFrame.current = null
+      setError({ target, push, message: '只有 Dock 内的 HTML 文件可以在阅读模式中打开。' })
+      return
     }
-  }, [dockId, initialPath, initialSource, initialScrollY, navigateTo])
-
-  const documentUrl = readerAssetUrl(dock, current.path)
-  const srcDoc = useMemo(
-    () => current.source === null ? '' : buildHtmlReaderDocument(current.source, documentUrl),
-    [current.source, documentUrl],
-  )
-
-  function handleFrameLoad() {
-    disposeFrame.current?.()
-    const frameDocument = frameRef.current?.contentDocument
-    if (frameDocument === null || frameDocument === undefined) return
-    const scroller = frameDocument.scrollingElement ?? frameDocument.documentElement
-    scroller.scrollTop = current.scrollY
-    let timer: number | undefined
-    let scrollY = scroller.scrollTop
-    const saveScroll = () => {
-      if (timer === undefined) return
-      window.clearTimeout(timer)
-      timer = undefined
-      replaceReaderLocation({ dockId, path: current.path, scrollY })
+    setLoading(true)
+    const result = await fetchFile(dock, target.path)
+    if (sequence.current !== run) return
+    setLoading(false)
+    if (result.kind !== 'ok' || result.value.preview.kind !== 'text') {
+      setError({ target, push, message: readFailure(result, target.path) })
+      return
     }
-    // WebKit 不向禁脚本的 sandbox 文档交付 scroll 回调；从父页面读取，不放宽 sandbox。
-    const sampleScroll = () => {
-      const nextScrollY = scroller.scrollTop
-      if (nextScrollY === scrollY) return
-      scrollY = nextScrollY
-      window.clearTimeout(timer)
-      timer = window.setTimeout(saveScroll, 200)
+    if (push) {
+      scroll.current?.flush()
+      pushReaderLocation({ dockId, path: target.path, scrollY: target.scrollY })
     }
-    const flushScroll = () => {
-      sampleScroll()
-      saveScroll()
-    }
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushScroll()
-    }
-    const poll = window.setInterval(sampleScroll, 100)
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as { closest?: (selector: string) => Element | null } | null
-      const anchor = target?.closest?.('a[href]')
-      if (anchor === null || anchor === undefined) return
-      const href = anchor.getAttribute('href')
-      if (href === null) return
-      const action = classifyHtmlReaderLink(href, documentUrl)
-      switch (action.kind) {
-        case 'anchor':
-          return
-        case 'dock':
-          event.preventDefault()
-          void navigateTo(action.path)
-          return
-        case 'external':
-          event.preventDefault()
-          window.open(action.url, '_blank', 'noopener,noreferrer')
-          return
-        case 'blocked':
-          event.preventDefault()
-          setNotice(action.reason)
-          return
-      }
-    }
-    frameDocument.addEventListener('click', onClick)
-    window.addEventListener('pagehide', flushScroll)
-    document.addEventListener('visibilitychange', onVisibility)
-    disposeFrame.current = () => {
-      window.clearInterval(poll)
-      window.clearTimeout(timer)
-      frameDocument.removeEventListener('click', onClick)
-      window.removeEventListener('pagehide', flushScroll)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
+    setCurrent({ ...target, source: result.value.preview.content })
   }
 
+  function close() {
+    replaceReaderLocation(null)
+    onClose()
+  }
+
+  function exit() {
+    if (closing.current) return
+    closing.current = true
+    sequence.current++
+    scroll.current?.flush()
+    const depth = readerDepth()
+    if (depth > 0) window.history.go(-depth)
+    else close()
+  }
+
+  const onHistory = useEffectEvent(() => {
+    if (closing.current) {
+      close()
+      return
+    }
+    const target = selectedReaderLocation()
+    if (target?.dockId !== dockId) {
+      onClose()
+      return
+    }
+    void navigate(target, false)
+  })
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    exit()
+  })
+  const enter = useEffectEvent(() => {
+    const target = { dockId, path: current.path, scrollY: current.scrollY }
+    replaceReaderLocation(target)
+    if (current.source === undefined) void navigate(target, false)
+  })
+
+  useLayoutEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    enter()
+    window.addEventListener('popstate', onHistory)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      sequence.current++
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('popstate', onHistory)
+      scroll.current?.stop()
+      scroll.current = null
+      element.close()
+    }
+  }, [])
+
   return (
-    <section
+    <dialog
+      ref={dialog}
       className="html-reader"
       data-testid="html-reader"
       role="dialog"
       aria-modal="true"
       aria-label="HTML 阅读模式"
+      aria-describedby="html-reader-path"
+      aria-busy={loading}
+      onCancel={event => { event.preventDefault(); exit() }}
     >
-      <header className="inspector-bar html-reader__bar">
-        <code className="html-reader__path" data-testid="html-reader-path">
-          {current.path}
-        </code>
-        <NierButton
-          className="html-reader__exit"
-          data-testid="exit-html-reader"
-          onClick={onClose}
-        >
-          退出
-        </NierButton>
-      </header>
-
+      <span hidden id="html-reader-path" data-testid="html-reader-path">{current.path}</span>
+      <NierButton
+        variant="primary" className="html-reader__exit" data-testid="exit-html-reader" onClick={exit}
+        aria-label="退出阅读模式" aria-keyshortcuts="Escape" title="退出阅读模式 (Esc)"
+      >
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3 9h6V3m12 6h-6V3M3 15h6v6m12-6h-6v6" />
+        </svg>
+      </NierButton>
       {loading && <p className="html-reader__status" role="status">正在读取 HTML……</p>}
-      {error !== null && (
-        <div className="html-reader__error">
-          <p data-testid="html-reader-error" role="alert">{error.message}</p>
-          <NierButton disabled={loading} onClick={() => void navigateTo(error.path, error.scrollY)}>重试</NierButton>
-          <NierButton onClick={onClose}>返回 Dock</NierButton>
-        </div>
-      )}
-      {notice !== null && (
-        <p className="html-reader__notice" data-testid="html-reader-notice" role="status">{notice}</p>
-      )}
-
-      {current.source !== null && <iframe
-        ref={frameRef}
-        className="html-reader__frame"
-        data-testid="html-reader-frame"
-        title={`HTML 阅读：${current.path}`}
-        sandbox="allow-same-origin"
-        referrerPolicy="no-referrer"
-        srcDoc={srcDoc}
-        onLoad={handleFrameLoad}
+      {error && <div className="html-reader__error">
+        <p data-testid="html-reader-error" role="alert">{error.message}</p>
+        <NierButton onClick={() => void navigate(error.target, error.push)}>重试</NierButton>
+        {current.source === undefined
+          ? <NierButton onClick={exit}>返回 Dock</NierButton>
+          : <NierButton onClick={() => {
+            if (!error.push) replaceReaderLocation({ dockId, path: current.path, scrollY: scroll.current?.flush() ?? current.scrollY })
+            setError(null)
+          }}>继续阅读</NierButton>}
+      </div>}
+      {current.source !== undefined && <HtmlDocumentFrame
+        key={current.path}
+        dock={dock}
+        path={current.path}
+        source={current.source}
+        fragment={current.fragment}
+        onEscape={exit}
+        onNavigate={(path, fragment) => void navigate({ path, fragment, scrollY: fragment ? 0 : readerProgress(dockId, path) }, true)}
+        onRead={scroller => {
+          if (!current.fragment) scroller.scrollTop = current.scrollY
+          scroll.current = trackReaderScroll(scroller, dockId, current.path)
+          return () => {
+            scroll.current?.stop()
+            scroll.current = null
+          }
+        }}
       />}
-    </section>
+    </dialog>
   )
 }

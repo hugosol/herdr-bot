@@ -57,12 +57,16 @@ const runClone = `
 import clone from ${JSON.stringify(entry)};
 const [parent, repo, proxy] = process.argv.slice(2);
 const materialPath = parent + "/" + repo + ".json";
+const url = parent + "/url.txt";
+const directory = parent + "/directory.txt";
+await Bun.write(url, "https://github.com/local/" + repo);
+await Bun.write(directory, parent);
 const result = await clone({
   ...(proxy === undefined ? {} : { proxy: JSON.parse(proxy) }),
-  inputs: [{ id: "clone_request", path: parent + "/request.json" }],
+  inputs: [{ id: "parent_directory", path: directory }, { id: "github_url", path: url }],
   outputRule: [{ id: "cloned_repository" }],
   async host(operation, args) {
-    if (operation === "read_json") return { github_url: "https://github.com/local/" + repo, parent_directory: parent };
+    if (operation === "read_text") return Bun.file(args.path).text();
     if (operation !== "material") throw new Error("unexpected host operation");
     await Bun.write(materialPath, JSON.stringify(args.document));
     return { id: args.id, path: materialPath };
@@ -87,7 +91,7 @@ async function cloneResult(child: Bun.Subprocess<"ignore", "pipe", "pipe">) {
 }
 
 test.skipIf(process.platform !== "win32")("Git clone pipes stream live without polluting results, validation output or failure tails", async () => {
-  const root = await mkdtemp(join(await realpath(tmpdir()), "github-clone-test-"));
+  const root = await mkdtemp(join(await realpath(tmpdir()), "github-clone-仓库-"));
   try {
     const fixture = join(root, "fixture.ts");
     const wrapper = join(root, "run-clone.ts");
@@ -134,6 +138,9 @@ test.skipIf(process.platform !== "win32")("Git clone pipes stream live without p
 
     const success = await run("success");
     expect(success.result).toEqual({ status: "success", outputs: [{ id: "cloned_repository", path: root + "/success.json" }] });
+    expect(await Bun.file(join(root, "success.json")).json()).toMatchObject({
+      repository_id: "local/success", parent_directory: root, repository_directory: join(root, "success"),
+    });
     expect(success.display.trimEnd().split("\n").sort()).toEqual(["clone err 1", "clone err 2", "clone out 1", "clone out 2", "雪"].sort());
     const failure = await run("failure", null);
     expect(failure.result).toMatchObject({ status: "failure", outputs: [], failure: { stage: "clone", code: "git-failed", details: {

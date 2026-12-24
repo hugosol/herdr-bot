@@ -12,8 +12,11 @@ const beta = { agentId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Bet
 const launches = [alpha, beta]
 const firstPage = base + '/history?page=1'
 
-function historyPage(agents: unknown[], page = 1, total = agents.length) {
-  return Response.json({ agents, page, pageSize: 50, total, totalPages: Math.max(1, Math.ceil(total / 50)) })
+const firstRecordedAt = new Date(2025, 0, 3, 8, 4, 59).getTime()
+
+function historyPage(agents: object[], page = 1, total = agents.length) {
+  return Response.json({ agents: agents.map(agent => ({ firstRecordedAt, ...agent })),
+    page, pageSize: 50, total, totalPages: Math.max(1, Math.ceil(total / 50)) })
 }
 
 function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
@@ -31,7 +34,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
     if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }] })
-    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Preset] dock · a7f3c2', dock: 'C:\\owned',
+    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Agent · a7f3c2', dock: 'C:\\owned',
       taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', dockName: 'dock' })
     if (url === base && !init?.method) return Response.json({ agents: [] })
     if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
@@ -39,12 +42,13 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     return Response.json({}, { status: 404 })
   }))
   render(<App />)
+  fireEvent.click(screen.getByRole('tab', { name: 'console' }))
   return userEvent.setup()
 }
 
 async function submitLaunch(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: '发起 Agent' }))
-  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Preset] dock · a7f3c2'))
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(screen.getByTestId('agent-launch-submit'))
 }
 
@@ -123,12 +127,9 @@ function emitSnapshot(agent: typeof alpha, update: object) {
 }
 
 it('console:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
-  // S1/P18/P22/P25: history must be reachable after release, never
-  // show persisted native tool status as active, or reopen a departed run.
-  const released = { agentId: 'alpha', dockId: 'history-dock', conversationId: 1, name: 'Alpha', status: 'released' }
+  const released = { ...alpha, dockId: 'history-dock', status: 'released' }
   const reopened = { ...alpha, runId: 'run-alpha-reopened' }
-  const history = { ...released, working: false, messages: [{ entryId: 5, role: 'assistant', text: 'Committed Alpha reply' }],
-    tools: [{ conversationId: 1, entryId: 4, callId: 'archived-tool', name: 'read', path: 'owned.txt', status: 'running' }] }
+  const history = { ...released, working: false, messages: [{ entryId: 5, role: 'assistant', text: 'Committed Alpha reply' }] }
   const release = Promise.withResolvers<Response>()
   let resumes = 0
   const user = openApp((url) => {
@@ -148,23 +149,23 @@ it('console:history_resume reads released history and focuses the right run with
     nodes: [{ nodeId: 'review', status: 'completed', attemptId: 'same-attempt' }] }] }
   emitSnapshot(alpha, { working: false, workflow })
   await user.click(screen.getByText('调用信息'))
-  await user.click(screen.getByLabelText('节点 review 已完成'))
+  await user.click(screen.getByLabelText('节点 review 已交接'))
   expect(screen.getByText('same-call')).toBeVisible()
+  await user.click(screen.getByText('技术详情'))
   expect(screen.getByText('same-attempt')).toBeVisible()
   await user.click(screen.getByRole('button', { name: '释放会话' }))
   emitSnapshot(alpha, { status: 'released', working: false })
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const section = within(await screen.findByRole('region', { name: 'Console 历史' }))
-  expect(await section.findByRole('cell', { name: /history-dock/ })).toBeVisible()
-  expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
-  await user.click(await section.findByRole('button', { name: 'Alpha' }))
-  const committed = await section.findByText('Committed Alpha reply')
-  expect(committed).toBeVisible()
-  expect(section.getByText('已释放 · 只读历史')).toBeVisible()
-  expect(section.queryByText('历史状态：running')).not.toBeInTheDocument()
-  await user.click(section.getByRole('button', { name: '显示工具详情' }))
-  expect(section.getByText('历史状态：running')).toBeVisible()
+  expect(await section.findByText('history-dock')).toBeVisible()
+  const row = within(section.getByRole('listitem'))
+  expect(row.getByText('08:04')).toHaveAttribute('datetime', new Date(firstRecordedAt).toISOString())
+  expect(row.getByText('Chat')).toBeVisible()
+  expect(row.getByText(alpha.model)).toBeVisible()
+  expect(row.getByText('· high')).toBeVisible()
+  expect(row.queryByText('已释放')).toBeNull()
+  expect(row.getByRole('button')).toHaveAccessibleName('Resume Alpha')
   expect(screen.queryByRole('textbox', { name: '消息' })).not.toBeInTheDocument()
   const resume = () => section.getByRole('button', { name: 'Resume Alpha' })
   await user.click(resume())
@@ -179,7 +180,8 @@ it('console:history_resume reads released history and focuses the right run with
   expect(screen.getByText('Committed Alpha reply')).toBeVisible()
   expect(screen.getByText('same-call')).not.toBeVisible()
   expect(screen.getByLabelText('节点 review 的详情')).not.toBeVisible()
-  await user.click(screen.getByLabelText('节点 review 已完成'))
+  await user.click(screen.getByLabelText('节点 review 已交接'))
+  await user.click(screen.getByText('技术详情'))
   expect(screen.getByText('same-attempt')).toBeVisible()
   await user.click(screen.getByRole('textbox', { name: '消息' }))
   await user.paste('Retain this draft')
@@ -191,6 +193,13 @@ it('console:history_resume reads released history and focuses the right run with
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
 })
 
+it('reports a history read failure when the recording time is outside the Date range', async () => {
+  const user = openApp(url => url === firstPage
+    ? historyPage([{ ...alpha, dockId: 'dock', firstRecordedAt: Number.MAX_SAFE_INTEGER }]) : undefined)
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法读取 Console 历史目录。')
+})
+
 it.each([0, 1, 50])('shows all %i console records without phantom pagination', async count => {
   const agents = Array.from({ length: count }, (_, index) => ({ ...alpha, name: 'Report ' + index, dockId: 'dock', agentId: 'agent-' + index }))
   const user = openApp(url => url === firstPage ? historyPage(agents) : undefined)
@@ -198,10 +207,10 @@ it.each([0, 1, 50])('shows all %i console records without phantom pagination', a
   const history = within(screen.getByRole('region', { name: 'Console 历史' }))
   if (count === 0) {
     expect(await history.findByText('暂无 Console 历史。')).toBeVisible()
-    expect(history.queryByRole('table')).toBeNull()
+    expect(history.queryByRole('list')).toBeNull()
   } else {
     expect(await history.findByText(count + ' 条 Agent')).toBeVisible()
-    expect(history.getAllByRole('row')).toHaveLength(count + 1)
+    expect(history.getAllByRole('listitem')).toHaveLength(count)
     expect(history.getByText('Report ' + (count - 1))).toBeVisible()
   }
   expect(history.queryByRole('navigation')).toBeNull()
@@ -215,7 +224,6 @@ it('searches the whole console catalog from the last page and resets paging when
     if (url === firstPage) return historyPage(agents.slice(0, 50), 1, 51)
     if (url === base + '/history?page=2') return historyPage([agents[50]], 2, 51)
     if (url === firstPage + '&q=Report+0') return historyPage([agents[0]])
-    if (url === base + '/history/agent-50') return Response.json({ ...agents[50], messages: [{ entryId: 1, role: 'assistant', text: 'Final report' }] })
     if (url === base + '/agent-50/resume') return Response.json(agents[50])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
@@ -225,22 +233,20 @@ it('searches the whole console catalog from the last page and resets paging when
   const top = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(top.getByText('第 2 / 2 页 · 共 51 条')).toBeVisible()
   expect(top.getByRole('button', { name: '下一页' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Report 50' }))
-  expect(await screen.findByText('Final report')).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Report 0' })).toBeNull()
+  expect(screen.getByText('Report 50')).toBeVisible()
+  expect(screen.queryByText('Report 0')).toBeNull()
   const search = screen.getByRole('searchbox', { name: '查找历史' })
   await user.click(search)
   await user.paste('Report 0')
-  expect(await screen.findByRole('button', { name: 'Report 0' })).toBeVisible()
+  expect(await screen.findByText('Report 0')).toBeVisible()
   expect(search).toHaveFocus()
-  expect(screen.queryByText('Final report')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Report 50' })).toBeNull()
+  expect(screen.queryByText('Report 50')).toBeNull()
   await user.click(screen.getByRole('button', { name: '清空搜索' }))
   expect(search).toHaveFocus()
   const first = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(first.getByRole('button', { name: '首页' })).toBeDisabled()
   await user.click(first.getByRole('button', { name: '下一页' }))
-  expect(await screen.findByText('Final report')).toBeVisible()
+  expect(await screen.findByText('Report 50')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Resume Report 50' }))
   expect(await screen.findByRole('tab', { name: 'Report 50', selected: true })).toBeVisible()
 })
@@ -256,7 +262,7 @@ it('console history waits for composition and 300 ms of idle input and ignores s
     if (url === firstPage + '&q=%25_%2B%26') return historyPage([{ ...beta, name: 'Beta %_+&', dockId: 'dock' }])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  await screen.findByRole('button', { name: 'Alpha' })
+  await screen.findByText('Alpha')
   const search = screen.getByRole('searchbox', { name: '查找历史' })
   search.focus()
   vi.useFakeTimers()
@@ -278,47 +284,69 @@ it('console history waits for composition and 300 ms of idle input and ignores s
   await advance(299)
   expect(reads).toHaveLength(2)
   await advance(1)
-  expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
+  expect(screen.getByText('Beta %_+&')).toBeVisible()
   await act(async () => { stale.resolve(historyPage([{ ...alpha, name: '报告', dockId: 'dock' }])) })
-  expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: '报告' })).toBeNull()
+  expect(screen.getByText('Beta %_+&')).toBeVisible()
+  expect(screen.queryByText('报告')).toBeNull()
   expect(search).toHaveFocus()
 })
 
-it('console history searches names without resuming and keeps only the selected transcript open', async () => {
+it('groups Console records by local calendar day across midnight and shows purpose independently of the title', async () => {
+  vi.setSystemTime(new Date(2026, 0, 1, 12))
   const records = [
-    { ...alpha, agentId: 'agent-alpha-123', dockId: 'Project-One', status: 'released' },
-    { ...beta, agentId: 'agent-beta-456', dockId: 'Project-Two', status: 'released' },
+    { ...alpha, purpose: 'chief', firstRecordedAt: new Date(2026, 0, 1, 10).getTime() },
+    { ...beta, purpose: 'manager', firstRecordedAt: new Date(2026, 0, 1, 0, 1).getTime(), status: 'starting' },
+    { ...alpha, agentId: 'prev', name: 'Chief · same', firstRecordedAt: new Date(2025, 11, 31, 23, 59).getTime(), status: 'occupied' },
+    { ...beta, agentId: 'older', name: 'Older', firstRecordedAt, status: 'failed' },
   ]
+  const user = openApp(url => url === firstPage ? historyPage(records.map(row => ({ ...row, dockId: 'dock' }))) : undefined)
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  expect((await log.findAllByRole('heading')).map(node => node.textContent)).toEqual(['今天1月1日', '昨天2025年12月31日', '2025年1月3日'])
+  const rows = log.getAllByRole('listitem').map(node => within(node))
+  expect(rows[0].getByText('Chief')).toBeVisible()
+  expect(rows[0].getByTitle('已打开')).toBeVisible()
+  expect(rows[1].getByText('Map')).toBeVisible()
+  expect(rows[1].getByText('00:01')).toBeVisible()
+  expect(rows[1].getByText('启动中')).toBeVisible()
+  expect(rows[2].getByText('Chat')).toBeVisible()
+  expect(rows[2].getByText('运行存储已占用')).toBeVisible()
+  expect(rows[3].getByText('运行失败')).toBeVisible()
+})
+
+it('combines purpose with name search without fetching transcripts or resuming on title clicks', async () => {
+  const chief = { ...alpha, purpose: 'chief', dockId: 'Project-One' }
+  const ordinary = { ...beta, dockId: 'Project-Two' }
   const calls: string[] = []
-  const user = openApp((url) => {
+  const user = openApp(url => {
     calls.push(url)
-    if (url === firstPage) return historyPage(records)
-    if (url === firstPage + '&q=ALPHA') return historyPage([records[0]])
-    if (url === firstPage + '&q=not-present') return historyPage([])
-    const item = records.find(record => url === base + '/history/' + record.agentId)
-    if (item) return Response.json({ ...item, messages: [{ entryId: 1, role: 'assistant', text: `${item.name} saved reply` }] })
+    if (url === firstPage) return historyPage([chief, ordinary])
+    if (url === firstPage + '&purpose=chief' || url === firstPage + '&q=ALPHA&purpose=chief') return historyPage([chief])
+    if (url === firstPage + '&q=ALPHA&purpose=manager') return historyPage([])
+    if (url === firstPage + '&q=ALPHA') return historyPage([chief])
+    if (url === firstPage + '&purpose=normal') return historyPage([ordinary])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const search = await screen.findByRole('searchbox', { name: '查找历史' })
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  const search = log.getByRole('searchbox', { name: '查找历史' })
+  await user.click(await log.findByText('Beta'))
+  await user.click(log.getByRole('button', { name: 'Chief' }))
+  expect(await log.findByText('匹配 1 条 Agent')).toBeVisible()
+  expect(log.queryByText('Beta')).toBeNull()
   await user.type(search, ' ALPHA ')
-  expect(await screen.findByText('匹配 1 条 Agent')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Alpha' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument()
-  await user.clear(search)
-  await user.type(search, 'not-present')
-  expect(await screen.findByText('没有匹配的历史。试试其他名称。')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '清空搜索' }))
-  const alphaButton = await screen.findByRole('button', { name: 'Alpha' })
-  await user.click(alphaButton)
-  expect(await screen.findByText('Alpha saved reply')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Beta' }))
-  expect(await screen.findByText('Beta saved reply')).toBeVisible()
-  expect(screen.queryByText('Alpha saved reply')).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: '收起正文' }))
-  expect(screen.queryByText('Beta saved reply')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Beta' })).toHaveFocus()
-  expect(calls.some(url => url.endsWith('/resume'))).toBe(false)
+  await vi.waitFor(() => expect(calls).toContain(firstPage + '&q=ALPHA&purpose=chief'))
+  await user.click(log.getByRole('button', { name: 'Map' }))
+  expect(await log.findByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
+  await user.click(log.getByRole('button', { name: '全部' }))
+  expect(await log.findByText('Alpha')).toBeVisible()
+  expect(log.queryByText('Beta')).toBeNull()
+  await user.click(log.getByRole('button', { name: '清空搜索' }))
+  await log.findByText('Beta')
+  await user.click(log.getByRole('button', { name: 'Chat' }))
+  expect(await log.findByText('Beta')).toBeVisible()
+  expect(log.queryByText('Alpha')).toBeNull()
+  expect(log.queryByText('标识信息')).toBeNull()
+  expect(calls.some(url => url.includes(base + '/history/') || url.endsWith('/resume'))).toBe(false)
 })
 
 it('console:tools updates the original row through all native states and restores history without duplicates', async () => {
@@ -706,11 +734,15 @@ it('console:composer sends the selected conversation target while the root keeps
   const tree = screen.getByRole('region', { name: '会话树' })
   await user.click(within(tree).getByRole('button', { name: 'Map manager 子流程' }))
   expect(await screen.findByText('Child body')).toBeVisible()
+  await user.click(within(tree).getByRole('button', { name: '查看执行详情：conversation' }))
+  expect(screen.getByRole('region', { name: '执行详情' })).toHaveAttribute('data-detached', 'true')
+  expect(screen.getByLabelText('节点 child 已启动')).toBeVisible()
+  expect(screen.getByText('Child body')).toBeVisible()
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'Child manager instruction')
   await user.click(screen.getByRole('button', { name: '发送' }))
   await vi.waitFor(() => expect(inputs).toHaveLength(1))
   expect(inputs[0]).toMatchObject({ runId: alpha.runId, text: 'Child manager instruction', conversationId: 2 })
-  await user.click(within(tree).getByRole('button', { name: '根 conversation' }))
+  await user.click(within(tree).getByRole('button', { name: 'conversation' }))
   expect(await screen.findByText(rootReply)).toBeVisible()
   expect(screen.queryByText('Child body')).not.toBeInTheDocument()
   await user.type(screen.getByRole('textbox', { name: '消息' }), 'Root instruction')
@@ -752,7 +784,7 @@ it('console:composer keeps drafts, pending inputs and receipts on their own conv
   emitSnapshot(alpha, { working: false, focusedConversationId: 1,
     messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   const composer = () => screen.getByRole('textbox', { name: '消息' })
   const receipt = '输入已接纳，回复以对话正文为准。'
@@ -880,6 +912,54 @@ it('keeps Enter as a newline and sends the same draft with Ctrl or Meta Enter, b
 const nativeApproval = {
   confirmationId: 'native-delegate', title: '委派待审核', message: '将请求交给指定 Map', expiresAt: null, replaySafe: true,
 }
+
+it('preserves the edited Map draft when dismissed and only queries the recorded decision after a lost response', async () => {
+  const decisions: { url: string; body: { confirmationId: string; approved: boolean } }[] = []
+  const rules = { variables: [{ id: 'request' }], inputs: { request: { variable: 'request', mode: 'text', required: true } } }
+  const map = { title: 'Review', description: '', nodes: {}, ...rules }
+  let reviewing = false
+  const user = openApp((url, init) => {
+    if (reviewing && url === '/api/tasks') return Response.json({
+      tasks: [{ id: 'manager', name: 'Reviewer', taskType: 'manager', harness: 'pi-durable', model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
+      options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
+    })
+    if (url === '/api/scheduler/maps/check.json') return Response.json(map)
+    if (url === '/api/scheduler/maps/check.json/inputs') return Response.json({ ...rules, revision: { file: 'check.json', original: JSON.stringify(map) } })
+    if (!url.startsWith('/api/workflow/launches/')) return
+    if (init?.method === 'POST') {
+      decisions.push({ url, body: JSON.parse(String(init.body)) })
+      return Promise.reject(new Error('Lost response'))
+    }
+    const { pathname, searchParams } = new URL(url, window.location.href)
+    expect(pathname + '/commit').toBe(decisions[0].url)
+    expect(searchParams.get('confirmationId')).toBe('native-delegate')
+    return Response.json({ kind: 'delegation', requestId: pathname.split('/').at(-1), confirmationId: 'native-delegate', approved: true })
+  })
+  await launch(user, 'Alpha')
+  reviewing = true
+  emitSnapshot(alpha, { working: false, confirmations: [{ ...nativeApproval, delegation: {
+    kind: 'map', botId: 'bot', botName: 'Review Bot', mapFile: 'check.json', mapName: 'Review',
+    managerSource: 'chief', managerTaskId: 'manager', managerTaskName: 'Reviewer',
+    dockId: 'dock', dockSource: 'chief', cwd: 'C:\owned', userInput: 'Inspect', outputRule: [], materials: [], files: [],
+    inputs: [{ id: 'request', mode: 'text', required: true }], parameters: { request: 'old' },
+  } }] })
+  const request = await screen.findByRole('textbox', { name: /文本输入 request/ })
+  expect(request).toHaveValue('old')
+  await user.clear(request)
+  await user.type(request, ' 新要求{Enter}第二行 ')
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
+  expect(decisions).toHaveLength(0)
+  await user.click(screen.getByRole('button', { name: '查看待审核操作：委派待审核' }))
+  expect(await screen.findByRole('textbox', { name: /文本输入 request/ })).toHaveValue(' 新要求\n第二行 ')
+  await user.click(screen.getByRole('button', { name: '确认发起' }))
+  const query = await screen.findByRole('button', { name: '核实委派结果' })
+  expect(decisions[0].body).toMatchObject({ runId: alpha.runId, confirmationId: 'native-delegate', approved: true,
+    selection: { kind: 'map', mapFile: 'check.json', parameters: { request: ' 新要求\n第二行 ' } } })
+  emitSnapshot(alpha, { working: false, confirmations: [] })
+  await user.click(query)
+  expect(await screen.findByText('批准已提交，不代表业务已完成。')).toBeVisible()
+  expect(decisions).toHaveLength(1)
+})
 
 it('keeps native approval open-ended and lets Close and Escape dismiss it without refusing', async () => {
   const submissions: object[] = []
@@ -1041,17 +1121,17 @@ it('shows the root conversation, Map manager branches and nested Maps in dispatc
   const sibling = { callId: 'dispatch:10', parentCallId: 'call-root', mapTitle: '并行流程', conversationId: 4, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [sibling, nested, childCall, rootCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  expect(within(tree).getByText('根')).toBeVisible()
-  expect(within(tree).getByText('根流程')).toBeVisible()
-  const root = within(tree).getByRole('listitem', { name: '根 conversation' })
-  const branches = within(root).getByRole('list', { name: '根流程 的分支' })
+  expect(within(tree).getByText('conversation')).toBeVisible()
+  expect(tree).not.toHaveTextContent('根流程')
+  const root = within(tree).getByRole('listitem', { name: 'conversation' })
+  const branches = within(root).getByRole('list', { name: 'conversation 的分支' })
   expect([...branches.children].map(item => item.getAttribute('aria-label')))
     .toEqual(['Map manager 子流程', 'Map manager 并行流程'])
   const child = within(branches).getByRole('listitem', { name: 'Map manager 子流程' })
   expect(within(child).getByRole('button', { name: 'Map manager 子流程' })).toHaveTextContent('执行中')
   expect(within(child).getByRole('button', { name: 'Map manager 孙流程' })).toBeVisible()
   expect(within(tree).queryByText(/^(worker|undispatched)$/)).not.toBeInTheDocument()
-  expect(within(child).getByRole('button', { name: 'Map manager 子流程' })).toHaveTextContent('first')
+  expect(within(child).getByRole('button', { name: 'Map manager 子流程' })).toHaveTextContent('子流程')
   const toggle = within(child).getByRole('button', { name: '子流程 的分支', expanded: true })
   await user.click(toggle)
   expect(within(tree).queryByRole('button', { name: 'Map manager 孙流程' })).not.toBeInTheDocument()
@@ -1083,14 +1163,14 @@ it('shows all nine node states in frozen Map order, including undispatched nodes
   const rows = within(details).getAllByLabelText(/^节点 /, { selector: 'summary' })
   expect(rows.map(row => row.getAttribute('aria-label'))).toEqual([
     '节点 review 执行失败', '节点 check 状态未知', '节点 undispatched 待执行', '节点 finish 已启动', '节点 prepare 规划中',
-    '节点 assigned 已接受', '节点 nested 等待子流程', '节点 written 执行成功', '节点 done 已完成',
+    '节点 assigned 已接受', '节点 nested 等待子流程', '节点 written 待交接', '节点 done 已交接',
   ])
   expect(within(details).getByRole('group', { name: '节点 review 的详情' })).toHaveTextContent('Task')
   await user.click(rows[1])
   expect(within(details).getByRole('group', { name: '节点 check 的详情' })).toHaveTextContent('Script')
   await user.click(rows[3])
   expect(within(details).getByRole('group', { name: '节点 finish 的详情' })).toHaveTextContent('End')
-  expect(details).toHaveTextContent(/已完成\s*1/)
+  expect(details).toHaveTextContent(/已交接\s*1/)
   expect(details).toHaveTextContent(/执行中\s*4/)
   expect(details).toHaveTextContent(/失败\s*1/)
   const distribution = within(details).getByRole('group', { name: '节点状态分布' })
@@ -1099,7 +1179,7 @@ it('shows all nine node states in frozen Map order, including undispatched nodes
   await user.click(rows[2])
   const pending = within(details).getByRole('group', { name: '节点 undispatched 的详情' })
   expect(pending).toBeVisible()
-  expect(pending).not.toHaveTextContent(/技术详情|批准|收集|输出文件/)
+  expect(pending).not.toHaveTextContent(/技术详情|批准|收集|派发输入|候选成果|节点成果/)
 })
 
 it('operates conversation branches and focus by keyboard and exposes node facts in one disclosure', async () => {
@@ -1125,8 +1205,8 @@ it('operates conversation branches and focus by keyboard and exposes node facts 
   emitSnapshot(alpha, { working: false, focusedConversationId: 1,
     messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
-  const branch = within(tree).getByRole('button', { name: '根流程 的分支', expanded: true })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
+  const branch = within(tree).getByRole('button', { name: 'conversation 的分支', expanded: true })
   branch.focus()
   await user.keyboard(' ')
   expect(branch).toHaveAttribute('aria-expanded', 'false')
@@ -1139,12 +1219,13 @@ it('operates conversation branches and focus by keyboard and exposes node facts 
   await vi.waitFor(() => expect(childEdge).toHaveAttribute('aria-current', 'true'))
   expect(await screen.findByText('Child body')).toBeVisible()
   await vi.waitFor(() => expect(childEdge).toBeEnabled())
-  const worker = screen.getByLabelText('节点 worker 已完成')
+  const worker = screen.getByLabelText('节点 worker 已交接')
   await user.click(worker)
   const details = screen.getByRole('group', { name: '节点 worker 的详情' })
   expect(details).toBeVisible()
-  expect(within(details).getByText('pi-worker')).toBeVisible()
   expect(worker).toHaveFocus()
+  await user.click(within(details).getByText('技术详情'))
+  expect(within(details).getByText('pi-worker')).toBeVisible()
   await user.click(worker)
   expect(details).not.toBeVisible()
   rootEdge.focus()
@@ -1154,10 +1235,26 @@ it('operates conversation branches and focus by keyboard and exposes node facts 
   expect(await screen.findByText('Root body')).toBeVisible()
 })
 
+it('resolves a filename-only Manager from the Map catalog without renaming the root conversation', async () => {
+  const file = 'github-repository-exploration.json'
+  const title = 'GitHub 仓库拉取与探索'
+  const user = openApp(url => url === '/api/scheduler/maps' ? Response.json({ files: [file], titles: { [file]: title } }) : undefined)
+  await launch(user, 'Alpha')
+  const call = { callId: 'chief:1', mapTitle: file, conversationId: 2, status: 'active', nodes: [] }
+  emitSnapshot(alpha, { working: false, workflow: { calls: [call] } })
+  const tree = screen.getByRole('region', { name: '会话树' })
+  expect(await within(tree).findByText(title)).toBeVisible()
+  expect(within(tree).getByText('conversation')).toBeVisible()
+  expect(tree).not.toHaveTextContent(/根|Alpha|github-repository-exploration/)
+  await user.click(within(tree).getByRole('button', { name: '查看执行详情：' + title }))
+  const details = within(screen.getByRole('region', { name: '执行详情' }))
+  expect(details.getByRole('heading', { name: title + ' · 执行中' })).toBeVisible()
+})
+
 it('shows direct chief Tasks as read-only delegations and each delegated Map once', async () => {
   const user = openApp()
   await launch(user, 'Alpha')
-  const mapCall = { callId: 'chief:1', mapTitle: '委派流程', conversationId: 2, status: 'active', nodes: [] }
+  const mapCall = { callId: 'chief:1', mapTitle: 'internal.json', mapName: '委派流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [mapCall] }, tools: [
     { conversationId: 1, entryId: 2, callId: 'task-delegate', name: 'chief_delegate', status: 'done', isError: false,
       target: { kind: 'task', botId: 'worker-bot', taskId: 'leaf', agentId: 'child-agent' },
@@ -1166,11 +1263,12 @@ it('shows direct chief Tasks as read-only delegations and each delegated Map onc
       target: { kind: 'map', callId: 'chief:1' }, resultText: '{"callId":"chief:1","conversationId":2}' },
   ] })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const root = within(tree).getByRole('listitem', { name: '根 conversation' })
-  const branches = within(root).getByRole('list', { name: 'Alpha 的分支' })
+  const root = within(tree).getByRole('listitem', { name: 'conversation' })
+  const branches = within(root).getByRole('list', { name: 'conversation 的分支' })
   expect([...branches.children].map(item => item.getAttribute('aria-label')))
     .toEqual(['Map manager 委派流程', 'Task 委派 worker-bot'])
-  expect(within(tree).getAllByRole('listitem', { name: 'Map manager 委派流程' })).toHaveLength(1)
+  expect(within(tree).getByRole('button', { name: 'Map manager 委派流程' })).toHaveTextContent('委派流程')
+  expect(tree).not.toHaveTextContent('internal.json')
   const delegation = within(branches).getByRole('listitem', { name: 'Task 委派 worker-bot' })
   expect(delegation).toHaveTextContent('Task')
   expect(delegation).toHaveTextContent('worker-bot')
@@ -1196,7 +1294,7 @@ it('keeps a chief Task delegation non-selectable and its input on the root conve
   const item = within(tree).getByRole('listitem', { name: 'Task 委派 worker-bot' })
   expect(within(item).queryByRole('button')).not.toBeInTheDocument()
   await user.click(item)
-  expect(within(tree).getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+  expect(within(tree).getByRole('button', { name: 'conversation' })).toHaveAttribute('aria-current', 'true')
   expect(screen.queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(within(screen.getByRole('region', { name: '对话阅读区' })).getByText('根正文')).toBeVisible()
   expect(screen.getByRole('tablist', { name: 'Console Agents' }).querySelectorAll('[role="tab"]')).toHaveLength(1)
@@ -1234,6 +1332,7 @@ it('expands long reports and technical facts in the selected Map without coverin
   expect(review).toHaveTextContent('人工批准')
   expect(review).toHaveTextContent('未收集')
   expect(within(review).getByText(report)).toBeVisible()
+  await user.click(within(review).getByText('技术详情'))
   expect(within(review).getByText('agentId')).toBeVisible()
   expect(within(review).getByText('pi-leaf')).toBeVisible()
   expect(within(review).getByText('attemptId')).toBeVisible()
@@ -1243,6 +1342,7 @@ it('expands long reports and technical facts in the selected Map without coverin
   expect(review).not.toBeVisible()
   await user.click(details.getByLabelText('节点 finish 已启动'))
   const end = within(details.getByRole('group', { name: '节点 finish 的详情' }))
+  await user.click(end.getByText('技术详情'))
   expect(end.getByText('pi-end')).toBeVisible()
   expect(screen.getByRole('region', { name: '对话阅读区' })).toHaveTextContent('根正文')
 })
@@ -1260,10 +1360,12 @@ it('updates open node details across snapshots without inventing missing targets
   const details = within(screen.getByRole('region', { name: '执行详情' }))
   await user.click(details.getByLabelText('节点 review 已启动'))
   const review = details.getByRole('group', { name: '节点 review 的详情' })
+  await user.click(within(review).getByText('技术详情'))
   expect(within(review).getByText('dispatch:1')).toBeVisible()
   expect(review).not.toHaveTextContent(/agentId|批准|收集|pending/)
   await user.click(details.getByLabelText('节点 script 状态未知'))
   const script = within(details.getByRole('group', { name: '节点 script 的详情' }))
+  await user.click(script.getByText('技术详情'))
   expect(script.getByText('pid')).toBeVisible()
   expect(script.getByText('4242')).toBeVisible()
   await user.click(details.getByLabelText('节点 finish 已启动'))
@@ -1275,7 +1377,7 @@ it('updates open node details across snapshots without inventing missing targets
     rootCall.nodes[1],
     rootCall.nodes[2],
   ] }] } })
-  expect(details.getByLabelText('节点 review 已完成')).toBeVisible()
+  expect(details.getByLabelText('节点 review 已交接')).toBeVisible()
   expect(within(review).getByText('pi-live')).toBeVisible()
   expect(review).toHaveTextContent('自动批准')
   expect(review).toHaveTextContent('已收集')
@@ -1412,8 +1514,8 @@ it('distinguishes a script with no saved output from an unreadable preview witho
     { ...build, status: 'completed', latestReportBody: '构建成果', collected: true },
     { ...lint, status: 'completed', latestReportBody: '检查成果', collected: true },
   ] }] } })
-  await toggleScript('节点 build 已完成')
-  await toggleScript('节点 lint 已完成')
+  await toggleScript('节点 build 已交接')
+  await toggleScript('节点 lint 已交接')
   expect(scriptDetails('build')).toHaveTextContent('构建成果')
   expect(scriptPreview('build')).toHaveTextContent('无已保存的输出预览')
   expect(scriptPreview('build')).not.toHaveTextContent(/无法读取|构建成果/)
@@ -1476,7 +1578,7 @@ it('locates the first failed Manager in tree order and counts only current failu
   const reviewDetails = () => screen.getByLabelText('节点 review 的详情')
   emitReviewStatus(review, 'launched')
   await user.click(button('父流程 的分支'))
-  await user.click(button('Alpha 的分支'))
+  await user.click(button('conversation 的分支'))
   await user.click(button('会话树'))
   const composer = screen.getByRole('textbox', { name: '消息' })
   await user.type(composer, 'chief draft')
@@ -1489,15 +1591,16 @@ it('locates the first failed Manager in tree order and counts only current failu
   expect(focusCalls).toEqual([])
 
   await user.click(button('2 失败'))
-  expect(await screen.findByText('正文 3')).toBeVisible()
-  expect(button('根 conversation')).toHaveTextContent('2 失败')
+  expect(composer).toHaveValue('chief draft')
+  expect(screen.getByRole('region', { name: '执行详情' })).toHaveAttribute('data-detached', 'true')
+  expect(button('conversation')).toHaveTextContent('2 失败')
   expect(button('Map manager 父流程')).toHaveTextContent('1 失败')
   expect(button('Map manager 子流程')).toHaveTextContent('1 失败')
-  expect(button('Map manager 子流程')).toHaveAttribute('aria-current', 'true')
+  expect(button('conversation')).toHaveAttribute('aria-current', 'true')
   expect(button('Map manager 并行流程')).toHaveTextContent('1 失败')
   expect(reviewDetails()).toBeVisible()
   await user.click(button('2 失败'))
-  expect(focusCalls).toEqual([3])
+  expect(focusCalls).toEqual([])
   await user.click(screen.getByLabelText('节点 review 执行失败'))
   emitReviewStatus(failed, 'failed')
   expect(button('2 失败')).toBeVisible()
@@ -1518,12 +1621,12 @@ it('locates the first failed Manager in tree order and counts only current failu
   expect(screen.getByLabelText('节点 review 已启动')).toBeVisible()
   emitReviewStatus({ ...retry, status: 'succeeded' }, 'failed')
   expect(button('1 失败')).toBeVisible()
-  expect(screen.getByLabelText('节点 review 执行成功')).toBeVisible()
+  expect(screen.getByLabelText('节点 review 待交接')).toBeVisible()
   expect(reviewDetails()).not.toBeVisible()
   emitReviewStatus({ ...failed, attemptId: 'dispatch:15' }, 'failed')
   expect(button('2 失败')).toBeVisible()
   expect(reviewDetails()).toBeVisible()
-  expect(focusCalls).toEqual([3, 4, 3])
+  expect(focusCalls).toEqual([4, 3])
 })
 
 it('highlights an unlinked first failure without switching to another failed Manager', async () => {
@@ -1549,9 +1652,9 @@ it('highlights an unlinked first failure without switching to another failed Man
   expect(target()).toHaveTextContent('1 失败')
   expect(target()).toHaveAttribute('data-located', 'true')
   expect(target()).not.toHaveAttribute('aria-current')
-  expect(screen.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+  expect(screen.getByRole('button', { name: 'conversation' })).toHaveAttribute('aria-current', 'true')
   expect(screen.getByRole('button', { name: 'Map manager 并行流程' })).toHaveTextContent('1 失败')
-  expect(screen.queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('节点 review 的详情')).toBeVisible()
   expect(screen.getByText('chief body')).toBeVisible()
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('chief draft')
   expect(requests.filter(url => url.endsWith('/focus'))).toEqual([])
@@ -1603,7 +1706,7 @@ it('renders each loaded conversation phase only on conversation rows', async () 
     workflow: { calls: [rootCall, ...childCalls] } })
   const tree = screen.getByRole('region', { name: '会话树' })
   const edge = (name: string) => within(tree).getByRole('button', { name })
-  const rootEdge = edge('根 conversation')
+  const rootEdge = edge('conversation')
   expect(rootEdge).toHaveAttribute('data-phase', 'generating')
   expect(rootEdge).toHaveTextContent('生成中')
   expect(rootEdge).not.toHaveTextContent('执行中')
@@ -1710,12 +1813,12 @@ it('console:mobile keeps the chief selected and reports a rejected Manager switc
   await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
   await user.click(drawer().getByRole('button', { name: 'Map manager 委派流程' }))
   expect(focusCalls).toEqual([2])
-  expect(drawer().getByRole('button', { name: '根 conversation', current: true })).toBeVisible()
+  expect(drawer().getByRole('button', { name: 'conversation', current: true })).toBeVisible()
   expect(drawer().queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   const message = '当前运行无法切换会话。'
   await act(() => focus.resolve(Response.json({ code: 'console-focus-unavailable', message }, { status: 409 })))
   expect(await drawer().findByRole('alert')).toHaveTextContent(message)
-  expect(drawer().getByRole('button', { name: '根 conversation', current: true })).toBeEnabled()
+  expect(drawer().getByRole('button', { name: 'conversation', current: true })).toBeEnabled()
   expect(drawer().getByRole('button', { name: 'Map manager 委派流程' })).toBeEnabled()
   await user.click(drawer().getByRole('button', { name: '关闭' }))
   expect(screen.getByText('Chief reply')).toBeVisible()
@@ -1732,7 +1835,7 @@ it('console:mobile leaves a direct Task read-only without closing the tree or re
   const task = drawer().getByRole('listitem', { name: 'Task 委派 worker-bot' })
   expect(within(task).queryByRole('button')).not.toBeInTheDocument()
   await user.click(task)
-  expect(drawer().getByRole('button', { name: '根 conversation', current: true })).toBeVisible()
+  expect(drawer().getByRole('button', { name: 'conversation', current: true })).toBeVisible()
   expect(drawer().queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(focusCalls).toEqual([])
 })
@@ -1748,13 +1851,14 @@ it('console:mobile locates a failed Manager, revisits it without refocusing and 
   expect(drawer().queryByRole('region', { name: '会话树' })).not.toBeInTheDocument()
   await user.click(drawer().getByRole('button', { name: '返回会话树' }))
   expect(drawer().queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
-  await user.click(drawer().getByRole('button', { name: 'Map manager 委派流程', current: true }))
+  expect(focusCalls).toEqual([])
+  await user.click(drawer().getByRole('button', { name: 'Map manager 委派流程' }))
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '执行详情' }))
   expect(drawer().getByRole('region', { name: '执行详情' })).toBeVisible()
   expect(focusCalls).toEqual([2])
   await user.click(drawer().getByRole('button', { name: '返回会话树' }))
-  await user.click(drawer().getByRole('button', { name: '根 conversation' }))
+  await user.click(drawer().getByRole('button', { name: 'conversation' }))
   expect(await screen.findByText('正文 1')).toBeVisible()
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   expect(focusCalls).toEqual([2, 1])
@@ -1768,15 +1872,17 @@ it('console:mobile reveals an unavailable failure in a collapsed branch without 
     nodes: [{ nodeId: 'review', attemptId: 'dispatch:2', status: 'failed' }] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [root, child] } })
   await user.click(screen.getByRole('button', { name: '会话树' }))
-  await user.click(drawer().getByRole('button', { name: '根流程 的分支' }))
+  await user.click(drawer().getByRole('button', { name: 'conversation 的分支' }))
   expect(drawer().queryByRole('button', { name: 'Map manager 未关联' })).not.toBeInTheDocument()
   await user.click(drawer().getByRole('button', { name: '关闭' }))
   await user.click(screen.getByRole('button', { name: '1 失败' }))
+  expect(drawer().getByLabelText('节点 review 的详情')).toBeVisible()
+  await user.click(drawer().getByRole('button', { name: '返回会话树' }))
   const target = drawer().getByRole('button', { name: 'Map manager 未关联' })
   expect(target).toBeDisabled()
   expect(target).toHaveTextContent('会话不可用')
   expect(target).toHaveTextContent('1 失败')
-  expect(drawer().getByRole('button', { name: '根 conversation', current: true })).toBeVisible()
+  expect(drawer().getByRole('button', { name: 'conversation', current: true })).toBeVisible()
   expect(drawer().queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(focusCalls).toEqual([])
 })
@@ -1808,7 +1914,7 @@ it('console:mobile remembers only the drawer height independently of the desktop
   setMobile(false)
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
-  expect(screen.getByRole('separator', { name: '调整编排区高度' })).toBeVisible()
+  expect(screen.getByRole('separator', { name: '调整会话列表宽度' })).toBeVisible()
   setMobile(true)
   expect(screen.queryByRole('dialog', { name: '编排详情' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
@@ -1822,7 +1928,7 @@ it.each(['available', 'disabled'])('shares the desktop panel choice across Agent
   const alphaTab = await launch(user, 'Alpha')
   const alphaRoot = { callId: 'root-alpha', mapTitle: 'Alpha 流程', conversationId: 1, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [alphaRoot] } })
-  const separator = () => screen.queryByRole('separator', { name: '调整编排区高度' })
+  const separator = () => screen.queryByRole('separator', { name: '调整执行详情宽度' })
   expect(screen.getByRole('region', { name: '执行详情' })).toBeVisible()
   expect(separator()).toBeVisible()
   await user.click(screen.getByRole('button', { name: '执行详情', expanded: true }))
@@ -1842,9 +1948,9 @@ it.each(['available', 'disabled'])('shares the desktop panel choice across Agent
   const parent = { ...betaRoot, nodes: [{ nodeId: 'nested', status: 'waiting-child', attemptId: 'dispatch:1' }] }
   const child = { callId: 'dispatch:1', parentCallId: 'root-beta', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(beta, { working: false, workflow: { calls: [parent, child] } })
-  expect(screen.queryByRole('region', { name: /会话树|执行详情/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('region', { name: '会话树' })).toBeVisible()
   expect(separator()).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: '会话树', expanded: false }))
+  await user.click(screen.getByRole('button', { name: '执行详情', expanded: false }))
   expect(screen.getByRole('button', { name: 'Map manager 子流程' })).toBeVisible()
   expect(screen.getByRole('heading', { name: 'Beta 流程 · 执行中' })).toBeVisible()
   expect(separator()).toBeVisible()
@@ -1878,16 +1984,17 @@ it.each([true, false])('keeps the root Manager and draft when a child arrives wi
     { nodeId: 'worker', status: 'completed', attemptId: 'dispatch:5', execution: { kind: 'external', agentId: 'pi-worker' } },
   ] }
   emitSnapshot(alpha, { working: false, workflow: { calls: [parent, childCall] } })
-  const treeToggle = screen.getByRole('button', { name: '会话树', expanded })
-  expect(screen.queryByRole('button', { name: '执行详情' })).not.toBeInTheDocument()
-  expect(screen.queryByText(/运行概要/)).not.toBeInTheDocument()
-  if (expanded) await user.click(treeToggle)
-  expect(screen.queryByRole('region', { name: /会话树|执行详情/ })).not.toBeInTheDocument()
+  const treeToggle = screen.getByRole('button', { name: '会话树', expanded: true })
+  expect(screen.getByRole('button', { name: '执行详情', expanded })).toBeVisible()
+  await user.click(treeToggle)
+  expect(screen.queryByRole('region', { name: '会话树' })).not.toBeInTheDocument()
+  expect(Boolean(screen.queryByRole('region', { name: '执行详情' }))).toBe(expanded)
   expect(screen.getByText('根正文')).toBeVisible()
   await user.type(composer, ' edited')
+  if (!expanded) await user.click(toggle)
   await user.click(treeToggle)
   const tree = screen.getByRole('region', { name: '会话树' })
-  const root = within(tree).getByRole('button', { name: '根 conversation' })
+  const root = within(tree).getByRole('button', { name: 'conversation' })
   expect(root).toHaveAttribute('aria-current', 'true')
   expect(root).toHaveTextContent('执行中')
   expect(within(tree).getByRole('button', { name: 'Map manager 子流程' })).toHaveTextContent('执行中')
@@ -1952,7 +2059,7 @@ it('distinguishes same-title Maps and allows a late Manager association without 
   expect(await screen.findByText('正文 3')).toBeVisible()
   expect(screen.getByLabelText('节点 first 待执行')).toBeVisible()
   expect(screen.queryByText('second')).not.toBeInTheDocument()
-  await user.click(tree.getByRole('button', { name: '根 conversation' }))
+  await user.click(tree.getByRole('button', { name: 'conversation' }))
   expect(await screen.findByText('正文 1')).toBeVisible()
   expect(screen.queryByRole('region', { name: '执行详情' })).not.toBeInTheDocument()
   expect(focusCalls).toEqual([2, 3, 1])
@@ -2000,7 +2107,8 @@ it('follows the current attempt through same-title Maps and restores each Manage
   expect(details().queryByRole('button', { name: '返回父 Manager' })).not.toBeInTheDocument()
   await user.type(composer(), 'Root draft')
   await user.click(details().getByText('调用信息'))
-  await user.click(details().getByLabelText('节点 review 已完成'))
+  await user.click(details().getByLabelText('节点 review 已交接'))
+  await user.click(within(details().getByLabelText('节点 review 的详情')).getByText('技术详情'))
   expect(details().getByText(report)).toBeVisible()
   expect(details().getByLabelText('节点 route 的详情')).not.toBeVisible()
   expect(enter()).toBeVisible()
@@ -2011,7 +2119,8 @@ it('follows the current attempt through same-title Maps and restores each Manage
   expect(composer()).toHaveValue('')
   expect(details().getByText('callId')).not.toBeVisible()
   expect(details().getByLabelText('节点 review 的详情')).not.toBeVisible()
-  await user.click(details().getByLabelText('节点 review 已完成'))
+  await user.click(details().getByLabelText('节点 review 已交接'))
+  await user.click(within(details().getByLabelText('节点 review 的详情')).getByText('技术详情'))
   expect(details().getByText('child-review')).toBeVisible()
   expect(details().getByText(report)).toBeVisible()
   await user.type(composer(), 'Child draft')
@@ -2031,11 +2140,11 @@ it('follows the current attempt through same-title Maps and restores each Manage
   expect(details().getByLabelText('节点 review 的详情')).toBeVisible()
   expect(details().getByText('child-review')).toBeVisible()
   expect(composer()).toHaveValue('Child draft')
-  const [, childBranch] = tree.getAllByRole('button', { name: '同名流程 的分支' })
+  const childBranch = tree.getByRole('button', { name: '同名流程 的分支' })
   await user.click(childBranch)
   await user.click(back())
   expect(await screen.findByText('正文 1')).toBeVisible()
-  expect(tree.getByRole('button', { name: '根 conversation' })).toHaveAttribute('aria-current', 'true')
+  expect(tree.getByRole('button', { name: 'conversation' })).toHaveAttribute('aria-current', 'true')
   expect(tree.getByRole('button', { name: '同名流程 的分支', expanded: false })).toBeVisible()
   expect(details().getByText('root')).toBeVisible()
   expect(details().getByText('root-review')).toBeVisible()
@@ -2128,7 +2237,7 @@ it('console:focus switches a Map conversation edge, keeps the root path and read
     messages: [{ entryId: 1, role: 'assistant', text: 'Root cached before focus' }],
     workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   expect(rootEdge).toHaveAttribute('aria-current', 'true')
   expect(childEdge).not.toHaveAttribute('aria-current')
@@ -2140,8 +2249,8 @@ it('console:focus switches a Map conversation edge, keeps the root path and read
   expect(screen.queryByText('Root cached before focus')).not.toBeInTheDocument()
   expect(childEdge).toHaveAttribute('aria-current', 'true')
   expect(rootEdge).not.toHaveAttribute('aria-current')
-  expect(rootEdge).toHaveTextContent('根流程')
-  expect(within(tree).getByText('根流程', { exact: true })).toBeVisible()
+  expect(rootEdge).toHaveTextContent('conversation')
+  expect(rootEdge).not.toHaveTextContent('根流程')
   expect(within(tree).queryByRole('listitem', { name: '节点 child' })).not.toBeInTheDocument()
   expect(screen.getByRole('heading', { name: '子流程 · 执行中' })).toBeVisible()
   expect(screen.queryByRole('heading', { name: '根流程 · 执行中' })).not.toBeInTheDocument()
@@ -2183,7 +2292,7 @@ it('console:focus keeps unfocused conversation phases updating without aborting 
     phases: [{ conversationId: 1, phase: 'generating' as const }, { conversationId: 2, phase: 'waiting' as const }],
     workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   expect(rootEdge).toHaveAttribute('data-phase', 'generating')
   expect(childEdge).toHaveAttribute('data-phase', 'waiting')
@@ -2236,7 +2345,7 @@ it('console:focus is disabled while the Agent is unavailable and abort and relea
   const childCall = { callId: 'child-call', parentCallId: 'root-call', mapTitle: '子流程', conversationId: 2, status: 'active', nodes: [] }
   emitSnapshot(alpha, { working: false, focusedConversationId: 1, workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   emitSnapshot(alpha, { status: 'aborting', working: false, workflow: { calls: [rootCall, childCall] } })
   expect(rootEdge).toBeDisabled()
@@ -2277,7 +2386,7 @@ it('console:focus pending disables the composer and repeated focus stays idempot
     messages: [{ entryId: 1, role: 'assistant', text: 'Root body while focus is pending' }],
     workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   const composer = screen.getByRole('textbox', { name: '消息' })
   await user.type(composer, 'Root draft while switching')
@@ -2317,7 +2426,7 @@ it('console:failed focus keeps the previous conversation body and selection and 
     messages: [{ entryId: 1, role: 'assistant', text: 'Root body before the failed switch' }],
     workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   const composer = screen.getByRole('textbox', { name: '消息' })
   await user.type(composer, 'Root draft kept after failure')
@@ -2358,7 +2467,7 @@ it('console:tree updates keep the selected edge and late frames from the old foc
   emitSnapshot(alpha, { working: false, focusedConversationId: 1,
     messages: [{ entryId: 1, role: 'assistant', text: 'Root body' }], workflow: { calls: [rootCall, childCall] } })
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   await user.click(childEdge)
   expect(await screen.findByText('Child body')).toBeVisible()
@@ -2436,7 +2545,7 @@ it('console:page refresh and SSE reconnect restore the focused conversation of a
     messages: [{ entryId: 21, role: 'assistant', text: 'Child body' }], workflow: calls })
   expect(await screen.findByText('Child body')).toBeVisible()
   const tree = screen.getByRole('region', { name: '会话树' })
-  const rootEdge = within(tree).getByRole('button', { name: '根 conversation' })
+  const rootEdge = within(tree).getByRole('button', { name: 'conversation' })
   const childEdge = within(tree).getByRole('button', { name: 'Map manager 子流程' })
   expect(childEdge).toHaveAttribute('aria-current', 'true')
   expect(rootEdge).not.toHaveAttribute('aria-current')
@@ -2481,17 +2590,21 @@ it.each([['finished', '已结束'], ['cancelled', '已取消']])('keeps the sele
   expect(rows()).toEqual(['节点 worker 已启动', '节点 audit 已启动'])
   const audited = { ...fast, status: 'completed' }
   emitSnapshot(alpha, { working: false, workflow: { calls: [parent, { ...child, nodes: [slow, audited] }] } })
-  expect(rows()).toEqual(['节点 worker 已启动', '节点 audit 已完成'])
+  expect(rows()).toEqual(['节点 worker 已启动', '节点 audit 已交接'])
   emitSnapshot(alpha, { working: false, phases: [{ conversationId: 3, phase: 'tools' }],
     workflow: { calls: [parent, { ...child, status,
+    bindings: [{ id: 'document', path: 'C:\\owned\\result.txt', dockId: 'materials' }],
     outputs: [{ id: 'result', path: 'C:\\owned\\result.txt' }],
     nodes: [{ ...slow, status: 'completed', approved: 'manual', collected: true,
+      files: [{ id: 'source', path: 'C:\\owned\\result.txt' }],
       latestReportBody: '已写入交付文件。', outputs: [{ id: 'draft', path: 'C:\\owned\\draft.txt' }] }, audited] }] } })
-  expect(rows()).toEqual(['节点 worker 已完成', '节点 audit 已完成'])
+  expect(rows()).toEqual(['节点 worker 已交接', '节点 audit 已交接'])
   expect(childCall.getByRole('heading', { name: `子流程 · ${label}` })).toBeVisible()
   expect(worker.getByText('人工批准', { exact: false })).toBeVisible()
   expect(worker.getByText('已收集', { exact: false })).toBeVisible()
   expect(worker.getByText('已写入交付文件。')).toBeVisible()
+  expect(childCall.getByRole('list', { name: '变量绑定' })).toHaveTextContent('document：C:\\owned\\result.txt · Dock：materials')
+  expect(worker.getByRole('list', { name: '派发输入' })).toHaveTextContent('source：C:\\owned\\result.txt')
   expect(worker.getByText('draft：C:\\owned\\draft.txt')).toBeVisible()
   expect(worker.queryByText('result：C:\\owned\\result.txt')).not.toBeInTheDocument()
   expect(childCall.getByText('result：C:\\owned\\result.txt')).toBeVisible()
@@ -2512,20 +2625,23 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
         model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Durable chief] dock · a7f3c2', dock: 'C:\\owned',
+    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Chief · a7f3c2', dock: 'C:\\owned',
       taskId: 'durable-chief-bot', harness: 'pi-durable', taskName: 'Durable chief', dockName: 'dock' })
     if (url === base && init?.method === 'POST') {
       submitted = JSON.parse(String(init.body))
-      return Response.json(alpha, { status: 201 })
+      return Response.json({ ...alpha, name: 'Chief · Review' }, { status: 201 })
     }
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   await pickLaunchOption(user, await screen.findByTestId('task'), 'durable-chief-bot')
   await pickLaunchOption(user, screen.getByTestId('agent-dock'), 'dock')
-  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Durable chief] dock · a7f3c2'))
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Chief · a7f3c2'))
+  await user.type(screen.getByRole('textbox', { name: '快捷标题' }), '  Review  ')
+  expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Chief · Review')
   await user.click(screen.getByTestId('agent-launch-submit'))
-  expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
-  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', dockId: 'dock' })
+  expect(await screen.findByRole('tab', { name: 'Chief · Review', selected: true })).toBeVisible()
+  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', dockId: 'dock',
+    agentNo: 'a7f3c2', quickTitle: 'Review', expectedName: 'Chief · Review' })
 })
 
 it('selects only the pi-durable chief in the shared chief dialog', async () => {

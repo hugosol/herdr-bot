@@ -1,23 +1,42 @@
 {
   "title": "Revise the four fields of an existing Bot",
-  "description": "Prepare one shared baseline, revise each field independently, then save all four fields without changing the target.",
-  "map_input_rule": {
-    "description": "Identify the existing Bot and the requested scope of revision.",
-    "files": [
-      {"id":"request","description":"Existing Bot ID and authorized field changes.","required":true},
-      {"id":"materials","description":"Optional references for the revision.","required":false}
-    ]
+  "description": "Prepare one shared baseline, revise each field independently, then save all four fields without changing the target. Identify the existing Bot and the requested scope of revision.",
+  "variables": [
+    {"id":"request","description":"Existing Bot ID and authorized field changes."},
+    {"id":"materials","description":"Optional references for the revision."},
+    {"id":"baseline"},
+    {"id":"baseline_handoff"},
+    {"id":"when_text"},
+    {"id":"when_handoff"},
+    {"id":"description_text"},
+    {"id":"description_handoff"},
+    {"id":"input_rule_text"},
+    {"id":"input_rule_handoff"},
+    {"id":"saved"},
+    {"id":"handoff"},
+    {"id":"output_rule_text"},
+    {"id":"output_rule_handoff"}
+  ],
+  "inputs": {
+    "request": {
+      "variable": "request",
+      "mode": "file",
+      "required": true
+    },
+    "materials": {
+      "variable": "materials",
+      "mode": "file",
+      "required": false
+    }
   },
+  "outputs": {},
   "nodes": {
     "w1": {
       "title": "Read the existing Bot and prepare the revision baseline",
       "bot_id": "prepare-bot-revision",
-      "input": "Read the current Bot and its target. Record its identity, revision and authorized scope without saving any changes.",
-      "input_rule": [
-        {"id":"request","type":"run","run_file_ref":"request"},
-        {"id":"materials","type":"run","run_file_ref":"materials"}
-      ],
-      "output_rule": [{"id":"baseline"},{"id":"handoff"}],
+      "input_message": "Read the current Bot and its target. Record its identity, revision and authorized scope without saving any changes.",
+      "inputs": {"request": "request","materials": "materials"},
+      "outputs": {"baseline": "baseline","handoff": "baseline_handoff"},
       "blocked_by": [],
       "auto_approved": true,
       "auto_close": false,
@@ -27,9 +46,9 @@
     "w2": {
       "title": "Revise and confirm Bot.when",
       "bot_id": "write-bot-when",
-      "input": "Use the baseline to revise and confirm only the selection guidance.",
-      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"w1","node_output_ref":"baseline"}],
-      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "input_message": "Use the baseline to revise and confirm only the selection guidance.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "when_text","handoff": "when_handoff"},
       "blocked_by": ["w1"],
       "auto_approved": false,
       "auto_close": false,
@@ -39,9 +58,9 @@
     "w3": {
       "title": "Revise and confirm Bot.description",
       "bot_id": "write-bot-plan-guide",
-      "input": "Use the baseline to revise and confirm only the description.",
-      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"w1","node_output_ref":"baseline"}],
-      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "input_message": "Use the baseline to revise and confirm only the description.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "description_text","handoff": "description_handoff"},
       "blocked_by": ["w1"],
       "auto_approved": false,
       "auto_close": false,
@@ -51,9 +70,9 @@
     "w4": {
       "title": "Revise and confirm Bot.input_rule",
       "bot_id": "write-bot-node-guide",
-      "input": "Use the baseline to revise and confirm only the input summary.",
-      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"w1","node_output_ref":"baseline"}],
-      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "input_message": "Use the baseline to revise and confirm only the input summary.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "input_rule_text","handoff": "input_rule_handoff"},
       "blocked_by": ["w1"],
       "auto_approved": false,
       "auto_close": false,
@@ -63,19 +82,9 @@
     "w5": {
       "title": "Save the four confirmed revisions together",
       "bot_id": "replace-text",
-      "input": "Use the baseline for the Bot revision and each handoff to confirm its text. Change only the four authorized fields.",
-      "input_rule": [
-        {"id":"baseline","type":"node","source_node_ref":"w1","node_output_ref":"baseline"},
-        {"id":"when_text","type":"node","source_node_ref":"w2","node_output_ref":"text"},
-        {"id":"when_handoff","type":"node","source_node_ref":"w2","node_output_ref":"handoff"},
-        {"id":"description_text","type":"node","source_node_ref":"w3","node_output_ref":"text"},
-        {"id":"description_handoff","type":"node","source_node_ref":"w3","node_output_ref":"handoff"},
-        {"id":"input_rule_text","type":"node","source_node_ref":"w4","node_output_ref":"text"},
-        {"id":"input_rule_handoff","type":"node","source_node_ref":"w4","node_output_ref":"handoff"},
-        {"id":"output_rule_text","type":"node","source_node_ref":"w6","node_output_ref":"text"},
-        {"id":"output_rule_handoff","type":"node","source_node_ref":"w6","node_output_ref":"handoff"}
-      ],
-      "output_rule": [{"id":"saved"},{"id":"handoff"}],
+      "input_message": "Use the baseline for the Bot revision and each handoff to confirm its text. Change only the four authorized fields.",
+      "inputs": {"baseline": "baseline","when_text": "when_text","when_handoff": "when_handoff","description_text": "description_text","description_handoff": "description_handoff","input_rule_text": "input_rule_text","input_rule_handoff": "input_rule_handoff","output_rule_text": "output_rule_text","output_rule_handoff": "output_rule_handoff"},
+      "outputs": {"saved": "saved","handoff": "handoff"},
       "blocked_by": ["w2","w3","w4","w6"],
       "auto_approved": true,
       "auto_close": false,
@@ -85,9 +94,9 @@
     "w6": {
       "title": "Revise and confirm Bot.output_rule",
       "bot_id": "write-bot-output-rule",
-      "input": "Use the baseline to revise and confirm only the output summary.",
-      "input_rule": [{"id":"baseline","type":"node","source_node_ref":"w1","node_output_ref":"baseline"}],
-      "output_rule": [{"id":"text"},{"id":"handoff"}],
+      "input_message": "Use the baseline to revise and confirm only the output summary.",
+      "inputs": {"baseline": "baseline"},
+      "outputs": {"text": "output_rule_text","handoff": "output_rule_handoff"},
       "blocked_by": ["w1"],
       "auto_approved": false,
       "auto_close": false,

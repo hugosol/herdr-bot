@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import { emptyTaskCatalog } from '../support/taskCatalog'
 
 /** 一个只提供客户端真正用到的成员的 JSON 答复。 */
 function jsonResponse(status: number, body: unknown): Response {
@@ -32,7 +33,8 @@ function mockDockFetch(
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
-    if (url === '/api/agents/console' && method === 'GET') return jsonResponse(200, { agents: [] })
+    const catalog = emptyTaskCatalog(input, init)
+    if (catalog) return catalog
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
     return reply(url, method, body)
@@ -55,7 +57,7 @@ describe('文件列表：Dock 登记', () => {
     const { calls } = mockDockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, {
-          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\beta' }],
+          docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }, { id: 'test/beta', path: 'D:\\projects\\local-checkout' }],
         })
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -71,7 +73,8 @@ describe('文件列表：Dock 登记', () => {
     expect(within(list).getAllByTestId('dock-item')).toHaveLength(2)
     expect(within(list).getByText('alpha')).toBeVisible()
     expect(within(list).getByText('beta')).toBeVisible()
-    // 浏览入口只显示末级目录名；完整路径保留在无障碍名称中。
+    expect(within(list).getByText('test/beta')).toBeVisible()
+    expect(within(list).getByText('D:\\projects\\local-checkout')).toBeVisible()
     const row = within(list).getByRole('button', { name: '浏览 C:\\work\\alpha' })
     expect(row).toHaveTextContent('alpha')
     expect(within(list).queryByRole('button', { name: '浏览' })).toBeNull()

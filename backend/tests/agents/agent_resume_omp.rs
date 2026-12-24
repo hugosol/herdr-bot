@@ -15,7 +15,7 @@ fn setup(root: &TempDir, herdr: &HerdrFixture, file: Option<&Path>) -> pi_argona
     config.tasks.metadata_file = root.path().join("options.toml");
     let integration = root.path().join("required-omp-integration.ts");
     std::fs::write(&integration,"throw new Error('validation must not execute extensions')").unwrap();
-    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[harnesses]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-connect-bot'\nlabel = 'Required connection'\nharness = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
+    std::fs::write(&config.tasks.metadata_file,format!("skills = []\n[[harnesses]]\nid = 'omp'\nlabel = 'OMP'\n[[models]]\nid = 'default'\nlabel = 'Default'\n[[models]]\nid = 'task-model'\nlabel = 'Task Model'\nprovider_model = 'task-provider/task-model'\nthinking = {{ omp = ['high'] }}\n[[extensions]]\nid = 'omp-connect-argo'\nlabel = 'Required connection'\nharness = 'omp'\nkind = 'fixed'\nentrypoint = '{}'\n",integration.display())).unwrap();
     common::seed_history(&config.data_directory, json!({"version":1,
         "agents":[{"agentId":"omp-history-agent","firstRecordedAt":1}],
         "sessions":[{"agentId":"omp-history-agent","sessionId":"omp-old-3b9f-exact","sessionName":"Old OMP","harness":"omp","cwd":root.path(),"sessionFile":file,"firstRecordedAt":1}]

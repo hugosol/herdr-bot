@@ -45,9 +45,9 @@ test('Maps list newest modifications first with filename ties and refresh after 
   const newer = new Date('2026-01-02T00:00:00Z')
   const newest = new Date('2026-01-03T00:00:00Z')
   const originals = new Map([
-    ['zeta.json', '{"title":"zeta","description":"","nodes":{}}\n'],
-    ['alpha.json', '{"title":"alpha","description":"","nodes":{}}\n'],
-    ['beta.JSON', '{"title":"beta","description":"","nodes":{}}\n'],
+    ['zeta.json', '{"title":"zeta","description":"","variables":[],"nodes":{}}\n'],
+    ['alpha.json', '{"title":"alpha","description":"","variables":[],"nodes":{}}\n'],
+    ['beta.JSON', '{"title":"beta","description":"","variables":[],"nodes":{}}\n'],
   ])
   for (const [name, bytes] of originals) {
     const file = path.join(maps, name)
@@ -76,11 +76,11 @@ test('Map titles display and filter independently of filenames with duplicate se
   fs.mkdirSync(maps, { recursive: true })
   const modified = new Date('2026-01-01T00:00:00Z')
   const originals = new Map([
-    ['first.json', JSON.stringify({ title: 'Shared itinerary', description: 'First file identity', nodes: {} })],
-    ['second.json', JSON.stringify({ title: 'Shared itinerary', description: 'Second file identity', nodes: {} })],
-    ['empty.json', JSON.stringify({ title: '', description: '', nodes: {} })],
-    ['whitespace.json', JSON.stringify({ title: ' \t\n ', description: '', nodes: {} })],
-    ['invalid.json', '{"title":"Must not display invalid title","description":"","nodes":[] }'],
+    ['first.json', JSON.stringify({ title: 'Shared itinerary', description: 'First file identity', variables: [], nodes: {} })],
+    ['second.json', JSON.stringify({ title: 'Shared itinerary', description: 'Second file identity', variables: [], nodes: {} })],
+    ['empty.json', JSON.stringify({ title: '', description: '', variables: [], nodes: {} })],
+    ['whitespace.json', JSON.stringify({ title: ' \t\n ', description: '', variables: [], nodes: {} })],
+    ['invalid.json', '{"title":"Must not display invalid title","description":"","variables":[],"nodes":[] }'],
   ])
   for (const [name, bytes] of originals) {
     const file = path.join(maps, name)
@@ -119,7 +119,7 @@ test('Map titles display and filter independently of filenames with duplicate se
   await second.click()
   await expect(preview).toContainText('Second file identity')
 
-  const updated = JSON.stringify({ title: 'Updated itinerary', description: 'Second file identity', nodes: {} })
+  const updated = JSON.stringify({ title: 'Updated itinerary', description: 'Second file identity', variables: [], nodes: {} })
   fs.writeFileSync(path.join(maps, 'second.json'), updated)
   fs.utimesSync(path.join(maps, 'second.json'), modified, modified)
   await page.getByRole('button', { name: '刷新全部', exact: true }).click()

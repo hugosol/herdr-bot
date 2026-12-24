@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { observeNativeWorkflow, projectConversationPhase } from './native-projection.mjs';
+import { nativeDelegationPlan, observeNativeWorkflow, projectConversationPhase, reviewedDelegationPlan } from './native-projection.mjs';
 
 async function project(snapshot, pending = []) {
   const delivered = Promise.withResolvers();
@@ -147,7 +147,11 @@ test('same-named invocations display their own frozen nodes and approval output 
   const second = invocation('second', 3, definition('replacement', 'after'));
   first.definition.nodes.original.target = { title: 'Original review' };
   second.definition.nodes.replacement.target = { title: 'Updated review' };
+  first.definition.nodes.original.request = 'Review the original\n  Keep annotations.';
+  second.definition.nodes.replacement.request = 'Check the revision.';
+  first.bindings = [{ id: 'working_doc', path: '/work/input.txt' }];
   first.nodes.original = {
+    files: [{ id: 'source', path: '/work/input.txt' }],
     attemptId: 'dispatch-first', execution: { kind: 'external', agentId: 'pi-leaf' },
     approved: null, decision: 'pending', collected: false, outputs: [{ id: 'before', path: '/work/before.txt' }],
   };
@@ -162,8 +166,13 @@ test('same-named invocations display their own frozen nodes and approval output 
   ]);
   assert.equal(frame.calls[0].nodes[0].status, 'launched');
   assert.equal(frame.calls[0].nodes[0].title, 'Original review');
+  assert.deepEqual(frame.calls[0].bindings, first.bindings);
+  assert.deepEqual(frame.calls[0].nodes[0].files, first.nodes.original.files);
+  assert.deepEqual(frame.calls[0].outputs, []);
   assert.equal(frame.calls[1].nodes[0].status, 'pending');
   assert.equal(frame.calls[1].nodes[0].title, 'Updated review');
+  assert.equal(frame.calls[0].nodes[0].request, 'Review the original\n  Keep annotations.');
+  assert.equal(frame.calls[1].nodes[0].request, 'Check the revision.');
   assert.equal(frame.confirmations[0].message, 'Map：shared.json (first)\n节点：original\n输出：before: /work/before.txt');
 });
 
@@ -200,13 +209,78 @@ test('projects each dispatched node execution as a fact, including launches with
   assert.deepEqual(received.calls[0].nodes[4], { nodeId: 'idle', status: 'pending' });
 });
 
-test('chief Task and Map approvals show their business previews before launch', { timeout: 1000 }, async () => {
-  const inputs = [{ id: 'clone_request', required: true,
-    schema: { type: 'object', properties: { github_url: { type: 'string' } }, required: ['github_url'], additionalProperties: false } }];
-  const parameters = { clone_request: { github_url: 'https://github.com/example/repo' } };
+test('serialized chief previews restore public delegation inputs without a second Map form', async () => {
+  const title = '确认 Bot 委派启动';
+  const message = 'Original technical preview\n{"not":"the source of display fields"}';
+  const common = { dockId: 'work', dockSource: 'chief', cwd: '/work', userInput: 'Quoted "brief"\n  ', materials: [], outputRule: [] };
+  const task = { ...common, kind: 'task', botId: 'analyst', botName: 'Analyst', taskId: 'worker', taskName: 'Worker', files: [] };
+  const map = { ...common, kind: 'map', botId: 'builder', botName: 'Builder', mapName: 'Assembly', mapFile: 'build.json',
+    managerTaskId: 'manager', managerTaskName: 'Coordinator', managerSource: 'default',
+    materials: [{ id: 'policy', dockId: 'docs', path: 'rules.txt' }], outputRule: [{ id: 'package' }] };
+  const parameters = { brief: '' };
+  const files = [{ id: 'policy', dockId: 'docs', path: '/docs/rules.txt' }];
+  const inputs = [
+    { id: 'brief', mode: 'text', required: true, description: 'Brief' },
+    { id: 'policy', mode: 'file', required: false },
+    { id: 'missing', mode: 'file', required: true },
+    { id: 'optional', mode: 'text', required: false },
+  ];
+  const definition = {
+    inputs, inputBindings: { brief: 'source', policy: 'rules', missing: 'other', optional: 'empty' },
+    variables: [{ id: 'source', default: { text: 'Overridden' } }, { id: 'empty', default: { text: '' } },
+      { id: 'other' }, { id: 'rules', default: { path: 'fallback.txt', dock_id: 'fallback' } },
+      { id: 'private', default: { text: 'Never expose internal variables' } }],
+  };
+  const taskPlan = nativeDelegationPlan({ kind: 'task', title, message, delegation: task });
+  const mapPlan = nativeDelegationPlan({ kind: 'map', title, message, delegation: { ...map }, definition, files, parameters,
+    instructions: 'Never expose the manager prompt' });
+  // Only these fields survive the external workflow's prepareChiefDelegation.
+  const pending = JSON.parse(JSON.stringify([
+    { id: 'task', taskId: 1, tool: 'chief_delegate', status: 'pending', plan: { kind: 'task', title, message: taskPlan.message } },
+    { id: 'map', taskId: 2, tool: 'chief_delegate', status: 'pending', plan: { kind: 'map', title, message: mapPlan.message,
+      inputs: mapPlan.definition.inputs, parameters: mapPlan.parameters } },
+  ]));
+  const frame = await project({ calls: {}, roles: {}, approvals: { task: pending[0], map: pending[1] } }, pending);
+  assert.deepEqual(frame.confirmations, [
+    { confirmationId: 'task', expiresAt: null, replaySafe: true, title, message, delegation: task },
+    { confirmationId: 'map', expiresAt: null, replaySafe: true, title, message,
+      delegation: { ...map, files, parameters, inputs: [
+        { ...inputs[0], default: { text: 'Overridden' } }, { ...inputs[1], default: { path: 'fallback.txt', dockId: 'fallback' } },
+        inputs[2], { ...inputs[3], default: { text: '' } },
+      ] } },
+  ]);
+});
+
+test('review results show adopted Map inputs and Task options without exposing private source definitions', () => {
+  const files = [{ id: 'brief', path: '/operator/edited.txt' }];
+  const map = reviewedDelegationPlan({ kind: 'map', instructions: 'Private manager prompt', parameters: { topic: '' }, files,
+    delegation: { mapFile: 'build.json', managerTaskId: 'chosen', userInput: '', materials: [{ path: 'proposal.txt' }] } });
+  assert.deepEqual(map.adopted, { mapFile: 'build.json', managerTaskId: 'chosen', userInput: '', files, parameters: { topic: '' } });
+  const task = reviewedDelegationPlan({ kind: 'task', delegation: { taskId: 'worker', model: 'provider/new', suite: null,
+    skill: 'inspect', skillArgs: 'edited', files, outputRule: [{ id: 'edited' }], expectedTask: { prompt: 'Private Task prompt' } } });
+  assert.deepEqual(task.adopted, { taskId: 'worker', model: 'provider/new', suite: null, skill: 'inspect', skillArgs: 'edited',
+    files, outputRule: [{ id: 'edited' }] });
+});
+
+test('chief Manager names follow the approved invocation, not its Task, siblings or a changed Map target', async () => {
+  const calls = {}, approvals = {};
+  for (const [taskId, mapName, mapFile] of [[1, '设计评审', 'shared.json'], [2, '发布检查', 'shared.json'], [3, '原调用', 'old.json']]) {
+    const id = 'chief:' + taskId;
+    calls[id] = invocation(id, taskId + 1, definition('review', 'report'));
+    const { message } = nativeDelegationPlan({ kind: 'map', message: 'preview', definition: { variables: [], inputs: [] },
+      delegation: { kind: 'map', managerTaskName: 'Manager Task', mapFile, mapName } });
+    approvals['approval:' + taskId] = { tool: 'chief_delegate', status: 'approved', taskId, plan: { kind: 'map', message } };
+  }
+  const frame = await project({ calls, roles: {}, approvals });
+  assert.deepEqual(frame.calls.map(call => call.mapName ?? call.mapTitle), ['设计评审', '发布检查', 'shared.json']);
+});
+
+test('legacy chief Task and Map approvals still show their business previews before launch', { timeout: 1000 }, async () => {
+  const inputs = [{ id: 'github_url', mode: 'text', required: true, description: 'GitHub URL' }];
+  const parameters = { github_url: 'https://github.com/example/repo' };
   const mapPlan = {
     kind: 'map', title: '确认 Bot 委派启动', message: 'Bot：Builder\nMap：Assembly\n管理者 Task：Coordinator',
-    inputs, parameters,
+    inputs: [...inputs, { id: 'policy', mode: 'file', required: false }], parameters,
   };
   const approvals = {
     'approval-task': {

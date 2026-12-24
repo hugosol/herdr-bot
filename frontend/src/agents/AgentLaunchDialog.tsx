@@ -12,7 +12,7 @@ import {
   type NativeSessionRecord,
   type NativeRecordSelector,
 } from '../controllers/agentController'
-import { LaunchStages } from './LaunchStages'
+import { isAdmitted, LaunchStages } from './LaunchStages'
 import { listBots } from '../controllers/botController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
@@ -22,30 +22,10 @@ import { fetchDocks, type DockRegistration } from '../controllers/dockController
 import { NierButton } from '../app/NierButton'
 import { useGroupRefresh } from '../app/entityGroups'
 import { AgentComposer, AgentPrompt, agentTaskSelection } from './AgentLaunchFields'
+import { DelegationActions, type DelegationReview } from './DelegationReview'
 import { LaunchPicker, rememberLaunch } from './LaunchPicker'
+import { TaskDelegationFields, handoffIssue, originalHandoff } from './TaskDelegationFields'
 import { useAgentFieldHighlight } from './useAgentFieldHighlight'
-
-const LAUNCH_STAGES = {
-  starting: { label: '正在启动', step: 1 },
-  initializing: { label: '正在初始化输入', step: 2 },
-  submitting: { label: '正在提交初始指示', step: 3 },
-}
-
-function LaunchProgress({ launch }: { launch: AgentLaunch | null }) {
-  const stage = launch?.stage
-  if (stage === 'failed') return null
-  const complete = stage === 'succeeded'
-  const { label, step } = stage === undefined ? { label: '正在提交发起请求', step: undefined }
-    : complete
-      ? { label: launch?.inputSubmitted ? '发起成功，初始指示已提交' : '发起成功，无需发送初始指示', step: 4 }
-      : LAUNCH_STAGES[stage]
-  return (
-    <div className="agent-stage" data-kind={complete ? 'success' : 'pending'}>
-      <span role="status" data-testid={complete ? 'agent-launch-success' : 'agent-launch-stage'}>{label}</span>
-      <progress aria-label="发起进度" aria-valuetext={label} value={step} max={4} />
-    </div>
-  )
-}
 
 const FAILURE_STAGE_LABELS: Record<string, string> = {
   tab: '准备终端',
@@ -71,7 +51,7 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
     case 'start':
       return (launch.harnessStartOutcome === 'not_started'
         ? '请检查宿主配置与终端状态。'
-        : launch.agentId ? '请在原生终端继续。' : '请先检查终端和 connect-bot 扩展，避免重复启动。') +
+        : isAdmitted(launch) ? '请在原生终端继续。' : '请先检查终端和 connect-argo 扩展，避免重复启动。') +
         '初始指示尚未提交；不会自动重发。'
     case 'submit':
       if (launch.inputOutcome === 'rejected') return '接收端已拒绝初始指示，不会自动重发。'
@@ -82,26 +62,45 @@ function failureOutcomeText(launch: AgentLaunch): string | null {
   return '本次发起没有完成；不会自动重试。'
 }
 
-/**
- * 从 Dock、Task 或历史会话发起 Agent 的共享弹窗；选择只影响本次启动。
- *
- * 后端提供真实命名上下文；快捷标题只替换显示编号，不修改 Task。确认后页面轮询同一次发起：只有后端确认目标
- * 就绪且有内容的初始指示提交成功，才显示“发起成功，初始指示已提交”；无初始内容则显示等待用户输入。
- * 成功与失败都留在弹窗里，由用户关闭，
- * 不自动切换会话列表。
- */
-export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '', useTaskDefaultDock = false, consoleOnly = false, retro, rerun, onClose, onConsoleLaunched }: { useTaskDefaultDock?: boolean; consoleOnly?: boolean; onConsoleLaunched?: (agent: ConsoleAgent) => void; chief?: boolean; dock?: string; initialTaskId?: string; retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }; rerun?: NativeSessionRecord; onClose: () => void }) {
+type ManualLaunch = {
+  useTaskDefaultDock?: boolean
+  consoleOnly?: boolean
+  onConsoleLaunched?: (agent: ConsoleAgent) => void
+  chief?: boolean
+  retro?: { selector: NativeRecordSelector; cwd: string | null; sessionFile?: string }
+  rerun?: NativeSessionRecord
+}
+
+type LaunchProps = {
+  dock?: string
+  initialTaskId?: string
+  active?: boolean
+  onClose: () => void
+} & (ManualLaunch & { review?: never } | { review: DelegationReview<'task'> } & { [K in keyof ManualLaunch]?: never })
+
+const taskFields = ['name', 'harness', 'taskType', 'prompt', 'model', 'thinking', 'skill', 'suite'] as const
+
+export function AgentLaunchDialog({
+  chief = false, dock: initialDock = chief ? 'default/bot-playground' : '', initialTaskId = chief ? 'durable-chief-bot' : '',
+  useTaskDefaultDock = false, consoleOnly = false, retro, rerun, onClose, onConsoleLaunched, review, active = true,
+}: LaunchProps) {
+  const original = review?.delegation
+  const reviewing = original !== undefined
   const allowConsole = onConsoleLaunched !== undefined && !retro && !rerun
   const history = rerun?.launchOptions
-  const startingTaskId = rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? ''
+  const startingTaskId = original?.taskId ?? (rerun === undefined ? initialTaskId : rerun.sourceTaskId ?? '')
   const retroSelector = retro?.selector ?? history?.retro ?? undefined
   const initialCwd = retro?.cwd
   const groupRevision = useGroupRefresh()
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [taskChoice, setTaskId] = useState<string | null>(rerun === undefined && startingTaskId === '' ? null
     : rerun !== undefined && history === undefined ? '' : startingTaskId)
-  const taskId = taskChoice ?? ''
-  const [dock, setDock] = useState(history?.dockId ?? initialDock)
+  const taskId = original?.taskId ?? taskChoice ?? ''
+  const [dock, setDock] = useState(original?.dockId ?? history?.dockId ?? initialDock)
+  const [handoff, setHandoff] = useState(() => originalHandoff(original))
+  const lastTask = useRef<Task | undefined>(undefined)
+  const [taskChanged, setTaskChanged] = useState(false)
+  const [taskRevision, setTaskRevision] = useState(0)
   // Capture sources before the first available Task and its defaults are auto-selected.
   const [prefilled, setPrefilled] = useState(() => ({
     dock: Boolean(dock || initialCwd || (useTaskDefaultDock && taskId)),
@@ -124,8 +123,8 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   })
   const [notice, setNotice] = useState<string | null>(null)
   const [skillArgs, setSkillArgs] = useState(history?.skillArgs ?? '')
-  const [input, setInput] = useState(history?.input ?? '')
-  const [sendInitialMessage, setSendInitialMessage] = useState(history?.sendInitialMessage !== false)
+  const [input, setInput] = useState(original?.userInput ?? history?.input ?? '')
+  const [sendInitialMessage, setSendInitialMessage] = useState(reviewing || history?.sendInitialMessage !== false)
   const dockInitialized = useRef(rerun !== undefined)
   const [title, setTitle] = useState(history?.quickTitle ?? '')
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -133,7 +132,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const [previewing, setPreviewing] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewRevision, setPreviewRevision] = useState(0)
-  const [submitting, setSubmitting] = useState(false)
+  const [submittedHarness, setSubmittedHarness] = useState<TaskSelection['harness']>()
   const [launch, setLaunch] = useState<AgentLaunch | null>(null)
   const [requestError, setRequestError] = useState<string | null>(null)
   const [observationError, setObservationError] = useState<string | null>(null)
@@ -141,18 +140,20 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const dialog = useRef<HTMLDialogElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const fields = useRef<HTMLDivElement>(null)
-  useAgentFieldHighlight(fields)
+  useAgentFieldHighlight(fields, active)
 
   useLayoutEffect(() => {
+    if (!active) return
     const element = dialog.current!
     // Start on a non-editable region instead of invoking the mobile keyboard.
     element.querySelector('h2')!.setAttribute('autofocus', '')
     element.showModal()
     // Close before React removes the dialog so the browser restores its opener.
     return () => element.close()
-  }, [])
+  }, [active])
 
   useEffect(() => {
+    if (!active) return
     const viewport = window.visualViewport
     const element = dialog.current!
     if (!viewport) return
@@ -172,23 +173,37 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       viewport.removeEventListener('resize', fitKeyboard)
       viewport.removeEventListener('scroll', fitKeyboard)
     }
-  }, [])
+  }, [active])
 
-  // Long failures must start at the explanation, not at the end of the diagnostic.
   useEffect(() => {
-    const panel = body.current
-    if (!panel || !(launch || requestError || observationError || loadError || previewError)) return
-    const alert = panel.querySelector('[role="alert"]')
-    if (alert) alert.scrollIntoView?.({ block: 'start' })
-    else panel.scrollTop = panel.scrollHeight
-  }, [launch?.stage, requestError, observationError, loadError, previewError])
+    if (review?.error?.includes('变化')) setTaskRevision(revision => revision + 1)
+  }, [review?.error])
 
-  // 弹窗打开时读取后端共享 Task；没有 Task 时明确说明，而不是让确认按钮假装可用。
   useEffect(() => {
+    if (!active) return
     let cancelled = false
-    void Promise.all([fetchTasks(), listBots()]).then(([result, catalog]) => {
+    if (reviewing) {
+      setTasks(null)
+      setLoadError(null)
+    }
+    void Promise.all([fetchTasks(), reviewing ? null : listBots()]).then(([result, catalog]) => {
       if (cancelled) return
       if (result.kind === 'ok') {
+        setOptions(result.options)
+        if (!catalog) {
+          const task = result.tasks.find(task => task.id === startingTaskId)
+          if (!task || task.taskType !== 'normal' || (task.harness !== 'pi' && task.harness !== 'omp')) {
+            setTasks([])
+            setLoadError(task ? '只能委派 Pi 或 OMP 的普通 Task。'
+              : missingTaskReason(result, startingTaskId) ?? `委派的 Task「${startingTaskId}」不存在。`)
+            return
+          }
+          const previous = lastTask.current
+          if (previous && taskFields.some(field => previous[field] !== task[field])) setTaskChanged(true)
+          lastTask.current = task
+          setTasks([task])
+          return
+        }
         const botsByTask = indexBotsByTask(catalog.bots)
         const available = result.tasks.filter(task =>
           (chief
@@ -197,7 +212,6 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
           (chief || isTaskVisible(botsByTask.get(task.id))),
         )
         setTasks(available)
-        setOptions(result.options)
         setTaskId(current => {
           if (current === null) return available[0]?.id ?? null
           return available.some(task => task.id === current) ? current : ''
@@ -220,9 +234,10 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
     return () => {
       cancelled = true
     }
-  }, [groupRevision, chief, consoleOnly, allowConsole, startingTaskId])
+  }, [active, groupRevision, chief, consoleOnly, allowConsole, startingTaskId, reviewing, taskRevision])
 
   useEffect(() => {
+    if (!active) return
     let cancelled = false
     setDocks(null)
     setDockError(null)
@@ -234,7 +249,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       else setDockError(result.kind === 'rejected' ? result.message : '无法读取已登记 Dock：请求没有得到可用响应。')
     })
     return () => { cancelled = true }
-  }, [groupRevision])
+  }, [active, groupRevision])
 
   useEffect(() => {
     if (dockInitialized.current || docks === null || (useTaskDefaultDock && (tasks === null || taskChoice === null))) return
@@ -256,7 +271,8 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const harness = selection?.harness
   const durable = harness === 'pi-durable'
   const suite = selection?.suite ?? null
-  const validDock = docks?.some(entry => entry.id === dock) ?? false
+  const selectedDock = docks?.find(entry => entry.id === dock)
+  const validDock = selectedDock !== undefined
   const dockUnavailable = docks !== null && dock !== '' && !validDock
   const harnessIssue = harness !== undefined && options !== null && !options.harnesses.includes(harness)
   const compatibility = selection && options ? modelCompatibility(selection, options) : null
@@ -265,6 +281,18 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const suiteState = selection && options ? suiteCompatibility(selection, options) : null
   const suiteIssue = suiteState?.issue ?? null
   const compatible = compatibility !== null && !harnessIssue && !modelIssue && !skillIssue && suiteIssue === null
+
+  const submitting = submittedHarness !== undefined && launch === null
+  const panelHarness = submittedHarness === 'pi-durable' ? undefined : submittedHarness
+
+  // Long failures must start at the explanation, not at the end of the diagnostic.
+  useEffect(() => {
+    const panel = body.current
+    if (!panel || !(panelHarness || requestError || observationError || loadError || previewError)) return
+    const alert = panel.querySelector('[role="alert"]')
+    if (alert) alert.scrollIntoView?.({ block: 'start' })
+    else panel.scrollTop = panel.scrollHeight
+  }, [panelHarness, launch?.stage, requestError, observationError, loadError, previewError])
 
   useEffect(() => setNotice(null), [taskId])
 
@@ -278,7 +306,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
     const sequence = ++previewSequence.current
     setPreview(null)
     setPreviewError(null)
-    if (!validDock || harness === undefined || !compatible) {
+    if (reviewing || !validDock || harness === undefined || !compatible) {
       setPreviewing(false)
       return
     }
@@ -298,7 +326,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       }
     })
     return () => { previewSequence.current++ }
-  }, [dock, taskId, validDock, selectedTask, harness, suite, compatible, previewRevision])
+  }, [reviewing, dock, taskId, validDock, selectedTask, harness, suite, compatible, previewRevision])
 
   function changeSelection(patch: Partial<TaskSelection>) {
     if (!selection) return
@@ -344,7 +372,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   }, [launch])
 
   const quickTitle = title.trim() || undefined
-  const prefix = preview ? `[${preview.taskName}] ${preview.dockName} · ` : ''
+  const prefix = preview ? preview.name.slice(0, -preview.agentNo.length) : ''
   const suffix = quickTitle ?? preview?.agentNo ?? ''
   const name = prefix + suffix
   const validName = !/[\r\n]/.test(name)
@@ -354,16 +382,37 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   const failureOutcome = launch?.stage === 'failed' ? failureOutcomeText(launch) : null
   const running = launch !== null && launch.stage !== 'succeeded' && launch.stage !== 'failed'
   const finished = launch !== null && !running && !placementFailed
-  const disabled = submitting || running || finished
-  const canSubmit = validDock && compatible && preview !== null && validName && !previewing && !disabled
+  const disabled = submitting || running || finished || !!review?.busy
+  const issue = reviewing ? handoffIssue(handoff) : null
+  const modified = original && selectedTask && selection && (
+    original.dockId !== dock || original.userInput !== input || !!quickTitle || !!skillArgs ||
+    selectedTask.harness !== selection.harness || selectedTask.model !== selection.model ||
+    selectedTask.thinking !== selection.thinking || selectedTask.skill !== selection.skill ||
+    (selectedTask.suite ?? null) !== suite || original.files.length !== handoff.files.length ||
+    handoff.files.some(({ id, path }, index) => original.files[index].id !== id || original.files[index].path !== path) ||
+    original.outputRule.length !== handoff.outputs.length || handoff.outputs.some(({ id }, index) => original.outputRule[index].id !== id)
+  )
+  const canSubmit = active && validDock && compatible && validName && !disabled && (reviewing
+    ? !!input.trim() && !issue
+    : preview !== null && !previewing)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!canSubmit || preview === null || selection === undefined) return
+    if (!canSubmit || !selection || !selectedTask) return
+    if (review) {
+      review.onApprove({
+        kind: 'task', taskId, expectedTask: selectedTask, dock, userInput: input, quickTitle: quickTitle ?? '',
+        ...selection, skillArgs,
+        fileInputs: handoff.files.map(({ id, path }) => ({ id, path })),
+        outputRule: handoff.outputs.map(({ id }) => ({ id })),
+      })
+      return
+    }
+    if (!preview) return
 
     body.current?.focus({ preventScroll: true })
     setLaunch(null)
-    setSubmitting(true)
+    setSubmittedHarness(selection.harness)
     setRequestError(null)
     setObservationError(null)
     const initialMessage = sendInitialMessage ? { input } : { input: '', sendInitialMessage: false }
@@ -376,7 +425,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       if (result.kind === 'ok' && !result.value.initialInputFailure) rememberLaunch(preview.taskId, dock)
       // A dismissed launch continues on the server; its reply must not close a newer dialog.
       if (!dialog.current) return
-      setSubmitting(false)
+      setSubmittedHarness(undefined)
       if (result.kind === 'ok') {
         onConsoleLaunched(result.value)
         onClose()
@@ -401,10 +450,10 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
       prompt: override.prompt,
       retro: retroSelector,
     })
-    setSubmitting(false)
     if (result.kind === 'ok') {
       setLaunch(result.value)
     } else {
+      setSubmittedHarness(undefined)
       setRequestError(
         result.kind === 'rejected'
           ? result.message
@@ -416,38 +465,55 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
     }
   }
 
+  const reviewTitle = original && `确认委派 · ${original.botName}`
+  const titleField = <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
+    value={title} placeholder="快捷标题（可选）" disabled={disabled}
+    onChange={event => setTitle(event.target.value)} onBlur={() => setTitle(title.trim())}
+    onKeyDown={event => {
+      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        event.currentTarget.blur()
+      }
+    }} />
+
   return createPortal(
     <dialog
       ref={dialog}
       className="dock-modal--native agent-modal"
-      data-testid="agent-launch-dialog"
-      aria-label={dock ? `从 ${dock} 发起 Agent` : '发起 Agent'}
-      closedby="none"
-      onCancel={event => event.preventDefault()}
+      data-testid={active ? 'agent-launch-dialog' : undefined}
+      aria-label={reviewTitle ?? (dock ? `从 ${dock} 发起 Agent` : '发起 Agent')}
+      closedby={review ? undefined : 'none'}
+      onCancel={event => {
+        event.preventDefault()
+        if (event.target === event.currentTarget && review && !review.busy) review.onDismiss()
+      }}
     >
       <form className="dock-dialog nier-sheet nier-form nier-dialog agent-dialog" onSubmit={event => void submit(event)}>
         <header className="dock-dialog__title">
-          <h2 className="agent-name-preview" tabIndex={-1} data-testid="agent-name-preview" aria-live="polite"
+          {review ? <>
+            <h2 className="agent-name-preview" tabIndex={-1}>{reviewTitle}</h2>
+            <NierButton type="button" className="dock-dialog__cancel" disabled={review.busy} onClick={onClose}>关闭</NierButton>
+          </> : <h2 className="agent-name-preview" tabIndex={-1} data-testid="agent-name-preview" aria-live="polite"
             data-state={previewing ? 'loading' : preview === null ? 'unavailable' : 'ready'}>
-            {preview ? <>{prefix}<span className="nier-title-readable">{suffix}</span></>
+            {preview ? name
               : previewing ? '正在生成名称……'
               : previewError ? '名称暂不可用'
               : dockUnavailable || (selection && !compatible) ? '请先修正本次选择'
               : !taskId ? '选择 Task 后显示' : '选择 Dock 后显示'}
-          </h2>
-          <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
-            value={title} placeholder={preview?.agentNo ?? '快捷标题（可选）'} disabled={disabled}
-            onChange={event => setTitle(event.target.value)} onBlur={() => setTitle(title.trim())}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                event.currentTarget.blur()
-              }
-            }} />
-          <span className="agent-title-hint">快捷标题（可选）</span>
+          </h2>}
         </header>
-        <div className="agent-dialog__scroll" ref={body} role="region" aria-label="发起设置与结果" tabIndex={-1}>
+        {active && <div className="agent-dialog__scroll" ref={body} role="region" aria-label="发起设置与结果" tabIndex={-1}>
           <div className="agent-dialog__body" ref={fields}>
+            {original && <>
+              <dl className="agent-result" aria-label="委派目标">
+                <div><dt>Bot</dt><dd>{original.botName} · {original.botId}</dd></div>
+                <div><dt>Task</dt><dd>{selectedTask?.name ?? original.taskName} · {taskId}</dd></div>
+              </dl>
+              {tasks === null && !loadError && <p role="status">正在读取委派的 Task……</p>}
+              {taskChanged && selectedTask && <p className="dock-feedback" role="alert">Task 已变化，已重新读取。请核对最新的固定指示和发起选项，本次修改已保留。</p>}
+              {loadError && <button type="button" className="nier-button" disabled={disabled}
+                onClick={() => setTaskRevision(revision => revision + 1)}>重新读取 Task</button>}
+            </>}
             {preview !== null && !previewing && !validName && (
               <p className="dock-feedback" role="alert">名称必须是非空单行文字。</p>
             )}
@@ -468,13 +534,14 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
               setPreview(null)
               setDock(value)
             }} />
+            {review && selectedDock && <p className="dock-dialog__hint">工作目录：{selectedDock.path}</p>}
             {docks === null && dockError === null && <p role="status">正在读取已登记 Dock……</p>}
             {docks?.length === 0 && <p>尚未登记 Dock。</p>}
             {dockUnavailable && <p className="dock-feedback" role="alert">Dock「{dock}」不可用，请选择已登记 Dock。</p>}
             {initialCwd !== undefined && docks !== null && !validDock && <p role="status">历史目录未唯一匹配已登记 Dock，请选择。</p>}
             {dockError !== null && <p className="dock-feedback" role="alert">{dockError}</p>}
 
-            <LaunchPicker kind="task" items={tasks} value={taskId} prefilled={prefilled.task && !!taskId}
+            {!review && <LaunchPicker kind="task" items={tasks} value={taskId} prefilled={prefilled.task && !!taskId}
               disabled={disabled} onChange={next => {
                 if (next === taskId) return
                 if (prefilled.task || prefilled.suite) setPrefilled(current => ({ ...current, task: false, suite: false }))
@@ -491,23 +558,27 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
                   setDock(docks?.find(entry => entry.id === defaultDock)?.id ?? '')
                 }
                 setTaskId(next)
-              }} />
+              }} />}
 
             {tasks !== null && !selectedTask && !loadError && startingTaskId && !tasks.some(task => task.id === startingTaskId) && <p role="status">{rerun === undefined ? '默认' : '来源'} Task「{startingTaskId}」不存在或不可选，请选择。</p>}
             {tasks !== null && !selectedTask && rerun !== undefined && startingTaskId === '' && <p role="status">历史记录未保存来源 Task，请选择。</p>}
             {tasks !== null && !selectedTask && history === undefined && rerun !== undefined && tasks.some(task => task.id === startingTaskId) &&
               <p role="status">来源 Task「{startingTaskId}」已记录，但没有可靠发起选项；请为本次发起选择 Task。</p>}
 
-            <span id="agent-mode-label" className="dock-form__label">发起模式</span>
-            <div className="agent-mode" role="radiogroup" aria-labelledby="agent-mode-label">
-              <label><input type="radio" name="launch-mode" checked={sendInitialMessage} disabled={disabled}
-                onChange={() => setSendInitialMessage(true)} />启动并发送</label>
-              <label><input type="radio" name="launch-mode" checked={!sendInitialMessage} disabled={disabled}
-                onChange={() => setSendInitialMessage(false)} />仅启动</label>
-            </div>
+            {review ? <label className="agent-review-title">快捷标题{titleField}</label> : <>
+              <span id="agent-mode-label" className="dock-form__label">发起模式</span>
+              <div className="agent-mode" role="radiogroup" aria-labelledby="agent-mode-label">
+                <label><input type="radio" name="launch-mode" checked={sendInitialMessage} disabled={disabled}
+                  onChange={() => setSendInitialMessage(true)} />启动并发送</label>
+                <label><input type="radio" name="launch-mode" checked={!sendInitialMessage} disabled={disabled}
+                  onChange={() => setSendInitialMessage(false)} />仅启动</label>
+              </div>
+            </>}
             {sendInitialMessage ? <AgentComposer id="agent-input" value={input} disabled={disabled} onChange={setInput}
-              label={retroSelector ? '补充复盘要求（可为空）' : '补充说明'} />
+              label={review ? '本次要求' : retroSelector ? '补充复盘要求（可为空）' : '补充说明'} />
               : <p className="dock-dialog__hint">仅启动会话并加载环境，等待用户输入。</p>}
+
+            {review && !input.trim() && <p className="dock-feedback" role="alert">请填写本次要求。</p>}
 
             {selection && options && <details className="agent-settings" ref={optionPanel}>
               <summary aria-label="发起选项">
@@ -524,6 +595,9 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
                   </span>
                 </span>
               </summary>
+              {review && selectedTask && <p className="dock-dialog__hint">
+                Task 默认选项：{selectedTask.harness} · 模型 {selectedTask.model} · 思考 {selectedTask.thinking} · Suite {selectedTask.suite ?? '无'} · Skill {selectedTask.skill ?? '无'}
+              </p>}
               <div className="agent-options">
                 <TaskSuiteControl value={selection} options={options} prefix="agent" disabled={disabled} prefilled={prefilled.suite && !!suite}
                   onChange={suite => changeSelection({ suite })} />
@@ -534,7 +608,10 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
                 <details key={selection.skill}>
                   <summary>Skill 参数{skillArgs && <span>已填写</span>}</summary>
                   <textarea aria-label="Skill 参数" id="agent-skill-args" className="dock-form__input agent-input" rows={2} disabled={disabled}
-                    value={skillArgs} onChange={event => setSkillArgs(event.target.value)} />
+                    value={skillArgs} onChange={event => {
+                      if (review && override.skill === undefined) changeSelection({ skill: selection.skill })
+                      setSkillArgs(event.target.value)
+                    }} />
                 </details>
               )}
               {harnessIssue && <p className="dock-feedback" role="alert">harness「{harness}」不可用，请显式修正本次选择。</p>}
@@ -544,6 +621,20 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
             </details>}
 
             {sendInitialMessage && taskPrompt !== undefined && <AgentPrompt value={taskPrompt} />}
+            {original && <>
+              <TaskDelegationFields value={handoff} onChange={setHandoff} dock={dock} docks={docks} disabled={disabled} issue={issue} />
+              {modified && <p className="dock-dialog__hint" role="status">本次委派已修改</p>}
+              <button type="button" className="nier-button" disabled={disabled || !modified} onClick={() => {
+                setDock(original.dockId)
+                setInput(original.userInput)
+                setHandoff(originalHandoff(original))
+                setTitle('')
+                setOverride({})
+                setSkillArgs('')
+                setNotice(null)
+                setPrefilled({ dock: true, task: true, suite: true })
+              }}>恢复原始委派和 Task 默认选项</button>
+            </>}
 
             {!selectedTask && loadError !== null && (
               <p className="dock-feedback" data-testid="agent-load-error" data-kind="error" role="alert">
@@ -571,18 +662,16 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
               </p>
             )}
 
-            {launch !== null && (
-              <dl className="agent-result" data-testid="agent-result">
-                <div>
-                  <dt>Agent</dt>
-                  <dd data-testid="agent-result-name">{launch.name}</dd>
-                </div>
-                <div>
-                  <dt>Dock</dt>
-                  <dd data-testid="agent-result-dock">{launch.dock}</dd>
-                </div>
-                <LaunchStages launch={launch} />
-              </dl>
+            {panelHarness && (
+              <div data-testid="agent-result">
+                {launch && <dl className="agent-result">
+                  <div><dt>Agent</dt><dd data-testid="agent-result-name">{launch.name}</dd></div>
+                  <div><dt>Dock</dt><dd data-testid="agent-result-dock">{launch.dock}</dd></div>
+                </dl>}
+                <dl className="agent-result agent-progress" aria-label="发起进度" aria-live="polite">
+                  <LaunchStages launch={launch} harness={panelHarness} sendInitialMessage={sendInitialMessage} interrupted={observationError !== null} />
+                </dl>
+              </div>
             )}
 
             {launch?.stage === 'failed' && (
@@ -593,17 +682,25 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
                 role="alert"
               >
                 <p>
-                  {launch.agentId ? 'Agent 已接入' : launch.admissionTimedOut ? 'Agent 接入超时' : '发起失败'}
-                  {launch.failure?.stage !== 'workspace' && <>（{launch.agentId && launch.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[launch.failure?.stage ?? ''] ?? '未知阶段'}）</>}：
+                  {isAdmitted(launch) ? 'Agent 已接入' : launch.admissionTimedOut ? 'Agent 接入超时' : '发起失败'}
+                  {launch.failure?.stage !== 'workspace' && <>（{isAdmitted(launch) && launch.failure?.stage === 'start' ? '输入初始化' : FAILURE_STAGE_LABELS[launch.failure?.stage ?? ''] ?? '未知阶段'}）</>}：
                   {launch.failure?.message ?? '后端没有给出可读说明。'}
                 </p>
                 {failureOutcome && <p>{failureOutcome}</p>}
               </div>
             )}
           </div>
-        </div>
-        {observationError === null && (submitting || launch !== null) && <LaunchProgress launch={launch} />}
-        <div className="dock-dialog__actions">
+        </div>}
+        {submitting && submittedHarness === 'pi-durable' && <div className="agent-stage" data-kind="pending">
+          <span role="status" data-testid="agent-launch-stage">正在提交发起请求</span>
+          <progress aria-label="发起进度" aria-valuetext="正在提交发起请求" />
+        </div>}
+        {launch?.stage === 'succeeded' && <div className="agent-stage" data-kind="success">
+          <span role="status" data-testid="agent-launch-success">
+            {launch.inputSubmitted ? '发起成功，初始指示已提交' : '发起成功，无需发送初始指示'}
+          </span>
+        </div>}
+        {review ? <DelegationActions review={review} disabled={!canSubmit} /> : <div className="dock-dialog__actions">
           <NierButton
             type="button"
             className="dock-dialog__cancel"
@@ -612,6 +709,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
           >
             关闭
           </NierButton>
+          {titleField}
           <NierButton
             type="submit"
             variant="primary"
@@ -620,7 +718,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
           >
             {submitting ? '正在提交……' : sendInitialMessage ? '发起' : '仅启动'}
           </NierButton>
-        </div>
+        </div>}
       </form>
     </dialog>,
     document.body,

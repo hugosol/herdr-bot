@@ -1,23 +1,37 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
-import { DetailList, DetailName } from './DetailList'
+import { ConfigSession, createConfigSession, DetailList, DetailName, Disclosure, FilterView, Icon, IssueFilter, useBulkToggle } from './DetailList'
 import { needsConfirmation, requestEnvironment, type CheckState, type Dependency, type EnvironmentSnapshot } from '../controllers/environmentController'
 
 const labels: Record<CheckState, string> = {
   unchecked: '未检测', passed: '通过', failed: '检测失败', blocked: '依赖未满足', invalid: '声明错误',
 }
 
+function severity(state: CheckState) {
+  if (state === 'failed' || state === 'invalid') return 'error'
+  if (state === 'blocked') return 'warning'
+}
+
 function Status({ state, suite = false }: { state: CheckState; suite?: boolean }) {
+  const level = severity(state)
   return <span className="config-badge" data-state={state}>
+    {level && <Icon name={level} />}
     {suite && state === 'passed' ? '已知检查项通过' : suite && state === 'invalid' ? '检查项有误' : labels[state]}
   </span>
 }
 
-function Requirements({ keys, states }: { keys: string[]; states: Map<string, CheckState> }) {
+type Locate = (key: string) => void
+
+function Requirements({ keys, states, locate }: { keys: string[]; states: Map<string, CheckState>; locate?: Locate }) {
   return <ul className="environment-dependencies" aria-label="所需依赖">
     {keys.map(key => {
       const state = states.get(key)
-      return <li key={key}><code>{key}</code> {state ? <Status state={state} /> : '未声明'}</li>
+      return <li key={key}>
+        {state && locate ? <NierButton variant="quiet" onClick={() => locate(key)} title="定位到依赖清单">
+          <code>{key}</code><Icon name="locate" />
+        </NierButton> : <code>{key}</code>}
+        {state ? <Status state={state} /> : '未声明'}
+      </li>
     })}
   </ul>
 }
@@ -41,10 +55,10 @@ function VerificationMethod({ command, legend = false }: { command: boolean; leg
   </span>
 }
 
-function DependencyRow({ dependency, states }: { dependency: Dependency; states: Map<string, CheckState> }) {
+function DependencyRow({ dependency, states, id }: { dependency: Dependency; states: Map<string, CheckState>; id: string }) {
   const { key, state, message, checkParams, sources, expectPattern, dependencies, stdout, stderr } = dependency
   const showOutput = checkParams !== null && state !== 'unchecked' && state !== 'invalid'
-  return <details aria-label={key} className="config-detail environment-dependency">
+  return <Disclosure identity={key} id={id} aria-label={key} className="config-detail environment-dependency" data-severity={severity(state)}>
     <summary>
       <DetailName label={key.slice(key.indexOf('.') + 1)} required={dependency.required}>
         <VerificationMethod command={checkParams !== null} />
@@ -63,40 +77,63 @@ function DependencyRow({ dependency, states }: { dependency: Dependency; states:
         <dt>标准错误</dt><dd><pre aria-label="标准错误" tabIndex={0}>{stderr}</pre></dd>
       </>}
     </dl>
-  </details>
+  </Disclosure>
 }
 
-function Results({ snapshot: { dependencies, suites, errors } }: { snapshot: EnvironmentSnapshot }) {
-  const states = new Map(dependencies.map(item => [item.key, item.state]))
+type ResultsProps = { snapshot: EnvironmentSnapshot; states: Map<string, CheckState> }
+
+function Results({ snapshot: { dependencies, errors }, states, onlyIssues, prefix }: ResultsProps & { onlyIssues: boolean; prefix: string }) {
+  const visible = onlyIssues ? dependencies.filter(item => severity(item.state)) : dependencies
   return <>
-    {errors.length > 0 && <div className="inspector-note" role="alert">
+    {errors.length > 0 && <div className="inspector-note" role="alert" data-severity="error">
       <strong>环境声明错误</strong>
       {errors.map((error, index) => <div key={index}>{error}</div>)}
     </div>}
-    <DetailList title="依赖清单" count={dependencies.length} legend={<>
+    {onlyIssues && !visible.length ? <p className="inspector-note">
+      {dependencies.some(item => item.state === 'unchecked') ? '尚有依赖未检测。' : '没有匹配的依赖。'}
+    </p> : <DetailList title="依赖清单" count={visible.length} legend={<>
       <VerificationMethod command legend />
       <VerificationMethod command={false} legend />
     </>}>
       {dependencies.length === 0 && <p className="inspector-note">没有环境依赖声明。</p>}
       {['core', 'features'].map(scope => {
-        const items = dependencies.filter(item => item.key.startsWith(`${scope}.`))
+        const items = visible.filter(item => item.key.startsWith(`${scope}.`))
         items.sort((a, b) => Number(a.checkParams === null) - Number(b.checkParams === null) || a.key.localeCompare(b.key, 'en'))
-        return items.length > 0 && <details key={scope} className="config-branch" open>
-          <summary>{scope} <span>{items.length}</span></summary>
-          {items.map(item => <DependencyRow key={item.key} dependency={item} states={states} />)}
-        </details>
+        return items.length > 0 && <Disclosure key={scope} identity={scope} className="config-branch" open>
+          <summary>{scope} <span>{items.length}</span><Icon name="warning" /></summary>
+          {items.map(item => <DependencyRow key={item.key} id={prefix + item.key} dependency={item} states={states} />)}
+        </Disclosure>
       })}
-    </DetailList>
-    {suites.length > 0 && <details className="environment-group" aria-label="Suite 检查">
-      <summary>Suite 检查 · {suites.length}</summary>
-      <p className="inspector-note">检查结果仅供诊断，不限制发起操作，也不保证实际运行成功。</p>
-      {suites.map(suite => <section key={suite.id} aria-label={suite.id} className="environment-suite">
-        <h3><Status state={suite.state} suite /> {suite.name} · <code>{suite.id}</code></h3>
-        {suite.issues.map((issue, index) => <p className="environment-message" key={index}>{issue}</p>)}
-        {suite.dependencies.length > 0 && <Requirements keys={suite.dependencies} states={states} />}
-      </section>)}
-    </details>}
+    </DetailList>}
   </>
+}
+
+function SuiteChecks({ snapshot: { suites }, states, locate }: ResultsProps & { locate: Locate }) {
+  const [onlyIssues, setOnlyIssues] = useState(false)
+  const visible = onlyIssues ? suites.filter(item => severity(item.state)) : suites
+  const bulk = useBulkToggle()
+  return <Disclosure identity="suites" className="inspector-sheet environment-group" aria-label="Suite 检查" open>
+    <summary><Icon name="suite" />Suite 检查 <span>{suites.length}</span><Icon name="warning" /></summary>
+    <div className="config-tools">
+      <p>检查结果仅供诊断，不限制发起操作，也不保证实际运行成功。</p>
+      <IssueFilter active={onlyIssues} onChange={setOnlyIssues} />
+      {visible.length > 0 && bulk.button}
+    </div>
+    <div {...bulk.container}>
+      <FilterView active={onlyIssues}>
+        {!visible.length && <p className="inspector-note">{suites.some(suite => suite.state === 'unchecked')
+          ? '尚有 Suite 未检测。' : '没有匹配的 Suite。'}</p>}
+        {visible.map(suite => <Disclosure key={suite.id} identity={`suite:${suite.id}`} aria-label={suite.id}
+          className="config-detail environment-suite" data-severity={severity(suite.state)}>
+          <summary><span className="suite-name">{suite.name} · <code>{suite.id}</code></span><Status state={suite.state} suite /></summary>
+          <div className="suite-results">
+            {suite.issues.map((issue, index) => <p className="environment-message" key={index}>{issue}</p>)}
+            {suite.dependencies.length > 0 && <Requirements keys={suite.dependencies} states={states} locate={locate} />}
+          </div>
+        </Disclosure>)}
+      </FilterView>
+    </div>
+  </Disclosure>
 }
 
 function ConfirmProbes({ dependencies, cancel, approve }: {
@@ -135,9 +172,56 @@ function received(result: EnvironmentSnapshot | 'forbidden'): PanelState {
   return result === 'forbidden' ? { kind: 'forbidden' } : { kind: 'ready', snapshot: result }
 }
 
-export function EnvironmentPanel() {
+export function EnvironmentPanel({ configLoaded = true, children }: { configLoaded?: boolean; children?: ReactNode }) {
   const [state, setState] = useState<PanelState>({ kind: 'loading' })
   const { snapshot } = state
+  const [onlyIssues, setOnlyIssues] = useState(false)
+  const [target, setTarget] = useState<{ key: string }>()
+  const prefix = useId()
+  const navigation = useContext(ConfigSession)
+  const [session] = useState(() => navigation ?? createConfigSession())
+  const columns = useRef<HTMLDivElement>(null)
+  const ready = configLoaded && state.kind !== 'loading'
+  useLayoutEffect(() => {
+    if (!ready) return
+    const sheets = columns.current!
+    const environment = sheets.firstElementChild!
+    const diagnostics = sheets.children[1]
+    environment.scrollTop = session.environmentTop
+    if (diagnostics) diagnostics.scrollTop = session.diagnosticsTop
+    if (session.pageTop) window.scrollTo(0, session.pageTop)
+    return () => {
+      session.environmentTop = environment.scrollTop
+      session.diagnosticsTop = diagnostics?.scrollTop ?? 0
+      session.pageTop = window.scrollY
+    }
+  }, [ready, session])
+
+  // Wait for the unfiltered tree to commit before opening the target and its ancestors.
+  useLayoutEffect(() => {
+    if (!target) return
+    const row = document.getElementById(prefix + target.key) as HTMLDetailsElement | null
+    if (!row) return
+    for (let node: HTMLDetailsElement | null = row; node; node = node.parentElement!.closest('details')) node.open = true
+    const summary = row.querySelector('summary')!
+    summary.focus({ preventScroll: true })
+    summary.scrollIntoView?.({ block: 'center' })
+    row.classList.add('is-located')
+    const timer = window.setTimeout(() => setTarget(undefined), 1600)
+    return () => { window.clearTimeout(timer); row.classList.remove('is-located') }
+  }, [prefix, target])
+
+  const previousCheck = useRef<number | null>(undefined)
+  const [completed, setCompleted] = useState(false)
+  const checkedAt = snapshot?.checkedAt
+  useEffect(() => {
+    const previous = previousCheck.current
+    previousCheck.current = checkedAt
+    if (previous === undefined || checkedAt == null || checkedAt === previous) return
+    setCompleted(true)
+    const timer = window.setTimeout(() => setCompleted(false), 3000)
+    return () => window.clearTimeout(timer)
+  }, [checkedAt])
   useEffect(() => {
     if (state.kind !== 'loading' && state.kind !== 'ready' && state.kind !== 'confirming') return
     const abort = new AbortController()
@@ -169,30 +253,45 @@ export function EnvironmentPanel() {
 
   const lastCheck = snapshot && snapshot.checkedAt !== null ? new Date(snapshot.checkedAt) : null
   const busy = state.kind === 'submitting' || snapshot?.running
-  return <section className="inspector-sheet config-environment" aria-label="环境依赖">
-    <div className="inspector-bar">
-      <h2>环境依赖</h2>
-      <span aria-live="polite">
-        {state.kind === 'loading' && '正在读取环境依赖…'}
-        {state.kind === 'forbidden' && '仅可在服务所在机器上查看和检查环境依赖。'}
-        {state.kind === 'error' && snapshot && '仍显示上次读取结果 · '}
-        {busy && state.kind !== 'error' && '正在检测… '}
-        {lastCheck ? <>上次检测：<time dateTime={lastCheck.toISOString()}>{lastCheck.toLocaleString('zh-CN')}</time></>
-          : snapshot && !busy && '尚未检测'}
-      </span>
-      {snapshot && state.kind !== 'error' && <NierButton variant="primary" disabled={busy || (!snapshot.dependencies.length && !snapshot.suites.length)}
-        aria-haspopup={snapshot.confirmation === null ? undefined : 'dialog'}
-        onClick={() => snapshot.confirmation === null ? check(snapshot) : setState({ kind: 'confirming', snapshot })}>
-        检查依赖
-      </NierButton>}
-      {state.kind === 'error' && <NierButton onClick={() => setState({ kind: 'loading' })}>重新读取环境依赖</NierButton>}
+  const states = new Map(snapshot?.dependencies.map(item => [item.key, item.state]))
+  function locate(key: string) {
+    if (!severity(states.get(key)!)) setOnlyIssues(false)
+    setTarget({ key })
+  }
+  return <ConfigSession.Provider value={session}>
+    <div className="config-columns" ref={columns}>
+      <section className="inspector-sheet config-environment" aria-label="环境依赖">
+        <div className="inspector-bar">
+          <h2><Icon name="environment" />环境依赖</h2>
+          {snapshot && <IssueFilter active={onlyIssues} onChange={setOnlyIssues} />}
+          {snapshot && state.kind !== 'error' && <NierButton variant="primary" disabled={busy || (!snapshot.dependencies.length && !snapshot.suites.length)}
+            aria-haspopup={snapshot.confirmation === null ? undefined : 'dialog'}
+            onClick={() => snapshot.confirmation === null ? check(snapshot) : setState({ kind: 'confirming', snapshot })}>
+            <Icon name={busy ? 'running' : 'check'} />{busy ? '检测中' : '检查依赖'}
+          </NierButton>}
+          {state.kind === 'error' && <NierButton onClick={() => setState({ kind: 'loading' })}>重新读取环境依赖</NierButton>}
+        </div>
+        <div className="environment-progress" aria-live="polite">
+          {state.kind === 'loading' && '正在读取环境依赖…'}
+          {state.kind === 'forbidden' && '仅可在服务所在机器上查看和检查环境依赖。'}
+          {state.kind === 'error' && snapshot && '仍显示上次读取结果 · '}
+          {busy && state.kind !== 'error' && '正在检测… '}
+          {completed && !busy && state.kind === 'ready' && <strong>检测完成 · </strong>}
+          {lastCheck ? <>上次检测：<time dateTime={lastCheck.toISOString()}>{lastCheck.toLocaleString('zh-CN')}</time></>
+            : snapshot && !busy && '尚未检测'}
+        </div>
+        {state.kind === 'error' && <p role="alert" className="inspector-note">{state.message}</p>}
+        {snapshot && <>
+          <p className="inspector-note">查看不会执行命令。安装工具后可重新检查，修改声明或入口后需重启。</p>
+          <FilterView active={onlyIssues}>
+            <Results snapshot={snapshot} onlyIssues={onlyIssues} states={states} prefix={prefix} />
+          </FilterView>
+          {state.kind === 'confirming' && <ConfirmProbes dependencies={snapshot.dependencies}
+            cancel={() => setState({ kind: 'ready', snapshot })} approve={() => check(snapshot)} />}
+        </>}
+      </section>
+      {children}
     </div>
-    {state.kind === 'error' && <p role="alert" className="inspector-note">{state.message}</p>}
-    {snapshot && <>
-      <p className="inspector-note">查看不会执行命令。安装工具后可重新检查，修改声明或入口后需重启。</p>
-      <Results snapshot={snapshot} />
-      {state.kind === 'confirming' && <ConfirmProbes dependencies={snapshot.dependencies}
-        cancel={() => setState({ kind: 'ready', snapshot })} approve={() => check(snapshot)} />}
-    </>}
-  </section>
+    {snapshot && snapshot.suites.length > 0 && <SuiteChecks snapshot={snapshot} states={states} locate={locate} />}
+  </ConfigSession.Provider>
 }

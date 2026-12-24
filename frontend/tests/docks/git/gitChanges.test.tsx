@@ -261,10 +261,10 @@ describe('Git Dock：分支、内部视图与待提交定位', () => {
       'change-modified',
     )
     expect(screen.getByTestId('conflict-warning')).toHaveTextContent('冲突')
-    expect(screen.queryByText(/^[AMD]$/)).toBeNull()
-    expect(screen.queryByText(/^[AMD] .*/)).toBeNull()
+    expect(within(list).queryByText(/^[AMD]$/)).toBeNull()
+    expect(within(list).queryByText(/^[AMD] .*/)).toBeNull()
     // Commit 入口已由 05 提供；这段状态带冲突且没有审查版本，因此主按钮必须不可执行。
-    expect(screen.getByRole('button', { name: /Commit/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /提交全部变更/ })).toBeDisabled()
     expect(screen.queryByRole('button', { name: /Sync/ })).toBeNull()
   })
 

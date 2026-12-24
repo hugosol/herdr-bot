@@ -14,12 +14,12 @@ test('P22 missing blocked_by identifies the Map file, node and required field', 
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
-  const bytes = '{"title":"Missing dependency field","description":"","nodes":{"work":{"title":"Work","bot_id":"shared","input":"","dock":""}}}'
+  const bytes = '{"title":"Missing dependency field","description":"","variables":[],"nodes":{"work":{"title":"Work","bot_id":"shared","input_message":"","dock":""}}}'
   fs.writeFileSync(path.join(maps, 'missing-blocked-by.json'), bytes)
   const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/missing-blocked-by.json`)
   expect(response.status()).toBe(500)
   const problem = await response.json()
-  expect(problem.code).toBe('map-read-failed')
+  expect(problem.code).toBe('map-structure-invalid')
   expect(problem.message).toContain('missing-blocked-by.json')
   expect(problem.message).toContain('nodes.work')
   expect(problem.message).toContain('missing field `blocked_by`')
@@ -28,6 +28,10 @@ test('P22 missing blocked_by identifies the Map file, node and required field', 
   await page.getByRole('button', { name: 'missing-blocked-by.json', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('nodes.work')
   await expect(page.getByRole('group', { name: 'Map 依赖图', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '检查', exact: true }).click()
+  const result = page.getByRole('region', { name: 'Map 检查结果' })
+  await expect(result).toContainText('map-structure-invalid')
+  await expect(result).toContainText('nodes.work')
   expect(fs.readFileSync(path.join(maps, 'missing-blocked-by.json'), 'utf8')).toBe(bytes)
 })
 
@@ -37,7 +41,7 @@ test('P22 node arrays are not accepted as named node definitions', async ({ requ
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
-  fs.writeFileSync(path.join(maps, 'node-array.json'), '{"title":"Bad node","description":"","nodes":{"work":["Work","shared",{},[]]}}')
+  fs.writeFileSync(path.join(maps, 'node-array.json'), '{"title":"Bad node","description":"","variables":[],"nodes":{"work":["Work","shared",{},[]]}}')
   const response = await request.get(`${server.baseURL}/api/scheduler/maps/node-array.json`)
   expect(response.status()).toBe(500)
   expect((await response.json()).message).toContain('nodes.work')
@@ -50,38 +54,38 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
-  const valid = { title: '', description: '', nodes: {
-    work: { title: '', bot_id: '', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+  const valid = { title: '', description: '', variables: [], nodes: {
+    work: { title: '', bot_id: '', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
   } }
   const cases: { name: string; value: unknown; expected: string[] }[] = []
-  for (const field of ['title', 'description', 'nodes'] as const) {
+  for (const field of ['title', 'description', 'variables', 'nodes'] as const) {
     const value: Record<string, unknown> = { ...valid }
     delete value[field]
     cases.push({ name: `missing-map-${field}`, value, expected: [`missing field \`${field}\``] })
   }
-  for (const field of ['title', 'bot_id', 'input', 'dock', 'blocked_by'] as const) {
+  for (const field of ['title', 'bot_id', 'input_message', 'dock', 'blocked_by'] as const) {
     const work: Record<string, unknown> = { ...valid.nodes.work }
     delete work[field]
     cases.push({ name: `missing-node-${field}`, value: { ...valid, nodes: { work } }, expected: ['nodes.work', `missing field \`${field}\``] })
   }
   for (const [field, wrong, diagnostic] of [
-    ['title', [], 'string'], ['description', false, 'string'], ['nodes', [], 'map'],
+    ['title', [], 'string'], ['description', false, 'string'], ['nodes', [], 'JSON object'],
   ] as const) cases.push({ name: `type-map-${field}`, value: { ...valid, [field]: wrong }, expected: [field, diagnostic] })
   for (const [field, wrong, diagnostic] of [
-    ['title', 7, 'string'], ['bot_id', {}, 'string'], ['input', [], 'string'], ['blocked_by', 'work', 'sequence'],
+    ['title', 7, 'string'], ['bot_id', {}, 'string'], ['input_message', [], 'string'], ['blocked_by', 'work', 'sequence'],
   ] as const) cases.push({ name: `type-node-${field}`, value: { ...valid, nodes: { work: { ...valid.nodes.work, [field]: wrong } } }, expected: [`nodes.work.${field}`, diagnostic] })
   cases.push(
     // dock accepts a string or a dynamic declaration; {} is neither. Keep the
     // public field diagnostic without asserting an obsolete string-only type.
     { name: 'type-node-dock', value: { ...valid, nodes: { work: { ...valid.nodes.work, dock: {} } } }, expected: ['nodes.work.dock'] },
-    { name: 'misspelled-blockedBy', value: { ...valid, nodes: { work: { title: '', bot_id: '', input: '', dock: '', blockedBy: [] } } }, expected: ['nodes.work', 'unknown field `blockedBy`'] },
+    { name: 'misspelled-blockedBy', value: { ...valid, nodes: { work: { title: '', bot_id: '', input_message: '', dock: '', blockedBy: [] } } }, expected: ['nodes.work', 'unknown field `blockedBy`'] },
     { name: 'unknown-map-field', value: { ...valid, node_bots: {} }, expected: ['unknown field `node_bots`'] },
     { name: 'unknown-node-field', value: { ...valid, nodes: { work: { ...valid.nodes.work, typo: true } } }, expected: ['nodes.work', 'unknown field `typo`'] },
     { name: 'legacy-version-one', value: { ...valid, schema_version: 1 }, expected: ['unknown field `schema_version`'] },
     { name: 'unknown-version', value: { ...valid, schema_version: 9 }, expected: ['unknown field `schema_version`'] },
     { name: 'fractional-version', value: { ...valid, schema_version: 1.5 }, expected: ['unknown field `schema_version`'] },
     { name: 'null-nodes', value: { ...valid, nodes: null }, expected: ['nodes', 'null'] },
-    { name: 'null-input', value: { ...valid, nodes: { work: { ...valid.nodes.work, input: null } } }, expected: ['nodes.work.input', 'null'] },
+    { name: 'null-input', value: { ...valid, nodes: { work: { ...valid.nodes.work, input_message: null } } }, expected: ['nodes.work.input_message', 'null'] },
     { name: 'null-blocked-by', value: { ...valid, nodes: { work: { ...valid.nodes.work, blocked_by: null } } }, expected: ['nodes.work.blocked_by', 'null'] },
     { name: 'null-title', value: { ...valid, title: null }, expected: ['title', 'null'] },
     { name: 'non-string-prerequisite', value: { ...valid, nodes: { work: { ...valid.nodes.work, blocked_by: [7] } } }, expected: ['nodes.work.blocked_by[0]', 'string'] },
@@ -95,7 +99,7 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
     const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${item.name}.json`)
     expect(response.status(), item.name).toBe(500)
     const problem = await response.json()
-    expect(problem.code).toBe('map-read-failed')
+    expect(problem.code).toBe('map-structure-invalid')
     expect(problem.message).toContain(`${item.name}.json`)
     for (const text of item.expected) expect(problem.message, item.name).toContain(text)
     await page.getByRole('button', { name: `${item.name}.json`, exact: true }).click()
@@ -104,36 +108,47 @@ test('P22 Map and node required fields, types, unknown keys and versions are str
   }
 })
 
-// S1/S2/P23: literal counterexamples, not implementation-generated graphs. The
-// unknown id, self edge and two-node cycle each have a distinct repair location.
-// A reader dropping edges, or accepting the acyclic remainder, must fail.
-test('P23 unknown prerequisite, self-dependency and cycle reject the entire graph with locations', async ({ page }) => {
+// Check the server's diagnostics without requiring a valid graph to browse a definition.
+test('P23 missing, self and cyclic dependencies stay accessible and match the explicit check', async ({ page }) => {
   server = await startServer()
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
+  const node = { title: 'Work', bot_id: 'shared', input_message: '', dock: 'unregistered-dock', blocked_by: [] as string[] }
   const cases = [
-    { name: 'unknown.json', nodes: { A: { title: 'Unknown', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['ghost'] } }, expected: ['node A', 'blocked_by', '未知', 'ghost'], absent: '自身' },
-    { name: 'self.json', nodes: { A: { title: 'Self', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] } }, expected: ['node A', 'blocked_by', '自身'], absent: '未知' },
+    { name: 'unknown.json', nodes: { A: { ...node, blocked_by: ['ghost'] } }, code: 'dependency-invalid', sources: ['ghost'] },
+    { name: 'self.json', nodes: { A: { ...node, blocked_by: ['A'] } }, code: 'dependency-invalid', sources: ['A'] },
     { name: 'cycle.json', nodes: {
-      A: { title: 'Cycle A', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['B'] },
-      B: { title: 'Cycle B', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] },
-      independent: { title: 'Must not salvage this node', bot_id: 'shared', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
-    }, expected: ['依赖环', 'A', 'B'], absent: '未知' },
+      A: { ...node, blocked_by: ['B'] }, B: { ...node, blocked_by: ['A'] }, independent: node,
+    }, code: 'dependency-cycle', sources: ['A', 'B'] },
   ]
-  for (const item of cases) fs.writeFileSync(path.join(maps, item.name), JSON.stringify({ title: 'Invalid relationships', description: '', nodes: item.nodes }))
+  for (const item of cases) fs.writeFileSync(path.join(maps, item.name), JSON.stringify({ title: item.name, description: '', variables: [], nodes: item.nodes }))
   await page.goto(server.baseURL)
   await page.getByTestId('tab-scheduler').click()
   for (const item of cases) {
-    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${item.name}`)
-    expect(response.status()).toBe(500)
-    const problem = await response.json()
-    expect(problem.code).toBe('map-read-failed')
-    for (const text of item.expected) expect(problem.message).toContain(text)
-    expect(problem.message).not.toContain(item.absent)
+    const url = server.baseURL + '/api/scheduler/maps/' + item.name
+    const source = fs.readFileSync(path.join(maps, item.name), 'utf8')
+    const response = await page.request.get(url)
+    expect(response.ok()).toBe(true)
+    expect((await response.json()).nodes).toMatchObject(item.nodes)
     await page.getByRole('button', { name: item.name, exact: true }).click()
-    for (const text of item.expected) await expect(page.getByRole('alert')).toContainText(text)
-    await expect(page.getByRole('region', { name: 'Map 预览', exact: true })).toHaveCount(0)
-    await expect(page.getByRole('group', { name: 'Map 依赖图', exact: true })).toHaveCount(0)
+    const graph = page.getByRole('group', { name: 'Map 依赖图', exact: true })
+    await expect(graph.getByRole('button')).toHaveCount(Object.keys(item.nodes).length)
+    await graph.getByRole('button', { name: 'Work A', exact: true }).click()
+    await page.getByText('更多配置', { exact: true }).click()
+    await expect(page.getByRole('region', { name: 'blocked_by', exact: true })).toContainText(item.nodes.A.blocked_by[0])
+    await expect(page.getByRole('button', { name: '修改 node', exact: true })).toBeEnabled()
+    const result = page.getByRole('region', { name: 'Map 检查结果', exact: true })
+    await expect(result).toHaveCount(0)
+    const report = await (await page.request.post(url + '/check')).json()
+    expect(report.valid).toBe(false)
+    expect(report.issues).toContainEqual(expect.objectContaining({ code: item.code, sources: item.sources }))
+    await page.getByRole('button', { name: '检查', exact: true }).click()
+    await expect(result.getByRole('listitem')).toHaveCount(report.issues.length)
+    for (const [index, issue] of report.issues.entries()) {
+      const row = result.getByRole('listitem').nth(index)
+      for (const text of [issue.code, issue.message, issue.suggestion]) await expect(row).toContainText(text)
+    }
+    expect(fs.readFileSync(path.join(maps, item.name), 'utf8')).toBe(source)
   }
 })
 
@@ -144,9 +159,9 @@ test('P22 empty Map and empty node text remain legal without external bindings',
   const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
   fs.mkdirSync(maps, { recursive: true })
   const originals = new Map([
-    ['empty-map.json', '{"title":"","description":"","nodes":{}}'],
-    ['empty-node.json', '{"title":"","description":"","nodes":{"E":{"title":"","bot_id":"","input":"","dock":"","blocked_by":[]}}}'],
-    ['text-input.json', '{"title":"Text input","description":"","nodes":{"P":{"title":"Input","bot_id":"missing-bot","input":"# required: city; {not JSON}","dock":"unregistered-dock","blocked_by":[]}}}'],
+    ['empty-map.json', '{"title":"","description":"","variables":[],"nodes":{}}'],
+    ['empty-node.json', '{"title":"","description":"","variables":[],"nodes":{"E":{"title":"","bot_id":"","input_message":"","dock":"","blocked_by":[]}}}'],
+    ['text-input.json', '{"title":"Text input","description":"","variables":[],"nodes":{"P":{"title":"Input","bot_id":"missing-bot","input_message":"# required: city; {not JSON}","dock":"unregistered-dock","blocked_by":[]}}}'],
   ])
   for (const [name, bytes] of originals) fs.writeFileSync(path.join(maps, name), bytes)
   await page.goto(server.baseURL)
@@ -165,6 +180,7 @@ test('P22 empty Map and empty node text remain legal without external bindings',
     if (name !== 'empty-map.json') {
       await nodes.getByRole('button').click()
       await expect(page.getByTestId('node-input')).toHaveText(name === 'empty-node.json' ? '' : '# required: city; {not JSON}')
+      await page.getByText('更多配置', { exact: true }).click()
       await expect(page.getByRole('region', { name: 'blocked_by', exact: true }).getByRole('listitem')).toHaveCount(0)
     }
   }
@@ -178,7 +194,7 @@ test('P22 empty Map and empty node text remain legal without external bindings',
 // Bad JSON, trailing JSON, bad structure, bad dependency
 // and a file removed after listing are separate scenarios. Each retains a valid
 // neighbor and independently named node/parameter text to expose stale results.
-for (const failure of ['json', 'trailing-json', 'structure', 'dependency', 'file-load'] as const) {
+for (const failure of ['json', 'trailing-json', 'structure', 'binding', 'file-load'] as const) {
   test(`P24 P29 ${failure}: clears the previous graph and details and opens a healthy neighbor`, async ({ page }, testInfo) => {
     server = await startServer({ herdr: {} })
     const maps = path.join(server.cwd, 'meta-data', 'workflow-maps')
@@ -193,16 +209,16 @@ for (const failure of ['json', 'trailing-json', 'structure', 'dependency', 'file
     const config = fs.readFileSync(server.configPath, 'utf8')
     fs.writeFileSync(server.configPath, config.replace(/(\[operations\.(?:start|stop)\]\r?\nscript = )'[^']+'/g, `$1'${operationScript}'`))
     await server.restart()
-    const a = '{"title":"Healthy A","description":"First result","nodes":{"A":{"title":"Only A","bot_id":"shared","input":"alpha-only","dock":"unregistered-dock","blocked_by":[]}}}'
-    const c = '{"title":"Healthy C","description":"Recovery result","nodes":{"C":{"title":"Only C","bot_id":"shared","input":"charlie-only","dock":"unregistered-dock","blocked_by":[]}}}'
+    const a = '{"title":"Healthy A","description":"First result","variables":[],"nodes":{"A":{"title":"Only A","bot_id":"shared","input_message":"alpha-only","dock":"unregistered-dock","blocked_by":[]}}}'
+    const c = '{"title":"Healthy C","description":"Recovery result","variables":[],"nodes":{"C":{"title":"Only C","bot_id":"shared","input_message":"charlie-only","dock":"unregistered-dock","blocked_by":[]}}}'
     const badInputs = {
       json: '{"title":',
       'trailing-json': `${a} {"extra":"not allowed"}`,
-      structure: '{"title":"Invalid B","description":"","nodes":{"B":{"title":"Bad B","bot_id":"shared","input":"","dock":"","blockedBy":[]}}}',
-      dependency: '{"title":"Invalid B","description":"","nodes":{"B":{"title":"Bad B","bot_id":"shared","input":"","dock":"","blocked_by":["ghost"]}}}',
+      structure: '{"title":"Invalid B","description":"","variables":[],"nodes":{"B":{"title":"Bad B","bot_id":"shared","input_message":"","dock":"","blockedBy":[]}}}',
+      binding: '{"title":"Invalid B","description":"","variables":[],"outputs":{"result":null},"nodes":{}}',
       'file-load': a,
     }
-    const expected = { json: 'EOF', 'trailing-json': 'trailing', structure: 'blockedBy', dependency: 'ghost', 'file-load': 'Map 文件读取失败' }
+    const expected = { json: 'EOF', 'trailing-json': 'trailing', structure: 'blockedBy', binding: 'outputs.result', 'file-load': 'Map 文件读取失败' }
     const originals = { 'a.json': a, 'b.json': badInputs[failure], 'c.json': c }
     for (const [name, bytes] of Object.entries(originals)) fs.writeFileSync(path.join(maps, name), bytes)
     const callsBefore = server.herdrCalls(), tabsBefore = server.herdrTabs()

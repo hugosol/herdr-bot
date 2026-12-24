@@ -204,7 +204,7 @@ afterEach(() => {
 })
 
 describe('经审查复核的整仓 Commit', () => {
-  it('变更列表上方常驻提交信息与主按钮，空信息不能提交', async () => {
+  it('提交区可收起，保留多行草稿，空信息不能提交', async () => {
     const user = userEvent.setup()
     let status = gitStatus()
     mockFetch(
@@ -218,16 +218,12 @@ describe('经审查复核的整仓 Commit', () => {
     await openChanges(user)
 
     expect(screen.getByLabelText('提交信息')).toHaveValue('')
-    const bar = screen.getByTestId('commit-bar')
-    const list = screen.getByTestId('changes-list-scroll')
-    expect(
-      bar.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    const toggle = screen.getByRole('button', { name: '提交信息' })
     const button = screen.getByTestId('commit-button')
-    expect(button).toHaveTextContent('Commit')
+    expect(button).toHaveTextContent('提交全部变更')
     expect(button).toBeDisabled()
     expect(screen.getByTestId('commit-message-required')).toHaveTextContent(
-      '请输入提交信息后即可 Commit',
+      '请输入提交信息后即可提交',
     )
 
     await user.type(screen.getByTestId('commit-message'), '   ')
@@ -235,15 +231,21 @@ describe('经审查复核的整仓 Commit', () => {
     expect(screen.getByTestId('commit-message-required')).toBeVisible()
 
     await user.clear(screen.getByTestId('commit-message'))
-    await user.type(screen.getByTestId('commit-message'), 'reviewed message')
+    await user.type(screen.getByTestId('commit-message'), 'reviewed message{Enter}{Enter}second paragraph')
+    expect(screen.queryByTestId('commit-confirm-dialog')).toBeNull()
+    await user.click(toggle)
+    expect(button).not.toBeVisible()
+    await user.click(toggle)
+    expect(screen.getByTestId('commit-message')).toHaveValue('reviewed message\n\nsecond paragraph')
     expect(button).toBeEnabled()
     expect(screen.queryByTestId('commit-message-required')).toBeNull()
 
-    // 工作树干净时没有可提交变更，按钮禁用并明确说明。
+    // 工作树干净时隐藏输入区，保留草稿。
     status = gitStatus({ changes: [], pendingCount: 0 })
     await user.click(screen.getByTestId('browser-refresh'))
     await waitFor(() => expect(screen.getByTestId('commit-unavailable')).toBeVisible())
-    expect(screen.getByTestId('commit-button')).toBeDisabled()
+    expect(screen.getByTestId('commit-message')).not.toBeVisible()
+    expect(screen.getByTestId('commit-button')).not.toBeVisible()
   })
 
   it('顶层 tab 与内部视图往返都保留提交信息', async () => {
@@ -484,8 +486,8 @@ describe('经审查复核的整仓 Commit', () => {
 
     first.unmount()
     render(<App />)
-    // 整页打开默认回到 Console；没有自动提交请求。
-    expect(screen.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    // 整页打开默认回到 Task；没有自动提交请求。
+    expect(screen.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
     expect(requests.commits).toHaveLength(1)
     pendingCommit!(
       jsonResponse(200, {

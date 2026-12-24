@@ -21,8 +21,10 @@ export type SuiteFixedExtension = {
   entrypoint: string
   roles: ('standalone' | 'manager' | 'node' | 'chief' | 'chief-delegated')[]
 }
+type NativeNames = Record<string, Partial<Record<'mcp' | 'lsp' | 'dap', string[]>>>
 export type SuiteList = {
   suites: Suite[]
+  nativeNames?: NativeNames
   errors: { id: string; message: string }[]
   fixedExtensions: SuiteFixedExtension[]
 }
@@ -108,14 +110,20 @@ async function request(method: string, path: string, changes?: SuiteChanges | { 
 export async function suiteRequest(...args: [] | ['GET'] | ['DELETE', string, { revision: string }] | ['POST', undefined, SuiteChanges] | ['PUT', string, SuiteChanges]): Promise<SuiteList> {
   const [method = 'GET', id, changes] = args
   const result = await request(method, id === undefined ? '' : `/${encodeURIComponent(id)}`, changes)
-  const { suites, errors, fixedExtensions } = result
+  const { suites, errors, fixedExtensions, nativeNames } = result
   if (!Array.isArray(suites) || !suites.every(isSuite)
     || !Array.isArray(errors) || !errors.every(error => isObject(error) && typeof error.id === 'string' && typeof error.message === 'string')
     || !Array.isArray(fixedExtensions) || !fixedExtensions.every(isFixedExtension)
-    || Object.keys(result).some(key => !['suites', 'errors', 'fixedExtensions'].includes(key))) {
+    || (nativeNames !== undefined && !isNativeNames(nativeNames))
+    || Object.keys(result).some(key => !['suites', 'errors', 'fixedExtensions', 'nativeNames'].includes(key))) {
     throw new Error('Suite 响应无效，无法确认操作结果。')
   }
-  return { suites, errors, fixedExtensions }
+  return { suites, errors, fixedExtensions, nativeNames }
+}
+
+function isNativeNames(value: unknown): value is NativeNames {
+  return isObject(value) && Object.values(value).every(names => isObject(names) && Object.entries(names).every(
+    ([kind, items]) => (kind === 'mcp' || kind === 'lsp' || kind === 'dap') && isStringArray(items)))
 }
 
 const fileNames: readonly string[] = ['suite.json', ...nativeFiles]
@@ -129,6 +137,17 @@ export async function readSuite(id: string): Promise<SuitePackage> {
   const { id: returnedId, files } = await request('GET', `/${encodeURIComponent(id)}`)
   if (returnedId !== id || !isPackageFiles(files)) throw new Error('Suite 文件响应无效，请重新读取。')
   return { id, files }
+}
+
+export type SuiteSetup = Partial<Record<'setup.toml' | 'setup.md', string>>
+
+export async function readSuiteSetup(id: string): Promise<SuiteSetup> {
+  const { files } = await request('GET', `/${encodeURIComponent(id)}/setup`)
+  if (!isObject(files) || Object.entries(files).some(([name, text]) =>
+    (name !== 'setup.toml' && name !== 'setup.md') || typeof text !== 'string')) {
+    throw new Error('Suite 配置说明响应无效。')
+  }
+  return files
 }
 
 export async function checkSuite(id: string): Promise<{ warnings: string[] }> {

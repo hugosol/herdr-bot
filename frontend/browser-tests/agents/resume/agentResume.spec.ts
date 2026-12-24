@@ -5,6 +5,7 @@ import { currentSnapshot } from '../history/dockHistoryLaunch'
 import path from 'node:path'
 import { registerAgent, retireAgent, startServer, type E2EServer } from '../../support/support'
 import { historyAgent, historySnapshot, seedHistory } from '../../support/history'
+import { clickMainTab } from '../../support/ui'
 
 // S1/P20/P24: real page receives backend failures, not client-side fabricated
 // success. Each external fault remains on the production adapter path.
@@ -18,7 +19,7 @@ test('AH31 delivered mobile page reports the selected record mismatch without tr
   const later = { sessionId: 'later-native', cwd, harness: 'pi' as const, sessionName: 'Another record', firstRecordedAt: 2 }
   seedHistory(server, [record, historyAgent(later, { agentId: record.agentId })])
   await page.goto(server.baseURL)
-  await page.getByRole('tab', { name: 'agent', exact: true }).click()
+  await clickMainTab(page, 'agent')
   await page.getByRole('button', { name: '查看 Agent 历史' }).click()
   const selected = page.getByRole('listitem').filter({ hasText: 'Failure Agent' })
   const response = page.waitForResponse(r => r.url().endsWith('/api/agents/resume') && r.request().method() === 'POST')
@@ -192,7 +193,7 @@ for (const [harness, tier, reason] of [
     expect(tab.argv).toContain(actual)
     const args = calls.find(c => c.kind === 'agent_start')!.args as string[]
     expect(args.slice(-2)).toEqual([harness === 'pi' ? '--session' : '--resume', native])
-    expect(args).toContain(path.join(root, 'extensions', `${harness}-connect-bot.ts`))
+    expect(args).toContain(path.join(root, 'extensions', `${harness}-connect-argo.ts`))
     expect(calls.some(c => c.kind === 'agent_prompt')).toBe(false)
     expect(historySnapshot(server)).toEqual(before)
     expect(fs.readFileSync(native, 'utf8')).toBe(nativeBytes)

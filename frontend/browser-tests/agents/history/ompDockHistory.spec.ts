@@ -45,7 +45,7 @@ test('OMP managed startup survives page closure and retirement keeps history', {
   const { dialog, launchId, name } = await beginDockAgent(page, server, dock.id)
   const report = launchReporter(server, 'omp', dock.path, sessionId)
   await report('launch_identity')
-  await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+  await expect(dialog.getByLabel('发起进度')).toContainText('原生会话身份已确认')
   await expect(dialog).not.toContainText(/历史收录|历史保存/)
   expect(server.herdrCalls().filter(c => c.kind === 'connect_input')).toHaveLength(0)
   expect((await history()).sessions).toEqual([])
@@ -144,7 +144,7 @@ for (const failure of ['missing', 'wrong-harness', 'unreadable-header'] as const
 
     if (failure === 'missing') {
       await report('launch_identity')
-      await expect(dialog.getByTestId('agent-launch-stage')).toHaveText('正在初始化输入')
+      await expect(dialog.getByLabel('发起进度')).toContainText('原生会话身份已确认')
     } else if (failure === 'wrong-harness') {
       await launchReporter(server, 'pi', dock.path, sessionId)('launch_identity', 409)
     } else {

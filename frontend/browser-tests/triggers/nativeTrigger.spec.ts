@@ -66,9 +66,10 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     bot('trigger-map', { map_file: 'trigger-native.json' })
     bot('trigger-worker', { task_id: workerTask })
     fs.writeFileSync(path.join(maps, 'trigger-native.json'), JSON.stringify({
-      title: 'Trigger native Map', description: '', map_input_rule: { files: [{ id: 'brief', required: true }] },
+      title: 'Trigger native Map', description: '', variables: [{ id: 'document' }, { id: 'context' }],
+      inputs: { brief: { variable: 'document', mode: 'file', required: true }, notes: { variable: 'context', mode: 'text', required: false } },
       nodes: { work: { title: 'Deferred work', bot_id: 'trigger-worker', dock: 'native-trigger',
-        input: 'Do not dispatch until requested.', blocked_by: [], input_rule: [{ type: 'run', id: 'brief', run_file_ref: 'brief' }] } },
+        input_message: 'Do not dispatch until requested.', blocked_by: [], inputs: { source: 'document', focus: 'context' } } },
     }))
     const files = [{ id: 'brief', dock_id: 'native-trigger', path: 'brief.txt' }]
     const chiefAction = { type: 'call_bot', bot_id: 'trigger-chief', dock_id: 'native-trigger', input: 'CHIEF-TRIGGER-INPUT', file_inputs: files }
@@ -78,7 +79,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
       { id: 'native-chief', enabled: true, condition: { type: 'startup' }, action: chiefAction, fallbacks: [] },
       { id: 'native-manager', enabled: true, condition: { type: 'startup' }, action: {
         type: 'call_bot', bot_id: 'trigger-map', manager_task_id: managerTask, dock_id: 'native-trigger',
-        input: 'MAP-TRIGGER-INPUT', file_inputs: files,
+        input: 'MAP-TRIGGER-INPUT', file_inputs: files, parameters: { notes: ' 中文\n原文 ' },
       }, fallbacks: [] },
     ]))
     await server.restart()
@@ -88,12 +89,21 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).agents
     }
-    const chiefName = /^\[Trigger native chief\] native-trigger · [0-9a-f]{6}$/
-    await expect.poll(async () => (await agents()).map(agent => agent.name).sort()).toEqual(['[M]Trigger native Map', expect.stringMatching(chiefName)])
+    const chiefName = /^Chief · [0-9a-f]{6}$/
+    const managerName = /^Trigger native Map · [0-9a-f]{6}$/
+    await expect.poll(async () => (await agents()).map(agent => agent.name).sort()).toEqual([
+      expect.stringMatching(chiefName), expect.stringMatching(managerName),
+    ])
     await expect.poll(() => received.some(text => text.includes('CHIEF-FIXED-INSTRUCTIONS') && text.includes('CHIEF-TRIGGER-INPUT') && text.includes(brief))).toBe(true)
     await expect.poll(() => received.filter(text => text.startsWith('Workflow work input:\n')).map(text => JSON.parse(text.slice(text.indexOf('\n') + 1)))
-      .find(work => work.request === 'MAP-TRIGGER-INPUT')?.files).toEqual([{ id: 'brief', path: brief }])
+      .find(work => work.request === 'MAP-TRIGGER-INPUT')?.files).toContainEqual(expect.objectContaining({ id: 'brief', path: brief }))
     const initialAgents = await agents()
+    const manager = initialAgents.find(agent => managerName.test(agent.name))!
+    await expect.poll(async () => {
+      const snapshot = await (await page.request.get(server.baseURL + '/api/agents/console/' + manager.agentId)).json()
+      return snapshot.workflow.calls[0]?.bindings.map(({ id, path }: { id: string; path: string }) =>
+        id === 'context' ? { id, text: fs.readFileSync(path, 'utf8') } : { id, path })
+    }).toEqual(expect.arrayContaining([{ id: 'document', path: brief }, { id: 'context', text: ' 中文\n原文 ' }]))
     const chief = initialAgents.find(agent => chiefName.test(agent.name))!
     async function messages() {
       const response = await page.request.get(server.baseURL + '/api/agents/console/history/' + chief.agentId)
@@ -127,6 +137,7 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
     expect((await agents()).map(agent => agent.agentId).sort()).toEqual(initialAgents.map(agent => agent.agentId).sort())
     expect(server.herdrCalls()).toEqual([])
     await page.goto(server.baseURL)
+    await page.getByRole('tab', { name: 'console', exact: true }).click()
     for (const { name } of initialAgents) {
       await page.getByRole('tab', { name, exact: true }).click()
       const panel = page.getByRole('tabpanel', { name, exact: true })

@@ -32,6 +32,7 @@ sha2 = "0.10"
 # Preserve the node/field location in strict Map format errors (already used by Axum).
 serde_path_to_error = "0.1"
 regex = "1"
+same-file = "1"
 tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread", "signal", "sync", "time", "io-util"] }
 toml = "0.9"
 toml_edit = "0.24"
@@ -40,10 +41,14 @@ tower-http = { version = "0.6", features = ["fs"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Win32 关机与 Git 进程树绑定只在 Windows 目标引入。
+# Win32 关机、Git 进程树绑定与资源管理器只在 Windows 目标引入。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
     "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",

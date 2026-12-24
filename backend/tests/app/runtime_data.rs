@@ -339,14 +339,14 @@ async fn default_and_delivered_launches_leave_old_native_tree_unchanged() {
             .filter(|call| call["kind"] == "agent_start")
             .collect();
         assert_eq!(starts.len(), 2);
-        let connect_entry = common::test_metadata_file().with_file_name("omp-connect-bot.ts");
+        let connect_entry = common::test_metadata_file().with_file_name("omp-connect-argo.ts");
         for start in starts {
             let args = start["args"].as_array().unwrap();
             assert_eq!(args[0], "--no-extensions");
             let connect_count = args.windows(2).filter(|pair| {
                 pair[0] == "--extension" && pair[1].as_str().map(Path::new) == Some(connect_entry.as_path())
             }).count();
-            assert_eq!(connect_count, 1, "managed OMP startup must load connect-bot exactly once");
+            assert_eq!(connect_count, 1, "managed OMP startup must load connect-argo exactly once");
         }
         assert!(!root.path().join("bot-sessions").exists());
         assert_eq!(native_snapshot(&native), before, "P25: old main and sidecars unchanged");
@@ -496,7 +496,7 @@ fn startup_refuses_unmigrated_history_even_when_the_new_database_exists() {
     let new = data.join("pi-argonauts.db");
     fs::write(&old, b"original history").unwrap();
     let diagnostic = startup_failure(root.path());
-    assert!(diagnostic.contains("migrate-pi-argonauts.py"), "{diagnostic}");
+    assert!(diagnostic.contains("herdr-bot.db") && diagnostic.contains("core.roots.data"), "{diagnostic}");
     assert!(!new.exists());
     common::seed_history(&data, json!({"agents": [], "sessions": []}));
     let before = fs::read(&new).unwrap();
@@ -529,7 +529,7 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     rejected();
     rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 1).unwrap();
     let diagnostic = rejected();
-    assert!(diagnostic.contains("7865239f") && diagnostic.contains("docs/usage.md"), "{diagnostic}");
+    assert!(diagnostic.contains("数据库结构版本 1"), "{diagnostic}");
     fs::remove_file(&database).unwrap();
     common::seed_history(&data, json!({
         "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
@@ -1048,7 +1048,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     for path in [&bots, &maps, &archive.join("bots"), &archive.join("maps")] { fs::create_dir_all(path).unwrap(); }
     let live = json!({"id":"online","name":"Online draft","group":"published","when":"","description":"Just a draft","input_rule":"","output_rule":""});
     fs::write(bots.join("online.json"), live.to_string()).unwrap();
-    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","nodes":{"check":{"title":"Check","bot_id":"worker","input":"","dock":"node","blocked_by":[]}}}"#).unwrap();
+    fs::write(maps.join("online.json"), r#"{"title":"Online caller","description":"","variables":[],"nodes":{"check":{"title":"Check","bot_id":"worker","input_message":"","dock":"node","blocked_by":[]}}}"#).unwrap();
     let worker = br#"{"id":"worker","name":"Archived worker","when":"","description":"","input_rule":"","output_rule":"","script":"archive-only.ts"}"#;
     let old_bot = br#"{"id":"old-only","name":"Archived legacy","when":"","plan_guide":"old","node_guide":"old"}"#;
     let old_map = br#"{"title":"Archived definition","description":"","nodes":{}}"#;
@@ -1075,7 +1075,7 @@ async fn bot_and_map_backup_stays_offline_after_real_startup() {
     let preflight = post_json_over_tcp(panel.addr, "/api/scheduler/maps/online.json/preflight", &start.to_string()).await;
     assert_eq!(preflight.status, 400, "{}", preflight.body);
     let problem: Value = serde_json::from_str(&preflight.body).unwrap();
-    assert!(problem["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "bot-missing" && issue["botId"] == "worker"), "{problem}");
+    assert!(problem["issues"].as_array().unwrap().iter().any(|issue| issue["code"] == "node-target-invalid" && issue["botId"] == "worker" && issue["nodeId"] == "check"), "{problem}");
     assert!(herdr.calls().is_empty());
     assert_eq!(native_snapshot(&archive), before);
     assert_eq!(fs::read_dir(bots).unwrap().count(), 1);

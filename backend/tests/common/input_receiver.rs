@@ -1,4 +1,4 @@
-//! Controlled connect-bot peer. Capture *all* requests, including probes or
+//! Controlled connect-argo peer. Capture *all* requests, including probes or
 //! redirects, and authenticate independently of the production sender.
 use crate::common::{AgentCredentials, TestServer};
 use aes_gcm::{Aes256Gcm, KeyInit, aead::{Aead, AeadCore, OsRng, Payload}};
@@ -54,10 +54,10 @@ impl Request {
         assert!(!self.headers.contains_key("authorization"));
         let cipher = Aes256Gcm::new(&Sha256::digest(agent.token.as_bytes()));
         let (nonce, ciphertext) = self.body.split_at(12);
-        let plain = cipher.decrypt(nonce.into(), Payload { msg: ciphertext, aad: b"connect-bot/input/v1" })
+        let plain = cipher.decrypt(nonce.into(), Payload { msg: ciphertext, aad: b"connect-argo/input/v1" })
             .expect("wrong registration or authentication");
         let response_nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-        let aad = [b"connect-bot/result/v1".as_slice(), nonce].concat();
+        let aad = [b"connect-argo/result/v1".as_slice(), nonce].concat();
         let result = cipher.encrypt(&response_nonce, Payload { msg: result, aad: &aad }).unwrap();
         self.reply.send([response_nonce.as_slice(), &result].concat()).unwrap();
         serde_json::from_slice(&plain).unwrap()

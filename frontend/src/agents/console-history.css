@@ -1,0 +1,90 @@
+#console-history .history-toolbar { justify-content: flex-start; }
+#console-history .history-toolbar > p { margin-left: auto; }
+#console-history .history-search { flex-basis: 245px; max-width: 360px; }
+.console-history-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px;
+  border: var(--history-soft-edge);
+  border-radius: var(--nier-control-radius);
+  background: var(--nier-surface);
+}
+.console-history-filters .nier-button { min-height: 36px; color: var(--nier-muted); }
+.console-history-filters .nier-button[aria-pressed='true'] {
+  background: var(--nier-raised);
+  border-color: var(--nier-line);
+  color: var(--nier-ink);
+  font-weight: 600;
+}
+.console-history-day { margin: 0 var(--history-gutter) 10px; }
+.console-history-day h3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 16px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.console-history-day h3 small { color: var(--nier-muted); font-size: 13px; font-weight: 400; }
+.console-history-day h3::after { content: ''; flex: 1; border-top: var(--nier-panel-edge); }
+.console-history-day ul { list-style: none; margin: 0; padding: 0; }
+.console-history-row {
+  display: grid;
+  grid-template-columns: 46px 60px minmax(0, 1fr) minmax(0, 36%) 90px;
+  align-items: center;
+  column-gap: 18px;
+  min-height: 50px;
+}
+.console-history-row + .console-history-row { border-top: var(--history-soft-edge); }
+.console-history-row time { font: 15px/1.5 var(--nier-code-font); white-space: nowrap; }
+.console-history-purpose {
+  border-radius: var(--history-radius);
+  padding-block: 3px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.console-history-purpose[data-purpose='chief'] { color: #67418a; background: #eae1f1; }
+.console-history-purpose[data-purpose='manager'] { color: var(--nier-resource); background: #dce9f5; }
+.console-history-purpose[data-purpose='normal'] { color: var(--nier-detail-label); background: #d7ebe6; }
+.console-history-name, .console-history-meta { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.console-history-title, .console-history-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.console-history-title { font-size: 15px; font-weight: 600; }
+.console-history-title:hover, .console-history-row:has(:focus-visible) .console-history-title { white-space: normal; }
+.console-history-status { flex: none; color: var(--nier-muted); font-size: 13px; }
+.console-history-status[data-status='ready'] {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--nier-positive);
+  overflow: hidden;
+  text-indent: 100%;
+  white-space: nowrap;
+}
+.console-history-status:is([data-status='occupied'], [data-status='release-unconfirmed']) { color: var(--nier-warning); }
+.console-history-status[data-status='failed'] { color: var(--nier-negative); font-weight: 600; }
+.console-history-meta { gap: 5px; color: var(--nier-muted); font-size: 13px; }
+.console-history-meta span:first-child { flex: 0 1 42%; margin-right: 8px; }
+.console-history-meta span:last-child { flex: none; }
+.console-history-row .history-resume { min-height: 36px; padding: 6px 10px; border-radius: var(--history-radius); }
+.console-history-row [role='alert'] { grid-column: 1 / -1; color: var(--nier-negative); margin: 0 0 8px; }
+
+:where([data-viewport='mobile']) {
+  #console-history .history-search { flex-basis: 100%; max-width: none; }
+  .console-history-filters { flex: 1 1 210px; }
+  .console-history-filters .nier-button { min-height: 44px; padding-inline: 4px; }
+  .console-history-row {
+    grid-template-columns: 40px 46px minmax(0, 1fr) 70px;
+    gap: 4px 7px;
+    padding-block: 10px;
+    align-items: start;
+  }
+  .console-history-row time { font-size: 14px; }
+  .console-history-purpose { padding-block: 2px; font-size: 12px; }
+  .console-history-name { flex-wrap: wrap; gap: 2px 6px; }
+  .console-history-title { white-space: normal; font-size: 14px; }
+  .console-history-meta { grid-column: 1 / 4; font-size: 12px; }
+  .console-history-meta span:first-child { flex-basis: auto; margin-right: 3px; }
+  .console-history-row .history-resume { grid-column: 4; grid-row: 1 / 3; align-self: center; min-height: 44px; padding-inline: 4px; }
+}

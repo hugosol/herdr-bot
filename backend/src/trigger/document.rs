@@ -12,14 +12,14 @@ pub(crate) enum Error {
     Read(io::Error),
     File(serde_json::Error),
     Write(io::Error),
-    Invalid { code: &'static str, message: String },
+    Invalid(ActionError),
     Conflict,
     Unavailable,
 }
 
 impl Error {
     fn invalid(code: &'static str, message: impl Into<String>) -> Self {
-        Self::Invalid { code, message: message.into() }
+        Self::Invalid(ActionError::new(code, message))
     }
 }
 
@@ -207,7 +207,7 @@ pub(crate) async fn validate_action(state: &AppState, input: ValidateAction) -> 
     let action: Action = serde_json::from_str(input.action.get())
         .map_err(|error| Error::invalid("definition-invalid", format!("Trigger 动作格式无效：{error}")))?;
     action.validate().map_err(|code| Error::invalid(code, format!("Trigger 动作无效：{code}")))?;
-    action.validate_launch(state, false).await.map_err(|error| Error::invalid(error.code, error.message))
+    action.validate_launch(state, false).await.map_err(Error::Invalid)
 }
 
 pub(crate) async fn save(state: AppState, input: Save) -> Result<DefinitionList, Error> {
@@ -253,8 +253,10 @@ async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, E
             let actions = std::iter::once(&rule.actions.initial).chain(rule.actions.fallbacks.iter().map(|fallback| &fallback.action));
             for (index, action) in actions.enumerate() {
                 let edited = index == 0 && edited_action == Some(rule_index);
-                action.validate_launch(&state, edited).await.map_err(|ActionError { code, message }| Error::invalid(code,
-                    format!("Trigger {id} 的第 {} 个动作无效：{message}", index + 1)))?;
+                action.validate_launch(&state, edited).await.map_err(|mut error| {
+                    error.message = format!("Trigger {id} 的第 {} 个动作无效：{}", index + 1, error.message);
+                    Error::Invalid(error)
+                })?;
             }
         }
         let check = |observed: Option<&[u8]>| (observed == bytes).then_some(()).ok_or(Error::Conflict);

@@ -59,6 +59,7 @@ function fieldsChanged({ fields, original }: Editor) {
 }
 
 export function hasChanges(editor: Editor) {
+  if (!editor.source) return !!(editor.id || editor.fields?.name)
   return fieldsChanged(editor) || Object.keys(editor.edits).length > 0
 }
 

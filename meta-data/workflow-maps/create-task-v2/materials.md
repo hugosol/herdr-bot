@@ -1,16 +1,10 @@
 # 创建task-V2 材料契约
 
-生成或消费材料时读取对应章节。
-
 ## created_task
 
-按同目录上一级 create-task-v2.json 的 map_output_rule 中 created_task 声明生成身份文件，指向本次实际创建的 Task。身份文件用于定位，当前配置按该 ID 从服务读取。
+将本次创建并完整读回的真实 Task ID 原样写入 `created_task`。使用 UTF-8 纯文本，不加引号、字段名或末尾换行。
 
-## request
-
-生成前，读取 ../create-bot-v2/materials.md「request」，按该接口生成目标定位文件。type 使用 task，ref 使用本次创建并读回的真实 Task ID，与 created_task 指向同一对象。
-
-此文件只定位目标；创建bot-V2 自行读取真实 Task 及其引用资料。
+这份身份文件同时是流程交付和创建bot-V2 的 `target_ref`。下游按 ID 读取当前 Task 配置及其引用资料。
 
 ## 材料写入授权
 

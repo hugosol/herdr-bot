@@ -242,6 +242,7 @@ export type SyncAccepted = {
 export type DockSummary = {
   path: string
   repository: boolean
+  linkedWorktree?: boolean
   branch?: string | null
   pendingCount?: number
   conflict: boolean
@@ -389,6 +390,7 @@ function isDockSummary(value: unknown): value is DockSummary {
   if (typeof value !== 'object' || value === null) return false
   if (!('path' in value) || typeof value.path !== 'string') return false
   if (!('repository' in value) || typeof value.repository !== 'boolean') return false
+  if ('linkedWorktree' in value && typeof value.linkedWorktree !== 'boolean') return false
   if (!('conflict' in value) || typeof value.conflict !== 'boolean') return false
   if ('branch' in value && value.branch !== undefined && value.branch !== null) {
     if (typeof value.branch !== 'string') return false

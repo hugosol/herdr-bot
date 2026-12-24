@@ -24,7 +24,8 @@ test('browses configured Trigger definitions without changing files or executing
       { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' }, fallbacks: [] },
     ], null, 2) + '\n'
     const botBytes = JSON.stringify({ id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json' })
-    const mapBytes = JSON.stringify({ title: 'Review process', description: '', nodes: {} })
+    const mapBytes = JSON.stringify({ title: 'Review process', description: '', variables: [{ id: 'document' }],
+      inputs: { notes: { variable: 'document', mode: 'file', required: true } }, nodes: {} })
     for (const [file, content] of [[triggerFile, triggerBytes], [botFile, botBytes], [mapFile, mapBytes]]) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, content)
@@ -36,7 +37,7 @@ test('browses configured Trigger definitions without changing files or executing
     })
 
     await page.goto(server.baseURL)
-    await page.getByRole('tab', { name: 'dock', exact: true }).click()
+    await page.getByRole('tab', { name: 'bot', exact: true }).click()
     await page.keyboard.press('ArrowRight')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
@@ -59,8 +60,9 @@ test('browses configured Trigger definitions without changing files or executing
     const initialInput = detail.getByLabel('本次要求')
     await expect(initialInput).toBeVisible()
     expect(await initialInput.textContent()).toBe(input)
-    await expect(detail.getByText('文件输入', { exact: true })).toHaveCount(0)
-    await expect(detail.getByText('无文件输入。', { exact: true })).toHaveCount(0)
+    await expect(detail.getByText('文件输入 notes', { exact: true })).toBeVisible()
+    await expect(detail.getByText('docs/notes.md', { exact: true })).toBeVisible()
+    await expect(detail).toContainText('source-dock')
     const choices = detail.getByRole('list', { name: '有序降级' }).getByRole('listitem')
     await expect(choices.nth(0)).toContainText('Agent：agent-archive')
     await expect(choices.nth(0)).toContainText('first fallback')
@@ -102,7 +104,7 @@ test('creates Trigger rules from an empty list using the shared editor without d
     fs.writeFileSync(path.join(metadata, 'bots', 'review.json'), JSON.stringify({
       id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json',
     }))
-    fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', nodes: {} }))
+    fs.writeFileSync(path.join(metadata, 'workflow-maps', 'review.json'), JSON.stringify({ title: 'Review', description: '', variables: [], nodes: {} }))
     await page.goto(server.baseURL)
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
@@ -214,7 +216,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     }
     fs.writeFileSync(path.join(botDirectory, 'diagram.json'), JSON.stringify({ ...botFields, id: 'diagram', name: 'Diagram Bot', map_file: 'diagram.json' }))
     fs.writeFileSync(path.join(botDirectory, 'unbound.json'), JSON.stringify({ ...botFields, id: 'unbound', name: 'No target' }))
-    fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', nodes: {} }))
+    fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', variables: [], nodes: {} }))
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
     const rules = [
       { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', dock_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [

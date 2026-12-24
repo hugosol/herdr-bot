@@ -4,18 +4,23 @@ use common::TempDir;
 use pi_argonauts::docks::Docks;
 
 #[tokio::test]
-async fn stable_ids_are_unique_but_directories_are_not() {
+async fn stable_ids_can_share_a_display_name_but_not_a_directory() {
     let data = TempDir::new("dock stable identities");
     let docks = Docks::new(data.path().join("docks.json"));
     let directory = data.path().to_str().unwrap();
+    let nested = data.path().join("project");
+    std::fs::create_dir(&nested).unwrap();
     docks.register("person/project", directory).await.unwrap();
-    docks.register("other/project", directory).await.unwrap();
+    assert_eq!(docks.register("other/project", directory).await.unwrap_err().code(), "directory-already-registered");
+    docks.register("other/project", nested.to_str().unwrap()).await.unwrap();
     assert_eq!(docks.list().await.unwrap().len(), 2);
     assert_eq!(docks.register("person/project", directory).await.unwrap_err().code(), "already-registered");
     assert_eq!(docks.register(" ", directory).await.unwrap_err().code(), "dock-id-required");
     docks.unregister("person/project").await.unwrap();
     assert!(data.path().is_dir());
     assert_eq!(docks.list().await.unwrap()[0].id, "other/project");
+    docks.rebind("other/project", directory).await.unwrap();
+    assert!(common::same_path(std::path::Path::new(&docks.resolve("other/project").await.unwrap()), data.path()));
 }
 
 #[tokio::test]

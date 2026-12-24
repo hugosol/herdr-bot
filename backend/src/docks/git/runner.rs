@@ -27,6 +27,15 @@ struct GitProcess {
 }
 
 impl GitCommand<'_> {
+    pub(super) fn run_checked(self, root: &Path, args: &[&str]) -> Result<Output, GitError> {
+        let output = self.run(root, args)?;
+        if output.status.success() {
+            Ok(output)
+        } else {
+            Err(super::command_failed(&format!("git {}", args.join(" ")), &output))
+        }
+    }
+
     pub(crate) fn run(self, root: &Path, args: &[&str]) -> Result<Output, GitError> {
         let timeout = self.timeout;
         let mut command = Command::new(self.program.map_err(Clone::clone)?);

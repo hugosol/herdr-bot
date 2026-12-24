@@ -120,7 +120,7 @@ function isOptions(value: unknown): value is TaskOptions {
   )
 }
 
-export function isTaskIssue(value: unknown): value is TaskIssue {
+function isTaskIssue(value: unknown): value is TaskIssue {
   if (typeof value !== 'object' || value === null) return false
   const issue = value as Record<string, unknown>
   if (issue.code === 'task-id-conflict') {

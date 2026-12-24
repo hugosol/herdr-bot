@@ -4,7 +4,8 @@ import { LaunchStages } from '../agents/LaunchStages'
 import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
-import { actionLabels, botKind, CONDITION_NAMES, conditionDetails, readAction, readTrigger, readTriggerMetadata, taskName, type SendMessage, type Trigger, type TriggerAction, type TriggerCondition, type TriggerMetadata } from './triggerModel'
+import { botKind } from '../controllers/botController'
+import { actionLabels, CONDITION_NAMES, conditionDetails, readAction, readTrigger, readTriggerMetadata, taskName, type SendMessage, type Trigger, type TriggerAction, type TriggerCondition, type TriggerMetadata } from './triggerModel'
 import './triggers.css'
 
 const STATUS = { enabled: '已启用', disabled: '已停用', invalid: '无效' } as const
@@ -319,8 +320,9 @@ function ActionDetails({ action, metadata }: { action: TriggerAction | null; met
         }
         {launch.sendInitialMessage === false && <div><dt>初始指示</dt><dd>仅启动</dd></div>}
       </>}
-      {action.parameters && Object.keys(action.parameters).length > 0 && <>{Object.entries(action.parameters).map(([id, value]) =>
-        <div key={id}><dt>参数 {id}</dt><dd><code>{JSON.stringify(value)}</code></dd></div>)}</>}
+      {map && action.files.map(file => <div key={file.id}><dt>文件输入 {file.id}</dt><dd>Dock：{file.dock_id} · <code>{file.path}</code></dd></div>)}
+      {action.parameters && Object.entries(action.parameters).map(([id, text]) =>
+        <div key={id}><dt>文本输入 {id}</dt><dd>{text === '' ? '（空文本）' : <pre>{text}</pre>}</dd></div>)}
     </dl>}
     {launch && <><p id={`${id}-prompt`}>Task prompt</p><pre aria-labelledby={`${id}-prompt`}>{launch.prompt}</pre></>}
     <p id={`${id}-input`}>{action.kind === 'bot' ? map ? '本次要求' : '初始输入' : '消息正文'}</p>

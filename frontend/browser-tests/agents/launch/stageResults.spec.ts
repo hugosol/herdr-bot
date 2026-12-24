@@ -79,6 +79,10 @@ for (const entry of ['manual', 'trigger']) {
           await expect(outcome).toBeVisible({ timeout: 45_000 })
           await outcome.scrollIntoViewIfNeeded()
           await expect(surface.getByTestId('agent-launch-submit')).toBeDisabled()
+          if (scenario === 'no-input') {
+            await expect(surface.getByLabel('发起进度')).toContainText('输入就绪已就绪')
+            await expect(surface.getByLabel('发起进度')).not.toContainText('提交初始指示')
+          }
         }
         const result = await readLaunch(server, launchId)
         if (entry === 'trigger') expect(triggerResult).toEqual(result)

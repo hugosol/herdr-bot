@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, type Locator, type Request, test } from '@playwright/test'
+import { expect, type Locator, type Page, type Request, test } from '@playwright/test'
 import { startLoopbackHttpServer, startServer } from '../../support/support'
 import { jsonPost, selectAgentOption } from '../../support/ui'
 
@@ -13,6 +13,10 @@ const B = 'Beta fixed draft'
 const FOLLOW_UP = 'Alpha second question'
 const FIXTURE_KEY = 'owned-browser-interaction-key'
 const OTHER_AGENTS = ['Gamma', 'Delta', 'Epsilon', 'Zeta']
+
+function consoleTab(page: Page) {
+  return page.getByRole('tab', { name: 'console', exact: true })
+}
 
 function chunk(content: string, stop = false) {
   const delta = stop ? {} : { role: 'assistant', content }
@@ -91,14 +95,24 @@ test('console:history_resume opens persisted history, restores the same conversa
       }
 
       await page.goto(server.baseURL)
+      await consoleTab(page).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      await history.locator('summary').click()
-      await expect(history.getByText(original.agentId, { exact: true })).toBeVisible()
-      await expect(history.getByRole('cell', { name: 'history-dock', exact: true })).toBeVisible()
+      const row = history.getByRole('list', { name: '历史 Agent' }).getByRole('listitem')
+      const title = row.locator('.console-history-title')
+      await expect(title).toHaveText(name)
+      await expect(row.locator('time')).toHaveText(/^\d{2}:\d{2}$/)
+      await expect(row.getByText('Chat', { exact: true })).toBeVisible()
+      await expect(row.getByTitle('已打开')).toBeVisible()
+      await expect(row.getByText('history-dock', { exact: true })).toBeVisible()
+      await expect(row.getByText('fixture/mechanical', { exact: true })).toBeVisible()
+      await expect(row).toContainText('off')
+      await expect(row).not.toContainText(original.agentId)
+      await expect(row.getByRole('button')).toHaveAccessibleName(`Resume ${name}`)
       expect(await resume(200)).toMatchObject(original)
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await page.reload()
+      await consoleTab(page).click()
       await expect(active.getByText('模型：fixture/mechanical', { exact: true })).toBeVisible()
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       const text = 'Persisted browser question'
@@ -108,27 +122,24 @@ test('console:history_resume opens persisted history, restores the same conversa
       await release()
       await held.shift()!()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      await history.getByRole('button', { name, exact: true }).click()
-      await expect(history.getByText('已释放 · 只读历史')).toBeVisible()
-      await expect(history.getByText(text)).toBeVisible()
-      await expect(history.getByText('Committed browser answer.')).toBeVisible()
-      await expect(history.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
+      await expect(title).toHaveText(name)
+      await expect(row).not.toContainText(/已打开|已释放/)
+      await expect(history).not.toContainText(text)
+      await expect(history).not.toContainText('Committed browser answer.')
+      await expect(history.getByRole('article')).toHaveCount(0)
       for (const width of [1440, 768, 390]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
-        await expect(history.getByText('Committed browser answer.')).toBeVisible()
+        await expect(title).toBeVisible()
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-        const rowBox = await history.locator('.console-history-row').boundingBox()
-        const actionBox = await history.getByRole('button', { name: `Resume ${name}` }).boundingBox()
+        const rowBox = await row.boundingBox()
+        const actionBox = await row.getByRole('button', { name: `Resume ${name}` }).boundingBox()
         expect(actionBox!.x + actionBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width)
-        await history.getByRole('button', { name: '收起正文' }).click()
-        await expect(history.getByText('Committed browser answer.')).toHaveCount(0)
         const search = history.getByRole('searchbox', { name: '查找历史' })
         await search.fill('BROWSER')
         await expect(history.getByText('匹配 1 条 Agent')).toBeVisible()
         await history.getByRole('button', { name: '清空搜索' }).click()
         await expect(history.getByText('1 条 Agent', { exact: true })).toBeVisible()
-        await history.getByRole('button', { name, exact: true }).click()
-        await expect(history.getByText('Committed browser answer.')).toBeVisible()
+        await expect(title).toHaveText(name)
         const screenshot = testInfo.outputPath(`released-history-${width}.png`)
         await page.screenshot({ path: screenshot, fullPage: true })
         await testInfo.attach(`released-history-${width}`, { path: screenshot, contentType: 'image/png' })
@@ -138,9 +149,10 @@ test('console:history_resume opens persisted history, restores the same conversa
 
       await server.restart()
       await page.goto(server.baseURL)
+      await consoleTab(page).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
-      await history.getByRole('button', { name, exact: true }).click()
-      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      await expect(title).toHaveText(name)
+      await expect(history).not.toContainText('Committed browser answer.')
       const restored = await resume(201)
       held.push(await holdNode(restored.pid))
       expect(restored.agentId).toBe(original.agentId)
@@ -162,9 +174,9 @@ test('console:history_resume opens persisted history, restores the same conversa
       fs.renameSync(dock, path.join(directory, 'moved-history-dock'))
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       await resume(502)
-      await expect(history.getByRole('alert')).toContainText('原工作目录不可用')
-      await expect(history.getByRole('button', { name, exact: true })).toHaveAttribute('aria-expanded', 'true')
-      await expect(history.getByText('Committed browser answer.')).toBeVisible()
+      await expect(row.getByRole('alert')).toContainText('原工作目录不可用')
+      await expect(row.getByRole('button', { name: `Resume ${name}`, exact: true })).toBeEnabled()
+      await expect(history).not.toContainText('Committed browser answer.')
       await expect(agentTab).toHaveCount(0)
       expect(captured).toEqual([[text]])
       const refusedScreenshot = testInfo.outputPath('history-resume-refused.png')
@@ -184,7 +196,7 @@ async function expectPlainAgent(agent: Locator) {
   const navigation = { name: /会话树|执行详情/, includeHidden: true }
   await expect(agent.getByRole('button', navigation)).toHaveCount(0)
   await expect(agent.getByRole('region', navigation)).toHaveCount(0)
-  await expect(agent.locator('.console-context')).toHaveCount(0)
+  await expect(agent.getByRole('separator', { name: '调整执行详情宽度' })).toHaveCount(0)
   await expect(agent.getByRole('dialog', { name: '编排详情', includeHidden: true })).toHaveCount(0)
 }
 
@@ -248,7 +260,8 @@ test('console:interaction follows two real Agents across tab switches, streamed 
       })
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
-      const title = (name: string) => `[${name}] owned-browser-parallel · Parallel`
+      await consoleTab(page).click()
+      const title = (name: string) => `Agent · Parallel ${name}`
       const tab = (name: string) => page.getByRole('tab', { name: title(name), exact: true })
       const panel = (name: string) => page.getByRole('tabpanel', { name: title(name), exact: true })
       const draft = (name: string) => panel(name).getByRole('textbox', { name: '消息' })
@@ -257,14 +270,15 @@ test('console:interaction follows two real Agents across tab switches, streamed 
         await page.getByRole('button', { name: '发起 Agent' }).click()
         const dialog = page.getByTestId('agent-launch-dialog')
         await selectAgentOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
-        await dialog.getByTestId('agent-quick-title').fill('Parallel')
+        await dialog.getByTestId('agent-quick-title').fill(`Parallel ${name}`)
+        await expect(dialog.getByTestId('agent-name-preview')).toHaveText(title(name))
         // Allow the backend's 30-second initialization deadline to settle before ending the scenario.
         const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + AGENTS && reply.request().method() === 'POST', { timeout: 35_000 })
         await dialog.getByTestId('agent-launch-submit').click()
         const response = await receipt
         const launch = await response.json()
         expect(response.status(), JSON.stringify(launch)).toBe(201)
-        expect(response.request().postDataJSON().quickTitle).toBe('Parallel')
+        expect(response.request().postDataJSON().quickTitle).toBe(`Parallel ${name}`)
         expect(launch.name).toBe(title(name))
         nodes.push(await holdNode(launch.pid))
         await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
@@ -334,6 +348,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
         const touch = await mobile.newPage()
         touch.on('request', recordFocus)
         await touch.goto(server.baseURL)
+        await consoleTab(touch).tap()
         await touch.getByRole('button', { name: '切换会话' }).tap()
         await touch.getByRole('tab', { name: title('Alpha'), exact: true }).tap()
         const alpha = touch.getByRole('tabpanel', { name: title('Alpha'), exact: true })
@@ -477,13 +492,14 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
       })
       let current = page
       try {
-        const panel = () => current.getByRole('tabpanel', { name: /^\[Owned reconnect Agent\] owned-reconnect · [0-9a-f]{6}$/ })
+        const panel = () => current.getByRole('tabpanel', { name: /^Agent · [0-9a-f]{6}$/ })
         const screenshot = async (stage: string) => {
           const output = testInfo.outputPath(stage + '.png')
           await current.screenshot({ path: output, fullPage: true })
           await testInfo.attach(stage, { path: output, contentType: 'image/png' })
         }
         await current.goto(relay.baseURL)
+        await consoleTab(current).click()
         await current.getByRole('button', { name: '发起 Agent' }).click()
         const dialog = current.getByTestId('agent-launch-dialog')
         await selectAgentOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
@@ -512,6 +528,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         expect(await nativeInputs()).toEqual([initial])
 
         await current.reload()
+        await consoleTab(current).click()
         await expect(panel().getByText(initial, { exact: true })).toBeVisible()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expectRun()
@@ -562,6 +579,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
         await current.close()
         current = await context.newPage()
         await current.goto(relay.baseURL)
+        await consoleTab(current).click()
         await expect(panel().getByText(firstReply)).toBeVisible()
         await expect(panel().getByText(toolReply)).toBeVisible()
         await expectTool()

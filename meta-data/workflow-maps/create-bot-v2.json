@@ -1,42 +1,54 @@
 {
   "title": "创建bot-V2",
   "group": "meta-map",
-  "description": "为既有 Task、Map 或 TypeScript 脚本创建 Bot。",
-  "map_input_rule": {
-    "description": "根据 request 定位的目标及其引用资料创建 Bot；有额外创建要求、约束或参考资料时，通过本次要求提供。",
-    "files": [
-      {
-        "id": "request",
-        "required": true,
-        "description": "创建目标的定位文件。准备或读取时，查阅 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md「request」。"
-      }
-    ]
+  "description": "为既有 normal Task、Map 或 TypeScript 脚本创建 Bot。可在本次要求中补充创建要求、约束和参考资料。",
+  "default_manager_task_id": "task-18ee08eb121a3bd4-0",
+  "default_dock": "default/bot-playground",
+  "variables": [
+    {
+      "id": "target_type",
+      "description": "目标类型，填写 task、map 或 script。"
+    },
+    {
+      "id": "target_ref",
+      "description": "task 填 Task ID 或唯一名称，map 填 Map 文件名或唯一名称，script 填相对 scripts 目录的脚本路径。"
+    },
+    {
+      "id": "bot_requirements",
+      "description": "已确认的 Bot 需求及必要上下文，保存为 UTF-8 Markdown。"
+    },
+    {
+      "id": "created_bot",
+      "description": "已创建 Bot 的身份 JSON 文件，唯一字段 bot_id 为正式配置的 Bot ID；用于读取或引用该 Bot，不是完整配置副本。"
+    }
+  ],
+  "inputs": {
+    "target_type": {
+      "variable": "target_type",
+      "mode": "text",
+      "required": true
+    },
+    "target_ref": {
+      "variable": "target_ref",
+      "mode": "text",
+      "required": true
+    }
   },
-  "map_output_rule": {
-    "files": [
-      {
-        "id": "created_bot",
-        "description": "已创建 Bot 的身份 JSON 文件，唯一字段 bot_id 为正式配置的 Bot ID；用于读取或引用该 Bot，不是完整配置副本。"
-      }
-    ]
+  "outputs": {
+    "created_bot": "created_bot"
   },
   "nodes": {
     "align_requirements": {
       "title": "对齐 Bot 需求",
       "bot_id": "align-bot-requirements-v2",
-      "input": "读取 request 前，查阅 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md「request」；交付 bot_requirements 前，查阅同文档「bot_requirements」。写入交接文件前，读取同文档「材料写入授权」。",
-      "input_rule": [
-        {
-          "type": "run",
-          "id": "request",
-          "run_file_ref": "request"
-        }
-      ],
-      "output_rule": [
-        {
-          "id": "bot_requirements"
-        }
-      ],
+      "input_message": "核实目标前，读取 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md「target_type 与 target_ref」。写入需求交接文件前，读取同文档「bot_requirements」和「材料写入授权」。",
+      "inputs": {
+        "target_type": "target_type",
+        "target_ref": "target_ref"
+      },
+      "outputs": {
+        "bot_requirements": "bot_requirements"
+      },
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,
@@ -46,25 +58,15 @@
     "design_and_create": {
       "title": "整体分层设计并创建 Bot",
       "bot_id": "bot-task-18e89651aa593290-1",
-      "input": "读取 request 或 bot_requirements 前，查阅 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md 中对应章节；交付 created_bot 前，查阅同文档「created_bot」。写入交接文件前，读取同文档「材料写入授权」。",
-      "input_rule": [
-        {
-          "type": "run",
-          "id": "request",
-          "run_file_ref": "request"
-        },
-        {
-          "type": "node",
-          "id": "bot_requirements",
-          "source_node_ref": "align_requirements",
-          "node_output_ref": "bot_requirements"
-        }
-      ],
-      "output_rule": [
-        {
-          "id": "created_bot"
-        }
-      ],
+      "input_message": "核实基线前，读取 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md「target_type 与 target_ref」和「bot_requirements」。写入身份文件前，读取同文档「created_bot」和「材料写入授权」。",
+      "inputs": {
+        "target_type": "target_type",
+        "target_ref": "target_ref",
+        "bot_requirements": "bot_requirements"
+      },
+      "outputs": {
+        "created_bot": "created_bot"
+      },
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,

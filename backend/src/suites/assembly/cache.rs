@@ -14,12 +14,12 @@ pub(super) struct Assembly {
 }
 
 impl Assembly {
-    pub fn new(suites: &Suites, id: &str, files: Vec<Output>) -> Option<Self> {
+    pub fn new(suites: &Suites, id: &str, files: Vec<Output>, publish: bool) -> Option<Self> {
         if files.is_empty() { return None; }
         // OMP expands these tokens inside arbitrary MCP values, including argv.
         // A server can use that directory for mutable per-launch state.
         let private = files.iter().any(|(name, text)| *name == MCP && uses_plugin_root(text));
-        let key = if private {
+        let key = if private && publish {
             new_launch_id()
         } else {
             let mut hash = Sha256::new();

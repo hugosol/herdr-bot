@@ -60,10 +60,15 @@ impl Suites {
             return Ok(if harness == Harness::Pi { pi::default_args() } else { Vec::new() });
         };
         suite.require_harness(harness)?;
-        self.assemble(suite, roots, cwd).map_err(|error| suite.assembly_error(error))
+        self.assemble(suite, roots, cwd, true).map_err(|error| suite.assembly_error(error))
     }
 
-    fn assemble(&self, suite: &Suite, roots: &Roots, cwd: &Path) -> Result<Vec<String>> {
+    /// Resolve the same resources without publishing files or assigning a private launch directory.
+    pub(crate) fn review_environment(&self, suite: &Suite, roots: &Roots, cwd: &Path) -> Result<Vec<String>, TaskError> {
+        self.assemble(suite, roots, cwd, false).map_err(|error| suite.assembly_error(error))
+    }
+
+    fn assemble(&self, suite: &Suite, roots: &Roots, cwd: &Path, publish: bool) -> Result<Vec<String>> {
         let base = self.directory.join(suite.id());
         let mut files = Vec::new();
         match &suite.definition {
@@ -78,7 +83,7 @@ impl Suites {
                 }
             }
         }
-        let assembly = Assembly::new(self, suite.id(), files);
+        let assembly = Assembly::new(self, suite.id(), files, publish);
         let mut args = Vec::new();
         for (source, entries) in suite.sources() {
             let flag = match source {
@@ -111,7 +116,9 @@ impl Suites {
             }
         }
         if let Some(output) = assembly {
-            output.publish(&self.files).with_context(|| output.path.display().to_string())?;
+            if publish {
+                output.publish(&self.files).with_context(|| output.path.display().to_string())?;
+            }
             if suite.harness() == Harness::Pi {
                 args.extend(["--pi-suite-config".into(), output.path.join("pi-suite.json").to_string_lossy().into_owned()]);
             } else if suite.native.mcp.is_some() {

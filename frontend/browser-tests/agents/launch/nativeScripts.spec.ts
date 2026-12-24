@@ -24,7 +24,7 @@ test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent
       { name: 'run', args: { action: 'complete', nodeId, reason: 'Accept the reported artifact.' } },
     ]),
     { name: 'run', args: { action: 'dispatch', nodeId: 'W3' } },
-    { name: 'run', args: { action: 'finish', outputs: [] } },
+    { name: 'run', args: { action: 'finish' } },
   ]
   const transcripts: { role: string; content: unknown; tool_calls?: unknown[] }[][] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
@@ -116,6 +116,8 @@ else process.exit(97);
       model: 'native-g2', thinking: 'off', skill: null, prompt: '' } })
     expect(created.ok(), await created.text()).toBe(true)
     const manager = (await created.json()).tasks.find((task: { name: string }) => task.name === 'G2 manager').id as string
+    const mapPath = path.join(definitions, 'workflow-maps', map)
+    fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), default_manager_task_id: manager }))
     const endCreated = await page.request.post(endpoint + '/api/tasks', { data: { name: 'G3 end task', taskType: 'normal', harness: 'pi',
       model: 'default', thinking: 'default', skill: null, prompt: '' } })
     expect(endCreated.ok(), await endCreated.text()).toBe(true)
@@ -126,22 +128,28 @@ else process.exit(97);
     await page.goto(endpoint)
     await page.getByRole('tab', { name: 'scheduler', exact: true }).click()
     await page.getByRole('button', { name: 'GitHub 仓库拉取与探索', exact: true }).click()
-    await page.getByRole('button', { name: '开始', exact: true }).click()
+    await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     await page.getByRole('combobox', { name: '管理者 Task' }).selectOption(manager)
     await page.getByRole('combobox', { name: '管理者 Dock' }).selectOption('default/bot-playground')
-    await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(request)
-    await page.getByRole('textbox', { name: 'GitHub 仓库链接' }).fill(`https://github.com/${repository}`)
-    await page.getByRole('textbox', { name: '克隆父目录' }).fill(dock)
-    await page.getByRole('button', { name: '校验启动配置', exact: true }).click()
-    await expect(page.getByText(/配置校验通过/)).toBeVisible()
-    await page.getByRole('button', { name: '发起流程', exact: true }).click()
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText('clone_request')
+    await expect(dialog.getByRole('group', { name: '参数 github_url' })).toContainText('未提供，管理者可稍后补交')
+    await expect(dialog.getByRole('button', { name: '确认发起' })).toBeEnabled()
+    await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(request)
+    await page.getByRole('textbox', { name: '文本输入 github_url' }).fill(`https://github.com/${repository}`)
+    await page.getByRole('textbox', { name: '文本输入 parent_directory' }).fill(dock)
+    await page.screenshot({ path: info.outputPath('launch-parameters.png') })
+    await expect(dialog.getByRole('textbox', { name: '文本输入 parent_directory' })).toHaveValue(dock)
+    await expect(dialog.getByRole('textbox', { name: '文本输入 github_url' })).toHaveValue(`https://github.com/${repository}`)
     expect(fs.existsSync(trace)).toBe(false)
+    const preview = page.waitForResponse(`${endpoint}/api/scheduler/maps/${map}/launch-preview`)
     const commitResponse = page.waitForResponse(response => response.url().startsWith(endpoint + '/api/workflow/launches/') &&
       response.url().endsWith('/commit') && response.request().method() === 'POST')
-    await dialog.getByRole('button', { name: '批准本次操作', exact: true }).click()
+    await dialog.getByRole('button', { name: '确认发起', exact: true }).click()
+    const checked = await preview
+    expect(checked.request().postDataJSON()).toMatchObject({ expectedMapSource: fs.readFileSync(mapPath, 'utf8'),
+      parameters: { github_url: `https://github.com/${repository}`, parent_directory: dock }, userInput: request })
     const committed = await commitResponse
+    expect(committed.url()).toBe(`${endpoint}/api/workflow/launches/${(await checked.json()).previewId}/commit`)
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
     const agentUrl = `${endpoint}/api/agents/console/${launch.agent.agentId}`
@@ -159,6 +167,12 @@ else process.exit(97);
       expect.objectContaining({ nodeId: 'W2', status: 'completed', approved: 'auto', collected: true, outputs: [{ id: 'registered_dock', path: expect.any(String) }] }),
       expect.objectContaining({ nodeId: 'W3', status: 'completed' }),
     ] })])
+    const title = 'GitHub 仓库拉取与探索'
+    expect(launch.agent.name).toMatch(/^GitHub 仓库拉取与探索 · [0-9a-f]{6}$/)
+    await expect(page.getByRole('heading', { name: launch.agent.name, exact: true })).toBeVisible()
+    const details = page.getByRole('region', { name: '执行详情' })
+    await expect(details.getByRole('heading', { name: title + ' · 已结束' })).toBeVisible()
+    await expect(details).not.toContainText(map)
     const endAgentId = fixtureAgentId(server, sessionId)
     expect(endAgentId).not.toBe('')
     const calls = server.herdrCalls()
@@ -168,6 +182,12 @@ else process.exit(97);
     expect(inputs[0].input).toContain('registered_dock')
     expect(calls.some(call => call.kind === 'agent_prompt' || call.kind === 'tab_close')).toBe(false)
     const [w1, w2] = state.workflow.calls[0].nodes
+    for (const [id, expected] of [['github_url', `https://github.com/${repository}`], ['parent_directory', dock]]) {
+      const input = w1.files.find((file: { id: string }) => file.id === id)
+      expect(fs.readFileSync(input.path, 'utf8')).toBe(expected)
+      expect(state.workflow.calls[0].bindings).toContainEqual(expect.objectContaining({ id, path: input.path }))
+    }
+    expect(w2.files).toContainEqual(expect.objectContaining({ id: 'cloned_repository', path: w1.outputs[0].path }))
     const clone = JSON.parse(fs.readFileSync(w1.outputs[0].path, 'utf8'))
     const result = JSON.parse(fs.readFileSync(w2.outputs[0].path, 'utf8'))
     expect(clone).toMatchObject({ repository_id: repository, ssh_url: remote, head_commit: commit, checks: { is_shallow: true } })

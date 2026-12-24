@@ -86,7 +86,7 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     fs.writeFileSync(path.join(definitions, 'bots', 'preview.json'), JSON.stringify({ id: 'preview', name: 'Preview Script Bot',
       when: '', description: '', input_rule: '', output_rule: '', script: 'preview.ts' }))
     for (const mode of modes) fs.writeFileSync(path.join(definitions, 'workflow-maps', `${mode}.json`), JSON.stringify({
-      title: mapName(mode), description: '', nodes: { work: { title: 'Work', bot_id: 'preview', input: '', dock: 'preview-dock',
+      title: mapName(mode), description: '', variables: [], nodes: { work: { title: 'Work', bot_id: 'preview', input_message: '', dock: 'preview-dock',
         blocked_by: [], auto_approved: true } },
     }))
     fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
@@ -111,6 +111,8 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     }
     const [success, failure] = await Promise.all([launch('success'), launch('failure')])
     await page.goto(endpoint)
+    const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
+    await consoleTab.click()
     async function select(agent: { name: string }) {
       await page.getByRole('tab', { name: agent.name, exact: true }).click()
       return page.getByRole('tabpanel', { name: agent.name, exact: true })
@@ -132,8 +134,9 @@ test('shows bounded live Script Bot output and recovers saved previews without e
       const details = panel.getByRole('region', { name: '执行详情', exact: true })
       const work = details.getByLabel(/^节点 Work work /)
       await expect(work).toContainText('Work')
-      await work.click()
       const node = details.getByRole('group', { name: '节点 work 的详情', exact: true })
+      // Failed attempts may already be expanded when Resume restores the Map.
+      if (!await node.isVisible()) await work.click()
       await expect(node).toContainText('Script')
       await expect(previewIn(node)).toBeVisible()
       await revealTools(panel, transcript)
@@ -183,10 +186,12 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await expect(returned.getByRole('button', { name: '显示工具详情', exact: true })).toBeVisible()
     await expect(successPreviews[0]).toBeHidden()
     await page.reload()
+    await consoleTab.click()
     await expectOutput(await openPreviews(await select(success)), '执行已结束', lastLines('success', 'partial-done'))
 
     const [silent, crash, terminated] = await Promise.all([launch('silent'), launch('crash'), launch('terminated')])
     await page.reload()
+    await consoleTab.click()
     const silentPanel = await select(silent)
     await expect(silentPanel.getByText('Collected business outcome.', { exact: true })).toBeVisible()
     for (const preview of await openPreviews(silentPanel)) await expect(preview).toContainText('无已保存的输出预览')
@@ -199,24 +204,24 @@ test('shows bounded live Script Bot output and recovers saved previews without e
     await expectOutput(crashPreviews, '正在跟踪', `${marker}crash-last-saved`)
     await server.restart()
     await page.reload()
-    await page.getByRole('tab', { name: '历史', exact: true }).click()
-    async function history(agent: { name: string }) {
-      await page.getByRole('button', { name: agent.name, exact: true }).click()
-      const article = page.getByRole('article', { name: `${agent.name} 的历史正文` })
-      await revealTools(article, article)
-      return previewIn(article)
+    await consoleTab.click()
+    async function resumePreviews(agent: { name: string }) {
+      await page.getByRole('tab', { name: '历史', exact: true }).click()
+      const history = page.getByRole('region', { name: 'Console 历史' })
+      await history.getByRole('button', { name: `Resume ${agent.name}`, exact: true }).click()
+      const panel = page.getByRole('tabpanel', { name: agent.name, exact: true })
+      await expect(panel).toBeVisible()
+      return openPreviews(panel)
     }
-    const saved = await history(crash)
-    await expect(saved).toContainText('跟踪已中断')
-    await expect(saved).not.toContainText('正在跟踪')
-    await expect(saved.locator('pre')).toHaveText(`${marker}crash-last-saved`)
-    const withoutOutput = await history(silent)
-    await expect(withoutOutput).toHaveText(/无已保存的输出预览/)
-    await expect(withoutOutput).toHaveCount(1)
-    const terminatedHistory = await history(terminated)
-    await expect.poll(() => terminatedHistory.locator('pre').textContent()).toBe(lastLines('terminated', 'partial-done'))
-    const succeeded = await history(success)
-    await expect.poll(() => succeeded.locator('pre').textContent()).toBe(lastLines('success', 'partial-done'))
+    const saved = await resumePreviews(crash)
+    await expectOutput(saved, '跟踪已中断', `${marker}crash-last-saved`)
+    for (const preview of saved) await expect(preview).not.toContainText('正在跟踪')
+    for (const preview of await resumePreviews(silent)) {
+      await expect(preview).toHaveText(/无已保存的输出预览/)
+      await expect(preview).toHaveCount(1)
+    }
+    await expectOutput(await resumePreviews(terminated), '执行已结束', lastLines('terminated', 'partial-done'))
+    await expectOutput(await resumePreviews(success), '执行已结束', lastLines('success', 'partial-done'))
     expect(requests.some(body => body.includes('fixture-script-failure'))).toBe(true)
     expect(requests.join('\n')).not.toContain(marker)
     expect(requests.join('\n')).not.toContain('界界界界')

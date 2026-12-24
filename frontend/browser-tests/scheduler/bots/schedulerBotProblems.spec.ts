@@ -8,10 +8,10 @@ let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
 const normal = { id: 'normal', name: '正常能力说明', visible: true, when: '需要核对材料时', description: '仅整理差异，不执行工作', input_rule: JSON.stringify({ inputs: { source: '待核对的文本' }, outputs: { report: '差异报告说明' } }), output_rule: '' }
-const plan = { title: 'Bot 问题隔离计划', description: '', nodes: {
-  A: { title: '问题工作', bot_id: 'problem', input: JSON.stringify({ target: '原始参数' }), dock: 'unregistered-dock', blocked_by: [] },
-  B: { title: '正常工作', bot_id: 'normal', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] },
-  C: { title: '独立工作', bot_id: 'normal', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
+const plan = { title: 'Bot 问题隔离计划', description: '', variables: [], nodes: {
+  A: { title: '问题工作', bot_id: 'problem', input_message: JSON.stringify({ target: '原始参数' }), dock: 'unregistered-dock', blocked_by: [] },
+  B: { title: '正常工作', bot_id: 'normal', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: ['A'] },
+  C: { title: '独立工作', bot_id: 'normal', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] },
 } }
 
 async function prepare() {
@@ -51,9 +51,7 @@ async function normalDetails(page: Page) {
   const details = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(details.getByText('正常能力说明', { exact: true })).toBeVisible()
   await expect(details.getByRole('region', { name: 'when', exact: true })).toHaveText('需要核对材料时')
-  await details.getByRole('button', { name: 'description', exact: true }).click()
   await expect(details.getByRole('region', { name: 'description', exact: true })).toHaveText('仅整理差异，不执行工作')
-  await details.getByRole('button', { name: 'input_rule', exact: true }).click()
   for (const text of ['待核对的文本', '差异报告说明']) await expect(details.getByRole('region', { name: 'input_rule', exact: true })).toContainText(text)
 }
 
@@ -241,12 +239,18 @@ test('P22 explicit empty descriptions named objects and long text are valid rath
   const node = page.getByRole('region', { name: 'node 详情', exact: true })
   await expect(node.getByRole('alert')).toHaveCount(0)
   await page.getByTestId('tab-bot').click()
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: '· problem', exact: true }).click()
+  const list = page.getByRole('region', { name: '共享 Bot 列表', exact: true })
+  const problem = list.getByRole('button', { name: '· problem', exact: true })
+  await expect(problem).toHaveText('problem')
+  await problem.click()
   const detail = page.getByRole('region', { name: 'Bot 预览', exact: true })
-  for (const title of ['input_rule', 'description', 'when']) {
-    await detail.getByRole('button', { name: title, exact: true }).click()
-    await expect(detail.getByRole('region', { name: title, exact: true })).toBeEmpty()
+  for (const field of ['when', 'description', 'input_rule', 'output_rule']) {
+    await expect(detail.getByRole('region', { name: field, exact: true })).toBeEmpty()
+    await expect(detail.getByText(`当前 ${field}：空文本`, { exact: true })).toBeVisible()
   }
+  await list.getByRole('button', { name: '· named', exact: true }).click()
+  await expect(detail.getByRole('region', { name: 'description', exact: true })).toHaveText(longText)
+  await expect(detail.getByRole('region', { name: 'input_rule', exact: true })).toHaveText(named.input_rule)
 })
 
 // Approved S1, P19: fixed A -> B plus isolated C must survive a missing id.

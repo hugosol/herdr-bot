@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, io, path::{Path, PathBuf}};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,17 +24,21 @@ impl Part {
     fn name(self) -> &'static str {
         match self { Self::Suite => "suite.json", Self::Mcp => "mcp.json", Self::Lsp => "lsp.json", Self::Dap => "dap.json" }
     }
+}
 
-    fn read(self, access: &FileAccess, directory: &Path) -> Result<Option<String>, SuiteError> {
-        let path = directory.join(self.name());
-        match access.symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() && !is_link_like(&meta) => {},
-            Ok(_) => return Err(SuiteError::invalid(format!("{} 必须是普通文件。", self.name()))),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(SuiteError::storage(format!("{}：{e}", path.display()))),
-        }
-        access.read_to_string(&path).map(Some).map_err(|e| SuiteError::storage(format!("{}：{e}", path.display())))
+fn package_file(access: &FileAccess, directory: &Path, name: &str) -> Result<Option<PathBuf>, SuiteError> {
+    let path = directory.join(name);
+    match access.symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !is_link_like(&meta) => Ok(Some(path)),
+        Ok(_) => Err(SuiteError::invalid(format!("{name} 必须是普通文件。"))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(SuiteError::storage(format!("{}：{e}", path.display()))),
     }
+}
+
+fn read_text(access: &FileAccess, directory: &Path, name: &str) -> Result<Option<String>, SuiteError> {
+    let Some(path) = package_file(access, directory, name)? else { return Ok(None) };
+    access.read_to_string(&path).map(Some).map_err(|e| SuiteError::storage(format!("{}：{e}", path.display())))
 }
 
 pub fn valid_id(id: &str) -> Result<(), SuiteError> {
@@ -87,7 +91,7 @@ impl Package {
     fn read(access: &FileAccess, dir: &Path) -> Result<Self, SuiteError> {
         let mut files = BTreeMap::new();
         for part in Part::ALL.into_iter().rev() {
-            match part.read(access, dir)? {
+            match read_text(access, dir, part.name())? {
                 Some(text) => { files.insert(part, text); }
                 None if part == Part::Suite => return Err(SuiteError::not_found()),
                 None => {}
@@ -102,9 +106,9 @@ impl Package {
             id: id.to_owned(),
             definition: definition(raw)?,
             native: Native {
-                mcp: native(Part::Mcp, "mcpServers", self.0.get(&Part::Mcp))?,
-                lsp: native(Part::Lsp, "servers", self.0.get(&Part::Lsp))?,
-                dap: native(Part::Dap, "adapters", self.0.get(&Part::Dap))?,
+                mcp: native(Part::Mcp, Native::MCP_GROUP, self.0.get(&Part::Mcp))?,
+                lsp: native(Part::Lsp, Native::LSP_GROUP, self.0.get(&Part::Lsp))?,
+                dap: native(Part::Dap, Native::DAP_GROUP, self.0.get(&Part::Dap))?,
             },
         };
         suite.validate()?;
@@ -116,6 +120,11 @@ impl Package {
 pub(crate) struct Editor {
     id: String,
     files: BTreeMap<Part, Source>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Setup {
+    files: BTreeMap<&'static str, String>,
 }
 
 #[derive(Serialize)]
@@ -146,7 +155,7 @@ fn check_revision(part: Part, current: Option<&String>, expected: Option<&str>) 
 }
 
 impl Suites {
-    fn source(&self, access: &FileAccess, id: &str) -> Result<Package, SuiteError> {
+    fn package_directory(&self, access: &FileAccess, id: &str) -> Result<PathBuf, SuiteError> {
         valid_id(id)?;
         let dir = self.directory.join(id);
         access.check_directory_path(&dir).map_err(SuiteError::storage)?;
@@ -154,7 +163,11 @@ impl Suites {
         if let Ok(actual) = access.canonicalize(&dir) {
             if actual.file_name() != dir.file_name() { return Err(SuiteError::not_found()); }
         }
-        Package::read(access, &dir)
+        Ok(dir)
+    }
+
+    fn source(&self, access: &FileAccess, id: &str) -> Result<Package, SuiteError> {
+        Package::read(access, &self.package_directory(access, id)?)
     }
 
     pub(super) fn load(&self, access: &FileAccess, id: &str) -> Result<Suite, SuiteError> {
@@ -189,6 +202,20 @@ impl Suites {
                 }
             }
             Ok((suites, errors))
+        }).map_err(SuiteError::storage)?
+    }
+
+    pub(crate) fn setup(&self, id: &str) -> Result<Setup, SuiteError> {
+        self.files.with(std::slice::from_ref(&self.directory), |access| {
+            let dir = self.package_directory(access, id)?;
+            package_file(access, &dir, Part::Suite.name())?.ok_or_else(SuiteError::not_found)?;
+            let mut files = BTreeMap::new();
+            for name in ["setup.toml", "setup.md"] {
+                if let Some(text) = read_text(access, &dir, name)? {
+                    files.insert(name, text);
+                }
+            }
+            Ok(Setup { files })
         }).map_err(SuiteError::storage)?
     }
 
@@ -249,7 +276,7 @@ impl Suites {
             let mut published = Vec::new();
             for (part, expected) in changes {
                 let path = dir.join(part.name());
-                let check = |access: &FileAccess| check_revision(part, part.read(access, &dir)?.as_ref(), expected.as_deref());
+                let check = |access: &FileAccess| check_revision(part, read_text(access, &dir, part.name())?.as_ref(), expected.as_deref());
                 let result = if let Some(text) = package.0.get(&part) {
                     let mode = if expected.is_none() { PublishMode::Create } else { PublishMode::Replace };
                     access.publish_checked(&path, text.as_bytes(), mode, check, SuiteError::storage)

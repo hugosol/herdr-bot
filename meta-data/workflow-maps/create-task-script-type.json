@@ -1,29 +1,42 @@
 {
   "title": "创建task-script type",
   "group": "meta-map",
-  "description": "创建 TypeScript 脚本及绑定该脚本的 Bot。",
-  "map_input_rule": {
-    "description": "说明脚本的业务目标；可附约束、参考资料路径与交付要求。"
+  "description": "创建 TypeScript 脚本及绑定该脚本的 Bot。在本次要求中说明脚本的业务目标，可附约束、参考资料路径与交付要求。",
+  "default_manager_task_id": "task-18ee08eb121a3bd4-0",
+  "default_dock": "default/bot-playground",
+  "variables": [
+    {
+      "id": "created_script",
+      "description": "已创建脚本的身份文件。UTF-8 纯文本，只含正式脚本的相对绑定路径，无包装、无末尾换行。"
+    },
+    {
+      "id": "target_type",
+      "description": "创建bot-V2 的目标类型。",
+      "default": {"text": "script"}
+    },
+    {
+      "id": "created_bot",
+      "description": "已创建 Bot 的身份文件，沿用创建bot-V2 的 created_bot 公开输出，用于读取或引用该 Bot。"
+    }
+  ],
+  "inputs": {},
+  "outputs": {
+    "created_bot": "created_bot",
+    "created_script": "created_script"
   },
   "nodes": {
     "create_bot_v2": {
       "title": "调用创建bot-V2绑定脚本",
       "bot_id": "bot-map-create-bot-v2",
       "manager_task_id": "task-18ee08eb121a3bd4-0",
-      "input": "",
-      "input_rule": [
-        {
-          "type": "node",
-          "id": "request",
-          "source_node_ref": "create_script",
-          "node_output_ref": "request"
-        }
-      ],
-      "output_rule": [
-        {
-          "id": "created_bot"
-        }
-      ],
+      "input_message": "",
+      "inputs": {
+        "target_type": "target_type",
+        "target_ref": "created_script"
+      },
+      "outputs": {
+        "created_bot": "created_bot"
+      },
       "auto_approved": true,
       "auto_close": true,
       "end_node": false,
@@ -33,35 +46,18 @@
       ]
     },
     "create_script": {
-      "title": "对话创建脚本并准备 V2 委托",
+      "title": "对话创建脚本",
       "bot_id": "create-typescript-script",
-      "input": "交付 created_script 或 request 前，读取 ${core.roots.meta_data}/workflow-maps/create-task-script-type/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
-      "input_rule": [],
-      "output_rule": [
-        {
-          "id": "created_script"
-        },
-        {
-          "id": "request"
-        }
-      ],
+      "input_message": "写入身份文件前，读取 ${core.roots.meta_data}/workflow-maps/create-task-script-type/materials.md「created_script」和「材料写入授权」。",
+      "inputs": {},
+      "outputs": {
+        "created_script": "created_script"
+      },
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,
       "dock": "hugosol/pi-argonauts",
       "blocked_by": []
     }
-  },
-  "map_output_rule": {
-    "files": [
-      {
-        "id": "created_script",
-        "description": "已创建脚本的身份 JSON 文件，唯一字段 script 为正式脚本的合法相对绑定路径；用于定位或绑定脚本，不是源码副本。"
-      },
-      {
-        "id": "created_bot",
-        "description": "已创建 Bot 的身份文件，沿用创建bot-V2 的 created_bot 公开输出，用于读取或引用该 Bot。"
-      }
-    ]
   }
 }

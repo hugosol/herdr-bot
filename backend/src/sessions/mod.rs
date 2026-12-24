@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
+use crate::agent_host::{AgentInstance, HostError, LaunchVerificationError, OwnerEvidence, launch::InstanceRegistration};
 use crate::clock::{Clock, SystemClock};
 use crate::sessions::observation::{Hub, Observation};
 
@@ -185,9 +186,8 @@ struct SessionRow {
     input_port: Option<std::num::NonZeroU16>,
     initial_input_warning: Option<String>,
     host_control_warning: Option<&'static str>,
-    round_sequence: u64,
     business: bool,
-    managed: Option<crate::herdr::launch::ManagedRegistration>,
+    registration: InstanceRegistration,
     session_id: String,
     cwd: String,
     session_name: Option<String>,
@@ -196,7 +196,6 @@ struct SessionRow {
     session_file: Option<String>,
     model: Option<String>,
     pid: Option<u32>,
-    state: Option<StateValue>,
     last_seen: Instant,
     online: bool,
     registered_at: Instant,
@@ -214,6 +213,7 @@ impl SessionRow {
     /// 视图也不会假「在线」。
     fn view(&self, now: Instant, policy: SessionPolicy) -> SessionView {
         let online = policy.is_online(self.last_seen, now);
+        let status = self.registration.instance().status();
         SessionView {
             agent_id: self.agent_id.clone(),
             business: self.business,
@@ -227,8 +227,8 @@ impl SessionRow {
             deliverable: online && self.input_port.is_some(),
             initial_input_warning: self.initial_input_warning.clone(),
             host_control_warning: self.host_control_warning,
-            round_sequence: self.round_sequence,
-            state: self.state,
+            round_sequence: status.round_sequence,
+            state: status.state,
         }
     }
 }
@@ -276,7 +276,7 @@ impl Inner {
 /// or grant access to the former registration.
 struct RetiredTarget {
     kind: String,
-    target: Arc<dyn crate::herdr::AgentTarget>,
+    target: Arc<dyn crate::agent_host::AgentTarget>,
     released_at: Instant,
 }
 
@@ -395,7 +395,7 @@ impl SessionsState {
                 expired.push(generation);
                 continue;
             }
-            if let Some(managed) = &mut row.managed { managed.discard_ended_target(); }
+            row.registration.discard_ended_target();
             let online = policy.is_online(row.last_seen, now);
             if row.online == online {
                 continue;
@@ -405,12 +405,17 @@ impl SessionsState {
         }
         for generation in expired {
             let row = inner.rows.remove(&generation).expect("expired row");
-            if let Some(managed) = row.managed { managed.revoke(); }
+            row.registration.revoke();
             self.hub.publish(Observation::SessionRemove { agent_id: row.agent_id, harness: row.harness, session_id: row.session_id });
         }
         for view in flipped {
             self.hub.publish(Observation::SessionUpsert(view));
         }
+    }
+
+    pub(crate) async fn collect_registered_cwds(&self, cwds: &mut Vec<String>) {
+        let inner = self.inner.lock().await;
+        cwds.extend(inner.rows.values().map(|row| row.cwd.clone()));
     }
 
     pub(crate) async fn check_occupancy(&self, agent_id: &str, kind: &str, session_id: &str, business: bool) -> Result<(), SessionEventError> {
@@ -430,63 +435,63 @@ impl SessionsState {
     /// this instead of picking a single business target: the Agent may have
     /// several sessions (business/native, reconnect/fork), and all of their
     /// tabs belong to the completed node's Agent.
-    pub(crate) async fn targets_for_agent(
+    pub(crate) async fn instances_for_close(
         &self, agent_id: &str,
-    ) -> Result<Vec<Arc<dyn crate::herdr::AgentTarget>>, crate::herdr::HerdrError> {
+    ) -> Result<Vec<AgentInstance>, HostError> {
         let now = self.now();
         let rows: Vec<_> = {
             let inner = self.inner.lock().await;
             inner.rows.values()
                 .filter(|row| row.agent_id == agent_id && self.policy.is_online(row.last_seen, now))
                 .filter_map(|row| {
-                    let target = row.managed.as_ref()?.target()?;
+                    let instance = row.registration.controllable()?;
                     let pid = row.pid?;
-                    Some((Arc::clone(target), row.harness.clone(), row.cwd.clone(), pid,
+                    Some((instance.clone(), row.harness.clone(), row.cwd.clone(), pid,
                         row.session_id.clone(), row.session_file.clone()))
                 })
                 .collect()
         };
-        let mut targets = Vec::new();
-        for (target, kind, cwd, pid, session_id, session_file) in &rows {
-            match target.verify(crate::herdr::OwnerEvidence {
-                kind, cwd, pid: *pid, id: session_id, file: session_file.as_deref(),
+        let mut instances = Vec::with_capacity(rows.len());
+        for (instance, kind, cwd, pid, session_id, session_file) in rows {
+            match instance.verify(OwnerEvidence {
+                kind: &kind, cwd: &cwd, pid, id: &session_id, file: session_file.as_deref(),
             }).await {
-                Ok(_) => targets.push(Arc::clone(target)),
-                Err(crate::herdr::LaunchVerificationError::Ended) => return Err(crate::herdr::HerdrError::CommandFailed {
+                Ok(_) => instances.push(instance),
+                Err(LaunchVerificationError::Ended) => return Err(HostError::CommandFailed {
                     command: "close", message: "已核验的目标进程已结束，未发送关闭命令".into(),
                 }),
                 Err(error) => return Err(error.into()),
             }
         }
-        if targets.is_empty() { return Err(crate::herdr::HerdrError::Unsupported("关闭未确认的目标")); }
-        Ok(targets)
+        if instances.is_empty() { return Err(HostError::Unsupported("关闭未确认的目标")); }
+        Ok(instances)
     }
 
-    pub(crate) async fn verify_target(&self, agent_id: &str) -> Result<Option<VerifiedTarget>, crate::herdr::HerdrError> {
-        let (target, stamp, kind, cwd, pid, session_id, session_file) = {
+    pub(crate) async fn verify_instance(&self, agent_id: &str) -> Result<Option<VerifiedInstance>, HostError> {
+        let (instance, stamp, kind, cwd, pid, session_id, session_file) = {
             let inner = self.inner.lock().await;
             let Some(row) = inner.business_row(agent_id).filter(|row| self.policy.is_online(row.last_seen, self.now())) else { return Ok(None); };
-            let Some(target) = row.managed.as_ref().and_then(|managed| managed.target()) else { return Ok(None); };
+            let Some(instance) = row.registration.controllable() else { return Ok(None); };
             let Some(pid) = row.pid else { return Ok(None); };
-            (Arc::clone(target), row.stamp, row.harness.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
+            (instance.clone(), row.stamp, row.harness.clone(), row.cwd.clone(), pid, row.session_id.clone(), row.session_file.clone())
         };
-        match target.verify(crate::herdr::OwnerEvidence {
+        match instance.verify(OwnerEvidence {
             kind: &kind, cwd: &cwd, pid, id: &session_id, file: session_file.as_deref(),
         }).await {
             Ok(_) => {},
-            Err(crate::herdr::LaunchVerificationError::Ended) => return Ok(None),
+            Err(LaunchVerificationError::Ended) => return Ok(None),
             Err(error) => return Err(error.into()),
         }
-        Ok(Some(VerifiedTarget { target, stamp, cwd, session_file }))
+        Ok(Some(VerifiedInstance { instance, stamp, cwd, session_file }))
     }
 
-    pub(crate) async fn current_target(&self, agent_id: &str, verified: VerifiedTarget) -> Option<Arc<dyn crate::herdr::AgentTarget>> {
+    pub(crate) async fn current_instance(&self, agent_id: &str, verified: VerifiedInstance) -> Option<AgentInstance> {
         let inner = self.inner.lock().await;
-        self.current_target_row(&inner, agent_id, &verified, self.now())?;
-        Some(verified.target)
+        self.current_instance_row(&inner, agent_id, &verified, self.now())?;
+        Some(verified.instance)
     }
 
-    fn current_target_row<'a>(&self, inner: &'a Inner, agent_id: &str, verified: &VerifiedTarget, now: Instant) -> Option<&'a SessionRow> {
+    fn current_instance_row<'a>(&self, inner: &'a Inner, agent_id: &str, verified: &VerifiedInstance, now: Instant) -> Option<&'a SessionRow> {
         inner.business_row(agent_id).filter(|row| row.stamp == verified.stamp
             && row.cwd == verified.cwd && row.session_file == verified.session_file
             && self.policy.is_online(row.last_seen, now))
@@ -518,14 +523,16 @@ impl SessionsState {
         }
     }
 
-    pub(crate) async fn recheck(&self, agent_id: &str, stamp: AgentStamp) -> Result<(), SessionEventError> {
+    pub(crate) async fn with_current_instance<R>(
+        &self, agent_id: &str, stamp: AgentStamp, read: impl FnOnce(&AgentInstance) -> R,
+    ) -> Result<R, SessionEventError> {
         let inner = self.inner.lock().await;
         let now = self.now();
         let row = inner.rows.get(&stamp.generation)
             .filter(|row| row.agent_id == agent_id && row.stamp == stamp && !self.policy.is_expired(row.last_seen, now))
             .ok_or(SessionEventError::InvalidCredentials)?;
         if !self.policy.is_online(row.last_seen, now) { return Err(SessionEventError::Offline); }
-        Ok(())
+        Ok(read(row.registration.instance()))
     }
 
     fn checked<'a>(&self, inner: &'a Inner, credentials: Credentials<'_>, now: Instant, online: bool) -> Result<&'a SessionRow, SessionEventError> {
@@ -589,8 +596,8 @@ pub(crate) struct AgentStamp {
     native_revision: u64,
 }
 
-pub(crate) struct VerifiedTarget {
-    target: Arc<dyn crate::herdr::AgentTarget>,
+pub(crate) struct VerifiedInstance {
+    instance: AgentInstance,
     stamp: AgentStamp,
     cwd: String,
     session_file: Option<String>,

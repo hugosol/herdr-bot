@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppState, agents::history::{ForkSource, RecordedGroup, Registration, Entry, RecordSelector}, herdr::{HerdrError, launch::{LaunchCorrelation, LaunchRole, Phase, Report}, secure_id}, tasks::{Harness, catalog::ExecutionRole}};
+use crate::{AppState, agents::history::{ForkSource, RecordedGroup, Registration, Entry, RecordSelector}, agent_host::{HostError, launch::{LaunchCorrelation, LaunchRole, Phase, Report}, secure_id}, tasks::{Harness, catalog::ExecutionRole}};
 
 use super::{Credentials, Observation, SessionRow, StateValue};
 
@@ -200,7 +200,7 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         if state.sessions.inner.lock().await.rows.values().any(|row| row.is_native(&native.harness, &session_id)) {
             if let Some(admission) = &admission {
                 let (code, message) = SessionEventError::SessionOccupied.launch_denial().expect("native occupancy denial");
-                admission.reject(HerdrError::AgentAdmission { code, message });
+                admission.reject(HostError::AgentAdmission { code, message });
             }
             return Err(SessionEventError::SessionOccupied);
         }
@@ -223,14 +223,14 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
         }.await;
         let (agent_id, token, session_name, launch_title) = qualified.inspect_err(|error| {
             if let Some(admission) = &admission && let Some((code, message)) = error.launch_denial() {
-                admission.reject(HerdrError::AgentAdmission { code, message });
+                admission.reject(HostError::AgentAdmission { code, message });
             }
         })?;
         let mut inner = state.sessions.inner.lock().await;
         let now = state.sessions.now();
         let stamp = super::AgentStamp { generation: inner.next_generation, native_revision: 0 };
         inner.next_generation += 1;
-        let managed = match admission {
+        let registration = match admission {
             Some(admission) => {
                 let restores_chief = admission.restores_chief();
                 let managed = admission.confirm(&agent_id, stamp).ok_or(SessionEventError::LaunchMismatch)?;
@@ -241,19 +241,19 @@ async fn register(state: &AppState, session_id: String, data: RegisterData) -> R
                     })?;
                 }
                 if let Some(pid) = native.pid { inner.retired_targets.remove(&pid); }
-                Some(managed)
+                managed
             }
-            None => native.pid.and_then(|pid| {
+            None => crate::agent_host::launch::InstanceRegistration::attached(native.pid.and_then(|pid| {
                 let std::collections::hash_map::Entry::Occupied(entry) = inner.retired_targets.entry(pid) else { return None; };
                 let candidate = entry.get();
                 if candidate.kind != native.harness || state.sessions.policy.is_expired(candidate.released_at, now) { return None; }
-                Some(crate::herdr::launch::ManagedRegistration::rebound(entry.remove().target))
-            }),
+                Some(entry.remove().target)
+            })),
         };
         let row = SessionRow {
-            agent_id: agent_id.clone(), token: token.clone(), managed, business, input_port, round_sequence: 0, initial_input_warning: None, host_control_warning: None,
+            agent_id: agent_id.clone(), token: token.clone(), registration, business, input_port, initial_input_warning: None, host_control_warning: None,
             session_id, cwd: native.cwd, session_name, launch_title, harness: native.harness,
-            session_file: native.session_file, model: native.model, pid: native.pid, state: None,
+            session_file: native.session_file, model: native.model, pid: native.pid,
             last_seen: now, online: true, registered_at: now, stamp,
         };
         let view = row.view(now, state.sessions.policy);
@@ -289,7 +289,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
     let generation = sessions.checked(&inner, credentials, now, online_required)?.stamp.generation;
     if matches!(change, Change::Remove) {
         let row = inner.rows.remove(&generation).expect("authorized row");
-        if let Some(target) = row.managed.and_then(|managed| managed.release_target()) && let Some(pid) = row.pid {
+        if let Some(target) = row.registration.release_target() && let Some(pid) = row.pid {
             inner.retired_targets.insert(pid, super::RetiredTarget { kind: row.harness.clone(), target, released_at: now });
         }
         sessions.hub.publish(Observation::SessionRemove { agent_id, harness: row.harness, session_id: row.session_id });
@@ -305,15 +305,7 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
                 row.session_name = name;
                 changed = true;
             }
-            if let Some(sequence) = round_sequence && sequence > row.round_sequence {
-                row.round_sequence = sequence;
-                changed = true;
-            }
-            if let Some(managed) = &mut row.managed { managed.acknowledge(); }
-            if let Some(value) = value {
-                changed |= row.state != Some(value);
-                row.state = Some(value);
-            }
+            changed |= row.registration.report(value, round_sequence);
         }
         Change::Session(SessionData { session_id, native, extra }) => {
             if !extra.is_empty() { return Err(SessionEventError::InvalidNativeSession); }
@@ -328,16 +320,14 @@ async fn apply(state: &AppState, event: SessionEvent, credentials: Credentials<'
             if row.pid != native.pid {
                 row.stamp.native_revision += 1;
                 changed |= row.initial_input_warning.take().is_some();
-                changed |= row.input_port.take().is_some() || row.round_sequence != 0;
-                row.round_sequence = 0;
-                changed |= row.state.take().is_some();
-                if let Some(managed) = row.managed.take() {
-                    if managed.target().is_some() {
-                        row.host_control_warning = Some("会话进程已变化，原终端的定位和关闭已不可用。请手动检查终端。");
-                        changed = true;
-                    }
-                    managed.revoke();
+                changed |= row.input_port.take().is_some();
+                changed |= row.registration.instance().status() != Default::default();
+                if row.registration.controllable().is_some() {
+                    row.host_control_warning = Some("会话进程已变化，原终端的定位和关闭已不可用。请手动检查终端。");
+                    changed = true;
                 }
+                row.registration.revoke();
+                row.registration = crate::agent_host::launch::InstanceRegistration::attached(None);
             }
             row.cwd = native.cwd;
             row.session_name = saved.session_name;

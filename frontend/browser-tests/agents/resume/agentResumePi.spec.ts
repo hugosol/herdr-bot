@@ -75,7 +75,7 @@ test('Pi Resume shows confirmed default-workspace fallback and visible failure, 
   expect(server.herdrTabs()[0].cwd).toBe(cwd)
   expect((calls.find((c) => c.kind === 'agent_start')!.args as string[])).toContain('--session')
   expect((calls.find((c) => c.kind === 'agent_start')!.args as string[])).not.toContain('--model')
-  expect(calls.find((c) => c.kind === 'agent_start')!.args).toContain(path.join(path.dirname(server.configPath), 'extensions', 'pi-connect-bot.ts'))
+  expect(calls.find((c) => c.kind === 'agent_start')!.args).toContain(path.join(path.dirname(server.configPath), 'extensions', 'pi-connect-argo.ts'))
   await page.screenshot({ path: test.info().outputPath('pi-resume-confirmed-fallback.png'), fullPage: true })
 
   await expect(row.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled()

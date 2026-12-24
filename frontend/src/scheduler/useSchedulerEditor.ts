@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { NodeSettingsValue } from './maps/NodeSettings'
 import { listBots, loadBotDraft, saveBot, checkBotDelete, deleteBot, updateBotGroup, type BotRevision, type BotCatalog } from '../controllers/botController'
-import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeDockProblem, type WorkflowMap, type MapCatalog, type NodeDock } from '../controllers/schedulerController'
+import { groupOnlyRevision, updateMapGroup, listMaps, loadMap, loadNodeDraft, saveNode, checkNodeDeletion, deleteNode, deleteMap, nodeDockProblem, parseDefinitionJson, type WorkflowMap, type MapCatalog, type NodeDock } from '../controllers/schedulerController'
 
 type Listing = { kind: 'loading' } | ({ kind: 'ready' } & MapCatalog) | { kind: 'error'; message: string }
-type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap } | { kind: 'error'; message: string }
+type Preview = { kind: 'loading' } | { kind: 'ready'; map: WorkflowMap; generation: number } | { kind: 'error'; message: string }
 type Bots = { kind: 'loading' } | ({ kind: 'ready' } & BotCatalog) | { kind: 'error'; message: string }
-type Draft = { kind: 'Bot' | 'node'; create: boolean; id: string; content: string; revision: BotRevision | null; initialId: string; initialContent: string; file: string | null; settings: NodeSettingsValue | null; initialSettings: NodeSettingsValue | null }
+type Policy = 'auto_approved' | 'auto_close'
+type Draft = { quick?: boolean; kind: 'Bot' | 'node'; create: boolean; id: string; content: string; revision: BotRevision | null; initialId: string; initialContent: string; file: string | null; settings: NodeSettingsValue | null; initialSettings: NodeSettingsValue | null }
 function dockChanged(dock: NodeDock | undefined, initial: NodeDock | undefined) {
   if (typeof dock === 'string' || typeof initial === 'string') return dock !== initial
   return dock?.type !== initial?.type || dock?.input_id !== initial?.input_id
 }
-const draftChanged = (draft: Draft) => draft.id !== draft.initialId || draft.content !== draft.initialContent || dockChanged(draft.settings?.dock, draft.initialSettings?.dock) || draft.settings?.auto_approved !== draft.initialSettings?.auto_approved || draft.settings?.auto_close !== draft.initialSettings?.auto_close
+const draftChanged = (draft: Draft) => draft.id !== draft.initialId || draft.content !== draft.initialContent || dockChanged(draft.settings?.dock, draft.initialSettings?.dock) || draft.settings?.auto_approved !== draft.initialSettings?.auto_approved || draft.settings?.auto_close !== draft.initialSettings?.auto_close || draft.settings?.end_node !== draft.initialSettings?.end_node
 type State = { listing: Listing; bots: Bots; file: string | null; preview: Preview | null; selectedId: string | null; botId: string | null; draft: Draft | null; editingBusy: boolean; editError: string | null; returnProblem: string | null; deleteMapTarget: string | null; deletingMap: boolean; deleteMapError: string | null }
 const message = (error: unknown) => error instanceof Error ? error.message : '读取或修改失败。'
 
@@ -42,7 +43,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
   function applyMap(map: WorkflowMap) {
     const selected = current.current.selectedId
     const removed = selected !== null && !Object.hasOwn(map.nodes, selected)
-    update({ preview: { kind: 'ready', map }, ...(removed ? { selectedId: null, returnProblem: `来源 node ${selected} 已移除，原选择已失效。` } : {}) })
+    update({ preview: { kind: 'ready', map, generation: request.current.generation }, ...(removed ? { selectedId: null, returnProblem: `来源 node ${selected} 已移除，原选择已失效。` } : {}) })
   }
   async function refresh(includeListing = true, saved = false, reuseBots = false) {
     if (!enabled.current) return
@@ -98,8 +99,9 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     finally { if (epoch === lifetime.current) { inFlight.current = false; if (valid()) update({ editingBusy: false, deletingMap: false }) } }
   }
   function selectNode(id: string | null) {
-    if (inFlight.current || current.current.draft || current.current.deleteMapTarget) return
-    const preview = current.current.preview
+    const { draft, selectedId, preview } = current.current
+    if (inFlight.current || current.current.deleteMapTarget || id === selectedId) return
+    if (draft && (!draft.quick || !abandonDraft())) return
     if (id === null || (preview?.kind === 'ready' && Object.hasOwn(preview.map.nodes, id))) update({ selectedId: id })
   }
   function selectFile(file: string) {
@@ -113,7 +115,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     update({ botId: id }); onViewChange('bot')
   }
   function discardForNavigation() {
-    if (inFlight.current) return false
+    if (inFlight.current || (current.current.draft?.quick && !abandonDraft())) return false
     update({ draft: null, editError: null, deleteMapTarget: null, deleteMapError: null })
     return true
   }
@@ -125,7 +127,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     onViewChange(target.kind)
     void refresh()
   }
-  async function beginEdit(id: string | null, kind: Draft['kind'] = 'Bot') {
+  async function beginEdit(id: string | null, kind: Draft['kind'] = 'Bot', policy?: Policy) {
     if (!abandonDraft()) return
     const file = current.current.file
     if (kind === 'node' && file === null) return
@@ -137,11 +139,35 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       if (kind === 'node') {
         const { dock, auto_approved = true, auto_close = false, end_node, node_id: _nodeId, ...definition } = JSON.parse(content)
         settings = { dock, auto_approved, auto_close, ...(end_node === undefined ? {} : { end_node }) }
+        if (policy && id) {
+          const preview = current.current.preview
+          const node = preview?.kind === 'ready' && preview.map.nodes[id]
+          if (!node || node.bot_id !== definition.bot_id || settings.end_node ||
+              (node.auto_approved ?? true) !== settings.auto_approved || (node.auto_close ?? false) !== settings.auto_close) {
+            throw new Error('节点策略已变化，请刷新后重新切换。')
+          }
+        }
         content = JSON.stringify(definition, null, 2)
       }
-      update({ draft: { ...loaded, content, kind, create: id === null, initialId: loaded.id, initialContent: content, file, settings, initialSettings: settings } })
-      onViewChange(kind === 'Bot' ? 'bot' : 'map')
+      const draft: Draft = { ...loaded, content, kind, create: id === null, initialId: loaded.id, initialContent: content, file, settings, initialSettings: settings }
+      if (policy && settings) {
+        draft.quick = true
+        draft.settings = { ...settings, [policy]: !settings[policy] }
+      }
+      update({ draft })
+      if (!policy) onViewChange(kind === 'Bot' ? 'bot' : 'map')
     })
+  }
+  function togglePolicy(key: Policy) {
+    const { draft, selectedId } = current.current
+    if (inFlight.current || !selectedId) return
+    if (!draft) return void beginEdit(selectedId, 'node', key)
+    if (!draft.quick || !draft.settings) return
+    const next = { ...draft, settings: { ...draft.settings, [key]: !draft.settings[key] } }
+    update({ draft: draftChanged(next) ? next : null, editError: null })
+  }
+  function cancelPolicy() {
+    if (!inFlight.current && current.current.draft?.quick) update({ draft: null, editError: null })
   }
   function editDraft(patch: { id?: string; content?: string; settings?: Partial<NodeSettingsValue> }) {
     const draft = current.current.draft
@@ -151,7 +177,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     const draft = current.current.draft
     if (!draft) return
     await operation(async valid => {
-      const value: unknown = JSON.parse(draft.content)
+      const value: unknown = draft.kind === 'node' ? parseDefinitionJson(draft.content, 'node') : JSON.parse(draft.content)
       if (typeof value === 'object' && value !== null && Object.hasOwn(value, 'id')) throw new Error(`请移除 ${draft.kind} 内容中的顶层 id；使用独立 ${draft.kind} ID。`)
       let content = draft.content
       if (draft.kind === 'node') {
@@ -159,7 +185,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
         for (const field of ['node_id', 'dock', 'auto_approved', 'auto_close', 'end_node']) {
           if (Object.hasOwn(value, field)) throw new Error(`请移除 node 内容 JSON 中的顶层 ${field}；使用独立控件。`)
         }
-        const dockProblem = nodeDockProblem(draft.settings?.dock, 'input_rule' in value ? value.input_rule : undefined)
+        const dockProblem = nodeDockProblem(draft.settings?.dock)
         if (dockProblem) throw new Error(dockProblem)
         content = JSON.stringify({ ...value, ...draft.settings })
       }
@@ -243,22 +269,17 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       const revision = await (kind === 'bots' ? updateBotGroup(id, group) : updateMapGroup(id, group))
       if (!valid()) return
       const { bots, listing, preview, file, draft } = current.current
-      if (draft && groupOnlyRevision(draft.revision, revision) && (kind === 'bots' ? draft.kind === 'Bot' && draft.initialId === id : draft.kind === 'node' && draft.file === id)) update({ draft: { ...draft, revision } })
+      if (kind === 'maps' && draft?.kind === 'node' && draft.file === id && groupOnlyRevision(draft.revision, revision)) update({ draft: { ...draft, revision } })
       window.dispatchEvent(new CustomEvent('herdr-group-revision', { detail: { kind, id, revision } }))
       if (kind === 'bots' && bots.kind === 'ready') update({ bots: { ...bots, bots: bots.bots.map(bot => bot.id === id ? { ...bot, group } : bot) } })
       if (kind === 'maps') {
         if (listing.kind === 'ready') { const groups = { ...listing.groups }; if (group === null) delete groups[id]; else groups[id] = group; update({ listing: { ...listing, groups } }) }
-        if (file === id && preview?.kind === 'ready') update({ preview: { ...preview, map: { ...preview.map, group } } })
+        if (file === id && preview?.kind === 'ready') applyMap({ ...preview.map, group })
       }
     })
     if (current.current.editError) throw new Error(current.current.editError)
   }
   function refreshAll() { if (abandonDraft()) void refresh() }
-  async function returnToMap() {
-    if (!abandonDraft()) return
-    if (view === 'bot') onViewChange('map')
-    else await refresh(false)
-  }
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false; lifetime.current++; invalidate(); inFlight.current = false }
@@ -283,5 +304,5 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [dirty, state.editingBusy])
-  return { ...state, editingBusy: state.editingBusy || state.listing.kind === 'loading' || state.bots.kind === 'loading' || state.preview?.kind === 'loading', toggleBotVisibility, changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectFile, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, returnToMap }
+  return { ...state, editingBusy: state.editingBusy || state.listing.kind === 'loading' || state.bots.kind === 'loading' || state.preview?.kind === 'loading', toggleBotVisibility, changeGroup, abandonDraft, discardForNavigation, navigateDefinition, selectFile, selectNode, openBot, beginEdit, editDraft, submitDefinition, removeSelectedNode, removeBot, requestMapDeletion, closeMapDeletion, removeMap, refreshAll, togglePolicy, cancelPolicy }
 }

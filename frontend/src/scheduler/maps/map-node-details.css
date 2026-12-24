@@ -1,0 +1,81 @@
+.scheduler-node-reader {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scheduler-node-head,
+.scheduler-node-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.scheduler-node-head { justify-content: space-between; }
+.scheduler-node-title {
+  min-width: 0;
+  flex: 1 1 10rem;
+  align-items: baseline;
+}
+.scheduler-node-title .scheduler-identifier,
+.scheduler-node-reader small {
+  font: 12px/1.5 var(--nier-code-font);
+  color: var(--nier-muted);
+}
+.scheduler .scheduler-node-reader > section:not(.scheduler-policy-summary),
+.scheduler-node-more {
+  border-top: 1px solid var(--nier-line);
+  margin-top: 14px;
+  padding-top: 12px;
+}
+.scheduler .scheduler-node-reader h4 { margin: 0 0 6px; }
+.scheduler .scheduler-node-reader h4 small { margin-inline-start: 4px; }
+.scheduler-node-reader p { margin: 4px 0; }
+.scheduler .scheduler-node-reader pre.scheduler-prose {
+  padding: 0;
+  background: transparent;
+  line-height: 1.7;
+}
+.scheduler .scheduler-node-reader .scheduler-reference {
+  font-size: 13px;
+  color: var(--nier-muted);
+}
+.scheduler .scheduler-node-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: 0;
+  font-size: 13px;
+}
+.scheduler-node-more details { grid-column: 1 / -1; grid-row: 1; }
+.scheduler .scheduler-node-more summary {
+  width: fit-content;
+  color: var(--nier-muted);
+}
+.scheduler .scheduler-node-more > button {
+  grid-column: 2;
+  grid-row: 1;
+  padding-inline: 4px;
+  border: none;
+  color: var(--nier-info);
+}
+.scheduler .scheduler-node-more > button:hover:not(:disabled) { text-decoration: underline; }
+.scheduler-node-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 14px;
+  color: var(--nier-muted);
+}
+.scheduler-node-fields code { color: var(--nier-ink); white-space: pre-wrap; }
+.scheduler .scheduler-node-reader .scheduler-node-relations h4 small { display: inline; }
+.scheduler .scheduler-node-reader .scheduler-node-relations section { min-width: 0; }
+.scheduler .scheduler-node-reader .scheduler-node-relations li button {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--nier-info);
+}
+.scheduler .scheduler-node-reader .scheduler-node-relations button:hover strong { text-decoration: underline; }

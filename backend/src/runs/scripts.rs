@@ -336,10 +336,8 @@ fn execute(state: &AppState, invocation: Invocation<'_>, prepared: PreparedScrip
                         let file: crate::scheduler::maps::ResolvedFile = serde_json::from_value(file.clone()).map_err(|error| error.to_string())?;
                         if !seen.insert(file.id.clone()) { return Err(format!("重复输出 id：{}", file.id)); }
                         if !invocation.output_rule.iter().any(|rule| rule.id == file.id) { return Err(format!("未声明的输出 id：{}", file.id)); }
-                        if !Path::new(&file.path).is_absolute() { return Err(format!("输出路径必须是绝对路径：{}", file.id)); }
-                        if !std::fs::metadata(&file.path).map_err(|error| format!("输出 {} 无法读取：{error}",file.id))?.is_file() { return Err(format!("输出 {} 必须是普通文件",file.id)); }
-                        let opened = std::fs::File::open(&file.path).map_err(|error| format!("输出 {} 无法读取：{error}",file.id))?;
-                        if !opened.metadata().map_err(|error| error.to_string())?.is_file() { return Err(format!("输出 {} 必须是普通文件",file.id)); }
+                        super::preflight::check_input_file(&file.path)
+                            .map_err(|error| format!("输出 {} 无法读取：{error}", file.id))?;
                         Ok(file)
                     })();
                     match checked { Ok(file) => outputs.push(file), Err(message) => { validation.get_or_insert_with(|| diagnostic("invalid-output", message)); } }
@@ -403,8 +401,6 @@ pub(crate) struct DurableInvocation {
     pub(crate) material_dock: String,
     pub(crate) input: String,
     pub(crate) inputs: Vec<ResolvedFile>,
-    pub(crate) parameters: std::collections::BTreeMap<String, Value>,
-    pub(crate) text_parameters: std::collections::BTreeSet<String>,
     pub(crate) output_rule: Vec<crate::scheduler::maps::OutputRule>,
 }
 
@@ -416,7 +412,7 @@ pub(crate) struct DurableScript {
 }
 
 #[cfg(windows)]
-pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepared: PreparedScript) -> DurableScript {
+pub(crate) fn run_durable(state: AppState, request: DurableInvocation, prepared: PreparedScript) -> DurableScript {
     use sha2::{Digest, Sha256};
     let (sender, started) = tokio::sync::oneshot::channel();
     let runtime = tokio::runtime::Handle::current();
@@ -426,17 +422,6 @@ pub(crate) fn run_durable(state: AppState, mut request: DurableInvocation, prepa
         crate::docks::browse::checked_root(&request.cwd).map_err(|error| error.message())?;
         let directory = Path::new(&request.material_dock).join(".manager-dock").join(".workflow-durable")
             .join(format!("{:x}", Sha256::digest(request.attempt_id.as_bytes())));
-        for (index, (id, document)) in request.parameters.into_iter().enumerate() {
-            let publish = |extension, bytes: &[u8]| crate::scheduler::bots::script_host::publish_material(
-                &request.material_dock, &directory, &format!("parameter-{index}.{extension}"), bytes).map_err(|error| error.to_string());
-            let path = if request.text_parameters.contains(&id) {
-                publish("txt", document.as_str().ok_or("text parameter is not a string")?.as_bytes())?
-            } else {
-                let bytes = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
-                publish("json", &bytes)?
-            };
-            request.inputs.push(ResolvedFile { id, path });
-        }
         let invocation = Invocation {
             run_id: request.call_id.as_deref(), execution_id: &request.attempt_id, dock: &request.cwd,
             input: &request.input, inputs: &request.inputs, output_rule: &request.output_rule,

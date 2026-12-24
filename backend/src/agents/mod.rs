@@ -4,16 +4,15 @@
 //! 控制别名由后端单独生成，不拿可能重名、含中文或空格的 Tab 名当唯一身份。创建任务在后端运行，
 //! 与提交它的 HTTP 请求连接解耦；请求断开只失去观察，不会取消已经接受的创建。
 //!
-//! 生命周期只有四个可见阶段：`starting`（查找 Workspace、新建 Tab、启动 harness）、`submitting`
-//! （提交合成后的初始指示）、`succeeded`（就绪与提交都已确认）、`failed`。失败保留已经取得的
-//! 对象标识，不删除、不重建、不重发；没有取得的标识不会被补造。
+//! 发起阶段与独立到达的原生事件分别记录。失败保留已经取得的对象标识，不删除、不重建、不重发。
 
 pub mod history;
+pub(crate) mod progress;
 pub(crate) mod messaging;
 pub mod resume;
 pub(crate) mod startup;
 
-use crate::{AppState, tasks, herdr};
+use crate::{AppState, tasks, agent_host};
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -106,7 +105,10 @@ pub(crate) async fn preview_agent(state: &AppState, input: AgentPreviewRequest) 
         return Err(Error::Task(error, ""));
     }
     let agent_no = new_agent_no();
-    let name = render_agent_name(&task.name, &input.dock, &agent_no, None);
+    let name = match task.harness {
+        tasks::Harness::PiDurable => console_task_name(task.task_type, &agent_no)?,
+        tasks::Harness::Pi | tasks::Harness::Omp => render_agent_name(&task.name, &input.dock, &agent_no, None),
+    };
     Ok(AgentPreviewResponse {
         agent_no,
         name,
@@ -118,13 +120,13 @@ pub(crate) async fn preview_agent(state: &AppState, input: AgentPreviewRequest) 
     })
 }
 
-pub use crate::herdr::HarnessStartOutcome;
+pub use crate::agent_host::HarnessStartOutcome;
 
 /// Only a classified refusal is eligible for fallback. Even a known effect of
 /// `NotStarted` is insufficient when the underlying error is unclassified.
 #[derive(Debug)]
 pub enum AgentLaunchError {
-    HarnessStartRejected(HerdrError),
+    HarnessStartRejected(HostError),
     Unclassified { effect: HarnessStartOutcome, diagnostic: AgentLaunchDiagnostic },
 }
 
@@ -187,7 +189,7 @@ impl AgentLaunchError {
 #[derive(Debug)]
 pub enum AgentLaunchDiagnostic {
     Preparation(AgentPreparationError),
-    Host(HerdrError),
+    Host(HostError),
     Placement { code: &'static str, message: String },
     Binding(AgentBindingFailure),
     Prompt(anyhow::Error),
@@ -291,14 +293,49 @@ impl BotAgent {
 enum LaunchSource {
     Manual,
     Bot { task: Task, files: Vec<crate::scheduler::maps::ResolvedFile> },
+    Delegation(Task),
 }
 
-struct PreparedLaunch {
+pub(crate) struct PreparedLaunch {
+    pub(crate) started_at: Instant,
+    pub(crate) dock: String,
+    pub(crate) task: Task,
+    pub(crate) name: String,
+    pub(crate) preset: tasks::catalog::ResolvedPreset,
+    pub(crate) selection: AgentLaunchSelection,
+}
+
+/// An operator confirms every setting. Only the fixed prompt comes from the Task.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DelegatedOptions {
     dock: String,
-    task: Task,
-    name: String,
-    preset: tasks::catalog::ResolvedPreset,
-    selection: AgentLaunchSelection,
+    user_input: String,
+    quick_title: String,
+    harness: tasks::Harness,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    suite: Option<String>,
+    model: String,
+    thinking: String,
+    #[serde(deserialize_with = "Option::<String>::deserialize")]
+    skill: Option<String>,
+    skill_args: String,
+}
+
+impl DelegatedOptions {
+    pub(crate) async fn prepare(self, state: &AppState, task: Task, agent_no: String) -> Result<PreparedLaunch, Error> {
+        if self.user_input.trim().is_empty() {
+            return Err(Error::Invalid("delegation-input-required", "必须明确本次业务输入。".into()));
+        }
+        let input = LaunchAgentRequest {
+            send_initial_message: true, dock: self.dock, task_id: String::new(), agent_no,
+            input: Some(self.user_input), retro: None, expected_name: None,
+            harness: Some(self.harness), suite: Some(self.suite), model: Some(self.model),
+            thinking: Some(self.thinking), skill: Some(self.skill), skill_args: Some(self.skill_args),
+            prompt: None, quick_title: Some(self.quick_title),
+        };
+        prepare_launch(state, input, LaunchSource::Delegation(task)).await.map_err(|error| error.0)
+    }
 }
 
 fn task_preparation_error(error: tasks::TaskError) -> Error {
@@ -310,6 +347,7 @@ async fn prepare_launch(
     input: LaunchAgentRequest,
     source: LaunchSource,
 ) -> Result<PreparedLaunch, AgentPreparationError> {
+    let started_at = Instant::now();
     if !is_valid_agent_no(&input.agent_no) {
         return Err(Error::Invalid(
             "agent-no-invalid",
@@ -317,9 +355,11 @@ async fn prepare_launch(
         ).into());
     }
     let dock = agent_dock(state, &input.dock).await?;
+    let delegated = matches!(&source, LaunchSource::Delegation(_));
     let (mut task, file_inputs) = match source {
         LaunchSource::Manual => (state.tasks.get(&input.task_id).await.map_err(task_preparation_error)?, Vec::new()),
         LaunchSource::Bot { task, files } => (task, files),
+        LaunchSource::Delegation(task) => (task, Vec::new()),
     };
     if task.task_type != tasks::TaskType::Normal {
         return Err(Error::Invalid(
@@ -348,8 +388,15 @@ async fn prepare_launch(
         }
     }
 
-    let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task, input.send_initial_message)).map_err(task_preparation_error)?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+    let mut preset = state.tasks.catalog().and_then(|catalog| {
+        if delegated {
+            use tasks::catalog::{ExecutionRole, ExtensionScope};
+            catalog.resolve_for_scope(&task, ExtensionScope::from(ExecutionRole::Standalone).with_chief_report())
+        } else {
+            catalog.resolve(&task, input.send_initial_message)
+        }
+    }).map_err(task_preparation_error)?;
+    crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
     if let Err(message) = preset.env.check_entrypoints() {
         return Err(Error::Internal(
             "extension-entrypoint-invalid",
@@ -371,36 +418,39 @@ async fn prepare_launch(
         retro_input,
         retro: input.retro,
     };
-    Ok(PreparedLaunch { dock, task, name, preset, selection })
+    Ok(PreparedLaunch { started_at, dock, task, name, preset, selection })
 }
 
 async fn accept_launch(state: AppState, prepared: PreparedLaunch) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
-    let PreparedLaunch { dock, task, name, mut preset, selection } = prepared;
+    let PreparedLaunch { started_at, dock, task, name, mut preset, selection } = prepared;
     preset.env.suite_args = state.tasks.prepare_environment(&task, Path::new(&dock)).map_err(task_preparation_error)?;
     let launch_id = new_launch_id();
     let chief = (task.task_type == tasks::TaskType::Chief).then(|| Arc::clone(&state.chief));
     if let Some(chief) = &chief {
         chief.reserve_launch(&launch_id).map_err(Error::Chief)?;
     }
-    let view = AgentLaunch::starting(launch_id, name, dock.clone(), task.id.clone());
+    let view = AgentLaunch::starting(launch_id, name, dock.clone(), task.id.clone())
+        .observed(started_at, selection.send_initial_message);
     let job = state.agent_launches.insert(view.clone()).await;
-    let herdr = Arc::clone(&state.herdr);
+    let host = Arc::clone(&state.agent_host);
     let prompts = state.prompts.clone();
     let completion = tokio::spawn(async move {
-        run_launch(
-            herdr,
+        let send = selection.send_initial_message;
+        let result = run_launch(
+            host,
             Arc::clone(&state.launches),
             prompts,
-            Arc::clone(&job),
-            task,
+            &job,
+            &task,
             preset,
             &dock,
             selection,
             &state.chief,
             Arc::clone(&state.topology),
             None,
-        )
-        .await
+        ).await;
+        job.lock().await.finish_observation(&task, send);
+        result
     });
     Ok(AcceptedAgentLaunch { view, completion })
 }
@@ -425,12 +475,12 @@ use std::path::Path;
 use std::process;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::herdr::{HerdrClient, HerdrError};
+use crate::agent_host::{HostClient, HostError};
 use crate::tasks::Task;
 
 /// Agent 显示名短编号的长度（小写十六进制字符数）。
@@ -446,7 +496,7 @@ pub enum Stage {
     Initializing,
     /// 目标 harness 已就绪，正在提交初始指示。
     Submitting,
-    /// 就绪与提交都已确认。
+    /// 接入和输入就绪已确认，需要发送的初始指示已提交。
     Succeeded,
     /// 任一步失败或超时；已取得的现场标识仍保留在结果里。
     Failed,
@@ -490,6 +540,10 @@ pub enum UnconfirmedInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentLaunch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<progress::Progress>,
+    #[serde(skip)]
+    trace: Option<Arc<progress::Trace>>,
     /// 本次发起的生命周期标识（不是 Herdr Tab ID）。
     pub launch_id: String,
     /// 启动后登记的持久 Agent 标识，与显示名短编号无关。
@@ -517,8 +571,26 @@ pub struct AgentLaunch {
 }
 
 impl AgentLaunch {
+    pub(crate) fn observed(mut self, start: Instant, send: bool) -> Self {
+        let trace = progress::Trace::new(start, send);
+        self.progress = Some(trace.progress());
+        self.trace = Some(Arc::new(trace));
+        self
+    }
+
+    fn trace(&mut self) -> &mut progress::Trace {
+        Arc::make_mut(self.trace.as_mut().expect("accepted task has a launch trace"))
+    }
+
+    pub(crate) fn finish_observation(&mut self, task: &Task, send: bool) {
+        let trace = self.trace.take().expect("task completes once");
+        self.progress = Some(trace.progress());
+        trace.log(task, send, self);
+    }
+
     pub fn starting(launch_id: String, name: String, dock: String, task_id: String) -> Self {
         Self {
+            progress: None, trace: None,
             launch_id,
             agent_id: None,
             name,
@@ -559,10 +631,29 @@ impl AgentLaunches {
         handle
     }
 
+    pub(crate) async fn collect_pending_cwds(&self, cwds: &mut Vec<String>) {
+        let mut collect = |view: &AgentLaunch| {
+            if !view.stage.is_terminal() { cwds.push(view.dock.clone()); }
+        };
+        // The table retains finished jobs. Only keep handles we need to wait for.
+        let mut busy = Vec::new();
+        for job in self.jobs.lock().await.values() {
+            match job.try_lock() {
+                Ok(view) => collect(&view),
+                Err(_) => busy.push(Arc::clone(job)),
+            }
+        }
+        for job in busy {
+            let view = job.lock().await;
+            collect(&view);
+        }
+    }
+
     /// 读取一次创建当前的状态；未知标识是 `None`，不会被解释成成功或失败。
     pub async fn get(&self, id: &str) -> Option<AgentLaunch> {
         let handle = self.jobs.lock().await.get(id).cloned()?;
-        let view = handle.lock().await.clone();
+        let mut view = handle.lock().await.clone();
+        if let Some(trace) = view.trace.take() { view.progress = Some(trace.progress()); }
         Some(view)
     }
 }
@@ -606,6 +697,14 @@ pub(crate) fn normalize_quick_title(input: Option<String>) -> Result<Option<Stri
     Ok(Some(if trimmed.len() == title.len() { title } else { trimmed.to_owned() }))
 }
 
+pub(crate) fn console_task_name(task_type: tasks::TaskType, suffix: &str) -> Result<String, Error> {
+    match task_type {
+        tasks::TaskType::Normal => Ok(format!("Agent · {suffix}")),
+        tasks::TaskType::Chief => Ok(format!("Chief · {suffix}")),
+        tasks::TaskType::Manager => Err(Error::Invalid("console-manager-map-required", "manager 必须通过 Map 发起。".into())),
+    }
+}
+
 /// 使用 Dock ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。
 pub(crate) fn render_agent_name(task_name: &str, dock_id: &str, agent_no: &str, quick_title: Option<&str>) -> String {
     let dock_name = launch_dock_name(dock_id);
@@ -636,7 +735,7 @@ fn agent_args(env: &tasks::catalog::ResolvedEnvConfig, model: Option<&str>, thin
         let entry = extension.entrypoint.to_string_lossy();
         let mut canonical = None;
         if args.windows(2).any(|pair| pair[0] == "--extension" && (
-            crate::docks::same_path(&pair[1], &entry) || extension.is_connect_bot() && canonical
+            crate::docks::same_path(&pair[1], &entry) || extension.is_connect_argo() && canonical
                 .get_or_insert_with(|| extension.entrypoint.canonicalize().ok()).as_ref()
                 .is_some_and(|path| Path::new(&pair[1]).canonicalize().is_ok_and(|candidate| &candidate == path))
         )) { continue; }
@@ -659,14 +758,13 @@ pub(crate) struct AgentLaunchSelection {
 
 /// 执行一次已接受的创建；调用方已经固定了 Task 与 Dock 的当时取值。
 ///
-/// 两种宿主都要求核验原生身份与本次 ready 上报；仅宿主的启动回执不能授权输入。
-/// 提交初始输入前也必须确认 connect-bot 已接入；不等待模型轮次或 Skill 执行。
+/// 每次发起都须核验原生身份、接入和输入就绪，不等待模型作答。
 pub(crate) async fn run_launch(
-    herdr: Arc<HerdrClient>,
-    launches: Arc<herdr::launch::Launches>,
+    host: Arc<HostClient>,
+    launches: Arc<agent_host::launch::Launches>,
     prompts: crate::prompts::PromptDictionary,
-    job: Arc<Mutex<AgentLaunch>>,
-    task: Task,
+    job: &Mutex<AgentLaunch>,
+    task: &Task,
     preset: crate::tasks::catalog::ResolvedPreset,
     dock: &str,
     selection: AgentLaunchSelection,
@@ -677,20 +775,25 @@ pub(crate) async fn run_launch(
     use HarnessStartOutcome::Started;
 
     let authority = (task.task_type == tasks::TaskType::Chief).then_some(role_authority);
-    let name = job.lock().await.name.clone();
-    use herdr::herdr_host::StartError;
+    let (name, events) = {
+        let mut view = job.lock().await;
+        (view.name.clone(), Arc::clone(&view.trace().events))
+    };
+    use agent_host::host::StartError;
     use startup::{Destination, LaunchSelection, TaskStartFailure};
     let kind = task.harness.label();
     let progress = async |effect| {
         let mut view = job.lock().await;
+        view.trace().host = Some(Instant::now());
         view.harness_start_outcome = Some(effect);
         view.stage = Stage::Initializing;
     };
     let AgentLaunchSelection { dock_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
-        role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
-            else if delegation.is_some() { herdr::launch::LaunchRole::Business }
-            else { herdr::launch::LaunchRole::Standalone },
+        events: Some(events),
+        role: if authority.is_some() { agent_host::launch::LaunchRole::Chief }
+            else if delegation.is_some() { agent_host::launch::LaunchRole::Business }
+            else { agent_host::launch::LaunchRole::Standalone },
         dock_id: Some(&dock_id),
         quick_title, send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
@@ -698,28 +801,30 @@ pub(crate) async fn run_launch(
             None => history::LaunchOrigin::Task,
         }),
     };
-    let started = match startup::start_task(herdr.agent_host(), &launches,
-        Destination { cwd: Some(dock), title: &name, kind }, &preset, &task, launch_selection, progress).await
+    let started = match startup::start_task(host.launcher(), &launches,
+        Destination { cwd: Some(dock), title: &name, kind }, &preset, task, launch_selection, progress).await
     {
         Ok(started) => started,
         Err(error) => {
             {
                 let mut view = job.lock().await;
+                view.trace().host.get_or_insert_with(Instant::now);
                 view.agent_id = error.admitted.map(|(agent_id, _)| agent_id);
-                view.admission_timed_out = matches!(error.kind, TaskStartFailure::Admission(HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)));
+                view.admission_timed_out = matches!(error.kind, TaskStartFailure::Admission(HostError::Timeout(agent_host::launch::ADMISSION_WAIT)));
             }
             let (stage, diagnostic) = match error.kind {
                 TaskStartFailure::Start(StartError::Workspace(error)) => (FailureStage::Workspace, error),
                 TaskStartFailure::Start(StartError::Tab(error)) => (FailureStage::Tab, error),
                 TaskStartFailure::Start(StartError::Harness(error)) | TaskStartFailure::Admission(error) => (FailureStage::Start, error),
             };
-            return Err(fail(&job, stage, diagnostic, authority, error.effect).await);
+            return Err(fail(job, stage, diagnostic, authority, error.effect).await);
         }
     };
     let agent_id = started.agent_id();
     {
         let mut view = job.lock().await;
         view.harness_start_outcome = Some(Started);
+        view.trace().admitted = Some(Instant::now());
         view.agent_id = Some(agent_id.to_owned());
     }
     if authority.is_some() || delegation.is_some() {
@@ -763,12 +868,12 @@ pub(crate) async fn run_launch(
     }
     if let Err(error) = started.ready().await {
         let reason = match error {
-            HerdrError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
+            HostError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
             _ => error.message(),
         };
-        let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-bot 扩展。");
+        let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-argo 扩展。");
         started.warn_initial_input(&message).await;
-        record_failure(&job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
+        record_failure(job, authority, false, Started, UnconfirmedInput::NotSubmitted, Failure {
             stage: FailureStage::Start, code: error.code().into(), message,
         }).await;
         return Err(AgentLaunchError::unclassified(Started, AgentLaunchDiagnostic::Host(error)));
@@ -776,8 +881,8 @@ pub(crate) async fn run_launch(
     if let Some(chief) = authority {
         let _membership = chief.membership.lock().await;
         if chief.qualify(agent_id).is_err() {
-            let error = HerdrError::AgentAdmission { code: "chief-not-current", message: "本次发起已失去当前 chief 角色；未提交初始输入。" };
-            return Err(fail(&job, FailureStage::Start, error, authority, Started).await);
+            let error = HostError::AgentAdmission { code: "chief-not-current", message: "本次发起已失去当前 chief 角色；未提交初始输入。" };
+            return Err(fail(job, FailureStage::Start, error, authority, Started).await);
         }
     }
     if !send_initial_message {
@@ -819,12 +924,19 @@ pub(crate) async fn run_launch(
     let message = match preset.trigger.native_skill.as_deref() {
         Some(name) => Input::Skill { name, args: started.skill_args(), instructions: text },
         None if text.is_empty() => {
-            job.lock().await.stage = Stage::Succeeded;
+            let mut view = job.lock().await;
+            view.trace().input_required = Some(false);
+            view.stage = Stage::Succeeded;
             return Ok(());
         }
         None => Input::Text(text),
     };
-    job.lock().await.stage = Stage::Submitting;
+    {
+        let mut view = job.lock().await;
+        view.trace().input_required = Some(true);
+        view.trace().submitting = Some(Instant::now());
+        view.stage = Stage::Submitting;
+    }
     use crate::sessions::input::{InputError, Receipt};
     let (code, outcome, message) = match started.submit_initial(message).await {
         Ok(Receipt::Submitted) => {
@@ -844,7 +956,7 @@ pub(crate) async fn run_launch(
     };
     let message = format!("harness 已就绪；{message}不会自动重发。已保留会话，可在原生终端继续。");
     started.warn_initial_input(&message).await;
-    record_failure(&job, authority, false, Started, outcome, Failure {
+    record_failure(job, authority, false, Started, outcome, Failure {
         stage: FailureStage::Submit, code: code.into(), message,
     }).await;
     Err(AgentLaunchError::unclassified(Started, AgentLaunchDiagnostic::Input { code }))
@@ -852,21 +964,21 @@ pub(crate) async fn run_launch(
 
 /// 记录失败：阶段固定为 `failed`，失败位置、类别与说明保留；已取得的标识不动。
 async fn fail(
-    job: &Mutex<AgentLaunch>, stage: FailureStage, error: HerdrError,
+    job: &Mutex<AgentLaunch>, stage: FailureStage, error: HostError,
     chief: Option<&crate::chief::Authority>, effect: HarnessStartOutcome,
 ) -> AgentLaunchError {
     // Keep the existing chief ledger policy separate from the launch result.
     let definite = matches!(stage,FailureStage::Workspace)
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
-            && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::HarnessStartRejected { .. }
-                | HerdrError::NotStarted(_)));
+            && matches!(error, HostError::CommandFailed { .. } | HostError::HarnessStartRejected { .. }
+                | HostError::NotStarted(_)));
     record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, Failure {
         stage,
         code: error.code().to_string(),
         message: stage_message(stage, &error, effect),
     }).await;
     match error {
-        error @ HerdrError::HarnessStartRejected { .. } if effect == HarnessStartOutcome::NotStarted => {
+        error @ HostError::HarnessStartRejected { .. } if effect == HarnessStartOutcome::NotStarted => {
             AgentLaunchError::HarnessStartRejected(error)
         }
         error => AgentLaunchError::unclassified(effect, AgentLaunchDiagnostic::Host(error)),
@@ -895,11 +1007,11 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOutcome) -> String {
+fn stage_message(stage: FailureStage, error: &HostError, effect: HarnessStartOutcome) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
-        HerdrError::Timeout(_) | HerdrError::Unavailable(_) | HerdrError::UnexpectedResponse { .. }
+        HostError::Timeout(_) | HostError::Unavailable(_) | HostError::UnexpectedResponse { .. }
     );
     match stage {
         FailureStage::Workspace => base,
@@ -913,8 +1025,8 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOu
             format!("{base} 无法确认 Tab 是否已经创建；本次没有继续启动 harness。")
         }
         FailureStage::Tab => format!("{base} 新建 Tab 被拒绝；本次没有继续启动 harness。"),
-        FailureStage::Start if matches!(error, HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)) => {
-            format!("{base} Agent 接入超时，初始指示未提交。请先检查终端和 connect-bot 扩展，避免重复启动。")
+        FailureStage::Start if matches!(error, HostError::Timeout(agent_host::launch::ADMISSION_WAIT)) => {
+            format!("{base} Agent 接入超时，初始指示未提交。请先检查终端和 connect-argo 扩展，避免重复启动。")
         }
         FailureStage::Start => {
             let launch = match effect {
@@ -924,7 +1036,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOu
             };
             format!("{base} {launch}，没有提交初始指示。")
         }
-        FailureStage::Submit => unreachable!("initial input is delivered by connect-bot"),
+        FailureStage::Submit => unreachable!("initial input is delivered by connect-argo"),
     }
 }
 

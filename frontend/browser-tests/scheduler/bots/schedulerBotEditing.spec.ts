@@ -79,6 +79,11 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   const colors: string[] = []
   for (const visible of [false, true]) {
     await open(page)
+    if (visible) {
+      await expect(list.getByRole('status')).toHaveText('显示 0 / 1 个 Bot')
+      await list.getByRole('button', { name: '清除筛选' }).click()
+    }
+    await expect(list.getByRole('status')).toHaveText('显示 1 / 1 个 Bot')
     await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
     await expect(toggle).toHaveAttribute('aria-pressed', String(!visible))
     await toggle.click()
@@ -96,6 +101,35 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
   await expect(page.getByRole('checkbox', { name: '对 chief 可见（visible）', exact: true })).toBeChecked()
   expect(colors[0]).not.toBe(colors[1])
+})
+
+test('Bot editing keeps both actions fully visible and leaves grouping in the preview', async ({ page }, info) => {
+  server = await startServer({ separateCwd: true })
+  const root = path.join(server.cwd, 'meta-data/bots')
+  fs.mkdirSync(root, { recursive: true })
+  fs.writeFileSync(path.join(root, 'audit.json'), JSON.stringify({ ...content, id: 'audit', group: '审计' }))
+  await open(page)
+  await page.getByRole('button', { name: '人工审计 · audit', exact: true }).click()
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport)
+    const group = page.getByRole('button', { name: 'group：人工审计（审计）' })
+    await expect(group).toBeVisible()
+    await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
+    const form = page.getByRole('form', { name: 'Bot 编辑' })
+    await expect(form).toBeVisible()
+    await expect(group).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '← 返回 Bot 列表' })).toBeInViewport({ ratio: 1 })
+    const save = form.getByRole('button', { name: '保存 Bot' })
+    const cancel = form.getByRole('button', { name: '取消编辑' })
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`bot-edit-${viewport.width}.png`) })
+    await form.getByLabel('Bot 内容 JSON').focus()
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await cancel.click()
+    await expect(group).toBeVisible()
+  }
 })
 
 // P6 P10 P12 P28: this non-weather definition has no sample inputs. A merge
@@ -125,11 +159,14 @@ test('editing loads only real content, keeps immutable identity and original fil
   expect(response.status()).toBe(200)
   expect(await response.json()).toMatchObject({ id: 'audit-only', content: updated, revision: { file: 'personal-filename.JSON' } })
   await open(page)
-  await page.getByRole('button', { name: /audit-only$/ }).click()
+  const entry = page.getByRole('button', { name: '· audit-only', exact: true })
+  await expect(entry).toHaveText('audit-only')
+  await entry.click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   for (const field of ['when', 'description', 'input_rule', 'output_rule'] as const) {
-    await preview.getByRole('button', { name: field, exact: true }).click()
-    await expect(preview.getByRole('region', { name: field, exact: true })).toHaveText(updated[field])
+    const section = preview.getByRole('region', { name: field, exact: true })
+    await expect(section).toBeVisible()
+    await expect(section).toHaveText(updated[field])
   }
 })
 
@@ -394,7 +431,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   const before = inventory(root)
   const raw = JSON.stringify(content, null, 3)
   const { agentId } = await registerAgent(server, 'navigation-agent', { harness: 'omp', cwd: server.cwd, sessionName: '导航目标会话' })
-  for (const action of ['map', 'list', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
+  for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
     if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
     await page.getByTestId('tab-scheduler').click()
     await page.getByTestId('tab-bot').click()
@@ -406,6 +443,8 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       const url = page.url()
       const desktop = page.viewportSize()!
       await page.setViewportSize({ width: 900, height: desktop.height })
+      await expect(page.getByRole('button', { name: '切换目标能力 · navigation-target', exact: true })).toBeHidden()
+      await expect(page.getByRole('button', { name: '← 返回 Bot 列表', exact: true })).toBeVisible()
       const menu = page.getByRole('button', { name: '展开导航' })
       await menu.click()
       await expect(page.getByRole('tab', { name: 'bot', exact: true })).toBeFocused()
@@ -427,10 +466,11 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       if (action === 'keyboard-tab') {
         await page.getByTestId('tab-scheduler').focus()
         await page.keyboard.press('Home')
-      } else if (action === 'tab') await page.getByTestId('tab-tasks').click()
+      } else if (action === 'tab') await page.getByTestId('tab-console').click()
       else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#agent/history/' + encodeURIComponent(id) }, agentId)
       else if (action === 'server') await page.getByTestId('server-button').click()
       else if (action === 'list') await destination.click()
+      else if (action === 'return') await page.getByRole('button', { name: '← 返回 Bot 列表', exact: true }).click()
       else if (action === 'map') await page.getByTestId('tab-scheduler').click()
       else await page.getByRole('button', { name: '刷新全部', exact: true }).click()
     }
@@ -451,8 +491,8 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       await expect(destination).toHaveAttribute('aria-pressed', 'true')
       await expect(listing).toBeVisible()
     }
-    else if (action === 'tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
-    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'tab') await expect(page.getByTestId('tab-console')).toHaveAttribute('aria-selected', 'true')
+    else if (action === 'keyboard-tab') await expect(page.getByTestId('tab-tasks')).toHaveAttribute('aria-selected', 'true')
     else if (action === 'hash') {
       await expect(page.getByTestId('tab-agent')).toHaveAttribute('aria-selected', 'true')
       await expect(page.getByRole('table', { name: 'Agent 历史目录' })).toContainText('导航目标会话')
@@ -497,9 +537,9 @@ test('saving a shared capability updates all references and tab refresh invalida
   const root = path.join(server.cwd, 'meta-data/bots'), maps = path.join(server.cwd, 'meta-data/workflow-maps')
   fs.mkdirSync(root, { recursive: true }); fs.mkdirSync(maps, { recursive: true })
   fs.writeFileSync(path.join(root, 'shared-original.json'), JSON.stringify({ ...content, id: 'shared-audit' }))
-  const node = { title: '核对账目', bot_id: 'shared-audit', input: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
-  const first = { title: '原 Map', description: '保留元信息', nodes: { A: node, B: { ...node, title: '复核账目' } } }
-  const second = { title: '另一 Map', description: '', nodes: { C: { ...node, title: '跨 Map 核对' } } }
+  const node = { title: '核对账目', bot_id: 'shared-audit', input_message: JSON.stringify({}), dock: 'unregistered-dock', blocked_by: [] }
+  const first = { title: '原 Map', description: '保留元信息', variables: [], nodes: { A: node, B: { ...node, title: '复核账目' } } }
+  const second = { title: '另一 Map', description: '', variables: [], nodes: { C: { ...node, title: '跨 Map 核对' } } }
   fs.writeFileSync(path.join(maps, 'first.json'), JSON.stringify(first))
   fs.writeFileSync(path.join(maps, 'second.json'), JSON.stringify(second))
   const mapBytes = inventory(maps)

@@ -1,6 +1,6 @@
 //! Map startup errors, independent of the HTTP readback and Trigger.
 
-use crate::herdr::HarnessStartOutcome;
+use crate::agent_host::HarnessStartOutcome;
 
 pub(crate) enum Error {
     Unknown { effect: HarnessStartOutcome },

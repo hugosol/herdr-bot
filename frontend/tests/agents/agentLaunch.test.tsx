@@ -144,7 +144,7 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     if (url === '/api/agents/preview') return jsonResponse(200, {
       ...PREVIEW, harness: 'pi-durable', dockName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
-      name: '[pi-durable-test] alpha · a7f3c2',
+      name: 'Agent · a7f3c2',
     })
     if (url === '/api/agents/console' && method === 'POST') return pending.promise
     if (url.startsWith('/api/agents/history')) return jsonResponse(200, { sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
@@ -154,10 +154,10 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
   await user.click(screen.getByRole('tab', { name: 'task' }))
   await user.click(await screen.findByTestId('task-launch-agent'))
   const submit = async () => {
-    await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[pi-durable-test] alpha · a7f3c2'))
+    await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
     await user.click(screen.getByTestId('agent-launch-submit'))
   }
-  const name = '[pi-durable-test] alpha · 配对'
+  const name = 'Agent · 配对'
   await user.type(screen.getByRole('textbox', { name: '快捷标题' }), '  配对  ')
   await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent(name))
   await user.click(screen.getByTestId('agent-launch-submit'))
@@ -237,7 +237,7 @@ it('console:launch uses the latest Task default when docks arrive after selectio
       tasks: [preset, { ...preset, id: 'second', name: 'Second', defaultDock: 'test/alpha' }],
       options: { harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', taskId: 'second', taskName: 'Second', name: '[Second] alpha · a7f3c2' })
+    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', taskId: 'second', taskName: 'Second', name: 'Agent · a7f3c2' })
     return jsonResponse(404, {})
   })
   render(<AgentLaunchDialog consoleOnly useTaskDefaultDock onConsoleLaunched={vi.fn()} onClose={vi.fn()} />)
@@ -261,7 +261,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
       harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
-    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable' })
+    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', name: 'Agent · a7f3c2' })
     if (url === '/api/agents/console' && method === 'POST') return jsonResponse(502, {
       agentId: 'owned-agent', runId: 'owned-run', status: 'failed',
       failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
@@ -273,7 +273,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   await user.click(screen.getByRole('tab', { name: 'task' }))
   await user.click(await screen.findByTestId('task-launch-agent'))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
-  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(dialog.getByTestId('agent-launch-submit'))
   expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
   expect(dialog.queryByTestId('agent-launch-success')).not.toBeInTheDocument()
@@ -286,6 +286,147 @@ const RERUN_OPTIONS: TaskOptions = {
   skills: ['teach'],
 }
 
+
+describe('chief 委派 Task 型 Bot', () => {
+  function openReview() {
+    const task: Task = { ...TASK, prompt: '固定检查范围', suite: 'audit', defaultDock: 'test/other' }
+    const options: TaskOptions = {
+      ...RERUN_OPTIONS, harnesses: ['omp', 'pi', 'pi-durable'],
+      suites: [
+        { id: 'audit', name: '检查', harness: 'omp', skills: [], extensions: [] },
+        { id: 'report', name: '报告', harness: 'pi', skills: [], extensions: [], prompts: [], codemode: 'on' },
+      ],
+    }
+    const catalog = { tasks: [task, { ...TASK, id: 'other' }], options }
+    const { calls } = mockFetch(url => {
+      if (url === '/api/tasks') return jsonResponse(200, catalog)
+      if (url === '/api/docks') return jsonResponse(200, { docks: [
+        { id: 'test/alpha', path: 'C:/alpha' }, { id: 'test/other', path: 'D:/other' },
+      ] })
+      if (url.startsWith('/api/docks/entries?')) return jsonResponse(200, {
+        dock: 'D:/other', path: '', entries: [{ name: 'data.txt', path: 'data.txt', kind: 'file', size: 20 }],
+      })
+      return jsonResponse(404, {})
+    })
+    const review = {
+      delegation: {
+        kind: 'task' as const, taskId: task.id, taskName: task.name, botId: 'audit-bot', botName: '审查员',
+        dockId: 'test/alpha', dockSource: 'chief' as const, cwd: 'C:/alpha', userInput: '检查变更',
+        materials: [{ id: 'brief', dockId: 'test/alpha', path: 'brief.txt' }],
+        files: [{ id: 'brief', dockId: 'test/alpha', path: 'C:/alpha/brief.txt' }], outputRule: [{ id: 'summary' }],
+      },
+      busy: false, error: null, onApprove: vi.fn(), onReject: vi.fn(), onDismiss: vi.fn(),
+    }
+    const dialog = (active: boolean, error: string | null = null) => <AgentLaunchDialog active={active}
+      review={{ ...review, error }} onClose={review.onDismiss} />
+    const { rerender } = render(dialog(true))
+    return { task, catalog, calls, review, update: (active: boolean, error?: string) => rerender(dialog(active, error)) }
+  }
+
+  it('只批准选定的普通 Task，传递编辑后的发起选项、绝对路径材料和交付要求，不直接启动 Agent', async () => {
+    const user = userEvent.setup()
+    const { task, calls, review } = openReview()
+    const approve = screen.getByRole('button', { name: '确认发起' })
+    await vi.waitFor(() => expect(approve).toBeEnabled())
+    expect(screen.queryByRole('combobox', { name: 'Task' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Dock' })).toHaveValue('test/alpha')
+    await user.click(screen.getByText('Task prompt'))
+    expect(screen.getByText('固定检查范围')).toBeVisible()
+    await pickLaunchOption(user, screen.getByRole('combobox', { name: 'Dock' }), 'test/other')
+    await user.type(screen.getByLabelText('快捷标题'), '核验')
+    await user.type(screen.getByLabelText('本次要求'), ' 并报告')
+    await showLaunchOptions(user)
+    const harness = screen.getByLabelText('harness')
+    expect(within(harness).queryByRole('option', { name: 'pi-durable' })).not.toBeInTheDocument()
+    await user.selectOptions(harness, 'pi')
+    expect(approve).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Suite'), 'report')
+    await user.selectOptions(screen.getByLabelText('model'), 'pi-model')
+    await user.selectOptions(screen.getByLabelText('thinking'), 'high')
+    await user.selectOptions(screen.getByLabelText('初始 Skill'), 'teach')
+    await user.click(screen.getByText('Skill 参数'))
+    await user.type(screen.getByLabelText('Skill 参数'), 'part 1')
+    const first = screen.getByLabelText('绝对路径 1')
+    expect(first).toHaveValue('C:/alpha/brief.txt')
+    await user.clear(first)
+    await user.type(first, 'relative.txt')
+    expect(approve).toBeDisabled()
+    await user.clear(first)
+    await user.type(first, 'E:/outside/brief.txt')
+    await user.click(screen.getByText('添加材料'))
+    await user.type(screen.getByLabelText('材料名称 2'), 'brief')
+    await user.click(screen.getAllByRole('button', { name: '选择文件 brief' })[1])
+    await user.click(await screen.findByRole('button', { name: 'data.txt' }))
+    expect(approve).toBeDisabled()
+    await user.clear(screen.getByLabelText('材料名称 2'))
+    await user.type(screen.getByLabelText('材料名称 2'), 'data')
+    await user.click(screen.getByText('添加交付'))
+    await user.type(screen.getByLabelText('交付名称 2'), 'summary')
+    expect(approve).toBeDisabled()
+    await user.type(screen.getByLabelText('交付名称 2'), '-final')
+    await user.click(screen.getByRole('button', { name: '移除交付 1' }))
+    await user.click(approve)
+    expect(review.onApprove).toHaveBeenCalledWith({
+      kind: 'task', taskId: task.id, expectedTask: task, dock: 'test/other', userInput: '检查变更 并报告', quickTitle: '核验',
+      harness: 'pi', suite: 'report', model: 'pi-model', thinking: 'high', skill: 'teach', skillArgs: 'part 1',
+      fileInputs: [{ id: 'brief', path: 'E:/outside/brief.txt' }, { id: 'data', path: 'D:/other/data.txt' }],
+      outputRule: [{ id: 'summary-final' }],
+    })
+    expect(calls.filter(call => call.method === 'POST')).toEqual([])
+  })
+
+  it('暂时关闭和 Task 变化均保留草稿，重新确认使用最新 Task，恢复时取原始委派', async () => {
+    const user = userEvent.setup()
+    const { task, catalog, review, update } = openReview()
+    await showLaunchOptions(user)
+    await user.selectOptions(screen.getByLabelText('初始 Skill'), 'teach')
+    await user.click(screen.getByRole('button', { name: '移除材料 1' }))
+    await user.type(screen.getByLabelText('本次要求'), ' 与文档')
+    await user.click(screen.getByRole('button', { name: '关闭' }))
+    expect(review.onDismiss).toHaveBeenCalledOnce()
+    update(false)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    update(true)
+    const approve = screen.getByRole('button', { name: '确认发起' })
+    await vi.waitFor(() => expect(approve).toBeEnabled())
+    await user.click(approve)
+    const changed = { ...task, prompt: '改为检查文档' }
+    catalog.tasks[0] = changed
+    update(true, '委派预览已变化')
+    expect(await screen.findByText(/Task 已变化/)).toBeVisible()
+    await user.click(screen.getByText('Task prompt'))
+    expect(screen.getByText('改为检查文档')).toBeVisible()
+    expect(review.onApprove).toHaveBeenCalledOnce()
+    await user.click(approve)
+    expect(review.onApprove).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedTask: changed, userInput: '检查变更 与文档', skill: 'teach', fileInputs: [],
+    }))
+    await user.click(screen.getByText(/恢复原始委派/))
+    await user.click(approve)
+    expect(review.onApprove).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedTask: changed, userInput: '检查变更', skill: null, fileInputs: [{ id: 'brief', path: 'C:/alpha/brief.txt' }],
+    }))
+  })
+
+  it('不能把已改为 pi-durable 的委派切换到其他 Task，仍可拒绝', async () => {
+    const user = userEvent.setup()
+    const { task, catalog, review, update } = openReview()
+    const approve = screen.getByRole('button', { name: '确认发起' })
+    await vi.waitFor(() => expect(approve).toBeEnabled())
+    await user.clear(screen.getByLabelText('本次要求'))
+    expect(approve).toBeDisabled()
+    await user.type(screen.getByLabelText('本次要求'), '核实')
+    catalog.tasks[0] = { ...task, harness: 'pi-durable' }
+    update(true, 'Task 发生变化')
+    expect(await screen.findByText(/只能委派/)).toBeVisible()
+    expect(approve).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '拒绝委派' }))
+    await user.click(screen.getByRole('button', { name: '确认拒绝' }))
+    expect(review.onReject).toHaveBeenCalledWith('')
+    expect(review.onApprove).not.toHaveBeenCalled()
+  })
+})
 
 it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断', async () => {
   const cases = [
@@ -478,6 +619,7 @@ it('AH07 AH13 Rerun 继承仅启动，参数独立于草稿且不执行失效的
   await vi.waitFor(() => expect(start).toBeEnabled())
   await user.click(start)
   expect(await dialog.findByTestId('agent-launch-success')).toHaveTextContent('发起成功，无需发送初始指示')
+  expect(dialog.getByLabelText('发起进度')).not.toHaveTextContent('提交初始指示')
   expect(JSON.parse(calls.find(call => call.url === '/api/agents')!.body!)).toMatchObject({
     dock: 'test/alpha', taskId: TASK.id, sendInitialMessage: false, input: '', skill: 'removed-skill', skillArgs: '--old  保留', prompt: '历史固定指示',
   })
@@ -834,6 +976,9 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await user.click(title)
     await user.paste('  发布  {agent.no} · {harness}  ')
     expect(preview.textContent).toBe('[审查] beta · 发布  {agent.no} · {harness}')
+    await user.keyboard('{Enter}')
+    expect(title).not.toHaveFocus()
+    expect(title).toHaveValue('发布  {agent.no} · {harness}')
     await user.clear(title)
     expect(preview.textContent).toBe(beta.name)
     expect(within(dialog).getByTestId('agent-launch-submit')).toBeEnabled()
@@ -868,6 +1013,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
     render(<App />)
+    const beforeDialog = calls.length
     const dialog = await openDialog(user, 0)
     const title = within(dialog).getByRole('textbox', { name: '快捷标题' })
     const preview = within(dialog).getByTestId('agent-name-preview')
@@ -896,12 +1042,21 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(await within(dialog).findByTestId('agent-launch-success')).toBeVisible()
     expect(title).toBeDisabled()
     expect(calls.filter((call) => call.url === '/api/agents/preview')).toHaveLength(3)
-    expect(calls.filter((call) => call.url === '/api/tasks')).toHaveLength(1)
+    expect(calls.slice(beforeDialog).filter((call) => call.url === '/api/tasks')).toHaveLength(1)
   })
 
-  it('AH19 接受后分别呈现正在启动与正在提交，两者确认后才显示成功并保留在弹窗', async () => {
+  it('AH19 输入就绪早于身份和接入时独立更新，提交确认后才显示成功并保留在弹窗', async () => {
     const user = userEvent.setup()
-    let polls = 0
+    const progress = { nativeIdentity: false, registered: false, admitted: false, inputReady: false, inputRequired: null }
+    const ready = { ...progress, inputReady: true }
+    const registered = { ...ready, registered: true }
+    const admitted = { ...registered, nativeIdentity: true, admitted: true, inputRequired: true }
+    const snapshots = [
+      launch('initializing', { harnessStartOutcome: 'started', progress: ready }),
+      launch('initializing', { harnessStartOutcome: 'started', progress: registered }),
+      launch('submitting', { harnessStartOutcome: 'started', progress: admitted }),
+      launch('succeeded', { harnessStartOutcome: 'started', progress: admitted }),
+    ]
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
@@ -919,17 +1074,10 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
         return jsonResponse(200, PREVIEW)
       }
       if (url === '/api/agents' && method === 'POST') {
-        return jsonResponse(202, launch('starting'))
+        return jsonResponse(202, launch('starting', { progress }))
       }
       if (url === '/api/agents/bc-1' && method === 'GET') {
-        polls += 1
-        return jsonResponse(
-          200,
-          polls === 1
-            ? launch('submitting')
-            : launch('succeeded', {
-              }),
-        )
+        return jsonResponse(200, snapshots.shift())
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
     })
@@ -942,18 +1090,23 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     )
     await user.click(within(dialog).getByTestId('agent-launch-submit'))
 
-    expect(await within(dialog).findByText('正在启动')).toBeVisible()
-    const progress = within(dialog).getByRole('progressbar', { name: '发起进度' }) as HTMLProgressElement
-    const starting = progress.position
-    expect(starting).toBeGreaterThan(0)
-    expect(await within(dialog).findByText('正在提交初始指示')).toBeVisible()
-    expect(progress.position).toBeGreaterThan(starting)
-    expect(progress.position).toBeLessThan(1)
-    expect(
-      await within(dialog).findByText('发起成功，初始指示已提交'),
-    ).toBeVisible()
-
-    expect(progress.position).toBe(1)
+    const panel = within(dialog).getByLabelText('发起进度')
+    expect(panel).toHaveTextContent('准备启动环境已完成')
+    expect(panel).toHaveTextContent('启动终端正在启动初始化 Harness待初始化')
+    expect(within(dialog).getByTestId('agent-input')).toHaveValue('检查登录逻辑')
+    expect(within(dialog).queryByRole('progressbar')).toBeNull()
+    expect(await within(panel).findByText('已就绪')).toBeVisible()
+    expect(panel).toHaveTextContent('初始化 Harness正在等待 OMP 初始化原生会话身份等待确认')
+    expect(panel).toHaveTextContent('Agent 接入等待接入')
+    expect(panel).toHaveTextContent('提交初始指示待提交')
+    expect(await within(panel).findByText('已登记，等待确认')).toBeVisible()
+    expect(panel).not.toHaveTextContent('Agent 已接入')
+    expect(await within(panel).findByText('正在提交初始指示')).toBeVisible()
+    expect(panel).toHaveTextContent('初始化 Harness已完成原生会话身份已确认')
+    expect(panel).toHaveTextContent('Agent 已接入')
+    expect(within(dialog).queryByTestId('agent-launch-success')).toBeNull()
+    expect(await within(dialog).findByText('发起成功，初始指示已提交')).toBeVisible()
+    expect(panel).toHaveTextContent('已发起原生调用')
     // 结果留在发起弹窗，文件列表仍是当前 tab；只有用户关闭才收起。
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('agent-launch-dialog')).toBeVisible()
@@ -1118,8 +1271,9 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(screen.getByTestId('tab-files')).toHaveAttribute('aria-selected', 'true')
   })
 
-  it('AH07 空正文仍可启动，成功时明确无需发送', async () => {
+  it('AH07 空正文仍须输入就绪，成功后省略提交步骤', async () => {
     const user = userEvent.setup()
+    const progress = { nativeIdentity: true, registered: true, admitted: false, inputReady: false, inputRequired: null }
     const { calls } = mockFetch((url, method) => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
@@ -1137,12 +1291,13 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
         return jsonResponse(200, PREVIEW)
       }
       if (url === '/api/agents' && method === 'POST') {
-        return jsonResponse(202, launch('starting'))
+        return jsonResponse(202, launch('initializing', { harnessStartOutcome: 'started', progress }))
       }
       if (url === '/api/agents/bc-1' && method === 'GET') {
         return jsonResponse(
           200,
-          launch('succeeded', { harnessStartOutcome: 'started', agentId: 'online', inputSubmitted: false }),
+          launch('succeeded', { harnessStartOutcome: 'started', agentId: 'online', inputSubmitted: false,
+            progress: { ...progress, admitted: true, inputReady: true, inputRequired: false } }),
         )
       }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
@@ -1158,7 +1313,13 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     expect(within(dialog).getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name)
     await user.click(within(dialog).getByTestId('agent-launch-submit'))
 
+    const panel = within(dialog).getByLabelText('发起进度')
+    expect(panel).toHaveTextContent('已登记，等待确认')
+    expect(panel).toHaveTextContent('输入就绪等待就绪')
     expect(await within(dialog).findByTestId('agent-launch-success')).toHaveTextContent('无需发送初始指示')
+    expect(panel).toHaveTextContent('Agent 已接入')
+    expect(panel).toHaveTextContent('输入就绪已就绪')
+    expect(panel).not.toHaveTextContent('提交初始指示')
     expect(within(dialog).queryByTestId('agent-launch-failure')).toBeNull()
     const launchCall = calls.find(
       (call) => call.url === '/api/agents' && call.method === 'POST',

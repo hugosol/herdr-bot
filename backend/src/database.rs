@@ -18,7 +18,7 @@ pub fn open(directory: &Path) -> Result<Connection> {
             files.create_dir_all(directory)?;
             ensure!(
                 !files.try_exists(&directory.join("herdr-bot.db"))?,
-                "发现旧数据库 herdr-bot.db。请停服备份，在安装目录预览 python scripts/migrate-pi-argonauts.py --root .，核对后追加 --apply。"
+                "发现不支持的数据库 herdr-bot.db。为保护历史记录，服务拒绝启动。请备份数据并核对 core.roots.data 指向的目录。"
             );
             let existing = files.try_exists(&path)?;
             let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -39,7 +39,6 @@ pub fn open(directory: &Path) -> Result<Connection> {
                 transaction.commit()?;
             }
             let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            ensure!(!(1..VERSION).contains(&version), "数据库结构版本为 {version}，请停服备份，按源码提交 7865239f 的 docs/usage.md 升级到版本 {VERSION} 后再迁移。");
             ensure!(version == VERSION, "不支持的数据库结构版本 {version}，需要版本 {VERSION}");
             db.prepare("SELECT agents.agent_id, sessions.session_id FROM agents, sessions LIMIT 0")?;
             db.prepare("SELECT agent_id, conversation_id, name, dock_id, first_recorded_at FROM inner_agents LIMIT 0")?;

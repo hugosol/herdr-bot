@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import './editable-title.css'
 
 type Props = {
@@ -8,14 +8,16 @@ type Props = {
   disabled?: boolean
   heading?: 'h2' | 'h3'
   className?: string
+  draftState?: Ref<{ dirty: boolean; busy: boolean }>
   onSave: (name: string) => Promise<void>
 }
 
 /** A draft never persists on blur: Enter is the sole commit action. */
-export function EditableTitle({ value, label, active, disabled = false, heading: Heading = 'h3', className, onSave }: Props) {
+export function EditableTitle({ value, label, active, disabled = false, heading: Heading = 'h3', className, draftState, onSave }: Props) {
   const [draft, setDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useImperativeHandle(draftState, () => ({ dirty: draft !== null && draft !== value, busy }), [draft, value, busy])
   const submitting = useRef(false)
   const button = useRef<HTMLButtonElement>(null)
   const mounted = useRef(true)

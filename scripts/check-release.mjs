@@ -35,9 +35,8 @@ test('standalone Windows install and in-place upgrade', async t => {
     execFileSync(tar, ['-xf', archive('')], { cwd: dir });
     assert.deepEqual(readdirSync(dir).sort(), [
         'GETTING-STARTED.md', 'agent-host', 'lib', 'meta-data', 'pi-argonauts.exe', 'pi-argonauts.toml',
-    'scripts', 'setup.md', 'setup.toml', 'static',
+        'setup.md', 'setup.toml', 'static',
     ]);
-    assert.deepEqual(files(join(dir, 'scripts')), ['migrate-pi-argonauts.py']);
     const system = read('pi-argonauts.toml');
     assert.match(system, /^local_file = "config\.toml"$/m);
     assert.match(system, /^static_directory = "\$\{core\.roots\.project\}\/static"/m);

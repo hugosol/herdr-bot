@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SchedulerPanel } from '../../src/scheduler/SchedulerPanel'
 
-const map = (title: string) => ({ title, description: '', nodes: {} })
+const map = (title: string) => ({ title, description: '', variables: [], nodes: {} })
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -59,4 +59,69 @@ it('recovers an unfinished Bot catalog when selecting a Map cancels initial load
   await screen.findByRole('heading', { name: 'First map' })
   expect(screen.queryByText('正在读取共享 Bot 目录……')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '刷新全部' })).toBeEnabled()
+})
+
+it('keeps invalid nodes accessible and shows fresh server diagnostics only on request', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const node = { title: 'Review', bot_id: 'reviewer', dock: '', input_message: 'Review this', inputs: { source: 'design' } }
+  const definition = { ...map('Design'), variables: [{ id: 'design' }, { id: 'design' }], nodes: {
+    review: { ...node, blocked_by: ['other', 'missing'] },
+    other: { ...node, title: 'Other', blocked_by: ['review'] },
+  } }
+  const issue = { severity: 'error', code: 'variable-producer-not-ancestor', target: 'node', callChain: ['设计.json:other', 'child.json'],
+    nodeId: 'review', inputId: 'source', variableId: 'design', message: '没有前置依赖', suggestion: '补充前置依赖。', sources: ['writer'] }
+  const warning = { severity: 'warning', code: 'optional-input-unused', target: 'map', message: '此输入无人使用。', suggestion: '移除无用的输入。' }
+  const reports = [{ valid: false, issues: [issue, warning] }, { valid: true, issues: [warning] }]
+  const checks: RequestInit[] = []
+  const path = '/api/scheduler/maps/' + encodeURIComponent('设计.json')
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/scheduler/maps') return response({ files: ['设计.json'] })
+    if (url === '/api/scheduler/bots') return response({ bots: [] })
+    if (url === path) return response(definition)
+    if (url === `${path}/check`) { checks.push(init!); return response(reports.shift()) }
+    throw new Error(`Unexpected request ${url}`)
+  }))
+  render(<SchedulerPanel onConsoleLaunched={vi.fn()} active view="map" onViewChange={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: '设计.json' }))
+  const graph = await screen.findByRole('group', { name: 'Map 依赖图' })
+  expect(within(graph).getByRole('img', { name: 'review → other' })).toBeInTheDocument()
+  expect(within(graph).getByRole('img', { name: 'other → review' })).toBeInTheDocument()
+  expect(within(graph).queryByRole('img', { name: 'missing → review' })).toBeNull()
+  fireEvent.click(within(graph).getByRole('button', { name: 'Review review' }))
+  fireEvent.click(screen.getByText('更多配置'))
+  expect(screen.getByRole('region', { name: 'blocked_by' })).toHaveTextContent('missing')
+  expect(screen.getByRole('button', { name: '修改 node' })).toBeEnabled()
+  expect(checks).toEqual([])
+  const check = screen.getByRole('button', { name: '检查' })
+  fireEvent.click(check)
+  const result = screen.getByRole('region', { name: 'Map 检查结果' })
+  await waitFor(() => expect(result).toHaveTextContent('检查未通过'))
+  for (const text of ['错误 · variable-producer-not-ancestor', '设计.json:other → child.json', '节点 review', '输入 source', '变量 design',
+    'writer', issue.message, issue.suggestion, warning.message]) expect(result).toHaveTextContent(text)
+  fireEvent.click(check)
+  await waitFor(() => expect(result).toHaveTextContent('检查通过'))
+  expect(result).toHaveTextContent('警告 · optional-input-unused')
+  expect(result).not.toHaveTextContent(issue.message)
+  expect(checks.map(request => [request.method, request.body])).toEqual([['POST', undefined], ['POST', undefined]])
+})
+
+it('allows checking a structurally unreadable file and drops a late response after switching files', async () => {
+  let resolveCheck!: (value: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/scheduler/maps') return response({ files: ['bad.json', 'next.json'] })
+    if (url === '/api/scheduler/bots') return response({ bots: [] })
+    if (url.endsWith('/bad.json')) return response({ message: 'nodes.A.input_message' }, 500)
+    if (url.endsWith('/check')) return new Promise<Response>(resolve => { resolveCheck = resolve })
+    return response(map('Next'))
+  }))
+  render(<SchedulerPanel onConsoleLaunched={vi.fn()} active view="map" onViewChange={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'bad.json' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('nodes.A.input_message')
+  fireEvent.click(screen.getByRole('button', { name: '检查' }))
+  expect(screen.getByRole('button', { name: '检查' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'next.json' }))
+  await screen.findByRole('heading', { name: 'Next' })
+  await act(async () => resolveCheck(response({ valid: false, issues: [{ severity: 'error', code: 'map-structure-invalid', target: 'map', message: '来自旧文件' }] })))
+  expect(screen.queryByRole('region', { name: 'Map 检查结果' })).toBeNull()
+  expect(screen.getByRole('button', { name: '检查' })).toBeEnabled()
 })

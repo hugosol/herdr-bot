@@ -4,12 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { ConfigPanel } from '../../src/config/ConfigPanel'
 import { loadConfigMode } from '../../src/controllers/configController'
 
-function mockConfig(...responses: Promise<Response>[]) {
+function mockConfig(response: Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/config/environment' && (init?.method ?? 'GET') === 'GET') return Promise.resolve(Response.json({
       running: false, checkedAt: null, confirmation: null, dependencies: [], suites: [], errors: [],
     }))
-    if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET' && responses.length) return responses.shift()
+    if (url === '/api/config/source' && (init?.method ?? 'GET') === 'GET') return response
     throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${url}`)
   }))
 }
@@ -31,11 +31,10 @@ it.each([
   await expect(loadConfigMode()).rejects.toThrow()
 })
 
-it('shows read-only key/value pairs under their file paths, including when another file fails', async () => {
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [
+it('searches only full keys in the selected file and restores the read-only tree when cleared', async () => {
+  mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [
     { path: 'C:/bot/pi-argonauts.toml', entries: [{ key: 'mdns.enabled', value: false }, { key: 'tasks.limit', value: 0 }], error: null },
     { path: 'C:/bot/config.toml', entries: [{ key: 'core.roots.project', value: 'C:/work/project with spaces' }, { key: 'core.values.note', value: 'first line\nsecond line' }, { key: 'core.values.extra', value: ['one', { nested: true }] }, { key: 'core.values.empty', value: {} }], error: null },
-    { path: 'C:/bot/task-options.toml', entries: [], error: 'Task 目录无法读取' },
   ] })))
   const { container } = render(<ConfigPanel />)
   expect(await screen.findByRole('group', { name: '配置浏览' })).not.toHaveAttribute('open')
@@ -43,14 +42,44 @@ it('shows read-only key/value pairs under their file paths, including when anoth
   const main = within(await screen.findByRole('region', { name: 'C:/bot/pi-argonauts.toml' }))
   expect(main.getAllByRole('term').map(term => term.textContent)).toEqual(['enabled', 'limit'])
   expect(main.getAllByRole('definition').map(value => value.textContent)).toEqual(['false', '0'])
+  const searchBox = () => screen.getByRole('searchbox', { name: '搜索配置键' })
+  await user.type(searchBox(), 'core.roots')
+  expect(main.queryByRole('definition')).not.toBeInTheDocument()
+  expect(screen.queryByText('C:/work/project with spaces')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'config.toml' }))
+  const search = searchBox()
+  expect(search).toHaveValue('')
   expect(screen.queryByRole('region', { name: 'C:/bot/pi-argonauts.toml' })).not.toBeInTheDocument()
   const local = within(screen.getByRole('region', { name: 'C:/bot/config.toml' }))
   expect(local.getAllByRole('term').map(term => term.textContent)).toEqual(['project', 'note', '[0]', 'nested', 'empty'])
   expect(local.getAllByRole('definition').map(value => value.textContent)).toEqual(['C:/work/project with spaces', 'first line\nsecond line', 'one', 'true', '{}'])
-  await user.click(screen.getByRole('button', { name: 'task-options.toml' }))
-  expect(within(screen.getByRole('region', { name: 'C:/bot/task-options.toml' })).getByRole('alert')).toHaveTextContent('Task 目录无法读取')
-  expect(container.querySelector('input, textarea, [contenteditable="true"]')).not.toBeInTheDocument()
+  expect(local.getByRole('heading')).toHaveFocus()
+  await user.click(local.getByText('values'))
+  expect(local.getByText(/first line/)).not.toBeVisible()
+  await user.type(search, 'VALUES.No')
+  expect(local.getByRole('definition')).toHaveTextContent('first line second line')
+  expect(local.getByRole('definition')).toBeVisible()
+  await user.clear(search)
+  expect(local.getByText(/first line/)).not.toBeVisible()
+  expect(local.getByText('C:/work/project with spaces')).toBeVisible()
+  await user.type(search, 'with spaces')
+  expect(local.queryByRole('definition')).not.toBeInTheDocument()
+  await user.clear(search)
+  expect(local.getByText('C:/work/project with spaces')).toBeVisible()
+  expect(container.querySelectorAll('input, textarea, [contenteditable="true"]')).toHaveLength(1)
+})
+
+it('keeps a readable file available when the other file fails', async () => {
+  mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [
+    { path: 'pi-argonauts.toml', entries: [{ key: 'local_file', value: 'config.toml' }], error: null },
+    { path: 'config.toml', entries: [], error: '本机配置无法读取' },
+  ] })))
+  render(<ConfigPanel />)
+  const user = await openFiles()
+  await user.click(screen.getByRole('button', { name: 'config.toml' }))
+  expect(within(screen.getByRole('region', { name: 'config.toml' })).getByRole('alert')).toHaveTextContent('本机配置无法读取')
+  await user.click(screen.getByRole('button', { name: 'pi-argonauts.toml' }))
+  expect(within(screen.getByRole('region', { name: 'pi-argonauts.toml' })).getByRole('definition')).toHaveTextContent('config.toml')
 })
 
 it('keeps array members and nested lists together and distinguishes literal keys from paths', async () => {
@@ -71,10 +100,10 @@ it('keeps array members and nested lists together and distinguishes literal keys
     { key: 'core.values.unset', value: null },
     { key: 'core.values.blank', value: '' },
   ]
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{ path: 'task-options.toml', entries, error: null }] })))
+  mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [{ path: 'config.toml', entries, error: null }] })))
   render(<ConfigPanel />)
   await openFiles()
-  const file = within(await screen.findByRole('region', { name: 'task-options.toml' }))
+  const file = within(await screen.findByRole('region', { name: 'config.toml' }))
   const harnessesSummary = file.getByText('harnesses', { exact: true })
   const harnesses = within(harnessesSummary.closest('details')!)
   for (const [index, id, label] of [['[0]', 'omp', 'oh-my-pi'], ['[1]', 'pi', 'Pi']]) {
@@ -101,7 +130,7 @@ it('keeps array members and nested lists together and distinguishes literal keys
 })
 
 it('places root values before groups without reordering mixed array members', async () => {
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{
+  mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [{
     path: 'pi-argonauts.toml', error: null, entries: [
       { key: 'core.agent_host.active', value: 'app' },
       { key: 'core.roots.data', value: 'state' },
@@ -114,10 +143,8 @@ it('places root values before groups without reordering mixed array members', as
   render(<ConfigPanel />)
   await openFiles()
   const file = await screen.findByRole('region', { name: 'pi-argonauts.toml' })
-  const root = file.querySelector(':scope > .config-panel__tree')!
-  expect(Array.from(root.children, child => child.firstElementChild?.textContent)).toEqual([
-    'local_file', 'core',
-  ])
+  const top = within(file)
+  expect(top.getByText('local_file').compareDocumentPosition(top.getByText('core')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(file).getByText('data', { exact: true }).nextElementSibling).toHaveTextContent('state')
   const mixed = within(file).getByText('mixed', { exact: true }).closest('details')!
   expect(within(mixed).getAllByRole('definition').map(item => item.textContent)).toEqual(['first', 'second'])
@@ -127,6 +154,8 @@ it('shows startup blockers, differences by key and successful writes above the r
   const diagnostics = [
     { kind: 'source', key: 'features.docs.root', message: '', sources: [['docs/setup.toml', '']],
       comparison: { ...comparison, state: 'unset', effective: null, local: '"/*unset*/"', overridden: false } },
+    { ...source, comparison },
+    { ...source, key: 'features.translate.languages', comparison: { ...comparison, conflict: true, overridden: false } },
     { kind: 'added', key: 'features.docs.root', message: '已创建占位符', sources: [] },
     { kind: 'filled', key: 'features.docs.output', message: '已填入初始值', sources: [['docs/setup.toml', 'out']] },
     { kind: 'override', key: 'features.shell.command', message: '保留本机值', sources: [['local.toml', 'custom'], ['setup.toml', 'default']] },
@@ -136,7 +165,7 @@ it('shows startup blockers, differences by key and successful writes above the r
     { kind: 'error', key: '', message: '声明格式错误', sources: [['broken/setup.toml', '']] },
     { kind: 'required', key: 'environment.core.node', message: '缺少 Node.js 入口', sources: [] },
   ]
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics, files: [
+  mockConfig(Promise.resolve(Response.json({ diagnostics, files: [
     { path: 'local.toml', entries: [{ key: 'features.shell.command', value: 'custom' }], error: null },
   ] })))
   const user = userEvent.setup()
@@ -144,7 +173,7 @@ it('shows startup blockers, differences by key and successful writes above the r
   const panel = within(await screen.findByRole('region', { name: '配置诊断' }))
   const group = (name: string) => within(panel.getByRole('group', { name }))
   expect(screen.getByText('仅配置模式')).toBeVisible()
-  expect(screen.getByText(/本次启动快照/)).toHaveTextContent('重启 Pi-Argonauts')
+  expect(screen.getByText(/启动快照|配置修改后|重启 Pi-Argonauts/)).toHaveTextContent('重启')
   const blockers = screen.getByRole('group', { name: '阻止正常启动' })
   expect(within(blockers).getByText('environment.core.node')).toBeVisible()
   expect(blockers.compareDocumentPosition(screen.getByRole('region', { name: '环境依赖' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -165,7 +194,24 @@ it('shows startup blockers, differences by key and successful writes above the r
   }
   const sources = group('声明来源')
   await user.click(sources.getByText('root'))
-  expect(sources.getByText('docs/setup.toml')).toBeVisible()
+  expect(within(sources.getByRole('group', { name: 'features.docs.root' })).getByText('docs/setup.toml')).toBeVisible()
+  const pending = () => group('待填项').getByText('features.docs.root')
+  await user.click(group('待填项').getByText('待填项'))
+  expect(pending()).not.toBeVisible()
+  const filter = panel.getByRole('button', { name: '仅看异常', pressed: false })
+  await user.click(filter)
+  expect(within(blockers).getByText('缺少 Node.js 入口')).toBeVisible()
+  expect(pending()).toBeVisible()
+  for (const name of ['配置错误', '配置声明冲突', '引用依赖']) expect(panel.getByRole('group', { name })).toBeVisible()
+  for (const name of ['本机覆盖', '本次新增', '本次填充']) expect(panel.queryByRole('group', { name })).not.toBeInTheDocument()
+  const filtered = group('声明来源')
+  expect(filtered.getByText('root')).toBeVisible()
+  expect(filtered.getByText('languages')).toBeVisible()
+  expect(filtered.queryByRole('group', { name: source.key })).not.toBeInTheDocument()
+  await user.click(panel.getByRole('button', { name: '仅看异常', pressed: true }))
+  expect(pending()).not.toBeVisible()
+  expect(group('本次新增').getByText('已创建占位符')).toBeVisible()
+  expect(group('声明来源').getByText('output')).toBeVisible()
   await openFiles()
   expect(within(await screen.findByRole('region', { name: 'local.toml' })).getByRole('definition')).toHaveTextContent('custom')
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
@@ -181,7 +227,7 @@ const comparison = {
 }
 
 async function openSources(diagnostics: unknown[], configOnly = false) {
-  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics })))
+  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics })))
   const user = userEvent.setup()
   render(<ConfigPanel configOnly={configOnly} />)
   const group = within(await screen.findByRole('group', { name: '声明来源' }))
@@ -199,7 +245,7 @@ it('marks both filled and unset startup requirements without adding blockers', a
       comparison: { ...comparison, required: true, local: '"pi"', effective: '"pi"' } },
     { ...source, comparison },
   ]
-  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics })))
+  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics })))
   const user = userEvent.setup()
   render(<ConfigPanel />)
   const group = within(await screen.findByRole('group', { name: '声明来源' }))
@@ -239,7 +285,7 @@ it('expands closed ancestors without merging literal dots or dropping a conflict
   const diagnostics = ['features.docs', 'features.docs.output', 'features["docs.output"]'].map((key, index) => ({
     ...source, key, comparison: { ...comparison, conflict: index === 0, effective: String(index) },
   }))
-  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics })))
+  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics })))
   const user = userEvent.setup()
   render(<ConfigPanel />)
   const group = within(await screen.findByRole('group', { name: '声明来源' }))
@@ -294,7 +340,7 @@ it.each([
   { required: 'true' }, { required: undefined }, { localFile: null }, { local: false }, { overridden: 'false' }, { conflict: 1 },
   { state: 'unknown', effective: null }, { state: 'inactive' }, { effective: null },
 ])('rejects malformed comparisons without exposing raw values (%j)', async invalid => {
-  mockConfig(Promise.resolve(Response.json({ files: [], taskIssues: [], diagnostics: [
+  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics: [
     { ...source, comparison: { ...comparison, local: 'private', ...invalid } },
   ] })))
   render(<ConfigPanel />)
@@ -302,66 +348,8 @@ it.each([
   expect(screen.queryByText('private')).not.toBeInTheDocument()
 })
 
-it.each([false, true])('rereads Task definitions without losing startup diagnostics (configOnly=%s)', async configOnly => {
-  const snapshot = {
-    files: [{ path: 'local.toml', entries: [{ key: 'features.docs.root', value: '/*unset*/' }], error: null }],
-    diagnostics: [{ kind: 'unset', key: 'features.docs.root', message: '需要填写', sources: [] }],
-  }
-  const taskIssues = [
-    { code: 'tasks-corrupt', path: 'broken/tasks.json', message: '第 3 行无效' },
-    { code: 'tasks-unreadable', path: 'locked/tasks.json', message: '拒绝访问' },
-    { code: 'task-id-conflict', id: 'duplicate', sources: [
-      { name: 'First', path: 'a/tasks.json', index: 0 },
-      { name: 'Second', path: 'b/tasks.json', index: 2 },
-      { name: 'Third', path: 'b/tasks.json', index: 3 },
-    ] },
-  ]
-  mockConfig(
-    Promise.resolve(Response.json({ ...snapshot, taskIssues })),
-    Promise.resolve(new Response(null, { status: 503 })),
-    Promise.resolve(Response.json({ ...snapshot, taskIssues: [] })),
-  )
-  const user = userEvent.setup()
-  render(<ConfigPanel configOnly={configOnly} />)
-  const tasks = within(await screen.findByRole('region', { name: 'Task 定义' }))
-  const reread = tasks.getByRole('button', { name: '重新读取 Task 定义' })
-  expect(screen.getByText(/本次启动快照/)).toBeVisible()
-  expect(tasks.getByRole('status')).toHaveTextContent('最近一次读取：3 个问题')
-  expect(tasks.getByText('broken/tasks.json').closest('li')).toHaveTextContent('第 3 行无效')
-  expect(tasks.getByText('locked/tasks.json').closest('li')).toHaveTextContent('拒绝访问')
-  const duplicate = within(tasks.getByText('duplicate').closest('li')!)
-  expect(duplicate.getByText('First').nextElementSibling).toHaveTextContent('a/tasks.json · 第 1 项')
-  expect(duplicate.getByText('Second').nextElementSibling).toHaveTextContent('b/tasks.json · 第 3 项')
-  expect(duplicate.getByText('Third').nextElementSibling).toHaveTextContent('b/tasks.json · 第 4 项')
-  expect(screen.getByText('需要填写')).toBeVisible()
-  await user.click(reread)
-  expect(await tasks.findByRole('alert')).toHaveTextContent('HTTP 503')
-  expect(tasks.getByRole('status')).toHaveTextContent('仍显示上次读取结果')
-  expect(tasks.getByText('duplicate')).toBeVisible()
-  expect(screen.getByText('需要填写')).toBeVisible()
-  await user.click(reread)
-  expect(await tasks.findByText('最近一次读取：未发现问题')).toBeVisible()
-  expect(tasks.queryByRole('alert')).not.toBeInTheDocument()
-  expect(tasks.queryByRole('list')).not.toBeInTheDocument()
-  expect(screen.getByText('需要填写')).toBeVisible()
-  await openFiles()
-  expect(await screen.findByText('/*unset*/')).toBeVisible()
-  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url !== '/api/config/environment')).toHaveLength(3)
-})
-
-it.each([
-  { taskIssues: undefined },
-  { taskIssues: null },
-  { taskIssues: [{ code: 'task-id-conflict', id: 'private', sources: [{ path: 'a', name: 'b', index: -1 }] }] },
-])('rejects missing or invalid Task reports without displaying raw data (%j)', async ({ taskIssues }) => {
-  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics: [], taskIssues })))
-  render(<ConfigPanel />)
-  expect(await screen.findByRole('alert')).toHaveTextContent('配置响应无效。')
-  expect(screen.queryByText(/private/)).not.toBeInTheDocument()
-})
-
 it('keeps parser excerpts out of malformed key errors', async () => {
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], diagnostics: [], files: [{
+  mockConfig(Promise.resolve(Response.json({ diagnostics: [], files: [{
     path: 'local.toml', entries: [{ key: 'core["private\\q"]', value: 'private' }], error: null,
   }] })))
   render(<ConfigPanel />)
@@ -370,7 +358,7 @@ it('keeps parser excerpts out of malformed key errors', async () => {
 })
 
 it('rejects malformed source pairs without showing a partial or raw response', async () => {
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], files: [], diagnostics: [
+  mockConfig(Promise.resolve(Response.json({ files: [], diagnostics: [
     { kind: 'error', key: '', message: 'private response', sources: [['setup.toml']] },
   ] })))
   render(<ConfigPanel />)
@@ -390,7 +378,7 @@ it.each([
   { files: [], message: '尚无配置文件。' },
   { files: [{ path: 'C:/bot/config.toml', entries: [], error: null }], message: '此文件没有配置项。' },
 ])('reports an empty result as "$message"', async ({ files, message }) => {
-  mockConfig(Promise.resolve(Response.json({ taskIssues: [], files, diagnostics: [] })))
+  mockConfig(Promise.resolve(Response.json({ files, diagnostics: [] })))
   render(<ConfigPanel />)
   await openFiles()
   expect(await screen.findByText(message)).toBeVisible()

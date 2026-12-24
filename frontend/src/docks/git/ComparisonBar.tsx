@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { NierButton } from '../../app/NierButton'
 import {
   DEFAULT_COMPARISON,
   fetchGitHistory,
@@ -31,17 +30,18 @@ export function ComparisonBar({ dock, comparison, head, onChange, disabled }: {
 
   return (
     <div className="comparison-bar" role="group" aria-label="比较版本">
-      <NierButton aria-haspopup="dialog" disabled={disabled} onClick={() => setSide('source')}
-        title={source === 'empty' ? '空树' : source}>
-        源 <strong>{revisionLabel(source)}</strong>
-      </NierButton>
+      <button type="button" aria-haspopup="dialog" aria-expanded={side === 'source'}
+        disabled={disabled} onClick={() => setSide('source')} title={source === 'empty' ? '空树' : source}>
+        源 {isDefault && head && <span className="comparison-bar__head">HEAD</span>}
+        <code>{revisionLabel(source)}</code>
+      </button>
       <span className="comparison-bar__arrow" aria-hidden="true">→</span>
-      <NierButton className="comparison-bar__target" variant="primary" aria-haspopup="dialog" disabled={disabled}
+      <button type="button" aria-haspopup="dialog" aria-expanded={side === 'target'} disabled={disabled}
         title={target === 'worktree' ? '当前工作树' : target} onClick={() => setSide('target')}>
-        目标 <strong>{revisionLabel(target)}</strong>
-      </NierButton>
-      <NierButton className="comparison-bar__reset" variant="quiet" disabled={disabled || isDefault}
-        onClick={() => onChange(DEFAULT_COMPARISON)}>恢复默认</NierButton>
+        目标 <code>{revisionLabel(target)}</code>
+      </button>
+      <button type="button" className="comparison-bar__reset" disabled={disabled || isDefault}
+        onClick={() => onChange(DEFAULT_COMPARISON)}>恢复默认</button>
       {side !== null && (
         <RevisionPicker key={dock} dock={dock} side={side} comparison={comparison} hasHead={head !== null} disabled={disabled}
           onCancel={() => setSide(null)}
@@ -140,55 +140,55 @@ function RevisionPicker({ dock, side, comparison, hasHead, disabled, onCancel, o
   }, [dock, request])
 
   return (
-    <dialog ref={dialog} className="dock-modal--native nier-sheet revision-picker" aria-label={title}
+    <dialog ref={dialog} className="dock-modal--native revision-picker" aria-label={title}
       onCancel={event => { event.preventDefault(); onCancel() }}>
       <div className="revision-picker__header">
-        <h2 className="dock-dialog__title">{title}</h2>
-        <NierButton variant="quiet" onClick={onCancel}>取消</NierButton>
+        <h2>{title}</h2>
+        <button type="button" onClick={onCancel}>取消</button>
       </div>
       <div className="revision-picker__choices">
-        <NierButton aria-current={selected === 'HEAD'} disabled={disabled || resolving || !hasHead}
-          onClick={() => void choose('HEAD')}>HEAD</NierButton>
+        <button type="button" aria-current={selected === 'HEAD'} disabled={disabled || resolving || !hasHead}
+          onClick={() => void choose('HEAD')}>HEAD</button>
         {side === 'target' && (
-          <NierButton aria-current={selected === 'worktree'} disabled={disabled || resolving}
-            onClick={() => void choose('worktree')}>当前工作树</NierButton>
+          <button type="button" aria-current={selected === 'worktree'} disabled={disabled || resolving}
+            onClick={() => void choose('worktree')}>当前工作树</button>
         )}
       </div>
       {resolving && <p className="browser-loading" role="status">正在读取所选提交……</p>}
       {problem && <p className="browser-error" role="alert">{problem}</p>}
-      <div className="revision-picker__filters nier-form">
-        <select className="dock-form__select" aria-label="本地分支" value={branch ?? ''}
+      <div className="revision-picker__filters">
+        <select aria-label="本地分支" value={branch ?? ''}
           disabled={!history?.branches.length} onChange={event => load(event.target.value, request.query)}>
           {branch === undefined && <option value="">本地分支</option>}
           {history?.branches.map(name => <option key={name} value={name}>{name}</option>)}
         </select>
-        <input className="dock-form__input" aria-label="搜索提交信息或提交 ID" placeholder="搜索提交信息或提交 ID"
+        <input aria-label="搜索提交信息或提交 ID" placeholder="搜索提交信息或提交 ID"
           inputMode="search" value={request.query} onChange={event => load(branch, event.target.value)} />
       </div>
-      <p className="dock-dialog__hint">按提交 ID 搜索时会查找所有本地分支。</p>
+      <p className="revision-picker__hint">按提交 ID 搜索时会查找所有本地分支。</p>
       <div className="revision-picker__history">
         {(status === 'ready' || request.offset > 0) && history?.commits.map(commit => (
-          <NierButton key={commit.id} className="revision-picker__commit" variant="quiet" title={commit.id}
+          <button type="button" key={commit.id} className="revision-picker__commit" title={commit.id}
             aria-current={selected === commit.id} disabled={disabled || resolving} onClick={() => void choose(commit.id)}>
             <code>{revisionLabel(commit.id)}</code>
             <span>{commit.subject || '（无提交信息）'}</span>
             <span className="revision-picker__meta">{commit.author} · <time dateTime={commit.date}>
               {commit.date.slice(0, 10)} {commit.date.slice(11, 16)}
             </time></span>
-          </NierButton>
+          </button>
         ))}
         {status === 'loading' && <p className="browser-loading" role="status">正在读取提交历史……</p>}
         {typeof status === 'object' && (
           <div className="browser-error" role="alert">
-            {status.error} <NierButton onClick={() => load(branch, request.query, request.offset)}>重试</NierButton>
+            {status.error} <button type="button" onClick={() => load(branch, request.query, request.offset)}>重试</button>
           </div>
         )}
         {status === 'ready' && history?.commits.length === 0 && (
           <p className="browser-empty" role="status">{request.query.trim() ? '未找到匹配的提交。' : '暂无本地提交。'}</p>
         )}
         {status === 'ready' && history?.hasMore && (
-          <NierButton className="revision-picker__more" variant="quiet"
-            onClick={() => load(branch, request.query, history.commits.length)}>加载更多</NierButton>
+          <button type="button" className="revision-picker__more"
+            onClick={() => load(branch, request.query, history.commits.length)}>加载更多</button>
         )}
       </div>
     </dialog>

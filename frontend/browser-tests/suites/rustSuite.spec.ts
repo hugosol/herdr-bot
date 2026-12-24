@@ -46,6 +46,7 @@ codelldb = '${codelldb}'
     await page.getByTestId('tab-suite').click()
     await page.getByRole('button', { name: / · rust-omp$/ }).click()
     await page.getByRole('button', { name: '编辑 Suite', exact: true }).click()
+    await page.getByRole('button', { name: 'Skills', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'skill 路径', exact: true }))
       .toHaveValue([
         '${core.agent.toolkit}/rust-suite/generated/skills',

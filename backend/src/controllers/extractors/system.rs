@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use axum::{
     body::to_bytes,
     extract::{ConnectInfo, FromRequest, FromRequestParts, Request},
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION, request::Parts},
+    http::{HeaderMap, StatusCode, header::{self, AUTHORIZATION}, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -33,6 +33,48 @@ impl<S: Send + Sync> FromRequest<S> for ClosedOperation {
             )),
         }
     }
+}
+
+/// Local browser actions require the real TCP peer, never a forwarded address.
+pub(crate) struct LocalBrowser(pub bool);
+
+impl<S: Send + Sync> FromRequestParts<S> for LocalBrowser {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let allowed = ConnectInfo::<SocketAddr>::from_request_parts(parts, state)
+            .await
+            .is_ok_and(|ConnectInfo(peer)| local(peer, &parts.headers));
+        Ok(Self(allowed))
+    }
+}
+
+fn local(peer: SocketAddr, headers: &HeaderMap) -> bool {
+    if !crate::sessions::is_local_source(peer.ip()) {
+        return false;
+    }
+    if let Some(site) = headers.get("sec-fetch-site")
+        && site != "same-origin"
+        && site != "none"
+    {
+        return false;
+    }
+    if let Some(host) = headers.get(header::HOST) {
+        let Ok(host) = host.to_str() else { return false };
+        let Ok(authority) = host.parse::<axum::http::uri::Authority>() else { return false };
+        let name = authority.host().trim_matches(['[', ']']);
+        if !matches!(name, "localhost" | "pi-argonauts.local")
+            && !name.parse().is_ok_and(crate::sessions::is_local_source)
+        {
+            return false;
+        }
+        if let Some(origin) = headers.get(header::ORIGIN)
+            && origin != format!("http://{host}").as_str()
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Source authorization runs before the event's query and body are inspected.

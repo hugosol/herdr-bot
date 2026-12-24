@@ -1,0 +1,96 @@
+.map-launch {
+  --launch-pad: 24px;
+  box-sizing: border-box;
+  width: min(760px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--nier-border);
+  background: var(--nier-surface);
+  color: var(--nier-ink);
+  font: inherit;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.map-launch::backdrop { background: color-mix(in srgb, var(--nier-ink) 64%, transparent); }
+.map-launch[open], .map-launch form { display: flex; flex-direction: column; min-height: 0; }
+.map-launch :is(header, footer, .launch-row) { display: flex; align-items: center; gap: 12px; }
+.map-launch :is(header, footer) { flex: none; padding: 12px var(--launch-pad); }
+.map-launch header { border-bottom: 1px solid var(--nier-line); }
+.map-launch footer { border-top: 1px solid var(--nier-line); }
+.map-launch :is(header, footer, .launch-row) > :first-child { margin-right: auto; }
+.map-launch :is(h2, h3) { margin: 0; color: var(--nier-ink); font-weight: 600; }
+.map-launch header h2 { font-size: 19px; line-height: 1.4; max-height: 3lh; overflow: auto; outline: none; }
+.map-launch h3 { font-size: 15px; }
+.map-launch :is(small, .launch-row > span, .launch-parameter p) { color: var(--nier-muted); font-size: 13px; font-weight: 400; }
+.map-launch small { margin-left: 6px; }
+.map-launch .launch-body { overflow: auto; overscroll-behavior: contain; padding: 16px var(--launch-pad) 20px; }
+.map-launch .scheduler-input-markdown { color: var(--nier-description); margin-bottom: 12px; }
+.map-launch .scheduler-input-markdown img { max-width: 100%; }
+.map-launch fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.map-launch fieldset > section + section { border-top: 1px solid var(--nier-line); margin-top: 20px; padding-top: 16px; }
+.map-launch .launch-name { margin: 6px 0 0; color: var(--nier-muted); font-size: 13px; }
+.map-launch .launch-name span { color: var(--nier-ink); white-space: pre-wrap; }
+.map-launch .launch-environment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 6px; }
+.map-launch .launch-environment label { color: var(--nier-muted); font-size: 13px; }
+.map-launch .launch-environment p { grid-column: 1 / -1; grid-row: 2; margin: 0; }
+.map-launch .launch-environment p + label + p { grid-row: 3; }
+.map-launch .launch-parameter { margin-top: 14px; }
+.map-launch .launch-parameter + .launch-parameter { margin-top: 20px; }
+.map-launch .launch-parameter label { font-weight: 600; }
+.map-launch .launch-parameter p { white-space: pre-wrap; margin: 4px 0; }
+.map-launch .launch-row > span { flex: none; }
+.map-launch .launch-file { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.map-launch .launch-file input { flex: 1; margin: 0; }
+.map-launch .launch-file > [role="group"] { flex: 1 1 100%; min-width: 0; }
+.map-launch .launch-file ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; }
+.map-launch .launch-file select { margin-bottom: 8px; }
+.map-launch :is(select, input, textarea) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--nier-border);
+  border-radius: 0;
+  background: var(--nier-raised);
+  color: var(--nier-ink);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.map-launch textarea { field-sizing: content; resize: none; max-height: 42dvh; }
+.map-launch textarea[rows="2"] { min-height: 60px; }
+.map-launch :is(input, textarea)::placeholder { color: var(--nier-muted); }
+.map-launch [aria-invalid="true"] { border-color: var(--nier-negative); }
+.map-launch :is([role="alert"], [role="status"]) { margin-top: 12px; }
+.map-launch [role="alert"], .map-launch [role="alert"] button.launch-quiet { color: var(--nier-negative); }
+.map-launch [role="alert"] ul { margin: 0; padding-left: 18px; }
+.map-launch button { min-height: 40px; padding: 6px 16px; }
+.map-launch button.launch-primary { min-width: 110px; color: var(--nier-raised); background: var(--nier-ink); border-color: var(--nier-ink); font-weight: 600; }
+.map-launch button.launch-primary:hover:not(:disabled) { background: var(--nier-muted); }
+.map-launch button.launch-primary:disabled { background: var(--nier-control); border-color: transparent; }
+.map-launch button.launch-quiet, .map-launch summary { color: var(--nier-info); border: none; cursor: pointer; padding: 4px; min-height: 32px; }
+.map-launch header button.launch-quiet { padding: 0; flex: 0 0 36px; font-size: 22px; }
+.map-launch :is(header, footer) button.launch-quiet { color: var(--nier-ink); }
+.map-launch .launch-row button.launch-quiet { font-size: 13px; flex: none; }
+.map-launch summary { width: fit-content; }
+.map-launch .launch-more { position: relative; }
+.map-launch .launch-more summary { list-style: none; font-weight: 700; min-width: 32px; text-align: center; }
+.map-launch .launch-more summary::-webkit-details-marker { display: none; }
+.map-launch .launch-more > div { position: absolute; z-index: 1; top: 100%; right: 0; background: var(--nier-raised); border: 1px solid var(--nier-line); width: max-content; max-width: min(260px, 70vw); }
+.map-launch .launch-more button { display: block; border: none; width: 100%; text-align: left; }
+.map-launch .launch-parameter .launch-row { flex-wrap: wrap; gap: 4px 10px; }
+.map-launch .launch-parameter strong, .map-launch .launch-changed summary { color: var(--nier-info); }
+.map-launch pre { font: 13px/1.6 var(--nier-code-font); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .map-launch { --launch-pad: 16px; width: calc(100% - 16px); max-height: calc(100dvh - 16px); }
+  .map-launch .launch-environment { grid-template-columns: minmax(0, 1fr); }
+  .map-launch .launch-environment p, .map-launch .launch-environment p + label + p { grid-row: auto; }
+  .map-launch :is(header, footer, .launch-row) { gap: 6px; }
+  .map-launch :is(select, input, textarea) { font-size: 16px; min-height: 44px; }
+  .map-launch footer button { padding: 6px 10px; }
+  .map-launch footer button.launch-primary { min-width: 0; }
+}

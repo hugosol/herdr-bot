@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{Task, TaskError, Tasks, TasksDocument, parse_tasks};
 use crate::{
-    files::{FileAccess, FileStore, PublishMode},
+    files::{FileAccess, PublishMode},
     suites::valid_id,
     docks::browse::is_link_like,
 };
@@ -65,30 +65,9 @@ impl Tasks {
     }
 
     pub(crate) fn read(&self, access: &FileAccess) -> Snapshot {
-        Snapshot::scan(access, Some(&self.storage_file), Some(&self.suites.directory))
-    }
-}
-
-impl Snapshot {
-    pub(crate) fn diagnostics(root: Option<&Path>, directory: Option<&Path>) -> Vec<Issue> {
-        let paths: Vec<_> = root.into_iter().chain(directory).map(Path::to_owned).collect();
-        match FileStore.with(&paths, |access| Self::scan(access, root, directory)) {
-            Ok(snapshot) => snapshot.collect_issues(drop),
-            Err(_) => paths
-                .into_iter()
-                .map(|path| Issue::Unreadable {
-                    path, message: "无法访问 Task 来源，请检查路径与权限。".into()
-                })
-                .collect(),
-        }
-    }
-
-    fn scan(access: &FileAccess, root: Option<&Path>, directory: Option<&Path>) -> Self {
-        let mut snapshot = Self::default();
-        if let Some(path) = root {
-            snapshot.load(access, path.to_owned(), true);
-        }
-        let Some(directory) = directory else { return snapshot };
+        let mut snapshot = Snapshot::default();
+        snapshot.load(access, self.storage_file.clone(), true);
+        let directory = &self.suites.directory;
         let entries = access.check_directory_path(directory).and_then(|()| access.read_dir(directory));
         let mut entries = match entries {
             Ok(entries) => entries,
@@ -106,7 +85,7 @@ impl Snapshot {
             }
             let dir = entry.path();
             let path = dir.join("tasks.json");
-            if root == Some(path.as_path()) {
+            if self.storage_file == path {
                 continue;
             }
             let package = access.symlink_metadata(&dir).and_then(|meta| {
@@ -126,9 +105,7 @@ impl Snapshot {
         }
         snapshot
     }
-}
 
-impl Tasks {
     pub(super) fn change(
         &self,
         change: impl FnOnce(&FileAccess, &mut Snapshot) -> Result<usize, TaskError>,
@@ -284,11 +261,6 @@ impl Snapshot {
 
     pub(super) fn into_list(self) -> TaskList {
         let mut tasks = Vec::with_capacity(self.ids.len());
-        let issues = self.collect_issues(|task| tasks.push(task));
-        TaskList { tasks, issues }
-    }
-
-    fn collect_issues(self, mut available: impl FnMut(Task)) -> Vec<Issue> {
         let mut issues: Vec<_> = self
             .failures
             .into_iter()
@@ -307,11 +279,11 @@ impl Snapshot {
                         index,
                     });
                 } else {
-                    available(task);
+                    tasks.push(task);
                 }
             }
         }
         issues.extend(conflicts.into_iter().map(|(id, sources)| Issue::Conflict { id, sources }));
-        issues
+        TaskList { tasks, issues }
     }
 }

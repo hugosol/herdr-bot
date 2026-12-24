@@ -38,7 +38,7 @@ async fn receive(State(root): State<PathBuf>, body: Bytes) -> Vec<u8> {
         .rev()
         .find_map(|row| {
             let cipher = Aes256Gcm::new(&Sha256::digest(row["token"].as_str()?.as_bytes()));
-            let plain = cipher.decrypt(nonce.into(), Payload { msg: ciphertext, aad: b"connect-bot/input/v1" }).ok()?;
+            let plain = cipher.decrypt(nonce.into(), Payload { msg: ciphertext, aad: b"connect-argo/input/v1" }).ok()?;
             let message: Value = serde_json::from_slice(&plain).unwrap();
             assert_eq!(message["agentId"], row["agentId"]);
             assert_eq!(message["sessionId"], row["sessionId"]);
@@ -85,7 +85,7 @@ async fn receive(State(root): State<PathBuf>, body: Bytes) -> Vec<u8> {
         json!({"status":"submitted"})
     };
     let iv = Aes256Gcm::generate_nonce(&mut OsRng);
-    let aad = [b"connect-bot/result/v1".as_slice(), nonce].concat();
+    let aad = [b"connect-argo/result/v1".as_slice(), nonce].concat();
     let reply = cipher.encrypt(&iv, Payload { msg: result.to_string().as_bytes(), aad: &aad }).unwrap();
     [iv.as_slice(), &reply].concat()
 }

@@ -40,6 +40,26 @@ export type DockTree = {
   dock: string
   directories: TreeDirectory[]
   ignoredHidden: boolean
+  canOpenRoot?: boolean
+}
+
+/** 只发送登记 ID；服务端独立检查请求来源和当前本机绑定。 */
+export async function openDockRoot(dockId: string): Promise<BrowseResult<void>> {
+  try {
+    const response = await fetch('/api/docks/open-root', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dockId }),
+    })
+    if (response.status === 204) return { kind: 'ok', value: undefined }
+    const error: unknown = await response.json()
+    if (!response.ok && isErrorBody(error)) {
+      return { kind: 'rejected', code: error.code, message: error.message }
+    }
+  } catch {
+    // The request may already have launched Explorer. Never retry automatically.
+  }
+  return { kind: 'unreachable' }
 }
 
 /** 文本、二进制与超限三种预览；只有文本带内容。 */
@@ -138,6 +158,7 @@ function isDockTree(value: unknown): value is DockTree {
   if (typeof value !== 'object' || value === null) return false
   if (!('dock' in value) || typeof value.dock !== 'string') return false
   if (!('ignoredHidden' in value) || typeof value.ignoredHidden !== 'boolean') return false
+  if ('canOpenRoot' in value && typeof value.canOpenRoot !== 'boolean') return false
   return (
     'directories' in value &&
     Array.isArray(value.directories) &&

@@ -1,14 +1,27 @@
 # Map Run 开发与验收
 
-> **角色入口现状**：pi/omp 的 chief 与 manager Task 及其启动入口已退役；chief 与 Map 管理者只由 pi-durable 提供，节点仍由 pi/omp 执行。本页涉及旧 pi/omp chief/manager、`manager-chat`、`/api/workflow/manager/*` 或 `/api/workflow/runs*` 的段落属于历史参考，不再作为当前执行入口。
+## 文件变量交接验收
 
-管理者和节点执行所需的协议见 [Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
+按[测试指引](agents/testing.md)隔离定义、运行目录和 Dock。使用配套的 Pi-Babel 原生模块、pi-durable 管理者及节点报告扩展。不要在用户目录试跑。对照 [scheduler 示例](../meta-data/docs/scheduler.md#定义职责与唯一格式)和[运行协议](../meta-data/docs/workflow-runtime.md)记录以下事实：
+
+1. 在示例副本中移除复核节点的前置依赖。确认仍能保存、重开并修正。对比 **检查** 和 `POST /api/scheduler/maps/{name}/check` 的错误码、形参和调用链。修正后再次修改待启动定义，正式发起仍须拒绝错误。仅有警告时可继续。
+2. 分别从 scheduler、Trigger 和 chief 提供同名文件和文本输入。比较预览前后的目录，预览不得写材料。对比原文、空文本、未提供和默认值的文件字节。一个调用中的两个消费者应读到同一地址，不同调用的文本文件不能相互覆盖。
+3. 缺少必需输入时，使用该形参的节点不能产生尝试。不依赖它的节点仍可派发。让管理者用 `bind_input` 补交。先前派发的可选输入清单不应改变。拒绝重绑、不可读文件与同一调用内的重复文件引用。
+4. 原地修订时，对照两次派发的实际地址、文件字节和最终公开输出。另存时核对原稿未变。报告两个成果时先交一个，检查 `received`、`missing`、拒绝完成和未建立任何绑定。补报并更正后无需重新审批。最新报告表示阻塞时仍不能完成。检查无效报告、旧尝试和重复投递不会改变结果。
+5. 子 Map 要求文本时，确认收到父节点原文件而非写有路径的副本。核对多层透传的重复引用被拒绝，子层交齐后父层只接收选定候选，父层 `complete` 前不能使用。检验脚本缺交不成功、不重跑，动态 Dock 取本地输入，结束节点不报告成果。
+6. 在 Console 核对节点报告、批准、候选、最终交付和恢复后的同次尝试。删除一份隔离测试的公开输出后，`finish` 应指出缺项或不可读，不能发布部分成功。无公开输出也须显式结束。历史记录按原义保留，不将旧定义送入新启动接口。
+
+定向后端入口为 `cargo test --manifest-path backend/Cargo.toml --test pi_durable native_scheduler` 和 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation native_durable`。脚本表示见[脚本表示验证](agents/testing.md#脚本表示验证)。这些检查不能替代真实 Agent 读取材料的证据。
+
+## 旧版 Run 取证资料（历史）
+
+> 下文仅解释退役的 pi/omp manager、`manager-chat`、workflow 页面、旧 HTTP 接口和账本。旧命令、输入确认和文件登记规则不适用于当前 pi-durable 调用。
 
 ## Map 型节点与子 Run
 
 ### 从 workflow 查看子 Run
 
-workflow 的全部 Run 列表将根 Run 与子 Run 并列列出；Run 名称、Map 标题和 node 标题都不是导航身份。打开父 Run 后，当前节点的“当前执行事实”内以该 execution 保存的 `childRunId` 提供“查看子 Run”；展开“旧执行历史”后，每条旧 execution 使用自身保存的 `childRunId`，retry 后不会改指最新 child。目标仍是独立的 `#workflow/{id}` Run 详情，可手动“刷新 Run”并返回全部 Run。整页刷新沿用主界面默认进入 Console 的规则，再进入 workflow 并从列表选择相同 ID 即可重读原现场，不创建新 Run；这里不提供嵌套树或额外双向导航。
+workflow 的全部 Run 列表将根 Run 与子 Run 并列列出；Run 名称、Map 标题和 node 标题都不是导航身份。打开父 Run 后，当前节点的“当前执行事实”内以该 execution 保存的 `childRunId` 提供“查看子 Run”；展开“旧执行历史”后，每条旧 execution 使用自身保存的 `childRunId`，retry 后不会改指最新 child。目标仍是独立的 `#workflow/{id}` Run 详情，可手动“刷新 Run”并返回全部 Run。整页刷新默认进入 Task，再进入 workflow 并从列表选择相同 ID 即可重读原现场，不创建新 Run；这里不提供嵌套树或额外双向导航。
 
 执行未保存 `childRunId` 时明确显示未保存关联，不从当前 Bot 的 `map_file`、名称或 Agent 猜测子 Run。目标记录缺失或不可读时，详情查询显示公开读取错误，不跳转到同名 Run、不修复记录，也不重新发起 Run／dispatch。查看、刷新和浏览器导航只读取保存事实，不恢复 Run 管理资格。
 
@@ -30,7 +43,7 @@ workflow 仅在该入口可见且浏览器文档可见时轮询，默认在上�
 
 图来自**本 Run 的冻结 Map**。副本缺失、不可解析或 node 标识集合无法与 Run 一一对应时，不回退到原 Map，也不画图；保存的要求、状态、执行、报告与 Agent 关联仍可独立查看。显示名称不可读时沿用保存标识；Bot 和 Task 的目录名称不属于历史快照。
 
-首次打开 Run 链接、切换入口后返回、手动刷新只读取事实。浏览器整页刷新遵守[页面导航](usage.md#页面导航)规则回到 Console，保留 URL 指定的导航布局；重新进入 workflow 查看记录不会重新启动 Run。本次要求不可编辑；详情中的 Run/node 状态不是 Agent 在线或轮次状态。没有启动进度页、状态操作按钮或日志浏览器。需要核实、修复、恢复跟踪或交接时，请向已关联管理者 Agent 表达意图；报告本身不完成 node，普通 Agent Resume 不接管旧 Run。管理者、当前执行与默认折叠的「旧执行历史」保留真实 Agent 关联并提供 Resume；旧报告单独显示执行 ID、来源 Agent、正文与时间，不混入当前执行适用报告。旧报告的来源 Agent 也可独立 Resume。无执行或 Agent 关联时只说明缺失，不创建执行。
+首次打开 Run 链接、切换入口后返回、手动刷新只读取事实。浏览器整页刷新遵守[页面导航](usage.md#页面导航)规则回到 Task，布局取决于浏览器可用宽度；重新进入 workflow 查看记录不会重新启动 Run。本次要求不可编辑；详情中的 Run/node 状态不是 Agent 在线或轮次状态。没有启动进度页、状态操作按钮或日志浏览器。需要核实、修复、恢复跟踪或交接时，请向已关联管理者 Agent 表达意图；报告本身不完成 node，普通 Agent Resume 不接管旧 Run。管理者、当前执行与默认折叠的「旧执行历史」保留真实 Agent 关联并提供 Resume；旧报告单独显示执行 ID、来源 Agent、正文与时间，不混入当前执行适用报告。旧报告的来源 Agent 也可独立 Resume。无执行或 Agent 关联时只说明缺失，不创建执行。
 
 ## 记录及配置
 
@@ -49,9 +62,9 @@ workflow_poll_interval_seconds = 5
 
 普通相对目录在服务启动时按服务配置文件所在目录解析一次；上例的命名根来自顶层 `local_file` 指定的本机配置，详见 [本机根目录](../meta-data/docs/usage.md#本机根目录与解析规则)。向 Agent 提供绝对路径，不按 Agent 的 dock/cwd 重新推导。默认 Run 根为 `.data/workflow-runs`，默认 `run_instructions` 为 `meta-data/docs/workflow-runtime.md`，均相对服务配置目录，不依赖编译机器目录。修改根后须重启。
 
-### 删除原 Map 与旧 Run 归档
+### 删除原 Map
 
-删除原 Map 不触及 Run 目录、已保存的父子引用或 `map.json`。旧格式切换时，应在核实在途效果并停服后，按实际配置将旧 Run 整个目录移到在线 `run_directory` 之外；保留所有原始文件，供离线查看。归档不会进入新版列表或管理关联，不用当前定义补造副本、成果或可接管的身份。服务不自动执行此操作。
+删除原 Map 不触及 Run 目录、已保存的父子引用或 `map.json`。
 
 ### 损坏记录与 Windows 文件协调
 
@@ -141,10 +154,10 @@ Write-Output "产物字节符合独立预期：$artifact"
 
 ### 节点公共 Prompt 的部署要求
 
-node-agent 的实际工具与公共 Prompt 属于独立 pi-pidgin 交付。其 `PromptDeclaration` 应使用 `first-enabled-run` 注入本节报告职责：何时交接、简短正文及限制、必填 boolean can_complete 和可选命名 outputs、报告不等于完成、保存与通知分离、仅通知失败不要重复 report；不以工具 description 代替注入。部署仍须将固定 node 角色入口接到公共 Session/HTTP/Prompt 与自动启用策略，配置稳定 endpoint 与预算，不依赖 node cwd；业务请求依赖有效 connect-bot 接入。本仓库的 HTTP 协议、静态入口配置或说明文字都不构成外部扩展已装配、原生工具实际调用或 Prompt 已注入的证据。
+node-agent 的实际工具与公共 Prompt 属于独立 Pi-Babel 交付。其 `PromptDeclaration` 应使用 `first-enabled-run` 注入本节报告职责：何时交接、简短正文及限制、必填 boolean can_complete 和可选命名 outputs、报告不等于完成、保存与通知分离、仅通知失败不要重复 report；不以工具 description 代替注入。部署仍须将固定 node 角色入口接到公共 Session/HTTP/Prompt 与自动启用策略，配置稳定 endpoint 与预算，不依赖 node cwd；业务请求依赖有效 connect-argo 接入。本仓库的 HTTP 协议、静态入口配置或说明文字都不构成外部扩展已装配、原生工具实际调用或 Prompt 已注入的证据。
 
 ## 收取报告、等待与取消
 
 ### 角色调用方及公共能力的部署边界
 
-角色入口 `manager-chat.ts` 与 `node-agent.ts` 由 pi-pidgin 提供。按部署的 Task 元数据加载对应宿主的入口，使用公共 Prompt、Session 和 HTTP 能力，并从共享 Agent 接入上下文取得当前凭据；connect-bot 关闭或资格失效时拒绝业务请求。公共 `HttpRequestOptions.signal` 传入工具生命周期的 `AbortSignal`，调用方区分 `cancelled`、后端正常 `timeout` 和请求失败。使用稳定的配置基准、有效 endpoint 与完整请求预算，不从 node cwd 推导。入口能找到或类型支持取消，不证明本次原生工具已接线；真实加载、指引注入、工具中断与 Agent 退出须分别观察。
+角色入口 `manager-chat.ts` 与 `node-agent.ts` 由 Pi-Babel 提供。按部署的 Task 元数据加载对应宿主的入口，使用公共 Prompt、Session 和 HTTP 能力，并从共享 Agent 接入上下文取得当前凭据；connect-argo 关闭或资格失效时拒绝业务请求。公共 `HttpRequestOptions.signal` 传入工具生命周期的 `AbortSignal`，调用方区分 `cancelled`、后端正常 `timeout` 和请求失败。使用稳定的配置基准、有效 endpoint 与完整请求预算，不从 node cwd 推导。入口能找到或类型支持取消，不证明本次原生工具已接线；真实加载、指引注入、工具中断与 Agent 退出须分别观察。

@@ -41,7 +41,7 @@ extern crate self as pi_argonauts;
 
 pub mod agents;
 pub(crate) mod controllers;
-pub mod herdr;
+pub mod agent_host;
 mod chief;
 mod chief_delegation;
 mod chief_reports;
@@ -149,12 +149,12 @@ pub struct AppState {
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
-    pub(crate) herdr: Arc<herdr::HerdrClient>,
+    pub(crate) agent_host: Arc<agent_host::HostClient>,
     /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次发起，不是 Agent 列表。
     pub agent_launches: Arc<agents::AgentLaunches>,
     #[cfg(windows)]
     pi_durable: Arc<pi_durable::Runtime>,
-    pub(crate) launches: Arc<herdr::launch::Launches>,
+    pub(crate) launches: Arc<agent_host::launch::Launches>,
     /// 同一历史 Agent 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
     pub(crate) resume_default: Option<config::ResumeDefault>,
@@ -164,6 +164,8 @@ pub struct AppState {
     ///
     /// 浏览读取只读；上限只影响内容预览，不影响目录列表与文件元数据。
     pub preview_limit_bytes: u64,
+    /// 仅文件浏览的 HTML 上限，Git 差异仍用普通预览上限。
+    pub html_preview_limit_bytes: u64,
     /// 每条 Git 命令的执行时限（启动期配置，缺省 300 秒）。
     pub git_timeout: Duration,
     /// Git 读取额度和工作树写资格；与固定操作的执行资格完全独立。
@@ -189,7 +191,7 @@ impl AppState {
         let auth = self.agent.as_ref().filter(|auth| auth.agent_id == agent_id)
             .ok_or(sessions::SessionEventError::InvalidCredentials)?;
         let membership = self.chief.membership.lock().await;
-        self.sessions.recheck(agent_id, auth.stamp).await?;
+        self.sessions.with_current_instance(agent_id, auth.stamp, |_| ()).await?;
         Ok(membership)
     }
 
@@ -313,7 +315,7 @@ pub fn try_prepared_app(
     sessions: Arc<sessions::SessionsState>,
     prepare: impl FnOnce(&Config) -> anyhow::Result<()>,
 ) -> anyhow::Result<(Router, AppState)> {
-    let herdr = Arc::new(herdr::HerdrClient::configured(config)?);
+    let agent_host = Arc::new(agent_host::HostClient::configured(config)?);
     prepare(config)?;
     let shutdown = shutdown::ShutdownState::new(
         Arc::clone(&sessions),
@@ -348,7 +350,7 @@ pub fn try_prepared_app(
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
         topology,
         chief_reports: Arc::new(chief_reports::Reports::new(&config.data_directory)),
-        launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
+        launches: Arc::new(agent_host::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
         docks: Arc::new(docks::Docks::new(config.docks.registry_file.clone())),
@@ -369,7 +371,7 @@ pub fn try_prepared_app(
         collect_wait: config.scheduler.collect_wait_seconds.duration(),
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
-        herdr,
+        agent_host,
         agent_launches: Arc::new(agents::AgentLaunches::new()),
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config, database)),
@@ -380,6 +382,7 @@ pub fn try_prepared_app(
                 .unwrap_or("未配置 docks.create_parent_directory；本次没有创建任何目录。"))
         }),
         preview_limit_bytes: config.docks.preview_limit_bytes.get(),
+        html_preview_limit_bytes: config.docks.html_preview_limit_bytes.get(),
         git_timeout: config.git.command_timeout_seconds.duration(),
         git_scheduler: Arc::new(GitScheduler::default()),
         sync_state: Arc::clone(&sync_state),
@@ -422,6 +425,7 @@ pub fn try_prepared_app(
         // 请求只携带服务器上的目录路径；执行目标仍只来自服务端配置。
         .route("/api/docks", get(controllers::docks_controller::list_docks).post(controllers::docks_controller::register_dock).put(controllers::docks_controller::rebind_dock).delete(controllers::docks_controller::unregister_dock))
         .route("/api/suites", get(controllers::suites_controller::list).post(controllers::suites_controller::create))
+        .route("/api/suites/{id}/setup", get(controllers::suites_controller::setup))
         .route("/api/suites/{id}/removal", get(controllers::suites_controller::removal))
         .route("/api/suites/{id}/check", axum::routing::post(controllers::suites_controller::check))
         .route("/api/suites/{id}", get(controllers::suites_controller::get).put(controllers::suites_controller::update).delete(controllers::suites_controller::delete))
@@ -440,10 +444,11 @@ pub fn try_prepared_app(
         .route("/api/scheduler/maps/{name}/delete", post(controllers::scheduler_controller::delete_map))
         .route("/api/scheduler/maps/{name}/inputs", get(controllers::scheduler_controller::edit_map_inputs).post(controllers::scheduler_controller::save_map_inputs))
         .route("/api/scheduler/maps/{name}/title", get(controllers::scheduler_controller::edit_map_title).post(controllers::scheduler_controller::save_map_title))
+        .route("/api/scheduler/maps/{name}/check", post(controllers::scheduler_controller::check_map))
         .route("/api/scheduler/maps/{name}/preflight", post(controllers::scheduler_controller::preflight_run))
         .route("/api/scheduler/maps/{name}/launch-preview", post(controllers::runs_controller::preview_map_launch))
-        .route("/api/workflow/launches/{id}/commit", post(controllers::runs_controller::commit_map_launch))
-        .route("/api/workflow/launches/{id}", get(controllers::runs_controller::map_launch_receipt))
+        .route("/api/workflow/launches/{id}/commit", post(controllers::runs_controller::commit_launch))
+        .route("/api/workflow/launches/{id}", get(controllers::runs_controller::launch_receipt))
         .route("/api/workflow/node/context", post(controllers::runs_controller::node_context))
         .route("/api/workflow/node/approve", post(controllers::runs_controller::node_approve))
         .route("/api/workflow/node/report", post(controllers::runs_controller::node_report))
@@ -460,6 +465,8 @@ pub fn try_prepared_app(
         .route("/api/scheduler/bots/delete", post(controllers::bots_controller::delete_bot))
         // 新 Dock 只使用配置的父目录与一个直接子目录名，客户端不能提交路径。
         .route("/api/docks/create", post(controllers::docks_controller::create_dock))
+        .route("/api/docks/order", axum::routing::put(controllers::docks_controller::reorder_docks))
+        .route("/api/docks/worktree", post(controllers::docks_controller::create_worktree).delete(controllers::docks_controller::delete_worktree))
         // Task：同一条路径读取列表与新增；单个 Task 按标识读取、编辑与删除。
         // Task 只写入后端存储文件，不执行脚本、不发起 Agent。
         .route(
@@ -499,6 +506,8 @@ pub fn try_prepared_app(
         .route("/api/docks/tree", get(controllers::dock_browser_controller::read_dock_tree))
         .route("/api/docks/entries", get(controllers::dock_browser_controller::list_dock_entries))
         .route("/api/docks/file", get(controllers::dock_browser_controller::read_dock_file))
+        .route("/api/docks/open-root", post(controllers::dock_browser_controller::open_dock_root)
+            .layer(axum::extract::DefaultBodyLimit::max(controllers::MAX_DOCK_REQUEST_BYTES)))
         // HTML 阅读模式的原始资源入口：Dock 身份编码在路径段中，HTML 的相对 URL 因此
         // 能自然解析到同一 Dock 内的 CSS、图片等资源；每次读取仍重新核对登记根与链接边界。
         .route(

@@ -30,11 +30,12 @@
     "resolved_file": {"type": "object", "additionalProperties": false, "required": ["id", "path"], "properties": {"id": {"$ref": "#/$defs/nonempty"}, "path": {"$ref": "#/$defs/nonempty"}}},
     "script_result": {"type":"object","additionalProperties":false,"required":["status"],"properties":{"status":{"enum":["success","failure"]},"outputs":{"type":"array","items":{"$ref":"#/$defs/resolved_file"}},"failure":{}}},
     "script_execution": {
+      "$comment": "Historical workflow execution records only. The inputRule and outputRule arrays below are not Map definition fields.",
       "type": "object", "additionalProperties": false,
       "required": ["id", "kind", "script", "dock", "inputRule", "outputRule", "inputs", "autoApproved", "approved", "approvalSource", "autoClose", "lifecycle"],
       "properties": {
         "id": {"$ref": "#/$defs/nonempty"}, "kind": {"const": "typescript"}, "script": {"$ref": "#/$defs/script_path"}, "dock": {"$ref": "#/$defs/nonempty"}, "dockId": {"$ref": "#/$defs/nonempty"},
-        "inputRule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/input_rule"}}, "outputRule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/output_rule"}}, "inputs": {"type": "array", "items": {"$ref": "#/$defs/resolved_file"}},
+        "inputRule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/historical_input_rule"}}, "outputRule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/historical_output_rule"}}, "inputs": {"type": "array", "items": {"$ref": "#/$defs/resolved_file"}},
         "autoApproved": {"const": true}, "approved": {"type": "boolean"}, "approvalSource": {"enum": ["auto", null]}, "autoClose": {"const": false}, "endNode": {"const": false}, "lifecycle": {"$ref": "#/$defs/lifecycle"}
       }
     },
@@ -112,36 +113,49 @@
         "defaultDock": {"type": ["string", "null"]}
       }
     },
-    "input_rule": {
+    "historical_input_rule": {
       "oneOf": [
         {"type": "object", "additionalProperties": false, "required": ["type", "id", "run_file_ref"], "properties": {"type": {"const": "run"}, "id": {"$ref": "#/$defs/nonempty"}, "run_file_ref": {"$ref": "#/$defs/nonempty"}}},
         {"type": "object", "additionalProperties": false, "required": ["type", "id", "source_node_ref", "node_output_ref"], "properties": {"type": {"const": "node"}, "id": {"$ref": "#/$defs/nonempty"}, "source_node_ref": {"$ref": "#/$defs/nonempty"}, "node_output_ref": {"$ref": "#/$defs/nonempty"}}},
         {"type": "object", "additionalProperties": false, "required": ["type", "id", "path"], "properties": {"type": {"const": "file"}, "id": {"$ref": "#/$defs/nonempty"}, "dock_id": {"type": ["string", "null"]}, "path": {"$ref": "#/$defs/nonempty"}}}
       ]
     },
-    "output_rule": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"$ref": "#/$defs/nonempty"}}},
-    "map_node": {
-      "type": "object", "additionalProperties": false, "required": ["title", "bot_id", "input", "dock", "blocked_by"],
+    "historical_output_rule": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"$ref": "#/$defs/nonempty"}}},
+    "binding_name": {"type": "string", "pattern": "^\\S(?:[\\s\\S]*\\S)?$"},
+    "bindings": {"type": "object", "propertyNames": {"$ref": "#/$defs/binding_name"}, "additionalProperties": {"$ref": "#/$defs/binding_name"}},
+    "map_variable": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
       "properties": {
-        "title": {"type": "string"}, "bot_id": {"type": "string"}, "input": {"type": "string"}, "dock": {"oneOf": [{"type": "string"}, {"type": "object", "additionalProperties": false, "required": ["type"], "properties": {"type": {"const": "dynamic"}, "input_id": {"type": "string", "pattern": "\\S"}}}]},
-        "manager_task_id": {"type": ["string", "null"]}, "skill_args": {"type": ["string", "null"]}, "blocked_by": {"type": "array", "items": {"type": "string"}},
-        "input_rule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/input_rule"}}, "output_rule": {"type": ["array", "null"], "items": {"$ref": "#/$defs/output_rule"}},
+        "id": {"$ref": "#/$defs/binding_name"}, "description": {"type": "string"},
+        "default": {"oneOf": [
+          {"type": "object", "additionalProperties": false, "required": ["text"], "properties": {"text": {"type": "string"}}},
+          {"type": "object", "additionalProperties": false, "required": ["path"], "properties": {"path": {"type": "string"}, "dock_id": {"$ref": "#/$defs/binding_name"}}}
+        ]}
+      }
+    },
+    "map_input": {
+      "type": "object", "additionalProperties": false, "required": ["variable", "mode", "required"],
+      "properties": {"variable": {"$ref": "#/$defs/binding_name"}, "mode": {"enum": ["file", "text"]}, "required": {"type": "boolean"}}
+    },
+    "map_node": {
+      "type": "object", "additionalProperties": false, "required": ["title", "bot_id", "input_message", "dock", "blocked_by"],
+      "properties": {
+        "title": {"type": "string"}, "bot_id": {"type": "string"}, "input_message": {"type": "string"},
+        "dock": {"oneOf": [{"type": "string"}, {"type": "object", "additionalProperties": false, "required": ["type"], "properties": {"type": {"const": "dynamic"}, "input_id": {"$ref": "#/$defs/binding_name"}}}]},
+        "manager_task_id": {"type": "string"}, "skill_args": {"type": "string"}, "blocked_by": {"type": "array", "items": {"type": "string"}},
+        "inputs": {"$ref": "#/$defs/bindings"}, "outputs": {"$ref": "#/$defs/bindings"},
         "auto_approved": {"type": "boolean"}, "auto_close": {"type": "boolean"}, "end_node": {"type": "boolean"}
       }
     },
     "map_configuration": {
-      "type": "object", "additionalProperties": false, "required": ["title", "description", "nodes"],
+      "type": "object", "additionalProperties": false, "required": ["title", "description", "variables", "nodes"],
       "properties": {
-        "title": {"type": "string"}, "description": {"type": "string"}, "group": {"type": ["string", "null"]},
-        "map_input_rule": {"type": "object", "additionalProperties": false, "properties": {
-          "description": {"type": "string", "default": ""},
-          "files": {"type": "array", "default": [], "items": {"type": "object", "additionalProperties": false, "required": ["id", "required"], "properties": {"id": {"$ref": "#/$defs/nonempty"}, "required": {"type": "boolean"}, "description": {"type": "string", "default": ""}, "parameters": {"enum": ["json", "text"]}}}}
-        }},
-        "map_output_rule": {"type": "object", "additionalProperties": false, "properties": {
-          "description": {"type": "string", "default": ""},
-          "files": {"type": "array", "default": [], "items": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"$ref": "#/$defs/nonempty"}, "description": {"type": "string", "default": ""}}}}
-        }},
-        "nodes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/map_node"}}
+        "title": {"type": "string"}, "description": {"type": "string"}, "group": {"$ref": "#/$defs/binding_name"},
+        "default_manager_task_id": {"$ref": "#/$defs/binding_name"}, "default_dock": {"$ref": "#/$defs/binding_name"},
+        "variables": {"type": "array", "items": {"$ref": "#/$defs/map_variable"}},
+        "inputs": {"type": "object", "propertyNames": {"$ref": "#/$defs/binding_name"}, "additionalProperties": {"$ref": "#/$defs/map_input"}},
+        "outputs": {"$ref": "#/$defs/bindings"},
+        "nodes": {"type": "object", "propertyNames": {"$ref": "#/$defs/binding_name"}, "additionalProperties": {"$ref": "#/$defs/map_node"}}
       }
     },
     "target_snapshot": {

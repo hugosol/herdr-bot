@@ -6,7 +6,10 @@
  * 发起请求返回后端拥有的生命周期，页面只轮询同一次发起，不把“请求已发出”或“启动已排队”当成成功。
  */
 
-import type { TaskSelection } from './taskController'
+import type { Task, TaskSelection } from './taskController'
+import type { MapLaunchInput, RunFileInput } from './workflowController'
+import type { MapFileInput } from './schedulerController'
+import { isMapTextInputs, type MapTextInputs } from './workflowController'
 
 export type AgentLaunchStage = 'starting' | 'initializing' | 'submitting' | 'succeeded' | 'failed'
 export type AgentFailureStage = 'workspace' | 'tab' | 'start' | 'submit'
@@ -35,6 +38,13 @@ export type AgentLaunch = {
   dock: string
   taskId: string
   stage: AgentLaunchStage
+  progress?: {
+    nativeIdentity: boolean
+    registered: boolean
+    admitted: boolean
+    inputReady: boolean
+    inputRequired: boolean | null
+  }
   harnessStartOutcome?: HarnessStartOutcome
   admissionTimedOut?: boolean
   inputSubmitted: boolean
@@ -86,6 +96,11 @@ const FAILURE_STAGES: AgentFailureStage[] = ['workspace', 'tab', 'start', 'submi
 export function isAgentLaunch(value: unknown): value is AgentLaunch {
   if (typeof value !== 'object' || value === null) return false
   const launch = value as Record<string, unknown>
+  const progress = launch.progress as Record<string, unknown> | undefined
+  if (progress !== undefined && (typeof progress !== 'object' || progress === null ||
+    typeof progress.nativeIdentity !== 'boolean' || typeof progress.registered !== 'boolean' ||
+    typeof progress.admitted !== 'boolean' || typeof progress.inputReady !== 'boolean' ||
+    !(progress.inputRequired === null || typeof progress.inputRequired === 'boolean'))) return false
   const failure = launch.failure
   const failureShape =
     failure === undefined ||
@@ -121,6 +136,7 @@ async function request<T>(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
   valid: (value: unknown) => value is T,
+  uncertainOnServerError = false,
 ): Promise<AgentResult<T>> {
   let response: Response
   try {
@@ -139,6 +155,7 @@ async function request<T>(
   if (response.ok && valid(body)) {
     return { kind: 'ok', value: body }
   }
+  if (uncertainOnServerError && response.status >= 500) return { kind: 'unreachable' }
   if (!response.ok && isErrorBody(body)) {
     return { kind: 'rejected', code: body.code, message: body.message }
   }
@@ -259,19 +276,54 @@ export type ConsoleToolTarget = {
   agentId?: string
 }
 
-export type MapApprovalProperty = { type: 'string' | 'number' | 'integer' | 'boolean'; description?: string; minLength?: number }
-export type MapApprovalSchema = { type: 'object'; properties?: Record<string, MapApprovalProperty>; required?: string[]; additionalProperties?: boolean }
-export type MapApprovalInput = { id: string; required: boolean; schema?: MapApprovalSchema }
-export type MapApprovalForm = { inputs?: MapApprovalInput[]; parameters?: Record<string, unknown> }
+type WorkflowFiles = { id: string; path: string; dockId?: string }[]
+type DelegationSource = 'chief' | 'default'
+type DelegationInput = Pick<MapFileInput, 'id' | 'mode' | 'required' | 'description'> & {
+  default?: { text: string } | { path: string; dockId?: string }
+}
+
+// The original delegation, not the editable form draft or an authorization payload.
+export type ConsoleDelegation = {
+  botId: string
+  botName: string
+  dockId: string
+  dockSource: DelegationSource
+  cwd: string
+  userInput: string
+  materials: { id: string; path: string; dockId: string }[]
+  files: WorkflowFiles
+  outputRule: { id: string }[]
+} & ({ kind: 'task'; taskId: string; taskName: string } | {
+  kind: 'map'
+  mapName: string
+  mapFile: string
+  managerTaskId: string
+  managerTaskName: string
+  managerSource: DelegationSource
+  parameters: MapTextInputs
+  inputs: DelegationInput[]
+})
+
+export type DelegationSelection =
+  | (MapLaunchInput & { kind: 'map'; mapFile: string })
+  | (TaskSelection & {
+      kind: 'task'
+      taskId: string
+      expectedTask: Task
+      dock: string
+      userInput: string
+      quickTitle: string
+      skillArgs: string
+      fileInputs: RunFileInput[]
+      outputRule: { id: string }[]
+    })
 
 export type ConsoleConfirmation = {
   confirmationId: string
   title: string
   message: string
-  form?: MapApprovalForm
+  delegation?: ConsoleDelegation
 } & ({ expiresAt: number; replaySafe?: never } | { expiresAt: null; replaySafe: true })
-
-type WorkflowOutputs = { id: string; path: string }[]
 
 export type ConsoleNodeExecution =
   | { kind: 'native'; conversationId: number }
@@ -288,18 +340,22 @@ export type ConsoleWorkflow = {
     callId: string
     parentCallId?: string
     mapTitle: string
+    mapName?: string
     conversationId?: number
     status: 'active' | 'finished' | 'cancelled'
-    outputs?: WorkflowOutputs
+    bindings?: WorkflowFiles
+    outputs?: WorkflowFiles
     nodes: {
       nodeId: string
       title?: string
+      request?: string
       status: 'pending' | 'planning' | 'accepted' | 'launched' | 'succeeded' | 'failed' | 'unknown' | 'waiting-child' | 'completed'
       attemptId?: string
       execution?: ConsoleNodeExecution
       approved?: 'auto' | 'manual' | null
       collected?: boolean
-      outputs?: WorkflowOutputs
+      files?: WorkflowFiles
+      outputs?: WorkflowFiles
       latestReportBody?: string
     }[]
   }[]
@@ -379,8 +435,9 @@ function isTranscript(value: unknown): value is ConsoleTranscript {
     (view.tools === undefined || (Array.isArray(view.tools) && view.tools.every(isConsoleTool)))
 }
 
-function isOptionalWorkflowOutputs(value: unknown): value is WorkflowOutputs | undefined {
-  return value === undefined || (Array.isArray(value) && value.every(output => output && isString(output.id) && isString(output.path)))
+function isOptionalWorkflowFiles(value: unknown): value is WorkflowFiles | undefined {
+  return value === undefined || (Array.isArray(value) && value.every(file => file && isString(file.id) && isString(file.path) &&
+    (file.dockId === undefined || isString(file.dockId))))
 }
 
 function isConversationPhase(value: unknown): value is ConsoleConversationPhase {
@@ -402,20 +459,49 @@ function isConsoleWorkflow(value: unknown): value is ConsoleWorkflow {
   if (!value || typeof value !== 'object' || !('calls' in value) || !Array.isArray(value.calls)) return false
   const nodeStatuses = ['pending', 'planning', 'accepted', 'launched', 'succeeded', 'failed', 'unknown', 'waiting-child', 'completed']
   return value.calls.every(call => call && isString(call.callId) && isString(call.mapTitle) &&
+    (call.mapName === undefined || isString(call.mapName)) &&
     isNullableString(call.parentCallId) && ['active', 'finished', 'cancelled'].includes(call.status) &&
     (call.conversationId === undefined || (Number.isSafeInteger(call.conversationId) && call.conversationId > 0)) &&
-    isOptionalWorkflowOutputs(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
+    isOptionalWorkflowFiles(call.bindings) && isOptionalWorkflowFiles(call.outputs) && Array.isArray(call.nodes) && call.nodes.every((node: Record<string, unknown>) => node &&
       isString(node.nodeId) && (node.title === undefined || isString(node.title)) &&
+      (node.request === undefined || isString(node.request)) &&
       isString(node.status) && nodeStatuses.includes(node.status) && isNullableString(node.attemptId) &&
       (node.execution === undefined || isNodeExecution(node.execution)) &&
       (node.approved == null || node.approved === 'auto' || node.approved === 'manual') &&
-      (node.collected === undefined || typeof node.collected === 'boolean') && isOptionalWorkflowOutputs(node.outputs) &&
+      (node.collected === undefined || typeof node.collected === 'boolean') &&
+      isOptionalWorkflowFiles(node.files) && isOptionalWorkflowFiles(node.outputs) &&
       (node.latestReportBody === undefined || isString(node.latestReportBody))))
+}
+
+function isDelegationInput(value: unknown): value is DelegationInput {
+  if (!value || typeof value !== 'object') return false
+  const { id, mode, required, description, default: initial } = value as Record<string, unknown>
+  if (!isString(id) || (mode !== 'file' && mode !== 'text') || typeof required !== 'boolean' ||
+    (description !== undefined && !isString(description))) return false
+  if (initial === undefined) return true
+  if (!initial || typeof initial !== 'object') return false
+  if ('text' in initial) return isString(initial.text) && !('path' in initial)
+  return 'path' in initial && isString(initial.path) && (!('dockId' in initial) || isString(initial.dockId))
+}
+
+function isConsoleDelegation(value: unknown): value is ConsoleDelegation {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  if (!isString(item.botId) || !isString(item.botName) || !isString(item.dockId) || !isString(item.cwd) ||
+    (item.dockSource !== 'chief' && item.dockSource !== 'default') || !isString(item.userInput) ||
+    !Array.isArray(item.materials) || !item.materials.every(file => file && isString(file.id) && isString(file.path) && isString(file.dockId)) ||
+    item.files === undefined || !isOptionalWorkflowFiles(item.files) || !Array.isArray(item.outputRule) ||
+    !item.outputRule.every(output => output && isString(output.id))) return false
+  if (item.kind === 'task') return isString(item.taskId) && isString(item.taskName)
+  return item.kind === 'map' && isString(item.mapName) && isString(item.mapFile) &&
+    isString(item.managerTaskId) && isString(item.managerTaskName) && (item.managerSource === 'chief' || item.managerSource === 'default') &&
+    isMapTextInputs(item.parameters) && Array.isArray(item.inputs) && item.inputs.every(isDelegationInput)
 }
 
 function isConsoleConfirmation(value: unknown): value is ConsoleConfirmation {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
+  if (item.delegation !== undefined && !isConsoleDelegation(item.delegation)) return false
   return isString(item.confirmationId) && item.confirmationId.length > 0 && isString(item.title) && isString(item.message) &&
     (item.replaySafe === true ? item.expiresAt === null : item.replaySafe === undefined &&
       typeof item.expiresAt === 'number' && Number.isFinite(item.expiresAt))
@@ -443,7 +529,7 @@ const consoleBase = '/api/agents/console'
 const consoleAgentUrl = (agentId: string) => consoleBase + '/' + encodeURIComponent(agentId)
 const consoleHistoryUrl = consoleBase + '/history'
 
-export type ConsoleHistoryItem = {
+type ConsoleHistoryMetadata = {
   dockId: string
   agentId: string
   name: string
@@ -451,10 +537,17 @@ export type ConsoleHistoryItem = {
   status: ConsoleSnapshot['status'] | 'starting' | 'occupied'
 }
 
+export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
+  firstRecordedAt: number
+  purpose?: 'chief' | 'manager'
+  model: string
+  thinking: string
+}
+export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
 export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools'>
-export type ConsoleHistoryTranscript = ConsoleHistoryItem & ConsoleTranscript & { transcriptConversationId?: number }
+export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
-function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryItem, 'dockId'> {
+function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryMetadata, 'dockId'> {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.agentId) && isString(item.name) && typeof item.conversationId === 'number' &&
@@ -479,15 +572,20 @@ export type ConsoleHistoryPage = {
   totalPages: number
 }
 
-export function fetchConsoleHistory({ page, q }: { page: number; q: string }, signal: AbortSignal) {
+export function fetchConsoleHistory({ page, q, purpose }: ConsoleHistoryQuery, signal: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })
   if (q) query.set('q', q)
+  if (purpose) query.set('purpose', purpose)
   return request(`${consoleHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is ConsoleHistoryPage => {
     if (!value || typeof value !== 'object') return false
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
       isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.agents) &&
-      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId))
+      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId) &&
+        'model' in agent && isString(agent.model) && 'thinking' in agent && isString(agent.thinking) &&
+        (!('purpose' in agent) || agent.purpose === 'chief' || agent.purpose === 'manager') &&
+        'firstRecordedAt' in agent && typeof agent.firstRecordedAt === 'number' &&
+        Number.isSafeInteger(agent.firstRecordedAt) && Math.abs(agent.firstRecordedAt) <= 8.64e15)
   })
 }
 
@@ -567,9 +665,32 @@ export async function focusConsoleConversation(agent: Pick<ConsoleAgent, 'agentI
   return result.kind === 'rejected' && !CONSOLE_FOCUS_REJECTIONS.has(result.code) ? { kind: 'unreachable' } : result
 }
 
-export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean, parameters?: Record<string, unknown>) {
+export async function delegationDecision(
+  agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, requestId: string,
+  approved: boolean, decision?: { selection: DelegationSelection } | { feedback: string },
+) {
+  const target = { agentId: agent.agentId, runId: agent.runId, confirmationId }
+  const url = `/api/workflow/launches/${encodeURIComponent(requestId)}`
+  const result = await request(
+    decision ? `${url}/commit` : `${url}?${new URLSearchParams(target)}`,
+    decision && jsonInit('POST', { ...target, approved, ...decision }),
+    (value): value is { kind: 'delegation'; requestId: string; confirmationId: string; approved: boolean } => {
+      if (!value || typeof value !== 'object') return false
+      const receipt = value as Record<string, unknown>
+      return receipt.kind === 'delegation' && receipt.requestId === requestId &&
+        receipt.confirmationId === confirmationId && receipt.approved === approved
+    },
+    true,
+  )
+  if (result.kind === 'rejected' && ['launch-unknown', 'launch-pending', 'console-approval-unconfirmed'].includes(result.code)) {
+    return { kind: 'unreachable' } as const
+  }
+  return result
+}
+
+export function confirmConsoleOperation(agent: Pick<ConsoleAgent, 'agentId' | 'runId'>, confirmationId: string, approved: boolean) {
   return request(consoleAgentUrl(agent.agentId) + '/confirm', jsonInit('POST', {
-    runId: agent.runId, confirmationId, approved, ...(parameters === undefined ? {} : { parameters }),
+    runId: agent.runId, confirmationId, approved,
   }),
     (value): value is { confirmationId: string; approved: boolean } => {
       if (!value || typeof value !== 'object') return false
@@ -718,7 +839,7 @@ export async function resumeAgent(record: NativeRecordSelector): Promise<AgentRe
   const admission = admitted ? 'Agent 已接入' : start === 'not_started' ? '未接入'
     : 'admissionTimedOut' in body && body.admissionTimedOut === true ? 'Agent 接入超时' : 'Agent 接入未确认'
   const stages = start === 'started' || start === 'not_started' || start === 'unknown'
-    ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-bot 扩展。' : ''}` : undefined
+    ? `${startLabel(start)}；${admission}；恢复不重发初始指示。${'admissionTimedOut' in body && body.admissionTimedOut === true ? '请检查终端和 connect-argo 扩展。' : ''}` : undefined
   return { failed: !response.ok || outcome !== 'restored', message: body.message, stages }
 }
 

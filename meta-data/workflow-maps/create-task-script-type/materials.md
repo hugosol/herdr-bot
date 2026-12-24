@@ -2,17 +2,11 @@
 
 ## created_script
 
-按同目录上一级 create-task-script-type.json 的公开输出声明生成身份文件。
+确认正式脚本已保存并完整读回，与最终实现一致。按产品仓库 meta-data/docs/scheduler.md「TypeScript 脚本目标的表示契约」确定相对绑定路径。
 
-生成前，确认正式脚本已保存并完整读回，与最终实现一致。script 路径遵循产品仓库 meta-data/docs/scheduler.md「TypeScript 脚本目标的表示契约」。
+将该路径原样写入 `created_script`。使用 UTF-8 纯文本，不加引号、字段名或末尾换行。
 
-身份文件不表示脚本业务运行已验证。
-
-## request
-
-生成前，读取 ../create-bot-v2/materials.md「request」。
-
-type 使用 script，ref 使用 created_script 中的相对脚本路径，指向同一正式脚本。下游自行读取真实脚本及必要引用资料。
+这份身份文件同时是流程交付和创建bot-V2 的 `target_ref`。下游按路径读取当前脚本及必要引用资料。身份文件不表示脚本业务运行已验证。
 
 ## 材料写入授权
 

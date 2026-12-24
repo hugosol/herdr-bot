@@ -25,7 +25,7 @@ pub(crate) mod responses;
 use axum::{Json, http::StatusCode, response::{IntoResponse, Response}};
 use serde::Serialize;
 const MAX_REQUEST_BODY_BYTES: usize = 8 * 1024;
-const MAX_DOCK_REQUEST_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_DOCK_REQUEST_BYTES: usize = 64 * 1024;
 const MAX_TASK_REQUEST_BYTES: usize = 1024 * 1024;
 /// 被拒绝的请求：只说明“哪一类请求被拒绝”，不改变、也不回显任何执行目标。
 #[derive(Debug, Serialize)]

@@ -82,6 +82,12 @@ pub struct Task {
 }
 
 impl Task {
+    /// A selected Dock supersedes the Task default. Group and card style do not affect launch.
+    pub(crate) fn matches_launch_definition(&self, expected: &Task) -> bool {
+        self.id == expected.id && self.name == expected.name && self.task_type == expected.task_type
+            && self.harness == expected.harness && self.trigger == expected.trigger && self.env == expected.env
+    }
+
     pub(crate) fn into_launch(mut self) -> Self {
         self.card_style = None;
         self
@@ -405,10 +411,6 @@ impl Tasks {
         self.options.get(catalog::Catalog::read(&self.metadata_file)?, |raw| {
             catalog::Catalog::parse_paths(&self.metadata_file, &self.roots, raw)
         })
-    }
-
-    pub(crate) fn catalog_source(&self) -> Result<toml::Table, TaskError> {
-        catalog::Catalog::load_source(&self.metadata_file, &self.roots)
     }
 
     pub(crate) fn suite_extensions(&self) -> Result<Vec<catalog::FixedExtensionOption>, TaskError> {
