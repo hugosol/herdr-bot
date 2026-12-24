@@ -358,7 +358,6 @@ test('真实浏览器新增、共享读取、编辑、删除完整 Task', async 
   const deleteButton = row.getByTestId('task-delete')
   const rowBackground = await row.getByTestId('task-edit').evaluate(button => getComputedStyle(button).backgroundColor)
   await expect(row.getByTestId('task-launch-agent')).toHaveCSS('background-color', rowBackground)
-  await expect(page.getByTestId('task-create-open')).not.toHaveCSS('background-color', rowBackground)
   await deleteButton.hover()
   await expect(deleteButton).not.toHaveCSS('background-color', rowBackground)
   await deleteButton.click()

@@ -50,13 +50,24 @@ const child = String.raw`
     }
     return lookup.call(this, host, ...args);
   };
+  const { hostname: proxyHost, port: proxyPort } = new URL(proxy);
   const connect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function(...raw) {
     const args = Array.isArray(raw[0]) ? raw[0] : raw;
-    const options = typeof args[0] === 'object' ? args[0] : { host: typeof args[1] === 'string' ? args[1] : 'localhost' };
-    if (!['127.0.0.1', '::1', 'localhost'].includes(options.host ?? 'localhost')) {
+    const options = typeof args[0] === 'object' ? args[0] : { port: args[0], host: args[1] };
+    const reject = () => {
       directAttempts++;
       throw new Error('External connection forbidden in proxy test');
+    };
+    if (String(options.port) !== proxyPort) reject();
+    if (options.host !== proxyHost) {
+      // Undici can keep the origin hostname and supply a lookup pinned to the proxy IP.
+      const resolve = options.lookup;
+      if (net.isIP(options.host) || typeof resolve !== 'function') reject();
+      options.lookup = (host, opts, done) => resolve(host, opts, (err, address, family) => {
+        if (err || (Array.isArray(address) ? address.some(a => a.address !== proxyHost) : address !== proxyHost)) reject();
+        done(null, address, family);
+      });
     }
     return connect.apply(this, raw);
   };
@@ -94,7 +105,14 @@ const child = String.raw`
     assert.equal(credential.accountId, 'owned-account');
   } else {
     for (const scheme of ['http', 'https']) {
-      await assert.rejects(fetch(scheme + '://owned-model.invalid/blocked', { signal: AbortSignal.timeout(3000) }));
+      // A forward proxy returns its 502 to fetch; a refused CONNECT fails before a response.
+      await fetch(scheme + '://owned-model.invalid/blocked', { signal: AbortSignal.timeout(3000) }).then(
+        response => {
+          assert.equal(scheme, 'http');
+          assert.equal(response.status, 502);
+        },
+        error => assert.ok(error instanceof TypeError, error),
+      );
     }
     await assert.rejects(request(http, 'http://owned-model.invalid/blocked'));
     await assert.rejects(request(https, 'https://owned-model.invalid/blocked'));
@@ -157,18 +175,28 @@ test('unified proxy covers HTTP(S), WS(S), real Codex OAuth refresh and no direc
     });
     servers.push(proxy);
     proxy.on('connection', track);
-    proxy.on('connect', (req, socket, head) => {
-      tunnels.push(req.url);
+    function relay(socket, head, port, upgrade) {
       if (rejectProxy) { socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'); return; }
-      assert.ok(['owned-model.invalid:80', 'owned-model.invalid:443', 'auth.openai.com:443'].includes(req.url));
-      const upstream = net.connect({ host: '127.0.0.1', port: req.url.endsWith(':443') ? securePort : plainPort }, () => {
-        socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      const upstream = net.connect({ host: '127.0.0.1', port }, () => {
+        if (upgrade) upstream.write(upgrade);
+        else socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) upstream.write(head);
         socket.pipe(upstream).pipe(socket);
       });
       track(upstream);
       socket.on('close', () => upstream.destroy());
       upstream.on('error', () => socket.destroy());
+    }
+    proxy.on('connect', (req, socket, head) => {
+      tunnels.push(req.url);
+      assert.ok(['owned-model.invalid:80', 'owned-model.invalid:443', 'auth.openai.com:443'].includes(req.url));
+      relay(socket, head, req.url.endsWith(':443') ? securePort : plainPort);
+    });
+    proxy.on('upgrade', (req, socket, head) => {
+      const url = new URL(req.url);
+      assert.equal(url.origin, 'http://owned-model.invalid');
+      const headers = Object.entries(req.headers).map(([key, value]) => key + ': ' + value);
+      relay(socket, head, plainPort, ['GET ' + url.pathname + ' HTTP/1.1', ...headers, '', ''].join('\r\n'));
     });
     const proxyUrl = 'http://127.0.0.1:' + await listen(proxy);
     const env = { ...process.env, NODE_EXTRA_CA_CERTS: cert, NO_PROXY: '*', no_proxy: '*', HTTPS_PROXY: 'http://127.0.0.1:1', https_proxy: 'http://127.0.0.1:1' };

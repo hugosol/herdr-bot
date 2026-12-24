@@ -334,6 +334,11 @@
     max-width: none;
   }
 }
+@media (max-width: 480px) and (max-height: 400px) {
+  .agent-dialog > .dock-dialog__actions { padding-block: 4px; }
+  .agent-progress { gap: 3px; padding-block: 6px; }
+  .agent-dialog__scroll { scroll-padding-block: 8px; }
+}
 @media (max-width: 360px) {
   .agent-dialog__body { grid-template-columns: minmax(0, 1fr); }
   .agent-dialog__body > .dock-form__label { margin-bottom: -6px; }

@@ -44,7 +44,7 @@ test('selected creation Map is visible with only a textual business request', as
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     const launch = page.getByRole('form', { name: '发起 Map', exact: true })
     await expect(launch.getByRole('textbox', { name: '本次要求', exact: true })).toBeVisible()
-    await expect(launch.getByRole('textbox')).toHaveCount(1)
+    await expect(launch.getByRole('textbox', { name: '快捷标题', exact: true })).toHaveValue('')
     await expect(launch.getByText('流程参数')).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('selected-creation-map.png'), fullPage: true })
     expect(fs.readFileSync(savedPath)).toEqual(original)

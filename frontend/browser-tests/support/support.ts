@@ -635,6 +635,10 @@ check_params = ["--version"]
       reaper.once('exit', (code) => code === 0 ? reaped.resolve() : reaped.reject(new Error(`fixture cleanup failed: ${code}`)))
       await reaped.promise
     }
+    const eventErrors = path.join(herdrDirectory, 'session-event-errors.jsonl')
+    if (herdrExecutable && fs.existsSync(eventErrors)) {
+      console.warn('Herdr session event failures:\n' + fs.readFileSync(eventErrors, 'utf8'))
+    }
     try {
       fs.chmodSync(storageFile, 0o666)
     } catch {

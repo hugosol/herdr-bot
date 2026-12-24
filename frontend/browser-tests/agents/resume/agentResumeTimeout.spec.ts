@@ -33,7 +33,7 @@ for (const kind of ['pi', 'omp'] as const) {
       if (!fs.existsSync(startedFile)) return
       const line = fs.readFileSync(startedFile, 'utf8')
       if (line.endsWith('\n')) return JSON.parse(line)
-    }).toMatchObject({ harness: kind, pane_id: server.herdrTabs()[0].pane_id, pid: expect.any(Number) })
+    }).toMatchObject({ agent: kind, pane_id: server.herdrTabs()[0].pane_id, pid: expect.any(Number) })
     await launchReporter(server, kind, cwd, 'timeout-browser-native')('launch_identity')
     await expect(row.getByRole('button', { name: '正在恢复…' })).toBeDisabled()
     await expect(row.getByRole('status')).toHaveCount(0)

@@ -1043,7 +1043,7 @@ async fn exact_worktree_metadata_proves_main_root_before_default_cwd_fallback() 
         let (expected, reason) = match proof {
             "unique" => (&main, "主工作树"),
             "no-binding" => (&fallback, "全局缺省恢复目录"),
-            _ => (&rebound, "原 dock"),
+            _ => (&rebound, "原 Dock 当前绑定目录"),
         };
         assert!(common::same_path(Path::new(body["actualCwd"].as_str().unwrap()), expected), "{proof}: {body}");
         assert!(body["message"].as_str().unwrap().contains(reason), "{proof}: {body}");
