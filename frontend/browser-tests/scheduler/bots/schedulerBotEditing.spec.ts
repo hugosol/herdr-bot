@@ -103,6 +103,35 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   expect(colors[0]).not.toBe(colors[1])
 })
 
+test('Bot editing keeps both actions fully visible and leaves grouping in the preview', async ({ page }, info) => {
+  server = await startServer({ separateCwd: true })
+  const root = path.join(server.cwd, 'meta-data/bots')
+  fs.mkdirSync(root, { recursive: true })
+  fs.writeFileSync(path.join(root, 'audit.json'), JSON.stringify({ ...content, id: 'audit', group: '审计' }))
+  await open(page)
+  await page.getByRole('button', { name: '人工审计 · audit', exact: true }).click()
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport)
+    const group = page.getByRole('button', { name: 'group：人工审计（审计）' })
+    await expect(group).toBeVisible()
+    await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()
+    const form = page.getByRole('form', { name: 'Bot 编辑' })
+    await expect(form).toBeVisible()
+    await expect(group).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '← 返回 Bot 列表' })).toBeInViewport({ ratio: 1 })
+    const save = form.getByRole('button', { name: '保存 Bot' })
+    const cancel = form.getByRole('button', { name: '取消编辑' })
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`bot-edit-${viewport.width}.png`) })
+    await form.getByLabel('Bot 内容 JSON').focus()
+    await expect(save).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await cancel.click()
+    await expect(group).toBeVisible()
+  }
+})
+
 // P6 P10 P12 P28: this non-weather definition has no sample inputs. A merge
 // with the starter or a filename derived from identity would fail the literal
 // editor and file-location observations.

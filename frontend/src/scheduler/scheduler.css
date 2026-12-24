@@ -79,9 +79,7 @@
 .scheduler-bot-main .scheduler-editor :is(input, select, textarea) { min-height: 44px; background: var(--nier-raised); }
 .scheduler-bot-main .scheduler-editor textarea { min-height: 24rem; }
 .scheduler-bot-main .scheduler-editor :is(input, select, textarea, summary) { scroll-margin-bottom: 80px; }
-@media (min-height: 480px) {
-  .scheduler-bot-main .scheduler-editor .scheduler-actions { position: sticky; bottom: 0; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--nier-surface); }
-}
+.scheduler-bot-main .scheduler-editor .scheduler-actions { padding-top: 12px; }
 .scheduler-bot-main .scheduler-details h3 { font-size: 22px; font-weight: 700; color: var(--nier-ink); }
 @media (max-width: 650px) {
   .scheduler-bot-main .scheduler-editor :is(input, select, textarea) { font-size: 16px; }

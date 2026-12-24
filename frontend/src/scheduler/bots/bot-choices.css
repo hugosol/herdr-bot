@@ -1,0 +1,100 @@
+/* From Uiverse.io by nazar-gavrylyk - https://uiverse.io/nazar-gavrylyk/fast-turtle-85
+ * MIT License, Copyright (c) nazar-gavrylyk (Nazar)
+ */
+.bot-names {
+  --choice-inset: 20px;
+  --choice-gap: 15px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 14px 0 0;
+  list-style: none;
+}
+.bot-names li { position: relative; isolation: isolate; min-width: 0; }
+.bot-names li::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 50% 0 auto;
+  transform: translateY(-50%);
+  height: 45px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: var(--nier-surface);
+  transition: height .3s cubic-bezier(.68, -.55, .265, 1.55), background-color .3s, border-color .3s;
+}
+.bot-names li:where(:has(button:enabled:is(:hover, :focus-visible)))::before {
+  background: var(--nier-raised);
+  border-color: var(--nier-line);
+  transition-duration: .2s;
+  transition-timing-function: ease;
+}
+.bot-names li:has(button[aria-pressed='true'])::before {
+  height: 50px;
+  background: var(--nier-ink);
+  border-color: var(--nier-muted);
+}
+
+/* The drawer selection is the single source of truth for the radio indicator. */
+.scheduler .bot-names button[aria-pressed] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--choice-gap);
+  width: 100%;
+  height: 50px;
+  padding: 0 var(--choice-inset);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--nier-ink);
+  text-align: left;
+  line-height: 1.35;
+}
+.scheduler .bot-names button[aria-pressed='true'] { color: var(--nier-raised); }
+.bot-names button span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.bot-names button::before, .bot-names button::after { content: ''; border-radius: 50%; }
+.bot-names button::before {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  border: 2px solid var(--nier-border);
+}
+.bot-names button::after {
+  position: absolute;
+  left: calc(var(--choice-inset) + 8.5px);
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  background: var(--nier-ink);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform .1s cubic-bezier(.165, .84, .44, 1);
+}
+.bot-names button[aria-pressed='true']::before { background: var(--nier-raised); border-color: var(--nier-raised); animation: bot-choice-pulse .7s forwards; }
+.bot-names button[aria-pressed='true']::after { transform: translate(-50%, -50%) scale(1); }
+@keyframes bot-choice-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--nier-raised) 40%, transparent); }
+  70% { box-shadow: 0 0 0 8px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@container (max-width: 480px) {
+  .bot-names {
+    --choice-inset: 12px;
+    --choice-gap: 9px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 144px), 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-names li::before, .bot-names button::after { transition: none; }
+  .bot-names button[aria-pressed='true']::before { animation: none; }
+}
+@media (forced-colors: active) {
+  .bot-names button::before { border: 2px solid ButtonText; }
+  .bot-names button[aria-pressed='true']::after { background: ButtonText; forced-color-adjust: none; }
+}

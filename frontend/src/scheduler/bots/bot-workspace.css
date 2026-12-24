@@ -1,3 +1,5 @@
+@import './bot-choices.css';
+
 .panel:has(> .tabpanel:not([hidden]) > .scheduler .scheduler-bot-page) { width: min(100%, 1800px); }
 .scheduler-bot-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; }
 .scheduler-bot-page[data-detail-open='true'] .scheduler-bot-layout { grid-template-columns: minmax(0, 1fr) min(62%, 1100px); }
@@ -21,7 +23,7 @@
   background: var(--nier-raised); border: var(--nier-control-edge); box-shadow: 3px 4px 0 color-mix(in srgb, var(--nier-ink) 20%, transparent);
 }
 .bot-group-mode { display: grid; grid-template-columns: 1fr 1fr; }
-.scheduler .bot-group-mode button[aria-pressed='true'], .scheduler .bot-names button[aria-pressed='true'] {
+.scheduler .bot-group-mode button[aria-pressed='true'] {
   color: var(--nier-raised); background: var(--nier-ink); border-color: var(--nier-ink);
 }
 .bot-group-choices { padding-block: 6px; max-height: 40dvh; overflow: auto; }
@@ -46,22 +48,9 @@
   background: var(--nier-control); text-transform: uppercase; letter-spacing: .1em; font-size: 15px; min-height: 36px; padding: 6px 12px;
 }
 .scheduler-bot-category .entity-group__count { letter-spacing: normal; }
-.bot-names {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); gap: 8px 10px;
-  margin: 0; padding: 14px 0 0; list-style: none;
-}
-.scheduler .bot-names button {
-  width: 100%; min-height: 36px; height: 100%; padding: 7px 10px; border-color: var(--nier-control); background: var(--nier-surface);
-  font-size: 14px; line-height: 1.45; text-align: left; transition: background-color var(--nier-motion), border-color var(--nier-motion);
-}
-.scheduler .bot-names button[aria-pressed='false']:enabled:hover { background: var(--nier-raised); border-color: var(--nier-border); }
-.bot-names button span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-@container (max-width: 420px) {
-  .bot-names { grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr)); gap: 8px; }
-}
-
 .scheduler-bot-main {
-  position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;
+  position: sticky; top: 12px; max-height: calc(100dvh - var(--header-height) - 2 * var(--nier-panel-pad));
+  overflow: auto; overscroll-behavior: contain;
   border-inline-start: 2px solid var(--nier-ink); box-shadow: -4px 0 0 var(--nier-control); scroll-padding-block: 48px 80px;
 }
 .scheduler-bot-main:focus { outline: none; }
@@ -84,8 +73,13 @@
 .scheduler-details .bot-raw { margin-block: 18px; }
 .bot-preview-actions { border-top: 1px solid var(--nier-line); padding-top: 12px; }
 .bot-preview-actions button:first-child { margin-right: auto; }
-@media (min-height: 480px) {
-  .bot-preview-actions { position: sticky; bottom: calc(-1 * var(--work-pad)); background: var(--nier-surface); padding-bottom: var(--work-pad); margin-bottom: calc(-1 * var(--work-pad)); }
+/* Desktop scrolls inside a padded drawer; on narrow screens the page itself scrolls. */
+.bot-preview-actions, .scheduler-bot-main .scheduler-editor .scheduler-actions {
+  position: sticky; bottom: 0; background: var(--nier-surface);
+  padding-bottom: max(var(--work-pad), env(safe-area-inset-bottom)); margin-bottom: calc(-1 * var(--work-pad));
+}
+@media (min-width: 901px) {
+  .bot-preview-actions, .scheduler-bot-main .scheduler-editor .scheduler-actions { bottom: calc(-1 * var(--work-pad)); }
 }
 @media (max-width: 900px) {
   .scheduler-bot-page[data-detail-open='true'] .scheduler-bot-layout { grid-template-columns: minmax(0, 1fr); }
@@ -100,13 +94,11 @@
   .bot-preview-actions .nier-button { padding-inline: 7px; }
 }
 @media (max-width: 760px), (any-pointer: coarse) {
-  .scheduler .bot-toolbar :is(input[type='search'], button), .scheduler .bot-names button, .workbench .scheduler-bot-category > summary.work-option, .bot-group-choices label { min-height: 44px; }
+  .scheduler .bot-toolbar :is(input[type='search'], button), .workbench .scheduler-bot-category > summary.work-option, .bot-group-choices label { min-height: 44px; }
   .scheduler .bot-toolbar input[type='search'] { font-size: 16px; }
 }
 @media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
   .scheduler-bot-main { animation: bot-drawer-in 180ms ease-out; }
   @keyframes bot-drawer-in { from { opacity: 0; transform: translateX(16px); } }
 }
-@media (prefers-reduced-motion: reduce) {
-  .scheduler .bot-names button { transition: none; }
-}
+

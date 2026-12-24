@@ -269,7 +269,7 @@ export function useSchedulerEditor({ active, view, onViewChange, confirm = (text
       const revision = await (kind === 'bots' ? updateBotGroup(id, group) : updateMapGroup(id, group))
       if (!valid()) return
       const { bots, listing, preview, file, draft } = current.current
-      if (draft && groupOnlyRevision(draft.revision, revision) && (kind === 'bots' ? draft.kind === 'Bot' && draft.initialId === id : draft.kind === 'node' && draft.file === id)) update({ draft: { ...draft, revision } })
+      if (kind === 'maps' && draft?.kind === 'node' && draft.file === id && groupOnlyRevision(draft.revision, revision)) update({ draft: { ...draft, revision } })
       window.dispatchEvent(new CustomEvent('herdr-group-revision', { detail: { kind, id, revision } }))
       if (kind === 'bots' && bots.kind === 'ready') update({ bots: { ...bots, bots: bots.bots.map(bot => bot.id === id ? { ...bot, group } : bot) } })
       if (kind === 'maps') {

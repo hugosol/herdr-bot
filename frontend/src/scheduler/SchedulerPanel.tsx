@@ -141,8 +141,9 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     if (schedulerRoot.current?.contains(document.activeElement) || document.activeElement === document.body) {
       botDrawer.current.focus({ preventScroll: true })
       const button = botListPosition.current.button
-      if (button?.getClientRects().length) button.scrollIntoView({ block: 'nearest' })
-      else botDrawer.current.scrollIntoView?.({ block: 'start' })
+      if (!button?.getClientRects().length) botDrawer.current.scrollIntoView?.({ block: 'start' })
+      else if (!editingBot) button.scrollIntoView({ block: 'nearest' })
+      else botDrawer.current.scrollIntoView({ block: 'nearest' })
     }
   }, [active, botView, botDetailOpen, botId, editingBot])
 
@@ -258,7 +259,6 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     }
   }} onSubmit={(event) => { event.preventDefault(); void submitDefinition() }}>
     <div className="scheduler-section-heading"><h3 ref={editorHeading} tabIndex={-1}>{draft.create ? '新增' : '修改'}{draft.kind === 'node' ? ' node' : ' Bot'}</h3><span>保存后生效</span></div>
-    {draft.kind === 'Bot' && !draft.create && bot && bots.kind === 'ready' && <GroupButton name={bot.name} group={bot.group} names={bots.bots.map(item => item.group)} disabled={editingBusy} onSave={group => changeGroup('bots', bot.id, group)} />}
     {draft.kind === 'Bot' && <label>Bot ID<input value={draft.id} readOnly={!draft.create} disabled={editingBusy} onChange={(event) => editDraft({ id: event.target.value })} /></label>}
     {draft.kind === 'node' && map && draft.settings && <MapNodeDetails key={`${draft.file}:${draft.initialId}`} map={map} nodeId={draft.id} catalog={bots.kind === 'ready' ? bots : undefined} onSelect={selectRelatedNode} edit={{ content: draft.content, settings: draft.settings, create: draft.create, disabled: editingBusy, onContentChange: content => editDraft({ content }), onSettingsChange: settings => editDraft({ settings }), onIdChange: id => editDraft({ id }) }} />}
     <details className="scheduler-format-help"><summary>字段格式与保存约束</summary><p>内容不含顶层 id；身份由独立 ID 决定。保存期间请勿用外部编辑器修改定义。</p>
