@@ -1,6 +1,6 @@
 //! HTTP adapters for Run history and manager/node tools.
 use crate::{AppState, runs, pi_durable::native};
-use axum::{Json, extract::{State, Path}};
+use axum::{Json, extract::{State, Path}, response::{IntoResponse, Response}};
 use super::{extractors::{CommandAction, CommandJson}, responses::{HttpError, runs::RunResponse}};
 
 
@@ -50,6 +50,7 @@ use super::{extractors::{CommandAction, CommandJson}, responses::{HttpError, run
 pub(crate) struct MapPreview {
     expected_map_source: Option<String>,
     expected_manager_task: Option<crate::tasks::Task>,
+    quick_title: Option<String>,
     #[serde(flatten)]
     options: runs::preflight::RunPreflightRequest,
 }
@@ -57,9 +58,14 @@ pub(crate) struct MapPreview {
 pub(crate) async fn preview_map_launch(
     State(state): State<AppState>, Path(map): Path<String>,
     input: CommandJson<MapPreview, super::extractors::catalog::PreflightRun>,
-) -> Result<Json<runs::launch::Preview>, HttpError<runs::RunError>> {
-    let MapPreview { options, expected_map_source, expected_manager_task } = input.value;
-    runs::launch::preview_shared(&state, map, options, expected_map_source, expected_manager_task.as_ref()).await.map(Json).map_err(HttpError)
+) -> Response {
+    let MapPreview { options, expected_map_source, expected_manager_task, quick_title } = input.value;
+    let quick_title = match crate::agents::normalize_quick_title(quick_title) {
+        Ok(title) => title,
+        Err(error) => return HttpError(error).into_response(),
+    };
+    runs::launch::preview_shared(&state, map, options, expected_map_source, expected_manager_task.as_ref(), quick_title)
+        .await.map(Json).map_err(HttpError).into_response()
 }
 
 #[derive(serde::Deserialize)]

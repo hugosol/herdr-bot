@@ -18,27 +18,30 @@ pub(crate) fn check_map_runtime(state: &AppState) -> Result<(), (&'static str, S
 pub(crate) fn supported_thinking(value: &str) -> bool { Thinking::parse(value).is_some() }
 
 pub(crate) enum SchedulerMap {
-    Native { manager: crate::runs::launch::ManagerConfig, map: String, definition: Value, input: crate::runs::launch::DurableInput },
+    Native {
+        manager: crate::runs::launch::ManagerConfig, map: String, definition: Value,
+        input: crate::runs::launch::DurableInput, quick_title: Option<String>,
+    },
 }
 
 pub(super) enum MapStart {
     Native { map: String, definition: Value, request: String, parameters: std::collections::BTreeMap<String, Value>, files: Vec<crate::runs::launch::Binding> },
 }
 
-pub(crate) async fn start_map(state: &AppState, id: &str, title: &str, task: &crate::tasks::Task, dock_id: &str, start: SchedulerMap) -> Option<Value> {
+pub(crate) async fn start_map(state: &AppState, id: &str, title: String, task: &crate::tasks::Task, dock_id: &str, start: SchedulerMap) -> Option<Value> {
     if !native_map_runtime(state) { return None; }
     let runtime = Arc::clone(&state.pi_durable);
     let config = runtime.config.clone()?;
-    let SchedulerMap::Native { manager, map, definition, input } = start;
+    let SchedulerMap::Native { manager, map, definition, input, quick_title } = start;
     let start = MapStart::Native { map, definition, request: input.input, parameters: input.parameters, files: input.files };
     let (cwd, model, thinking, instructions) = (manager.cwd, manager.model, Thinking::parse(&manager.thinking)?, Some(manager.prompt));
     let runtime_kind = RuntimeKind::Native;
     let purpose = Some(Purpose::Manager);
-    let launch = Launch { dock_id: dock_id.into(), name: title.into(), model, thinking };
+    let launch = Launch { dock_id: dock_id.into(), name: title, model, thinking };
     let metadata = Metadata { agent_id: id.to_owned(), conversation_id: 0, anchor_conversation_id: None,
         launch_run_id: None, runtime_kind, cwd, launch,
         source_task_id: Some(task.id.clone()), launch_options: Some(TaskLaunchOptions {
-            harness: task.harness, trigger: task.trigger.clone(), quick_title: None, input: None,
+            harness: task.harness, trigger: task.trigger.clone(), quick_title, input: None,
             send_initial_message: true,
         }), purpose, instructions };
     let agent = Agent::new(metadata, None, Arc::clone(&state.chief)).ok()?;

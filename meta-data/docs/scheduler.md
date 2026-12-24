@@ -173,7 +173,9 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 要为当前 Map 创建 Bot，在 Map 预览中点 **无关联 Bot**。这会打开 `create-bot-v2.json` 的 **发起 Map**，`target_type` 预填 `map`，`target_ref` 预填当前 Map 文件名。两项都可修改。点击入口时若无法读取创建流程，页面会显示错误。
 
-要运行当前 Map，在 **scheduler** 中点击 **发起 Map**。核对管理者 Task、Dock、本次要求和各项公开输入。可修改带入的参数并恢复原值。未提供时才使用默认值，空文本是明确赋值。「本次要求」可留空，不能代替流程参数。必需输入可在发起后由管理者[补交文件](workflow-runtime.md#管理者输入准备)，在此之前不能派发依赖它的节点。
+要运行当前 Map，在 **scheduler** 中点击 **发起 Map**。可在弹窗顶部填写单行 **快捷标题**，实时预览管理者的发起名称。留空则自动分配编号。标题只用于命名，不会发给管理者，也不修改 Map。刷新选项、切换管理者 Task 或 Dock、修正发起错误时保留标题，取消后重新发起则清空。
+
+核对管理者 Task、Dock、本次要求和各项公开输入。可修改带入的参数并恢复原值。未提供时才使用默认值，空文本是明确赋值。「本次要求」可留空，不能代替流程参数。必需输入可在发起后由管理者[补交文件](workflow-runtime.md#管理者输入准备)，在此之前不能派发依赖它的节点。
 
 在已登记的 Dock 中浏览文件，或手动填写服务端的绝对路径。用户可指定 Dock 外的文件。Map 定义中的默认文件仍用相对路径；发起时解析为绝对路径，已带入的文件不会随管理者 Dock 切换。已提供但不可读的文件不能当作未提供。
 
@@ -181,7 +183,7 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 
 ### 根 Run 输入绑定
 
-`POST /api/scheduler/maps/review.json/preflight` 和 `POST /api/scheduler/maps/review.json/launch-preview` 使用相同的发起参数。例如上面的检查记录 Map：
+`POST /api/scheduler/maps/review.json/preflight` 和 `POST /api/scheduler/maps/review.json/launch-preview` 共用以下输入。直接发起时，`launch-preview` 还可在请求顶层指定 `quickTitle`，例如 `"quickTitle": "第二章复核"`。返回的 `title` 是完整的发起名称。
 
 ```json
 {

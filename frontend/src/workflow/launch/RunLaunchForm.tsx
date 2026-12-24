@@ -53,6 +53,8 @@ export function RunLaunchForm(props: Props) {
   const [phase, setPhase] = useState<'idle' | 'working' | 'started'>('idle')
   const [problems, setProblems] = useState<Problem[]>([])
   const [revision, setRevision] = useState(0)
+  const [titleDraft, setTitleDraft] = useState('')
+  const quickTitle = titleDraft.trim()
   const [selection, setSelection] = useState<Partial<RunPreflightInput>>({})
   const [original] = useState(() => {
     const entries = new Map<string, string>()
@@ -137,7 +139,7 @@ export function RunLaunchForm(props: Props) {
           review.onApprove({ kind: 'map', mapFile: file, ...payload })
           return
         }
-        const preview = await previewMapLaunch(file, payload)
+        const preview = await previewMapLaunch(file, quickTitle ? { ...payload, quickTitle } : payload)
         if (!('previewId' in preview)) { reject(preview); return }
         const existing = pendingIdentity(storageKey)
         if (existing) { setPending(existing); return }
@@ -196,15 +198,27 @@ export function RunLaunchForm(props: Props) {
         {pending ? <section aria-label="待核实的 Map 发起">
           <p>发起身份：<code>{pending}</code></p>
           <p>关闭后可重新打开发起窗口核实同一次请求。</p>
-        </section> : <>
-          {map?.description.trim() && <Description content={map.description} />}
-          {definition?.previous && <details className="launch-changed">
-            <summary>Map 定义已变化，请核对后重新确认</summary>
-            <h3>当前定义</h3><pre>{definition.source}</pre>
-            <h3>先前定义</h3><pre>{definition.previous}</pre>
-          </details>}
+        </section> : (
           <fieldset disabled={busy}>
+            {!review && <section>
+              <h3><label htmlFor={`${prefix}quick-title`}>快捷标题</label> <small>可选</small></h3>
+              <input id={`${prefix}quick-title`} type="text" aria-describedby={`${prefix}launch-name`} value={titleDraft}
+                onChange={event => setTitleDraft(event.target.value)} onBlur={() => setTitleDraft(quickTitle)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault()
+                    event.currentTarget.blur()
+                  }
+                }} />
+              <p id={`${prefix}launch-name`} className="launch-name">发起名称：<span aria-live="polite">{map?.title ?? title} · {quickTitle || '自动分配短编号'}</span></p>
+            </section>}
             <section>
+              {map?.description.trim() && <Description content={map.description} />}
+              {definition?.previous && <details className="launch-changed">
+                <summary>Map 定义已变化，请核对后重新确认</summary>
+                <h3>当前定义</h3><pre>{definition.source}</pre>
+                <h3>先前定义</h3><pre>{definition.previous}</pre>
+              </details>}
               <div className="launch-row"><h3>执行环境</h3>
                 <button className="launch-quiet" type="button" disabled={loading || reading} onClick={() => { setProblems([]); setRevision(value => value + 1) }}>刷新选项</button>
               </div>
@@ -232,7 +246,7 @@ export function RunLaunchForm(props: Props) {
                 onChange={event => change({ userInput: event.target.value })} />
             </section>
           </fieldset>
-        </>}
+        )}
         {phase === 'working' && <p role="status">{pending ? '正在核实启动结果…' : '正在核实并提交发起配置…'}</p>}
         {problems.length > 0 && <div ref={feedback} tabIndex={-1} role="alert">
           <ul>{problems.map(({ message, control, issue }, index) => <li key={index}>

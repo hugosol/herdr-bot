@@ -28,7 +28,7 @@ function post(input: unknown): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }
 }
 
-export async function previewMapLaunch(file: string, input: MapLaunchInput): Promise<{ previewId: string } | LaunchRejection> {
+export async function previewMapLaunch(file: string, input: MapLaunchInput & { quickTitle?: string }): Promise<{ previewId: string } | LaunchRejection> {
   const response = await fetch(`/api/scheduler/maps/${encodeURIComponent(file)}/launch-preview`, post(input))
   const value = await response.json()
   if (response.ok && typeof value?.previewId === 'string' && value.previewId.length > 0 &&

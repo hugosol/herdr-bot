@@ -82,7 +82,10 @@ it('submits text, explicit empty text and selected files once without supplying 
   await ready()
   const link = textbox('文本输入 github_url')
   const parent = textbox('文本输入 parent_directory')
-  expect(screen.getAllByRole('textbox').slice(0, 3)).toEqual([link, textbox('文件输入 source'), parent])
+  const parameters = within(screen.getByRole('region', { name: '流程参数' }))
+  expect(parameters.getAllByRole('textbox').slice(0, 3)).toEqual([link, textbox('文件输入 source'), parent])
+  await user.type(textbox('快捷标题'), '   ')
+  expect(screen.getByText('仓库探索 · 自动分配短编号')).toBeVisible()
   await user.type(link, 'https://github.com/example/repo')
   await user.type(parent, 'D:/repos')
   await user.type(textbox('本次要求'), '  **梳理 CLI 入口**\n\n只读检查。  ')
@@ -106,6 +109,34 @@ it('submits text, explicit empty text and selected files once without supplying 
       fileInputs: [{ id: 'source', path: 'C:/work/docs/brief.txt' }] } },
     { url: commit, body: { approved: true } },
   ])
+})
+
+it('previews a direct launch name and keeps the quick title across Task, Dock and option changes', async () => {
+  const user = userEvent.setup()
+  const current = { ...map, variables: [], inputs: {} }
+  const calls = serve(current)
+  render(<RunLaunchForm {...props} />)
+  await ready()
+  const title = textbox('快捷标题')
+  expect(screen.getByText('仓库探索 · 自动分配短编号')).toBeVisible()
+  await user.type(title, '  审查 CLI  ')
+  expect(screen.getByText('仓库探索 · 审查 CLI')).toBeVisible()
+  await user.keyboard('{Enter}')
+  expect(title).not.toHaveFocus()
+  expect(title).toHaveValue('审查 CLI')
+  expect(calls).toEqual([])
+  await user.selectOptions(manager(), 'pi-durable-manager-2')
+  await user.selectOptions(dock(), 'test/other')
+  await user.click(button('刷新选项'))
+  await ready()
+  expect(textbox('快捷标题')).toHaveValue('审查 CLI')
+  expect(screen.getByText('仓库探索 · 审查 CLI')).toBeVisible()
+  await user.click(button('确认发起'))
+  await waitFor(() => expect(props.onClose).toHaveBeenCalledOnce())
+  expect(calls).toEqual([{ url: preview, body: {
+    expectedMapSource: JSON.stringify(current), expectedManagerTask: tasks.find(task => task.id === 'pi-durable-manager-2'),
+    managerTaskId: 'pi-durable-manager-2', dock: 'test/other', userInput: '', quickTitle: '审查 CLI',
+  } }, { url: commit, body: { approved: true } }])
 })
 
 it('fills loaded Map defaults without replacing selections or refilling cleared fields', async () => {
@@ -250,6 +281,8 @@ it('keeps chief input edits in memory across dismissal and approves only the fin
   const form = (active: boolean) => <RunLaunchForm file={file} review={review} active={active} onClose={review.onDismiss} />
   const { rerender } = render(form(true))
   await ready()
+  expect(screen.queryByRole('textbox', { name: '快捷标题' })).not.toBeInTheDocument()
+  expect(screen.queryByText('仓库探索 · 自动分配短编号')).not.toBeInTheDocument()
   expect(manager()).toHaveValue('pi-durable-manager-2')
   expect(dock()).toHaveValue('test/other')
   expect(textbox('文本输入 target')).toHaveValue('chief 的仓库')
@@ -269,6 +302,7 @@ it('keeps chief input edits in memory across dismissal and approves only the fin
   expect(textbox('本次要求')).toHaveValue('检查原文，添加摘要')
   await user.click(button('确认发起'))
   await waitFor(() => expect(review.onApprove).toHaveBeenCalledOnce())
+  expect(vi.mocked(review.onApprove).mock.calls[0][0]).not.toHaveProperty('quickTitle')
   expect(review.onApprove).toHaveBeenCalledWith({ kind: 'map', mapFile: file, expectedMapSource: JSON.stringify(map), expectedManagerTask: tasks.find(task => task.id === 'pi-durable-manager'), managerTaskId: 'pi-durable-manager', dock: 'test/work', userInput: '检查原文，添加摘要', parameters: { target: '' },
     fileInputs: [{ id: 'config', path: 'D:/other/config/main.json' }, { id: 'brief', path: 'E:/files/brief.md' }] })
   expect(review.delegation.parameters).toEqual({ target: 'chief 的仓库' })

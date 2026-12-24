@@ -169,11 +169,11 @@ Pi 或 OMP 为某条原生会话维护的名称。Pi-Argonauts 只读取该名�
 _Avoid_: 发起名称, Agent 分组名称
 
 **快捷标题**:
-用户为本次 Agent 输入的可选单行文字，在发起名称中代替 Agent 显示编号，可与其他 Agent 重名。它不作为初始指示发送；Rerun 只预填已记录的快捷标题，不从历史名称推断。
+用户为本次 Agent 输入的可选单行文字，去除首尾空白后非空时在发起名称中代替 Agent 显示编号，允许重名。快捷标题不作为初始指示发送，Rerun 只预填已记录的快捷标题，不从历史名称推断。
 _Avoid_: 命名规则, 原生会话名称, Agent 备忘
 
 **发起名称**:
-发起 Agent 时确定的名称，末项为快捷标题或 Agent 显示编号，不随恢复、原生会话改名或来源 Task 的修改而改变。通过 Task 发起 Pi 或 OMP 会话时，主体为「[Task 名称] Dock ID 末段」；Console 中，chief 用「Chief」，管理者用 Map 名称，普通对话用「Agent」。
+发起 Agent 时确定的名称，末项为快捷标题或 Agent 显示编号，不随会话恢复、原生会话改名、来源 Task 修改或 Map 改名而改变。通过 Task 发起 Pi 或 OMP 会话时，主体为「[Task 名称] Dock ID 末段」；Console 中，chief 用「Chief」，管理者用发起时的 Map 名称，普通对话用「Agent」。
 _Avoid_: 原生会话名称, Task 名称
 
 **Harness（宿主）**:
@@ -225,7 +225,7 @@ _Avoid_: connect-argo 断开后的会话, 手动重连, 未分组会话
 _Avoid_: 进程运行实例, 单次 Round, 单个 Map Run
 
 **发起 Map**:
-按本次确认的配置请求执行一张 Map。用户直接发起时新建独立的 durable 编排运行；批准 chief 的 Map 型 Bot 委派时，Map 调用归属原有的 durable 编排运行。
+按本次确认的配置请求执行一张 Map。用户直接发起时新建独立的 durable 编排运行，可为本次管理者 Agent 填写快捷标题；批准 chief 的 Map 型 Bot 委派时，Map 调用归属原有的 durable 编排运行。
 _Avoid_: 创建 Map, 发起管理者 Task, 节点派发
 
 **Map 发起配置**:

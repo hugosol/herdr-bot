@@ -227,6 +227,66 @@ async fn native_scheduler_previews_wait_for_approval_but_not_across_restarts() {
 }
 
 #[tokio::test]
+async fn native_scheduler_quick_title_names_the_manager_without_changing_map_input() {
+    let setup = SchedulerFixture::new();
+    let mut map = setup.definition("Inspect the request");
+    let source = map.to_string();
+    fs::write(&setup.map, &source).unwrap();
+    let server = setup.start().await;
+    let addr = server.addr();
+    let mut form = options(REQUEST);
+    form["expectedMapSource"] = source.into();
+    form["quickTitle"] = json!("Review\nagain");
+    let invalid = body(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await, 400);
+    assert_eq!(invalid["code"], "invalid-quick-title");
+
+    form["quickTitle"] = json!("  \t ");
+    let numbered = body(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await, 200);
+    assert_numbered_name(&numbered["title"], "Scheduler map");
+    form["quickTitle"] = json!("  复核 {agent.no}  ");
+    let preview = body(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await, 200);
+    assert_eq!(preview["title"], "Scheduler map · 复核 {agent.no}");
+    let display: Value = serde_json::from_str(preview["message"].as_str().unwrap()).unwrap();
+    assert_eq!(display["businessInput"], REQUEST);
+    assert_eq!(display["parameters"], json!({}));
+    assert_empty_history(addr).await;
+
+    let second = body(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await, 200);
+    assert_ne!(second["previewId"], preview["previewId"]);
+    assert_eq!(second["title"], preview["title"]);
+    for launch in [&preview, &second] {
+        let id = launch["previewId"].as_str().unwrap();
+        let receipt = format!("/api/workflow/launches/{id}");
+        let result = approve(&server, &format!("{receipt}/commit")).await;
+        let manager = &result["agent"];
+        let process = OwnedNode::open(manager);
+        assert_eq!(manager["agentId"], id);
+        assert_eq!(manager["name"], launch["title"]);
+        assert_eq!(body(get_over_tcp(addr, &receipt).await, 200), result);
+        body(post_json_over_tcp(addr, &format!("{CREATE}/{id}/release"), &json!({"runId":manager["runId"]}).to_string()).await, 200);
+        process.assert_exited().await;
+    }
+    drop(server);
+
+    map["title"] = json!("Renamed map");
+    fs::write(&setup.map, map.to_string()).unwrap();
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    let list = body(get_over_tcp(server.addr(), &format!("{CREATE}/history")).await, 200);
+    assert_eq!(list["total"], 2);
+    for launch in [&preview, &second] {
+        let agent = list["agents"].as_array().unwrap().iter().find(|agent| agent["agentId"] == launch["previewId"]).unwrap();
+        assert_eq!(agent["name"], launch["title"]);
+    }
+    let id = preview["previewId"].as_str().unwrap();
+    let detail = body(get_over_tcp(server.addr(), &format!("{CREATE}/history/{id}")).await, 200);
+    assert_eq!(detail["name"], preview["title"]);
+    assert_eq!(detail["launchOptions"]["quickTitle"], "复核 {agent.no}");
+    assert_eq!(detail["messages"][0]["text"], REQUEST);
+    drop(server);
+    setup.fixture.close().await;
+}
+
+#[tokio::test]
 async fn native_scheduler_freezes_approved_parameters_and_materializes_only_after_acceptance() {
     let setup = SchedulerFixture::new();
     fs::write(&setup.map, setup.repository_map("Scheduler map").to_string()).unwrap();

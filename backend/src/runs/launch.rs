@@ -91,8 +91,8 @@ fn validate_output(map: &WorkflowMap, output: &[OutputRule]) -> Result<(), Prefl
 }
 
 impl Checked {
-    pub(super) fn manager_title(&self, agent_no: &str) -> String {
-        format!("{} · {agent_no}", self.run.map.title)
+    pub(super) fn manager_title(&self, suffix: &str) -> String {
+        format!("{} · {suffix}", self.run.map.title)
     }
 
     fn display(&self, options: &RunPreflightRequest, map: &str) -> Value {
@@ -116,6 +116,8 @@ enum Receipt {
         // Older previews still need to deserialize so the epoch check can expire them.
         #[serde(default)]
         agent_no: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quick_title: Option<String>,
     },
     Submitted { target: Target, run_id: String },
     Accepted { result: Value },
@@ -216,7 +218,7 @@ async fn selection(state: &AppState, submitted: &Selection) -> Result<(String, R
 
 pub(crate) async fn preview_shared(
     state: &AppState, map: String, options: RunPreflightRequest, expected_map_source: Option<String>,
-    expected_manager_task: Option<&Task>,
+    expected_manager_task: Option<&Task>, quick_title: Option<String>,
 ) -> Result<Preview, RunError> {
     let source = preflight::read_source(state, &map).await.map_err(RunError::Preflight)?;
     if expected_map_source.is_some_and(|expected| expected != source) {
@@ -228,10 +230,10 @@ pub(crate) async fn preview_shared(
     }
     let preview_id = crate::agent_host::secure_id().map_err(journal_error)?;
     let agent_no = crate::agents::new_agent_no();
-    let title = checked.manager_title(&agent_no);
+    let title = checked.manager_title(quick_title.as_deref().unwrap_or(&agent_no));
     let message = serde_json::to_string_pretty(&checked.display(&options, &map)).expect("serializable preview");
     save(state, &preview_id, &Receipt::Preview {
-        digest: digest(&checked, &options), selection: Selection::Shared { map, options }, epoch: epoch(state).to_owned(), agent_no,
+        digest: digest(&checked, &options), selection: Selection::Shared { map, options }, epoch: epoch(state).to_owned(), agent_no, quick_title,
     })?;
     Ok(Preview { preview_id, title, message, expires_at: () })
 }
@@ -267,7 +269,7 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
         let lock = state.runs.operations.lock().await.entry(format!("preview:{id}")).or_default().clone();
         let _operation = lock.lock().await;
         let record = load(&state, &id)?;
-        let Receipt::Preview { selection: submitted, digest: approved_digest, epoch: preview_boot, agent_no } = record else {
+        let Receipt::Preview { selection: submitted, digest: approved_digest, epoch: preview_boot, agent_no, quick_title } = record else {
             return outcome(&state, &id, record).await;
         };
         if preview_boot != epoch(&state) {
@@ -288,16 +290,19 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
         let submitted_record = Receipt::Submitted { target: Target::Durable, run_id: run_id.clone() };
         let deliberate_copy = matches!(submitted, Selection::Prepared { .. });
         save(&state, &id, &submitted_record)?;
-        let title = checked.manager_title(&agent_no);
+        let title = checked.manager_title(quick_title.as_deref().unwrap_or(&agent_no));
         let Checked { config, input, .. } = checked;
         let result = {
             use crate::pi_durable::SchedulerMap;
-            let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings), input };
+            let start = SchedulerMap::Native {
+                manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings),
+                input, quick_title,
+            };
             if deliberate_copy {
                 prelaunch::consume_durable(&state, &run_id, &id).await.map_err(|error| record_rejection(&state, &id, error))?;
             }
             drop(operation);
-            let agent = crate::pi_durable::start_map(&state, &id, &title, &checked.task, &options.dock, start).await
+            let agent = crate::pi_durable::start_map(&state, &id, title, &checked.task, &options.dock, start).await
                 .ok_or_else(|| unknown(&id))?;
             json!({"kind":"console","agent":agent})
         };
