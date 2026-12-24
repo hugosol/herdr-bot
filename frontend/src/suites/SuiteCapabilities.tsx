@@ -41,7 +41,7 @@ const positions = {
   extensions: { x: 609, y: 108, elbow: 727, rule: 43, left: 727, right: 992 },
   mcp:        { x: 375, y: 406, elbow: 246, rule: 348, left: 8, right: 246 },
   lsp:        { x: 715, y: 239, elbow: 780, rule: 256, left: 780, right: 992 },
-  dap:        { x: 558, y: 411, elbow: 646, rule: 448, left: 646, right: 907 },
+  dap:        { x: 623, y: 381, elbow: 689, rule: 448, left: 689, right: 950 },
   prompts:    { x: 691, y: 315, elbow: 743, rule: 360, left: 743, right: 992 },
 } satisfies Record<Capability, { x: number; y: number; elbow: number; rule: number; left: number; right: number }>
 
@@ -133,7 +133,8 @@ type Props = EditProps & { editing: boolean; expanded: Capability | null; onExpa
 
 export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpand }: Props) {
   const board = useRef<HTMLDivElement>(null)
-  const kinds = byHost[editor.fields!.harness]
+  const { harness, codemode } = editor.fields!
+  const kinds = byHost[harness]
 
   function toggle(kind: Capability) {
     const update = () => {
@@ -173,7 +174,7 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
   return <div className="suite-board" ref={board}>
     <div className="suite-chart">
       <div className="suite-diagram">
-        <SuiteOrbit host={editor.fields!.harness} />
+        <SuiteOrbit host={harness} codemodeOnly={codemode === 'only'} />
         {slots.map(({ kind, title, position: { x, y }, state, summary }) =>
           <button key={kind} type="button" className="suite-jump" data-kind={kind} data-state={state}
             style={{ left: `${(x - 250) / 5}%`, top: `${(y - 60) / 4}%` }}

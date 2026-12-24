@@ -7,12 +7,24 @@ const armor = <g fill="currentColor" stroke="none">
   <circle cx="47" cy="-27" r="2" fill="var(--nier-ground)" />
 </g>
 
-const feathers = <g strokeLinecap="round">
-  <path d="M0 73Q13 33 43 12Q81-8 96-68Q45-50 22-14L0 20" strokeWidth="2.4" />
-  <path d="M85-55Q62-18 17 17M70-19Q38-4 10 34M47 8Q27 18 9 46M21 44 8 76" strokeWidth="1.5" />
-  <path d="M61-43 81-76M67 13 91-5M37 39 57 26" />
-  <circle cx="82" cy="-79" r="3" /><circle cx="94" cy="-7" r="3" /><circle cx="60" cy="24" r="3" />
-</g>
+// Matching path commands let the browser interpolate each feather, keeping the roots anchored.
+function PiWings({ folded }: { folded: boolean }) {
+  const wing = <g strokeLinecap={folded ? 'butt' : 'round'} strokeLinejoin={folded ? 'miter' : 'round'}>
+    <path strokeWidth="3.5" fill="currentColor" fillOpacity={folded ? .15 : 0} d={folded
+      ? 'M0 73Q18 40 36 7Q44-40 52-87Q36-50 21-13L0 20'
+      : 'M0 73Q13 33 43 12Q81-8 96-68Q45-50 22-14L0 20'} />
+    <path strokeWidth="2.6" d={folded
+      ? 'M46-62Q29-22 9 17M35-15Q23 9 8 37M28 13Q18 30 9 46M20 47 5 84'
+      : 'M85-55Q62-18 17 17M70-19Q38-4 10 34M47 8Q27 18 9 46M21 44 8 76'} />
+    <path strokeWidth="2" d={folded
+      ? 'M42-3 67-54 52-2M29 26 57-12 40 24M15 55 38 29 21 61'
+      : 'M61-43 81-76 81-76M67 13 91-5 91-5M37 39 57 26 57 26'} />
+    <g opacity={folded ? 0 : 1} transform={folded ? 'scale(.55 1)' : 'scale(1)'} strokeWidth="2">
+      <circle cx="82" cy="-79" r="3" /><circle cx="94" cy="-7" r="3" /><circle cx="60" cy="24" r="3" />
+    </g>
+  </g>
+  return <g className="suite-wings">{wing}<g transform="scale(-1 1)">{wing}</g></g>
+}
 
 const mechanical = <>
   <circle r="112" strokeDasharray="1 5.28" strokeWidth="4" opacity=".62" />
@@ -27,15 +39,14 @@ const mechanical = <>
 </>
 
 const light = <>
-  <circle r="109" strokeDasharray="1 7.15" strokeWidth="2" />
-  <path d="M-65-76A100 100 0 0 1 65-76M-95 31A100 100 0 0 0-20 98M95 31A100 100 0 0 1 20 98" opacity=".7" />
-  {feathers}<g transform="scale(-1 1)">{feathers}</g>
-  <path d="M0-81 24-42 0-4-24-42Z" strokeWidth="2" />
-  <path d="M-12-46Q-10-50-6-50H12M-4-50Q-4-36-9-32M5-50Q5-34 10-32" strokeWidth="3" />
+  <circle r="109" strokeDasharray="1 7.15" strokeWidth="3" />
+  <path d="M-65-76A100 100 0 0 1 65-76M-95 31A100 100 0 0 0-20 98M95 31A100 100 0 0 1 20 98" strokeWidth="1.6" opacity=".7" />
+  <path d="M0-81 24-42 0-4-24-42Z" strokeWidth="3" />
+  <path d="M-12-46Q-10-50-6-50H12M-4-50Q-4-36-9-32M5-50Q5-34 10-32" strokeWidth="4" />
   <path d="M0-98V-81M0 20V95" /><circle cy="-101" r="3" /><circle cy="99" r="4" />
 </>
 
-export function SuiteOrbit({ host }: { host: Suite['harness'] }) {
+export function SuiteOrbit({ host, codemodeOnly }: { host: Suite['harness']; codemodeOnly: boolean }) {
   const heavy = host === 'omp'
   return <>
     <svg className="suite-orbit" viewBox="0 0 500 400" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor">
@@ -55,7 +66,7 @@ export function SuiteOrbit({ host }: { host: Suite['harness'] }) {
       </g>
     </svg>
     <svg className="suite-core" viewBox="-120 -120 240 240" aria-hidden="true" fill="none" stroke="currentColor" strokeLinejoin="round">
-      {heavy ? mechanical : light}
+      {heavy ? mechanical : <>{light}<PiWings folded={codemodeOnly} /></>}
     </svg>
   </>
 }
