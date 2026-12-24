@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::{AppState, agents::{self, HarnessStartOutcome, AgentLaunchFallback, messaging}, runs::{self, map_launch, preflight::RunPreflightRequest, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
+use crate::{AppState, agents::{self, HarnessStartOutcome, messaging}, runs::{self, preflight::RunPreflightRequest, scripts}, scheduler::{bots, maps::ResolvedFile}, time_rules::{TimeRule, TimeRuleError}};
 
 pub use clock::{Clock, ClockSample};
 pub use runtime::{start, start_with_clock};
@@ -19,11 +19,12 @@ pub(crate) use runtime::Runtime;
 #[serde(deny_unknown_fields)]
 struct Definition<'a> {
     id: String,
+    #[serde(rename = "name", default, borrow)]
+    _name: Cow<'a, str>,
     enabled: bool,
     #[serde(borrow)]
     condition: &'a RawValue,
     action: Action,
-    fallbacks: Vec<FallbackDefinition>,
 }
 
 #[derive(Deserialize)]
@@ -91,7 +92,7 @@ struct CallBot {
 #[serde(untagged)]
 enum TaskLaunchSnapshot {
     #[cfg(windows)]
-    Chief(crate::pi_durable::ChiefLaunchSnapshot),
+    Durable(crate::pi_durable::BotLaunchSnapshot),
     Herdr(agents::AgentLaunchSnapshot),
 }
 
@@ -109,56 +110,10 @@ fn parse_file_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
     crate::docks::browse::RelativeFile::parse(&path).map_err(|error| serde::de::Error::custom(error.code()))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FallbackDefinition {
-    on: MatchDefinition,
-    action: Action,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MatchDefinition {
-    domain: String,
-    error: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FallbackMatch {
-    AgentLaunch(AgentLaunchFallback),
-    MapLaunch(map_launch::Fallback),
-    Message(messaging::MessageFallback),
-    Script(crate::runs::scripts::ScriptFallback),
-}
-
-impl MatchDefinition {
-    fn parse(&self) -> Result<FallbackMatch, &'static str> {
-        match self.domain.as_str() {
-            "agent" => AgentLaunchFallback::parse(&self.error).map(FallbackMatch::AgentLaunch)
-                .or_else(|| messaging::MessageFallback::parse(&self.error).map(FallbackMatch::Message))
-                .ok_or("fallback-error-not-allowed"),
-            "map" => map_launch::Fallback::parse(&self.error).map(FallbackMatch::MapLaunch).ok_or("fallback-error-not-allowed"),
-            "script" => crate::runs::scripts::ScriptFallback::parse(&self.error).map(FallbackMatch::Script)
-                .ok_or("fallback-error-not-allowed"),
-            _ => Err("fallback-domain-not-allowed"),
-        }
-    }
-}
-
-struct Fallback {
-    on: FallbackMatch,
-    action: Action,
-}
-
-struct ActionChain {
-    initial: Action,
-    fallbacks: Vec<Fallback>,
-}
-
 struct Rule {
     enabled: bool,
     timing: Timing,
-    actions: ActionChain,
+    action: Action,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -193,16 +148,11 @@ impl Action {
 
 impl Definition<'_> {
     fn initialize(self) -> (String, Result<Rule, &'static str>) {
-        let Self { id, enabled, condition, action, fallbacks } = self;
+        let Self { id, enabled, condition, action, .. } = self;
         let rule = (|| {
             let timing = Timing::parse(condition)?;
             action.validate()?;
-            let fallbacks = fallbacks.into_iter().map(|item| {
-                let on = item.on.parse()?;
-                item.action.validate()?;
-                Ok(Fallback { on, action: item.action })
-            }).collect::<Result<_, &'static str>>()?;
-            Ok(Rule { enabled, timing, actions: ActionChain { initial: action, fallbacks } })
+            Ok(Rule { enabled, timing, action })
         })();
         (id, rule)
     }
@@ -278,7 +228,7 @@ impl From<runs::preflight::PreflightFailure> for ActionError {
 enum PreparedCall<'a> {
     Task(agents::BotAgent, Option<&'a agents::AgentLaunchSnapshot>),
     #[cfg(windows)]
-    Chief(crate::pi_durable::PreparedLaunch),
+    Durable(crate::pi_durable::PreparedLaunch),
     Map(String, RunPreflightRequest),
     Script { script: String, dock: String, input: String, files: Vec<ResolvedFile> },
 }
@@ -319,7 +269,7 @@ impl CallBot {
         let send_initial_message = match &self.task_launch {
             Some(TaskLaunchSnapshot::Herdr(snapshot)) => snapshot.send_initial_message,
             #[cfg(windows)]
-            Some(TaskLaunchSnapshot::Chief(snapshot)) => snapshot.send_initial_message,
+            Some(TaskLaunchSnapshot::Durable(snapshot)) => snapshot.send_initial_message,
             None => true,
         };
         let inputs = if send_initial_message { self.file_inputs.as_slice() } else { &[] };
@@ -350,22 +300,24 @@ impl CallBot {
         if edited && self.task_launch.is_none() {
             return Err(ActionError::new("task-launch-required", "修改 Task 型 Bot 的动作时必须保存完整的发起选项。"));
         }
-        use crate::tasks::{Harness, TaskType};
         let task = state.tasks.get(&task_id).await.map_err(|error| ActionError::new(error.code(), error.message()))?;
-        let native_chief = task.task_type == TaskType::Chief && task.harness == Harness::PiDurable;
         let input = if send_initial_message { self.input.clone() } else { String::new() };
         let agent = agents::BotAgent { task, dock: self.dock_id.clone(), input, files };
-        let snapshot_mismatch = || ActionError::new("task-launch-harness-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
-        match self.task_launch.as_ref() {
+        let mismatch = || ActionError::new("task-launch-harness-mismatch", "Task 发起选项必须与目标 Task 的发起类型匹配。");
+        #[cfg(windows)]
+        if agent.task.harness == crate::tasks::Harness::PiDurable {
+            let snapshot = match &self.task_launch {
+                Some(TaskLaunchSnapshot::Durable(options)) => Some(options),
+                Some(TaskLaunchSnapshot::Herdr(_)) => return Err(mismatch()),
+                None => None,
+            };
+            return Ok(PreparedCall::Durable(crate::pi_durable::prepare_bot(state, agent, snapshot).await?));
+        }
+        match &self.task_launch {
+            Some(TaskLaunchSnapshot::Herdr(options)) => Ok(PreparedCall::Task(agent, Some(options))),
+            None => Ok(PreparedCall::Task(agent, None)),
             #[cfg(windows)]
-            Some(TaskLaunchSnapshot::Chief(snapshot)) if native_chief => crate::pi_durable::prepare_chief_bot(state, agent, Some(snapshot)).await
-                .map(PreparedCall::Chief).map_err(Into::into),
-            #[cfg(windows)]
-            None if native_chief => crate::pi_durable::prepare_chief_bot(state, agent, None).await
-                .map(PreparedCall::Chief).map_err(Into::into),
-            Some(TaskLaunchSnapshot::Herdr(snapshot)) if !native_chief => Ok(PreparedCall::Task(agent, Some(snapshot))),
-            None if !native_chief => Ok(PreparedCall::Task(agent, None)),
-            _ => Err(snapshot_mismatch()),
+            Some(TaskLaunchSnapshot::Durable(_)) => Err(mismatch()),
         }
     }
 }
@@ -380,7 +332,7 @@ impl Action {
         match call.prepare(state, edited).await? {
             PreparedCall::Task(agent, snapshot) => agent.validate(state, snapshot).await.map_err(Into::into),
             #[cfg(windows)]
-            PreparedCall::Chief(_) => crate::pi_durable::validate_chief_runtime(state).map_err(Into::into),
+            PreparedCall::Durable(launch) => crate::pi_durable::validate_bot_runtime(state, &launch).map_err(Into::into),
             PreparedCall::Map(map, input) => runs::validate_map_start(state, &map, &input).await.map_err(Into::into),
             PreparedCall::Script { script, .. } => scripts::validate_binding(state, &script)
                 .map_err(|message| ActionError::new("script-binding-rejected", message)),
@@ -403,20 +355,24 @@ impl fmt::Display for Invocation {
     }
 }
 
-struct ActionDiagnostic<'a> {
+struct BotDiagnostic<'a> {
     rule: &'a str,
     condition: Invocation,
-    ordinal: usize,
-    target_kind: &'a str,
-    target: &'a str,
+    bot_id: &'a str,
 }
 
-impl ActionDiagnostic<'_> {
-    fn map_result(&self, result: Result<runs::RootLaunch, runs::RunError>) -> Option<FallbackMatch> {
-        let (run, outcome, effect, reason, candidate) = match &result {
+impl fmt::Display for BotDiagnostic<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[trigger] rule={} condition={} bot_id={:?}", self.rule, self.condition, self.bot_id)
+    }
+}
+
+impl BotDiagnostic<'_> {
+    fn map_result(&self, result: Result<runs::RootLaunch, runs::RunError>) {
+        let (run, outcome, effect, reason) = match &result {
             Ok(launch) => match &launch.outcome {
-                Ok(()) => (launch.id.as_str(), "map-manager-launch-confirmed", HarnessStartOutcome::Started, "-", None),
-                Err(error) => (launch.id.as_str(), "map-launch-failed", error.effect(), error.code(), error.fallback_candidate()),
+                Ok(()) => (launch.id.as_str(), "map-manager-launch-confirmed", HarnessStartOutcome::Started, "-"),
+                Err(error) => (launch.id.as_str(), "map-launch-failed", error.effect(), error.code()),
             },
             Err(error) => {
                 let (run, reason) = match error {
@@ -426,149 +382,94 @@ impl ActionDiagnostic<'_> {
                     runs::RunError::Preflight(_) => ("-", "run-preflight-rejected"),
                     _ => ("-", "run-preparation-failed"),
                 };
-                (run, "map-preparation-rejected", HarnessStartOutcome::NotStarted, reason, None)
+                (run, "map-preparation-rejected", HarnessStartOutcome::NotStarted, reason)
             }
         };
-        let name = candidate.map_or("-", map_launch::Fallback::name);
-        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} domain=map reason={reason} fallback_candidate={name} run={run}",
-            self.rule, self.condition, self.ordinal, self.target_kind, self.target);
-        candidate.map(FallbackMatch::MapLaunch)
+        eprintln!("{self} outcome={outcome} launch_effect={effect:?} domain=map reason={reason} run={run}");
     }
 
-    fn stop(&self, outcome: &str, effect: HarnessStartOutcome, launch_id: Option<&str>) -> Option<FallbackMatch> {
-        self.record(outcome, effect, launch_id, None, "-");
-        None
-    }
-
-    fn record(&self, outcome: &str, effect: HarnessStartOutcome, launch_id: Option<&str>, candidate: Option<AgentLaunchFallback>, reason: &str) {
-        let name = candidate.map_or("-", AgentLaunchFallback::name);
-        // Only identities, stable outcome codes and the domain effect are logged.
-        // Host replies and input/path payloads can contain credentials.
-        eprintln!("[trigger] rule={} condition={} action={} {}={:?} outcome={outcome} launch_effect={effect:?} domain=agent reason={reason} fallback_candidate={name} launch={}",
-            self.rule, self.condition, self.ordinal, self.target_kind, self.target, launch_id.unwrap_or("-"));
+    fn agent(&self, outcome: &str, effect: HarnessStartOutcome, launch_id: Option<&str>, reason: &str) {
+        eprintln!("{self} outcome={outcome} launch_effect={effect:?} domain=agent reason={reason} launch={}", launch_id.unwrap_or("-"));
     }
 }
 
-async fn execute(state: AppState, id: &str, chain: &ActionChain, condition: Invocation) {
-    let mut action = &chain.initial;
-    let mut remaining = chain.fallbacks.iter();
-    let mut launches = Vec::new();
-    for ordinal in 1.. {
-        let candidate = execute_action(&state, id, action, condition, ordinal, &mut launches).await;
-        let reason = match (candidate, remaining.next()) {
-            (None, _) => "no-eligible-error",
-            (Some(_), None) => "list-exhausted",
-            (Some(error), Some(next)) if error == next.on => {
-                action = &next.action;
-                continue;
-            }
-            (Some(_), Some(_)) => "next-error-mismatch",
-        };
-        let mut latest = state.triggers.latest_agent_launches.lock().await;
-        if launches.is_empty() { latest.remove(id); }
-        else { latest.insert(id.to_owned(), launches.into()); }
-        drop(latest);
-        eprintln!("[trigger] rule={id} condition={condition} action={ordinal} stop={reason}");
-        return;
-    }
-}
-
-async fn execute_action(
-    state: &AppState, id: &str, action: &Action, condition: Invocation, ordinal: usize, launches: &mut Vec<String>,
-) -> Option<FallbackMatch> {
-    let call = match action {
-        Action::CallBot(call) => call,
+async fn execute(state: AppState, id: &str, action: &Action, condition: Invocation) {
+    let launch = match action {
+        Action::CallBot(call) => {
+            let diagnostic = BotDiagnostic { rule: id, condition, bot_id: &call.bot_id };
+            execute_bot(&state, call, diagnostic).await
+        }
         Action::SendMessage { target, input } => {
             let (target_kind, identity) = match target {
                 messaging::Target::Agent { agent_id } => ("agent_id", agent_id.as_str()),
                 messaging::Target::CurrentChief => ("recipient", "current_chief"),
             };
-            let (outcome, reason, candidate) = match messaging::send(state, target, input).await {
-                Ok(()) => ("message-submitted", "-", None),
-                Err(error) => {
-                    let (outcome, reason) = error.diagnostic();
-                    (outcome, reason, error.fallback_candidate())
-                }
+            let (outcome, reason) = match messaging::send(&state, target, input).await {
+                Ok(()) => ("message-submitted", "-"),
+                Err(error) => error.diagnostic(),
             };
-            let name = candidate.map_or("-", messaging::MessageFallback::name);
-            eprintln!("[trigger] rule={id} condition={condition} action={ordinal} {target_kind}={identity:?} outcome={outcome} domain=agent reason={reason} fallback_candidate={name}");
-            return candidate.map(FallbackMatch::Message);
+            eprintln!("[trigger] rule={id} condition={condition} {target_kind}={identity:?} outcome={outcome} domain=agent reason={reason}");
+            None
         }
     };
-    let bot_id = &call.bot_id;
-    let diagnostic = ActionDiagnostic {
-        rule: id, condition, ordinal, target_kind: "bot_id", target: bot_id,
-    };
-    let prepared = match call.prepare(state, false).await {
-        Ok(prepared) => prepared,
-        Err(error) => return diagnostic.stop(error.code, HarnessStartOutcome::NotStarted, None),
-    };
-    let (agent, snapshot) = match prepared {
-        PreparedCall::Task(agent, snapshot) => (agent, snapshot),
-        #[cfg(windows)]
-        PreparedCall::Chief(launch) => return match crate::pi_durable::launch_chief_bot(state, launch).await {
-            Ok(agent_id) => diagnostic.stop("agent-launch-confirmed", HarnessStartOutcome::Started, Some(&agent_id)),
-            Err(error) => {
-                diagnostic.record("agent-launch-failed", error.effect, error.agent_id.as_deref(), error.fallback, error.reason);
-                error.fallback.map(FallbackMatch::AgentLaunch)
+    let mut latest = state.triggers.latest_agent_launches.lock().await;
+    if let Some(launch) = launch { latest.insert(id.to_owned(), launch); }
+    else { latest.remove(id); }
+}
+
+async fn execute_bot(state: &AppState, call: &CallBot, diagnostic: BotDiagnostic<'_>) -> Option<String> {
+    use HarnessStartOutcome::{NotStarted, Started};
+    match call.prepare(state, false).await {
+        Err(error) => diagnostic.agent(error.code, NotStarted, None, "-"),
+        Ok(PreparedCall::Task(agent, snapshot)) => match agent.launch(state.clone(), snapshot).await {
+            Ok(launch) => {
+                let id = launch.view.launch_id.clone();
+                match launch.finish().await {
+                    Ok(()) => diagnostic.agent("agent-launch-confirmed", Started, Some(&id), "-"),
+                    Err(error) => diagnostic.agent("agent-launch-failed", error.effect(), Some(&id), error.diagnostic_code()),
+                }
+                return Some(id);
             }
+            Err(error) => diagnostic.agent("agent-preparation-rejected", NotStarted, None, ActionError::from(error).code),
         },
-        PreparedCall::Map(map, input) => return diagnostic.map_result(runs::start_map(state, map, input, id).await),
-        PreparedCall::Script { script, dock, input, files } => {
-            return execute_script(state, diagnostic, script, dock, input, files).await;
-        }
-    };
-    let launch = match agent.launch(state.clone(), snapshot).await {
-        Ok(launch) => launch,
-        Err(error) => {
-            let error = ActionError::from(error);
-            diagnostic.record("agent-preparation-rejected", HarnessStartOutcome::NotStarted, None, None,
-                if error.code == "durable-execution-unsupported" { error.code } else { "-" });
-            return None;
-        }
-    };
-    launches.push(launch.view.launch_id.clone());
-    let launch_id = launches.last().unwrap();
-    match launch.finish().await {
-        Ok(()) => diagnostic.stop("agent-launch-confirmed", HarnessStartOutcome::Started, Some(launch_id)),
-        Err(error) => {
-            let candidate = error.fallback_candidate();
-            diagnostic.record("agent-launch-failed", error.effect(), Some(launch_id), candidate, error.diagnostic_code());
-            candidate.map(FallbackMatch::AgentLaunch)
+        #[cfg(windows)]
+        Ok(PreparedCall::Durable(launch)) => match crate::pi_durable::launch_bot(state, launch).await {
+            Ok(id) => diagnostic.agent("agent-launch-confirmed", Started, Some(&id), "-"),
+            Err(error) => diagnostic.agent("agent-launch-failed", error.effect, error.agent_id.as_deref(), error.reason),
+        },
+        Ok(PreparedCall::Map(map, input)) => diagnostic.map_result(runs::start_map(state, map, input, diagnostic.rule).await),
+        Ok(PreparedCall::Script { script, dock, input, files }) => {
+            execute_script(state, diagnostic, script, dock, input, files).await;
         }
     }
+    None
 }
 
 async fn execute_script(
-    state: &AppState, diagnostic: ActionDiagnostic<'_>,
+    state: &AppState, diagnostic: BotDiagnostic<'_>,
     script: String, dock: String, input: String, files: Vec<ResolvedFile>,
-) -> Option<FallbackMatch> {
-    let ActionDiagnostic { rule: id, condition, ordinal, target: bot_id, .. } = diagnostic;
+) {
     let (pid, execution) = match scripts::launch_standalone(state.clone(), script, dock, input, files).await {
         Ok(started) => started,
         Err(error) => {
             use scripts::ScriptLaunchError;
-            let candidate = error.fallback_candidate();
             let (outcome, effect, reason, pid, exit) = match &error {
-                ScriptLaunchError::BindingRejected(_) => ("script-binding-rejected", "NotStarted", "-", None, None),
+                ScriptLaunchError::BindingRejected(_) => ("script-binding-rejected", "NotStarted", "binding-rejected", None, None),
                 ScriptLaunchError::Unknown { failure, pid, exit } => ("script-start-unknown", "Unknown",
                     failure["code"].as_str().unwrap_or("execution-failed"), *pid, *exit),
             };
-            let name = candidate.map_or("-", scripts::ScriptFallback::name);
             let exit_code = exit.and_then(|status| status.code());
-            eprintln!("[trigger] rule={id} condition={condition} action={ordinal} bot_id={bot_id:?} outcome={outcome} launch_effect={effect} fallback_candidate={name} reason={reason} pid={pid:?} exit={exit:?} exit_code={exit_code:?}");
-            return candidate.map(FallbackMatch::Script);
+            eprintln!("{diagnostic} outcome={outcome} launch_effect={effect} reason={reason} pid={pid:?} exit={exit:?} exit_code={exit_code:?}");
+            return;
         }
     };
-    eprintln!("[trigger] rule={id} condition={condition} action={ordinal} bot_id={bot_id:?} outcome=script-started launch_effect=Started fallback_candidate=- pid={pid}");
-    let target = bot_id.to_owned();
-    let rule = id.to_owned();
+    eprintln!("{diagnostic} outcome=script-started launch_effect=Started pid={pid}");
+    let diagnostic = diagnostic.to_string();
     tokio::spawn(async move {
         let (outcome, exit) = match execution.await {
             Ok(result) => (result.terminal_outcome(), result.exit),
             Err(_) => ("script-result-unknown", None),
         };
-        eprintln!("[trigger] rule={rule} condition={condition} action={ordinal} bot_id={target:?} outcome={outcome} pid={pid} exit={exit:?}");
+        eprintln!("{diagnostic} outcome={outcome} pid={pid} exit={exit:?}");
     });
-    None
 }

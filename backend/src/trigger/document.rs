@@ -48,6 +48,19 @@ pub(crate) struct Save {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct Delete {
+    revision: String,
+    index: usize,
+}
+
+pub(crate) enum Update {
+    Save(Save),
+    Delete(Delete),
+    Reload,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ValidateAction {
     action: Box<RawValue>,
 }
@@ -121,12 +134,7 @@ fn startup_bytes(path: &Path) -> Result<Option<Vec<u8>>, Error> {
         let mut raw = entries(Some(&bytes))?;
         for (index, entry) in raw.iter().enumerate() {
             let mut definition: Value = serde_json::from_str(entry.get()).map_err(Error::File)?;
-            let mut changed = definition.get_mut("action").is_some_and(migrate_action);
-            if let Some(fallbacks) = definition.get_mut("fallbacks").and_then(Value::as_array_mut) {
-                for fallback in fallbacks {
-                    changed |= fallback.get_mut("action").is_some_and(migrate_action);
-                }
-            }
+            let changed = definition.get_mut("action").is_some_and(migrate_action);
             if changed && crate::agents::placement_migration::check_keys(entry).is_ok() {
                 replacements.insert(index, serde_json::value::to_raw_value(&definition).map_err(Error::File)?);
             }
@@ -193,11 +201,9 @@ async fn with_launches(state: &AppState, mut list: DefinitionList) -> Definition
     for item in &mut list.items {
         if item.error.is_some() { continue; }
         let Some(id) = item.definition["id"].as_str() else { continue; };
-        let ids = state.triggers.latest_agent_launches.lock().await.get(id).cloned();
-        if let Some(ids) = ids {
-            for launch in ids.iter() {
-                if let Some(view) = state.agent_launches.get(launch).await { item.launches.push(view); }
-            }
+        let launch = state.triggers.latest_agent_launches.lock().await.get(id).cloned();
+        if let Some(launch) = launch && let Some(view) = state.agent_launches.get(&launch).await {
+            item.launches.push(view);
         }
     }
     list
@@ -210,15 +216,32 @@ pub(crate) async fn validate_action(state: &AppState, input: ValidateAction) -> 
     action.validate_launch(state, false).await.map_err(Error::Invalid)
 }
 
-pub(crate) async fn save(state: AppState, input: Save) -> Result<DefinitionList, Error> {
-    update(state, Some(input)).await
+impl Update {
+    fn apply<'a>(&'a self, raw: &mut Vec<&'a RawValue>) -> Result<Option<usize>, Error> {
+        let invalid_index = || Error::invalid("trigger-index-invalid", "找不到此 Trigger 规则。");
+        match self {
+            Self::Save(Save { index: Some(index), definition, .. }) => {
+                let before = raw.get_mut(*index).ok_or_else(invalid_index)?;
+                let changed = check_edit(before, definition)?;
+                *before = definition;
+                Ok(changed.then_some(*index))
+            }
+            Self::Save(Save { index: None, definition, .. }) => {
+                let index = raw.len();
+                raw.push(definition);
+                Ok(Some(index))
+            }
+            Self::Delete(input) => {
+                if input.index >= raw.len() { return Err(invalid_index()); }
+                raw.remove(input.index);
+                Ok(None)
+            }
+            Self::Reload => Ok(None),
+        }
+    }
 }
 
-pub(crate) async fn reload(state: AppState) -> Result<DefinitionList, Error> {
-    update(state, None).await
-}
-
-async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, Error> {
+pub(crate) async fn update(state: AppState, update: Update) -> Result<DefinitionList, Error> {
     // After acceptance a dropped HTTP request cannot separate publication from activation.
     tokio::spawn(async move {
         let _edit = state.triggers.edit.lock().await;
@@ -227,40 +250,27 @@ async fn update(state: AppState, save: Option<Save>) -> Result<DefinitionList, E
         let bytes = read_bytes(FileStore::default().read(path))?;
         let bytes = bytes.as_deref();
         let current = revision(bytes);
-        if save.as_ref().is_some_and(|input| input.revision != current) { return Err(Error::Conflict); }
-        let mut raw = entries(bytes)?;
-        let edited_action = if let Some(input) = &save {
-            if let Some(index) = input.index {
-                let before = raw.get_mut(index)
-                    .ok_or_else(|| Error::invalid("trigger-index-invalid", "找不到此 Trigger 规则。"))?;
-                let changed = check_edit(before, &input.definition)?;
-                *before = &input.definition;
-                changed.then_some(index)
-            } else {
-                let index = raw.len();
-                raw.push(&input.definition);
-                Some(index)
-            }
-        } else {
-            None
+        let expected = match &update {
+            Update::Save(input) => Some(&input.revision),
+            Update::Delete(input) => Some(&input.revision),
+            Update::Reload => None,
         };
+        if expected.is_some_and(|revision| revision != &current) { return Err(Error::Conflict); }
+        let mut raw = entries(bytes)?;
+        let edited_action = update.apply(&mut raw)?;
         let mut rules = Vec::with_capacity(raw.len());
         let mut list = parse_entries(&raw, current, Some(&mut rules))?;
         if let Some((index, code)) = list.items.iter().find_map(|item| item.error.map(|code| (item.index, code))) {
             return Err(Error::invalid(code, format!("Trigger 第 {} 条规则无效：{code}", index + 1)));
         }
         for (rule_index, (id, rule)) in rules.iter().enumerate() {
-            let actions = std::iter::once(&rule.actions.initial).chain(rule.actions.fallbacks.iter().map(|fallback| &fallback.action));
-            for (index, action) in actions.enumerate() {
-                let edited = index == 0 && edited_action == Some(rule_index);
-                action.validate_launch(&state, edited).await.map_err(|mut error| {
-                    error.message = format!("Trigger {id} 的第 {} 个动作无效：{}", index + 1, error.message);
-                    Error::Invalid(error)
-                })?;
-            }
+            rule.action.validate_launch(&state, edited_action == Some(rule_index)).await.map_err(|mut error| {
+                error.message = format!("Trigger {id} 的动作无效：{}", error.message);
+                Error::Invalid(error)
+            })?;
         }
         let check = |observed: Option<&[u8]>| (observed == bytes).then_some(()).ok_or(Error::Conflict);
-        if save.is_some() {
+        if expected.is_some() {
             let mut output = serde_json::to_vec_pretty(&raw).map_err(Error::File)?;
             output.push(b'\n');
             FileStore::default().with(std::slice::from_ref(path), |access| {
@@ -285,8 +295,8 @@ fn check_edit(before: &RawValue, after: &RawValue) -> Result<bool, Error> {
     let after: Value = serde_json::from_str(after.get()).map_err(Error::File)?;
     let original_action = &before["action"];
     let updated_action = &after["action"];
-    if before["id"] != after["id"] || before["fallbacks"] != after["fallbacks"] {
-        return Err(Error::invalid("trigger-edit-read-only", "规则 ID 和降级链不能修改。"));
+    if before["id"] != after["id"] {
+        return Err(Error::invalid("trigger-edit-read-only", "规则 ID 不能修改。"));
     }
     Ok(original_action != updated_action)
 }

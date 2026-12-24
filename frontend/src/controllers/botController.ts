@@ -1,3 +1,12 @@
+import type { Task } from './taskController'
+
+export function botTaskUse(task: Task | undefined): 'worker' | 'trigger-only' | null {
+  if (task?.harness === 'pi-durable') {
+    return task.taskType === 'normal' || task.taskType === 'chief' ? 'trigger-only' : null
+  }
+  return task?.taskType === 'normal' && (task.harness === 'pi' || task.harness === 'omp') ? 'worker' : null
+}
+
 export type Bot = {
   group?: string | null
   id: string

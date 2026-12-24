@@ -47,7 +47,7 @@ for (const entry of ['manual', 'trigger']) {
           fs.writeFileSync(path.join(meta, 'bots', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
             when: '', description: '', input_rule: '', output_rule: '', task_id: taskId }))
           fs.writeFileSync(path.join(meta, 'triggers.json'), JSON.stringify([{ id: 'review', enabled: true,
-            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', dock_id: 'work', input: text, file_inputs: [] }, fallbacks: [] }]))
+            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', dock_id: 'work', input: text, file_inputs: [] } }]))
           await server.restart()
           fs.writeFileSync(gate, '')
           await expect.poll(async () => {

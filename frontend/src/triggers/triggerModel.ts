@@ -1,4 +1,4 @@
-import { botKind, listBots, type Bot, type BotKind } from '../controllers/botController'
+import { botKind, botTaskUse, listBots, type Bot, type BotKind } from '../controllers/botController'
 import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
@@ -9,8 +9,10 @@ import { fetchDocks, type DockRegistration } from '../controllers/dockController
 export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string } | { type: 'cron'; expression: string; time_zone: string }
 export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
 export type TriggerFile = { id: string; dock_id: string; path: string }
-export type TaskLaunchSnapshot = (AgentLaunchOptions & { harness: 'omp' | 'pi' }) |
-  (Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { harness: 'pi-durable' })
+export type TaskLaunchSnapshot = Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt'> & { sendInitialMessage?: false } & (
+  | (Pick<AgentLaunchOptions, 'suite' | 'skill'> & { harness: 'omp' | 'pi' })
+  | { harness: 'pi-durable' }
+)
 export type MessageTarget = { type: 'current_chief' } | { type: 'agent'; agent_id: string }
 export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
 export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; dock?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: MapTextInputs }
@@ -24,12 +26,13 @@ export type CallBot = {
 export type Trigger = {
   latestAgentLaunches?: TriggerItem['latestAgentLaunches']
   index: number
+  id: string | undefined
+  name: string
   title: string
   status: 'enabled' | 'disabled' | 'invalid'
   condition: TriggerCondition | null
   definition: Record<string, unknown> | null
   action: TriggerAction | null
-  fallbacks: { on: string; action: TriggerAction | null }[]
   invalid: { message: string; raw: unknown } | null
 }
 
@@ -62,7 +65,7 @@ function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
   const { harness, suite, model, thinking, skill, prompt, sendInitialMessage } = launch
   if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' ||
     (sendInitialMessage !== undefined && typeof sendInitialMessage !== 'boolean')) return
-  const fields = { model, thinking, prompt, ...(sendInitialMessage === false && { sendInitialMessage }) }
+  const fields = { model, thinking, prompt, ...(sendInitialMessage === false && { sendInitialMessage: false as const }) }
   if (harness === 'pi-durable') return { ...fields, harness }
   if ((harness === 'omp' || harness === 'pi') && (suite === null || typeof suite === 'string') &&
     (skill === null || typeof skill === 'string')) {
@@ -98,19 +101,16 @@ export function readAction(value: unknown): TriggerAction | null {
 
 export function readTrigger({ index, definition, error, latestAgentLaunches }: TriggerItem): Trigger {
   const raw = object(definition)
-  const id = string(raw?.id)
+  const rawId = string(raw?.id)
+  const id = rawId?.trim() ? rawId : undefined
+  const name = string(raw?.name)?.trim() ?? ''
   return {
-    index, latestAgentLaunches,
-    title: id?.trim() ? id : `配置项 ${index + 1}`,
+    index, latestAgentLaunches, id, name,
+    title: name || id || `配置项 ${index + 1}`,
     status: error !== null ? 'invalid' : raw?.enabled === true ? 'enabled' : 'disabled',
     condition: readCondition(raw?.condition),
     definition: error === null ? raw ?? null : null,
     action: readAction(raw?.action),
-    fallbacks: Array.isArray(raw?.fallbacks) ? raw.fallbacks.map(value => {
-      const fallback = object(value)
-      const on = object(fallback?.on)
-      return { on: `${string(on?.domain) ?? '未知范围'} / ${string(on?.error) ?? '未知错误'}`, action: readAction(fallback?.action) }
-    }) : [],
     invalid: error === null ? null : { message: error, raw: definition },
   }
 }
@@ -128,14 +128,10 @@ export async function readTriggerMetadata(triggers: Trigger[], editableBots: boo
   const ids = new Set<string>()
   let needsTask = false
   let needsMap = false
-  function include(action: TriggerAction | null) {
-    if (action?.kind !== 'bot') return
+  for (const { action } of triggers) {
+    if (action?.kind !== 'bot') continue
     if (action.botId) ids.add(action.botId)
     if (action.managerId) needsTask = true
-  }
-  for (const { action, fallbacks } of triggers) {
-    include(action)
-    for (const fallback of fallbacks) include(fallback.action)
   }
   if (!editableBots && ids.size === 0 && !needsTask) return null
   const errors: string[] = []
@@ -172,7 +168,7 @@ export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind):
   switch (kind) {
     case 'task': {
       const task = metadata.tasks.get(bot.task_id ?? '')
-      return task?.harness === 'pi-durable' ? task.taskType === 'chief' : task?.taskType === 'normal'
+      return botTaskUse(task) !== null
     }
     case 'map': return metadata.maps?.files.includes(bot.map_file ?? '') ?? false
     case 'script': return true

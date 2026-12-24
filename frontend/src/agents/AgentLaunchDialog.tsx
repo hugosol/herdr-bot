@@ -13,7 +13,7 @@ import {
   type NativeRecordSelector,
 } from '../controllers/agentController'
 import { isAdmitted, LaunchStages } from './LaunchStages'
-import { listBots } from '../controllers/botController'
+import { botTaskUse, listBots } from '../controllers/botController'
 import { fetchTasks, missingTaskReason, type Task, type TaskOptions, type TaskSelection } from '../controllers/taskController'
 import { modelCompatibility } from '../tasks/TaskModelControls'
 import { indexBotsByTask, isTaskVisible } from '../tasks/taskVisibility'
@@ -192,7 +192,7 @@ export function AgentLaunchDialog({
         setOptions(result.options)
         if (!catalog) {
           const task = result.tasks.find(task => task.id === startingTaskId)
-          if (!task || task.taskType !== 'normal' || (task.harness !== 'pi' && task.harness !== 'omp')) {
+          if (!task || botTaskUse(task) !== 'worker') {
             setTasks([])
             setLoadError(task ? '只能委派 Pi 或 OMP 的普通 Task。'
               : missingTaskReason(result, startingTaskId) ?? `委派的 Task「${startingTaskId}」不存在。`)

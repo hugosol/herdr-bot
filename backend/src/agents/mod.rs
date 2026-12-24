@@ -122,42 +122,13 @@ pub(crate) async fn preview_agent(state: &AppState, input: AgentPreviewRequest) 
 
 pub use crate::agent_host::HarnessStartOutcome;
 
-/// Only a classified refusal is eligible for fallback. Even a known effect of
-/// `NotStarted` is insufficient when the underlying error is unclassified.
 #[derive(Debug)]
 pub enum AgentLaunchError {
     HarnessStartRejected(HostError),
     Unclassified { effect: HarnessStartOutcome, diagnostic: AgentLaunchDiagnostic },
 }
 
-/// The verified subset of launch errors that is safe to match in configuration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AgentLaunchFallback {
-    HarnessStartRejected,
-    ChiefAlreadyExists,
-}
-
-impl AgentLaunchFallback {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        [Self::HarnessStartRejected, Self::ChiefAlreadyExists].into_iter().find(|candidate| candidate.name() == name)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::HarnessStartRejected => "HarnessStartRejected",
-            Self::ChiefAlreadyExists => "ChiefAlreadyExists",
-        }
-    }
-}
-
 impl AgentLaunchError {
-    pub(crate) fn fallback_candidate(&self) -> Option<AgentLaunchFallback> {
-        match self {
-            Self::HarnessStartRejected(_) => Some(AgentLaunchFallback::HarnessStartRejected),
-            Self::Unclassified { .. } => None,
-        }
-    }
-
     pub fn effect(&self) -> HarnessStartOutcome {
         match self {
             Self::HarnessStartRejected(_) => HarnessStartOutcome::NotStarted,

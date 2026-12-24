@@ -88,7 +88,7 @@
 .trigger-status[data-status='invalid'] { color: var(--nier-negative); background: var(--nier-negative-bg); }
 .trigger-draft-status { color: var(--nier-warning); background: var(--nier-warning-bg); }
 
-.trigger-detail, .trigger-detail-grid, .trigger-section, .trigger-action, .trigger-fallbacks,
+.trigger-detail, .trigger-detail-grid, .trigger-section, .trigger-action,
 .trigger-condition-editor, .trigger-launch-form, .trigger-run-fields, .trigger-script-files, .trigger-script-file {
   display: grid;
   min-width: 0;
@@ -97,9 +97,10 @@
 }
 .trigger-detail { padding: var(--nier-panel-pad); gap: var(--nier-panel-pad); }
 .trigger-detail > .nier-button { justify-self: start; margin: -10px -8px; }
-.trigger-detail-heading h2 { flex: 1 1 16rem; min-width: 0; font-size: 20px; line-height: 1.35; font-weight: 600; }
-.trigger-detail-heading[data-creating] h2 { font: 14px/1.5 var(--nier-code-font); color: var(--nier-muted); }
-.trigger-detail-heading .nier-button { margin-left: auto; }
+.trigger-identity { flex: 1 1 16rem; min-width: 0; }
+.trigger-identity h2 { font-size: 20px; line-height: 1.35; font-weight: 600; }
+.trigger-identity p, .trigger-detail-heading[data-creating] h2 { font: 14px/1.5 var(--nier-code-font); color: var(--nier-muted); }
+.trigger-detail-heading .trigger-actions { margin-left: auto; }
 .triggers > .dock-error { margin-bottom: 16px; border-radius: var(--nier-inset-radius); }
 .trigger-detail-grid { align-items: start; gap: var(--nier-panel-pad); }
 .trigger-detail h3 { font-size: 16px; font-weight: 600; }
@@ -111,7 +112,6 @@
 .trigger-condition-section .trigger-fields { display: grid; }
 .trigger-fields dt { color: var(--nier-muted); }
 .trigger-fields dd { margin-inline-start: 0; }
-.trigger-fallbacks { padding-inline-start: 1.5rem; }
 .trigger-section pre {
   min-width: 0;
   margin: 0;
@@ -124,7 +124,7 @@
 }
 .trigger-section .trigger-input-text { font: inherit; font-size: 16px; line-height: 1.65; }
 .trigger-condition-editor { margin: 0; padding: 0; border: 0; }
-.trigger-condition-editor > label, .trigger-run-fields label, .trigger-script-file label {
+.trigger-name, .trigger-condition-editor > label, .trigger-run-fields label, .trigger-script-file label {
   display: grid;
   min-width: 0;
   gap: 6px;
@@ -170,7 +170,7 @@
   .trigger-condition-summary { font-size: 13px; }
 }
 @media (max-width: 600px) {
-  .trigger-detail-heading h2, .trigger-save-actions p { flex-basis: 100%; }
+  .trigger-identity, .trigger-save-actions p { flex-basis: 100%; }
   .trigger-save-actions > button { flex: 1; }
   .trigger-launch-form .dock-dialog__actions { grid-template-columns: 1fr auto; }
 }

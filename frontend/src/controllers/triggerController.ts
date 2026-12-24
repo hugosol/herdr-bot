@@ -46,6 +46,10 @@ export async function saveTrigger(input: { revision: string; index?: number; def
   return readDocument(await request('/save', '规则保存', jsonPost(input)))
 }
 
+export async function deleteTrigger(input: { revision: string; index: number }): Promise<TriggerDocument> {
+  return readDocument(await request('/delete', '规则删除', jsonPost(input)))
+}
+
 export async function reloadTriggers(): Promise<TriggerDocument> {
   return readDocument(await request('/reload', '规则重载', jsonPost({})))
 }

@@ -170,4 +170,5 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
    | OMP | `omp-connect-argo` | `connect-argo` | `${core.agent.toolkit}/entrypoints/omp-auto/connect-argo.ts` |
 
    若单独配置了 `tasks.metadata_file`，请更新它指向的文件。新版面板和扩展使用同一套输入认证标识，不能与旧版混用。重启已加载扩展的 Pi 和 OMP 进程。
-5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
+5. 如果保留了 `meta-data/triggers.json`，按[启动规则格式](../meta-data/docs/usage.md#后端启动-trigger)检查每条规则。每条规则必须包含 `id`、`enabled`、`condition` 和一个 `action`，还可以用 `name` 指定显示名称。无需给已有规则补名称。新版不自动迁移旧规则。即使 `fallbacks` 是空数组，也必须删除该字段，否则规则无效。
+6. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。

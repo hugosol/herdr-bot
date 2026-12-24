@@ -57,7 +57,6 @@ async fn ah06_ordinary_agent_message_uses_only_the_current_receiver() {
     let mut message = json!({
         "id":"ordinary-message", "enabled":false, "condition":once(utc("2026-12-02T01:00:00Z")),
         "action":{"type":"send_message", "target":{"type":"current_chief"}, "input":"  explicit body\r\n\tliteral  "},
-        "fallbacks":[],
     });
     fixture.definitions(json!([rule("ordinary-agent", true, "worker", "selected", "initial Agent input"), message]));
     let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({"input_port":receiver.port()})).await;
@@ -102,13 +101,10 @@ async fn ah06_ordinary_agent_message_uses_only_the_current_receiver() {
     assert_eq!(agent_starts(&fixture), 1);
 }
 
-// P43 / S2 + S3: use the production expiry window and wait for the actual
-// action stop. A retained offline Agent is not an absent chief.
 #[tokio::test]
-async fn offline_fixed_agent_neither_launches_a_fallback_nor_replays_on_heartbeat() {
+async fn offline_fixed_agent_rejects_the_message_without_replay_on_heartbeat() {
     use std::io::Write;
     let fixture = Fixture::new();
-    fixture.configure_bots(json!({})).await;
     let mut config = fs::OpenOptions::new().append(true).open(fixture.path().join("pi-argonauts.toml")).unwrap();
     writeln!(config, "\n[sessions]\nonline_timeout_seconds = 1\noffline_retention_seconds = 30").unwrap();
     let backend = fixture.start().await;
@@ -120,15 +116,13 @@ async fn offline_fixed_agent_neither_launches_a_fallback_nor_replays_on_heartbea
     fixture.definitions(json!([{
         "id":"offline", "enabled":true, "condition":once(due),
         "action":{"type":"send_message", "target":{"type":"agent", "agent_id":agent.agent_id}, "input":FIRST},
-        "fallbacks":[{"on":{"domain":"agent", "error":"ChiefAbsent"},
-            "action":rule("", true, "worker", "disabled", NEXT)["action"]}]
     }]));
     ok(post_json_over_tcp(backend.addr, "/api/triggers/reload", "{}").await);
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
-    assert!(wait_until(DEADLINE, || log().contains(" stop=")).await, "{}", log());
-    let diagnostics = log();
-    assert!(diagnostics.contains("outcome=agent-unavailable"), "{diagnostics}");
-    assert!(diagnostics.contains("action=1 stop=no-eligible-error"), "{diagnostics}");
+    let target = format!("agent_id={:?}", agent.agent_id);
+    assert!(wait_until(DEADLINE, || log().lines().any(|line| {
+        line.contains("rule=offline condition=once ") && line.contains(&target) && line.contains("outcome=agent-unavailable")
+    })).await, "{}", log());
     assert_eq!(agent.event(backend.addr, "heartbeat", None).await.status, 200);
     receiver.assert_empty();
     assert!(fixture.host.calls().is_empty());
@@ -258,6 +252,32 @@ async fn live_edit_enables_initially_idle_scheduler_without_replaying_startup_or
 }
 
 #[tokio::test]
+async fn live_delete_retires_only_the_selected_schedule_without_replaying_startup() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    let mut removed = scheduled("removed", once(utc("2026-12-02T01:00:00Z")), "MUST NOT RUN");
+    let mut kept = scheduled("kept", once(utc("2026-12-02T01:01:00Z")), "STILL ACTIVE");
+    removed["name"] = json!("同名规则");
+    kept["name"] = json!("同名规则");
+    fixture.definitions(json!([removed, kept]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({})).await;
+    timeline.waiting().await;
+
+    let startup = rule("startup", true, "worker", "selected", "MUST NOT REPLAY");
+    fixture.definitions(json!([removed, kept, startup]));
+    let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+    let body = json!({"revision":document["revision"],"index":0}).to_string();
+    ok(post_json_over_tcp(backend.addr(), "/api/triggers/delete", &body).await);
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:01:00Z", 61_000);
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await);
+    assert_eq!(fixture.submitted()[0]["text"], "固定 Task 指示\n\nSTILL ACTIVE");
+    assert_eq!(agent_starts(&fixture), 1);
+}
+
+#[tokio::test]
 async fn live_edit_invalid_reload_keeps_all_prior_occurrences_active() {
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
@@ -272,7 +292,14 @@ async fn live_edit_invalid_reload_keeps_all_prior_occurrences_active() {
     fixture.definitions(json!([changed, invalid]));
     let response = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
     assert_eq!(response.status, 400, "{}", response.body);
+
     assert_eq!(ok(get_over_tcp(backend.addr(), "/api/triggers").await)["items"][0]["definition"], changed);
+
+    changed["fallbacks"] = json!([]);
+    fixture.definitions(json!([changed]));
+    let response = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "definition-invalid");
 
     fs::write(fixture.path().join("meta-data/triggers.json"), "[{").unwrap();
     let response = post_json_over_tcp(backend.addr(), "/api/triggers/reload", "{}").await;
@@ -544,6 +571,40 @@ async fn repeated_observations_and_rollback_do_not_relaunch_cron() {
     assert_eq!(agent_starts(&fixture), 3);
     assert_eq!(fixture.submitted().len(), 3);
     assert_eq!(ok(get_over_tcp(backend.addr(), "/api/agents/history").await)["total"], 3);
+}
+
+#[tokio::test]
+async fn refused_cron_launch_leaves_the_next_occurrence_armed() {
+    let fixture = Fixture::new();
+    fixture.configure_bots(json!({})).await;
+    fixture.definitions(json!([scheduled("recurring", cron("* * * * *", "UTC"), FIRST)]));
+    let (backend, mut timeline) = controlled_backend(&fixture, "2026-12-02T00:59:59Z", json!({"fail_agent_start":true})).await;
+    timeline.waiting().await;
+    timeline.set("2026-12-02T01:00:00Z", 1000);
+    timeline.waiting().await;
+    let document = tokio::time::timeout(DEADLINE, async {
+        loop {
+            let document = ok(get_over_tcp(backend.addr(), "/api/triggers").await);
+            if document["items"][0]["latestAgentLaunches"][0]["stage"] == "failed" { break document; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }).await.expect("missing failed launch result");
+    let launches = document["items"][0]["latestAgentLaunches"].as_array().unwrap();
+    assert_eq!(launches.len(), 1);
+    let failed = &launches[0];
+    assert_eq!(failed["harnessStartOutcome"], "not_started");
+    assert_eq!(agent_starts(&fixture), 1);
+    assert!(fixture.submitted().is_empty());
+
+    fixture.host.set_behavior(json!({}));
+    timeline.set("2026-12-02T01:01:00Z", 61_000);
+    timeline.waiting().await;
+    assert!(wait_until(DEADLINE, || !fixture.submitted().is_empty()).await);
+    let submitted = fixture.submitted();
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0]["text"], "固定 Task 指示\n\n  首次 input\r\n\tkeep blanks  ");
+    assert_eq!(agent_starts(&fixture), 2);
+    assert_eq!(ok(get_over_tcp(backend.addr(), "/api/agents/history").await)["total"], 1);
 }
 
 // S1 + S2 / P33: hold the first started Agent at the external input boundary

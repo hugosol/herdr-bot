@@ -13,7 +13,7 @@ fn bot_action(bot: &str, input: &str) -> Value {
 }
 
 fn definition(id: &str, enabled: bool, condition: Value, action: Value) -> Value {
-    json!({"id":id,"enabled":enabled,"condition":condition,"action":action,"fallbacks":[]})
+    json!({"id":id,"enabled":enabled,"condition":condition,"action":action})
 }
 
 #[tokio::test]
@@ -33,7 +33,7 @@ async fn missing_config_file_is_empty_even_with_a_file_in_the_working_directory(
 }
 
 #[tokio::test]
-async fn preserves_configured_actions_input_files_and_fallback_order() {
+async fn preserves_configured_actions_input_files_and_message_targets() {
     let fixture = Fixture::new();
     let backend = fixture.start().await;
     let mut task = bot_action("task-bot", "  指示\r\n\tkeep literal whitespace  ");
@@ -47,21 +47,19 @@ async fn preserves_configured_actions_input_files_and_fallback_order() {
     let message = json!({"type":"send_message","target":{"type":"current_chief"},"input":"chief input"});
     let agent = json!({"type":"send_message","target":{"type":"agent","agent_id":"exact-agent"},"input":"  agent input\r\n\t "});
 
-    let mut task_rule = definition("task", true, json!({"type":"startup"}), task);
-    task_rule["fallbacks"] = json!([
-        {"on":{"domain":"agent","error":"HarnessStartRejected"},"action":agent},
-        {"on":{"domain":"agent","error":"ChiefAbsent"},"action":script}
-    ]);
+    let task_rule = definition("task", true, json!({"type":"startup"}), task);
     let map_rule = definition("map", true, json!({"type":"once","at":"2035-05-09T14:30:00+05:30"}), map);
     let script_rule = definition("script", false, json!({"type":"cron","expression":"5 8 * * 1","time_zone":"Asia/Shanghai"}), script);
     let message_rule = definition("message", true, json!({"type":"startup"}), message);
-    fixture.definitions(json!([task_rule, map_rule, script_rule, message_rule]));
+    let agent_rule = definition("agent", true, json!({"type":"startup"}), agent);
+    fixture.definitions(json!([task_rule, map_rule, script_rule, message_rule, agent_rule]));
 
     assert_eq!(ok(get_over_tcp(backend.addr, API).await)["items"], json!([
         {"index":0,"definition":task_rule,"error":null},
         {"index":1,"definition":map_rule,"error":null},
         {"index":2,"definition":script_rule,"error":null},
-        {"index":3,"definition":message_rule,"error":null}
+        {"index":3,"definition":message_rule,"error":null},
+        {"index":4,"definition":agent_rule,"error":null}
     ]));
 }
 
@@ -76,12 +74,9 @@ async fn keeps_invalid_and_duplicate_definitions_in_source_order() {
     let disabled = definition("disabled-invalid", false, json!({"type":"cron","expression":"0 0 * * *","time_zone":"not-a-dock"}), action.clone());
     let mut unknown_field = definition("unknown-field", false, startup.clone(), action.clone());
     unknown_field["action"]["extra"] = json!({"unknown":["still here"]});
-    let mut bad_fallback = definition("bad-fallback", true, startup, action.clone());
-    bad_fallback["fallbacks"] = json!([
-        {"on":{"domain":"agent","error":"HarnessStartRejected"},"action":action},
-        {"on":{"domain":"agent","error":"Timeout"},"action":action}
-    ]);
-    fixture.definitions(json!([first, null, disabled, invalid_duplicate, unknown_field, bad_fallback]));
+    let mut legacy = definition("legacy", true, startup, action);
+    legacy["fallbacks"] = json!([]);
+    fixture.definitions(json!([first, null, disabled, invalid_duplicate, unknown_field, legacy]));
 
     assert_eq!(ok(get_over_tcp(backend.addr, API).await)["items"], json!([
         {"index":0,"definition":first,"error":"duplicate-identity"},
@@ -89,7 +84,7 @@ async fn keeps_invalid_and_duplicate_definitions_in_source_order() {
         {"index":2,"definition":disabled,"error":"expected-iana-time-zone"},
         {"index":3,"definition":invalid_duplicate,"error":"duplicate-identity"},
         {"index":4,"definition":unknown_field,"error":"definition-invalid"},
-        {"index":5,"definition":bad_fallback,"error":"fallback-error-not-allowed"}
+        {"index":5,"definition":legacy,"error":"definition-invalid"}
     ]));
 }
 
@@ -98,7 +93,7 @@ async fn ah19_migration_cannot_make_a_duplicate_action_field_executable() {
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
     let file = fixture.path().join("meta-data/triggers.json");
-    let raw = r#"[{"id":"duplicate","enabled":true,"condition":{"type":"startup"},"fallbacks":[],
+    let raw = r#"[{"id":"duplicate","enabled":true,"condition":{"type":"startup"},
         "action":{"type":"call_bot","bot_id":"other-worker","bot_id":"worker","dock_id":"selected",
         "input":"must not run","file_inputs":[],"task_launch":{"harness":"omp","suite":null,"model":"default",
         "thinking":"default","skill":null,"prompt":"","workspaceTarget":"current"}}}]"#;
@@ -184,17 +179,21 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     empty_agent["action"]["target"] = json!({"type":"agent","agent_id":" "});
     let mut no_snapshot = original.clone();
     no_snapshot["action"] = bot_action("worker", "not-yet-configured");
-    let mut changed_fallbacks = original.clone();
-    changed_fallbacks["fallbacks"] = json!([{
-        "on":{"domain":"agent","error":"ChiefAbsent"},"action":bot_action("worker", "not-editable")
-    }]);
+    let mut legacy = original.clone();
+    legacy["fallbacks"] = json!([]);
     let mut bad_condition = original.clone();
     bad_condition["condition"] = json!({"type":"once","at":"not-a-time"});
+    let mut null_name = original.clone();
+    null_name["name"] = Value::Null;
+    let mut numeric_name = original.clone();
+    numeric_name["name"] = json!(42);
     for (candidate, code) in [
         (renamed, "trigger-edit-read-only"),
+        (null_name, "definition-invalid"),
+        (numeric_name, "definition-invalid"),
         (empty_agent, "agent-id-required"),
         (no_snapshot, "task-launch-required"),
-        (changed_fallbacks, "trigger-edit-read-only"),
+        (legacy, "definition-invalid"),
         (bad_condition, "expected-rfc3339-time"),
     ] {
         let response = save(initial["revision"].clone(), candidate).await;
@@ -205,7 +204,9 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
 
     let mut toggled = original.clone();
     toggled["enabled"] = json!(true);
+    toggled["name"] = json!("每日 \"汇总\"");
     let saved = ok(save(initial["revision"].clone(), toggled.clone()).await);
+    assert_eq!(ok(get_over_tcp(backend.addr, API).await), saved);
     assert_ne!(saved["revision"], initial["revision"]);
     assert_eq!(saved["items"][0]["definition"], toggled);
     let written = fs::read(&path).unwrap();
@@ -219,6 +220,40 @@ async fn live_edit_rejects_stale_invalid_and_read_only_saves_without_writing() {
     let response = save(saved["revision"].clone(), original).await;
     assert_eq!(response.status, 409, "{}", response.body);
     assert_eq!(fs::read(&path).unwrap(), b"malformed external edit");
+}
+
+#[tokio::test]
+async fn live_delete_can_remove_an_invalid_rule_but_cannot_leave_one_or_reuse_a_stale_index() {
+    let fixture = Fixture::new();
+    let message = json!({"type":"send_message","target":{"type":"current_chief"},"input":"Keep me"});
+    let first = definition("first", false, json!({"type":"startup"}), message.clone());
+    let last = definition("last", false, json!({"type":"startup"}), message);
+    fixture.definitions(json!([first, null, last]));
+    let backend = fixture.start().await;
+    let path = fixture.path().join("meta-data/triggers.json");
+    let original = fs::read(&path).unwrap();
+    let initial = ok(get_over_tcp(backend.addr, API).await);
+    let delete = |index: usize| {
+        let body = json!({"revision":initial["revision"],"index":index}).to_string();
+        async move { request_json_over_tcp(backend.addr, "POST", "/api/triggers/delete", Some(&body)).await }
+    };
+    for (index, code) in [(3, "trigger-index-invalid"), (0, "identity-invalid")] {
+        let response = delete(index).await;
+        assert_eq!(response.status, 400, "{}", response.body);
+        assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], code);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    let deleted = ok(delete(1).await);
+    assert_ne!(deleted["revision"], initial["revision"]);
+    assert_eq!(deleted["items"], json!([
+        {"index":0,"definition":first,"error":null},
+        {"index":1,"definition":last,"error":null}
+    ]));
+    let stale = delete(1).await;
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert_eq!(serde_json::from_str::<Value>(&stale.body).unwrap()["code"], "trigger-definitions-conflict");
+    assert_eq!(ok(get_over_tcp(backend.addr, API).await), deleted);
 }
 
 #[tokio::test]
@@ -266,11 +301,17 @@ async fn live_create_rejects_duplicate_stale_and_invalid_rules_without_writing()
     let mut incomplete = original.clone();
     incomplete["id"] = json!("missing-snapshot");
     incomplete["action"] = bot_action("worker", "must not start");
+    let mut legacy = original.clone();
+    legacy["id"] = json!("legacy");
+    legacy["fallbacks"] = json!([{
+        "on":{"domain":"agent","error":"ChiefAbsent"},"action":original["action"]
+    }]);
     for (revision, rule, status, code) in [
         (document["revision"].clone(), original.clone(), 400, "duplicate-identity"),
         (json!("stale"), invalid.clone(), 409, "trigger-definitions-conflict"),
         (document["revision"].clone(), invalid, 400, "expected-rfc3339-time"),
         (document["revision"].clone(), incomplete, 400, "task-launch-required"),
+        (document["revision"].clone(), legacy, 400, "definition-invalid"),
     ] {
         let body = json!({"revision":revision,"definition":rule}).to_string();
         let response = request_json_over_tcp(backend.addr, "POST", "/api/triggers/save", Some(&body)).await;
@@ -351,10 +392,7 @@ async fn live_edit_rejects_invalid_launches_in_other_rules_before_writing() {
     let fixture = Fixture::new();
     fixture.configure_bots(json!({})).await;
     let adjustable = definition("first", false, json!({"type":"startup"}), bot_action("worker", "first"));
-    let mut bad = definition("other", false, json!({"type":"startup"}), bot_action("worker", "other"));
-    bad["fallbacks"] = json!([{
-        "on":{"domain":"agent","error":"HarnessStartRejected"},"action":bot_action("absent", "fallback")
-    }]);
+    let bad = definition("other", false, json!({"type":"startup"}), bot_action("absent", "other"));
     fixture.definitions(json!([adjustable, bad]));
     let backend = fixture.start().await;
     let path = fixture.path().join("meta-data/triggers.json");

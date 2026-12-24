@@ -20,9 +20,6 @@ impl Target {
     }
 }
 
-/// Only `ChiefAbsent` means there is no current chief claim and can be used as
-/// a fallback candidate. In particular, a claim known to exist is never absent
-/// merely because its Agent or native target cannot currently be used.
 #[derive(Debug)]
 pub(crate) enum MessageError {
     ChiefAbsent,
@@ -38,26 +35,7 @@ pub(crate) enum MessageError {
     NativeUncertain(&'static str),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MessageFallback {
-    ChiefAbsent,
-}
-
-impl MessageFallback {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        (name == Self::ChiefAbsent.name()).then_some(Self::ChiefAbsent)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self { Self::ChiefAbsent => "ChiefAbsent" }
-    }
-}
-
 impl MessageError {
-    pub(crate) fn fallback_candidate(&self) -> Option<MessageFallback> {
-        matches!(self, Self::ChiefAbsent).then_some(MessageFallback::ChiefAbsent)
-    }
-
     /// Body-free diagnostics; keep the original errors separate from the log.
     pub(crate) fn diagnostic(&self) -> (&'static str, &'static str) {
         match self {

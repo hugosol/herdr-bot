@@ -409,7 +409,7 @@ describe('chief 委派 Task 型 Bot', () => {
     }))
   })
 
-  it('不能把已改为 pi-durable 的委派切换到其他 Task，仍可拒绝', async () => {
+  it.each(['normal', 'chief'] as const)('不能把已改为 pi-durable %s 的委派切换到其他 Task，仍可拒绝', async taskType => {
     const user = userEvent.setup()
     const { task, catalog, review, update } = openReview()
     const approve = screen.getByRole('button', { name: '确认发起' })
@@ -417,7 +417,7 @@ describe('chief 委派 Task 型 Bot', () => {
     await user.clear(screen.getByLabelText('本次要求'))
     expect(approve).toBeDisabled()
     await user.type(screen.getByLabelText('本次要求'), '核实')
-    catalog.tasks[0] = { ...task, harness: 'pi-durable' }
+    catalog.tasks[0] = { ...task, taskType, harness: 'pi-durable' }
     update(true, 'Task 发生变化')
     expect(await screen.findByText(/只能委派/)).toBeVisible()
     expect(approve).toBeDisabled()

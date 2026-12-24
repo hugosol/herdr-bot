@@ -66,6 +66,7 @@ module = 'C:/owned/native/durable-workflow.mjs'
 
 - **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
 - **scheduler**：选择 `harness=pi-durable`、类型为 manager 的 Task。点击 **确认发起** 后创建独立根 Map，不经过 chief。manager Task 不从普通 Agent 发起窗口直接启动。
+- **Trigger**：用[启动规则](../meta-data/docs/usage.md#后端启动-trigger)调用绑定 pi-durable 普通 Task 或 chief Task 的 Bot。每次后端启动时新建对话，不恢复上次的 Agent。要启动管理者，改用 [Map 型 Bot](../meta-data/docs/usage.md#trigger-发起-map-run)。
 
 后端、页面、pi-durable、Pi-Babel 原生模块和节点报告扩展必须使用同一份交接协议。
 

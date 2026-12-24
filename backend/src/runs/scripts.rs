@@ -12,32 +12,10 @@ pub(super) fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub(crate) struct PreparedScript { path: PathBuf, source: String }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScriptFallback { BindingRejected }
-
-impl ScriptFallback {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name { "BindingRejected" => Some(Self::BindingRejected), _ => None }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self { Self::BindingRejected => "BindingRejected" }
-    }
-}
-
 #[derive(Debug)]
 pub(crate) enum ScriptLaunchError {
     BindingRejected(String),
     Unknown { failure: Value, pid: Option<u32>, exit: Option<ExitStatus> },
-}
-
-impl ScriptLaunchError {
-    pub(crate) fn fallback_candidate(&self) -> Option<ScriptFallback> {
-        match self {
-            Self::BindingRejected(_) => Some(ScriptFallback::BindingRejected),
-            Self::Unknown { .. } => None,
-        }
-    }
 }
 
 impl std::fmt::Display for ScriptLaunchError {
@@ -431,5 +409,4 @@ pub(crate) fn run_durable(state: AppState, request: DurableInvocation, prepared:
     });
     DurableScript { started, result, output }
 }
-
 

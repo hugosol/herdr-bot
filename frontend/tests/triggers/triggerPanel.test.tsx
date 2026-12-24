@@ -11,13 +11,13 @@ const task = (id: string, name: string, taskType: 'normal' | 'manager' | 'chief'
 })
 const call = (bot_id: string, extra: object = {}) => ({ type: 'call_bot', bot_id, dock_id: 'work', input: '', file_inputs: [], ...extra })
 const startup = { type: 'startup' }
-const definition = (id: string, action: unknown, extra: object = {}) => ({ id, enabled: true, condition: startup, action, fallbacks: [], ...extra })
+const definition = (id: string, action: unknown, extra: object = {}) => ({ id, enabled: true, condition: startup, action, ...extra })
 
 function mockReads(triggers: () => Response | Promise<Response>, overrides: Record<string, () => Response> = {}, writes: Record<string, (body: unknown) => Response | Promise<Response>> = {}) {
   const routes: Record<string, () => Response | Promise<Response>> = {
     '/api/triggers': triggers,
-    '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
-    '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultDock: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { harnesses: ['omp', 'pi-durable'], models: ['default'], thinking: { omp: { default: [] }, 'pi-durable': { default: [] } }, skills: [], suites: [] } }),
+    '/api/scheduler/bots': () => json({ bots: [bot('daily', 'Daily Bot', { task_id: 'write', visible: false }), bot('other', 'Other Task Bot', { task_id: 'other-task' }), bot('ordinary', 'Ordinary durable Bot', { task_id: 'ordinary-task' }), bot('manager-bot', 'Manager Bot', { task_id: 'manager' }), bot('chief', 'Chief Bot', { task_id: 'chief-task' }), bot('plan', 'Plan Bot', { map_file: 'plan.json' }), bot('audit', 'Audit Bot', { script: 'tools/audit.ts' }), bot('lost-task', 'Former Task Bot', { task_id: 'deleted-task' }), bot('lost-map', 'Former Map Bot', { map_file: 'deleted.json' }), bot('unbound', 'Unbound Bot', {}), bot('ambiguous', 'Ambiguous Bot', { task_id: 'write', script: 'tools/audit.ts' })] }),
+    '/api/tasks': () => json({ tasks: [{ ...task('write', 'Write report', 'normal'), defaultDock: 'work' }, { ...task('other-task', 'Other task', 'normal'), prompt: 'OTHER TASK DEFAULT' }, { ...task('ordinary-task', 'Durable worker', 'normal'), harness: 'pi-durable', defaultDock: 'materials' }, task('chief-task', 'Coordinate work', 'chief'), task('manager', 'Lead review', 'manager')], options: { harnesses: ['omp', 'pi-durable'], models: ['default', 'durable-model'], thinking: { omp: { default: [] }, 'pi-durable': { default: [], 'durable-model': ['high'] } }, skills: [], suites: [] } }),
     '/api/scheduler/maps': () => json({ files: ['plan.json'], titles: { 'plan.json': 'Submission flow' } }),
     '/api/scheduler/maps/plan.json': () => json({ title: 'Submission flow', description: '', nodes: {}, variables: [{ id: 'document' }], inputs: { brief: { variable: 'document', mode: 'file', required: true } } }),
     '/api/docks': () => json({ docks: [{ id: 'work', path: 'C:/work' }, { id: 'materials', path: 'C:/materials' }] }),
@@ -35,20 +35,20 @@ afterEach(() => vi.unstubAllGlobals())
 const row = (id: string) => screen.getByRole('button', { name: id })
 
 describe('Trigger panel', () => {
-  // P38 S1: the fallback's input receipt proves only invocation. Showing
-  // just the final status would also erase the first harness's refusal.
-  it('AH21 Trigger 逐次保留未启动与已发起原生调用，不宣称业务完成', async () => {
+  it.each([
+    { launch: { stage: 'failed', harnessStartOutcome: 'not_started', inputSubmitted: false, inputOutcome: 'not-submitted',
+      failure: { stage: 'start', code: 'herdr-command-failed', message: '终端忙' } }, expected: /Daily.*harness 未启动.*初始指示未提交.*终端忙/ },
+    { launch: { stage: 'succeeded', harnessStartOutcome: 'started', agentId: 'admitted', inputSubmitted: true },
+      expected: /Daily.*harness 已启动.*Agent 已接入.*已发起原生调用/ },
+  ])('AH21 Trigger 显示发起结果 $launch.stage，不宣称业务完成', async ({ launch, expected }) => {
     const user = userEvent.setup()
     mockReads(() => json({ revision: 'one', items: [{ ...item(0, definition('daily-launch', call('daily'))), latestAgentLaunches: [
-      { launchId: 'one', name: 'Primary', taskId: 'write', dock: 'C:/work', stage: 'failed', harnessStartOutcome: 'not_started',
-        inputSubmitted: false, inputOutcome: 'not-submitted', failure: { stage: 'start', code: 'herdr-command-failed', message: '终端忙' } },
-      { launchId: 'two', name: 'Backup', taskId: 'other-task', dock: 'C:/work', stage: 'succeeded', harnessStartOutcome: 'started',
-        agentId: 'admitted', inputSubmitted: true },
+      { launchId: 'one', name: 'Daily', taskId: 'write', dock: 'C:/work', ...launch },
     ] }] }))
     render(<TriggerPanel active />)
     await user.click(await screen.findByRole('button', { name: 'daily-launch' }))
     const results = screen.getByRole('region', { name: '最近一次触发的 Agent 发起结果' })
-    expect(results).toHaveTextContent(/Primary.*harness 未启动.*初始指示未提交.*终端忙.*Backup.*harness 已启动.*Agent 已接入.*已发起原生调用/)
+    expect(results).toHaveTextContent(expected)
     expect(results).not.toHaveTextContent(/业务已完成|模型已处理/)
   })
   it('discards new drafts on cancel or back without writing and restores the creation entry', async () => {
@@ -90,6 +90,48 @@ describe('Trigger panel', () => {
     expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
   })
 
+  it('saves an ordinary pi-durable startup Trigger with its Dock and model, and no role or Herdr options', async () => {
+    const save = vi.fn((body: unknown) => {
+      if (typeof body !== 'object' || body === null || !('definition' in body)) throw new Error('Missing saved definition')
+      return json({ revision: 'saved', items: [item(0, body.definition)] })
+    })
+    mockReads(() => json({ revision: 'empty', items: [] }), {}, {
+      '/api/triggers/validate-action': () => json({ valid: true }),
+      '/api/triggers/save': save,
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await screen.findByText('没有配置 Trigger。')
+    await user.click(screen.getByRole('button', { name: '新增 Trigger' }))
+    const id = screen.getByRole('heading', { level: 2 }).textContent!
+    await user.click(screen.getByLabelText('启用规则'))
+    const edit = screen.getByRole('button', { name: '编辑发起配置' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    await user.click(edit)
+    const dialog = within(await screen.findByRole('dialog', { name: '发起配置' }))
+    await user.selectOptions(dialog.getByLabelText('发起类型'), 'task')
+    await user.selectOptions(dialog.getByLabelText('Bot'), 'ordinary')
+    expect(dialog.getByRole('checkbox', { name: '发送初始指示' })).toBeChecked()
+    expect(dialog.getByLabelText('Dock', { exact: true })).toHaveValue('materials')
+    expect(dialog.queryByLabelText('Suite')).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText('初始 Skill')).not.toBeInTheDocument()
+    await user.selectOptions(dialog.getByLabelText('model'), 'durable-model')
+    await user.selectOptions(dialog.getByLabelText('thinking'), 'high')
+    await user.clear(dialog.getByLabelText('Task prompt'))
+    await user.type(dialog.getByLabelText('Task prompt'), 'saved prompt')
+    await user.type(dialog.getByLabelText('初始 input（可为空）'), 'first request')
+    await user.click(dialog.getByRole('button', { name: '确认发起配置' }))
+    await user.click(screen.getByRole('button', { name: '保存规则' }))
+    await screen.findByText('规则已保存并生效。')
+    expect(save).toHaveBeenCalledWith({ revision: 'empty', definition: { id, enabled: true, condition: { type: 'startup' },
+      action: call('ordinary', { dock_id: 'materials', input: 'first request', task_launch: {
+        harness: 'pi-durable', model: 'durable-model', thinking: 'high', prompt: 'saved prompt',
+      } }),
+    } })
+    expect(screen.getByLabelText('Task prompt')).toHaveTextContent('saved prompt')
+    expect(screen.getByLabelText('初始输入')).toHaveTextContent('first request')
+  })
+
   it('creates a Bot snapshot through the shared dialog then edits the saved rule instead of appending again', async () => {
     const existing = definition('existing', { type: 'send_message', target: { type: 'current_chief' }, input: 'keep' })
     const saves: { revision: string; index?: number; definition: typeof existing }[] = []
@@ -129,9 +171,9 @@ describe('Trigger panel', () => {
     await user.type(screen.getByLabelText('Cron 表达式'), '0 9 * * 1')
     await user.click(screen.getByRole('button', { name: '保存规则' }))
     await screen.findByText('规则已保存并生效。')
-    expect(saves[1]).toMatchObject({ revision: 'original', definition: { id, enabled: false,
-      condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' }, fallbacks: [],
-      action: { type: 'call_bot', bot_id: 'daily', input: 'new snapshot', task_launch: { harness: 'omp', prompt: 'TASK FIXED PROMPT' } },
+    expect(saves[1]).toEqual({ revision: 'original', definition: { id, enabled: false,
+      condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' },
+      action: call('daily', { input: 'new snapshot', task_launch: { harness: 'omp', suite: null, skill: null, model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT' } }),
     } })
     expect(saves[1]).not.toHaveProperty('index')
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(id)
@@ -173,7 +215,7 @@ describe('Trigger panel', () => {
     expect(row('unknown-map')).toHaveTextContent('Map：deleted.json（不可用）')
     expect(row('invalid-cron')).toHaveTextContent(/无效.*Bot：Daily Bot/)
     await user.click(row('post-agent'))
-    const message = screen.getByRole('region', { name: '主动作' })
+    const message = screen.getByRole('region', { name: '动作' })
     expect(message).toHaveTextContent('Agent：agent-123')
     expect(within(message).getByLabelText('消息正文').textContent).toBe('ping')
     expect(within(message).queryByText('Dock')).not.toBeInTheDocument()
@@ -189,16 +231,12 @@ describe('Trigger panel', () => {
     expect(within(detail).getByLabelText('原始定义').textContent).toBe('null')
   })
 
-  it('shows the configured condition, materials, manager, and each fallback in source order without merging Task prompts', async () => {
+  it('shows the configured condition, materials and manager without merging Task prompts', async () => {
     mockReads(() => json({ revision: 'original', items: [item(0, definition('full-review', call('plan', {
       manager_task_id: 'manager', dock_id: 'review-dock', input: '  review\r\n\tquestion  ',
       file_inputs: [{ id: 'brief', dock_id: 'source-dock', path: 'docs/brief.md' }, { id: 'chart', dock_id: 'plot-dock', path: 'daily/chart.csv' }],
     }), {
       condition: { type: 'cron', expression: '5 8 1 * *', time_zone: 'Asia/Shanghai' },
-      fallbacks: [
-        { on: { domain: 'map', error: 'HarnessStartRejected' }, action: call('daily', { input: '  fallback one\n', task_launch: { harness: 'omp', suite: 'saved-tools', skill: null, model: 'default', thinking: 'default', prompt: 'backup prompt' }, dock_id: 'backup-dock', file_inputs: [{ id: 'note', dock_id: 'backup-dock', path: 'backup.txt' }] }) },
-        { on: { domain: 'agent', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: '\tsecond choice ' } },
-      ],
     }))] }))
     const user = userEvent.setup()
     render(<TriggerPanel active />)
@@ -209,19 +247,11 @@ describe('Trigger panel', () => {
     const condition = within(detail).getByRole('region', { name: '触发条件' })
     expect(condition).toHaveTextContent('5 8 1 * *')
     expect(condition).toHaveTextContent('Asia/Shanghai')
-    const primary = within(detail).getByRole('region', { name: '主动作' })
-    expect(primary).toHaveTextContent('Lead review')
-    expect(primary).toHaveTextContent('review-dock')
-    expect(primary).toHaveTextContent(/文件输入 brief.*source-dock.*docs\/brief.md.*文件输入 chart.*plot-dock.*daily\/chart.csv/)
-    expect(within(primary).getByLabelText('本次要求').textContent).toBe('  review\r\n\tquestion  ')
-    const fallbacks = within(within(detail).getByRole('list', { name: '有序降级' })).getAllByRole('listitem').filter(entry => entry.parentElement?.tagName === 'OL')
-    expect(fallbacks.map(entry => within(entry).getByRole('heading').textContent)).toEqual(['map / HarnessStartRejected', 'agent / ChiefAbsent'])
-    expect(fallbacks[0]).toHaveTextContent(/Bot：Daily Bot.*Task：Write report.*backup-dock/)
-    expect(fallbacks[0]).toHaveTextContent('saved-tools')
-    expect(fallbacks[0]).not.toHaveTextContent('Workspace')
-    expect(within(fallbacks[0]).getByLabelText('初始输入').textContent).toBe('  fallback one\n')
-    expect(fallbacks[1]).toHaveTextContent('当前 chief')
-    expect(within(fallbacks[1]).getByLabelText('消息正文').textContent).toBe('\tsecond choice ')
+    const action = within(detail).getByRole('region', { name: '动作' })
+    expect(action).toHaveTextContent('Lead review')
+    expect(action).toHaveTextContent('review-dock')
+    expect(action).toHaveTextContent(/文件输入 brief.*source-dock.*docs\/brief.md.*文件输入 chart.*plot-dock.*daily\/chart.csv/)
+    expect(within(action).getByLabelText('本次要求').textContent).toBe('  review\r\n\tquestion  ')
     expect(detail).not.toHaveTextContent('TASK FIXED PROMPT')
   })
 
@@ -254,7 +284,7 @@ describe('Trigger panel', () => {
     expect(dialog.getByLabelText('Task prompt')).toHaveValue('TASK FIXED PROMPT')
     expect(dialog.queryByLabelText(/快捷标题|Agent 名称/)).not.toBeInTheDocument()
     expect(dialog.getByText('legacy.txt')).toBeVisible()
-    for (const name of ['Unbound Bot', 'Ambiguous Bot', 'Former Task Bot', 'Plan Bot']) {
+    for (const name of ['Unbound Bot', 'Ambiguous Bot', 'Former Task Bot', 'Plan Bot', 'Manager Bot']) {
       expect(dialog.queryByRole('option', { name })).not.toBeInTheDocument()
     }
     await user.clear(dialog.getByLabelText('Task prompt'))
@@ -416,9 +446,62 @@ describe('Trigger panel', () => {
     }) })
   })
 
-  it('keeps fallback details read-only and changes the displayed document only after reload succeeds', async () => {
+  it.each([
+    { input: '  新名称  ', title: '新名称', fields: { name: '新名称' } },
+    { input: '   ', title: 'second', fields: {} },
+  ])('keeps the selected same-name rule after changing its name to "$input"', async ({ input, title, fields }) => {
+    const first = item(0, definition('first', call('daily'), { name: '同名' }))
+    const second = definition('second', call('audit'))
+    const saved = { ...second, ...fields }
+    const save = vi.fn(() => json({ revision: 'saved', items: [first, item(1, saved)] }))
+    mockReads(() => json({ revision: 'original', items: [first, item(1, { ...second, name: ' 同名 ' })] }), {}, {
+      '/api/triggers/save': save,
+    })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: '同名', description: /Audit Bot/ }))
+    expect(screen.getByText('second')).toBeVisible()
+    await user.click(row('编辑规则'))
+    expect(screen.queryByRole('button', { name: '删除规则' })).not.toBeInTheDocument()
+    const name = screen.getByRole('textbox', { name: '规则名称' })
+    expect(name).toHaveValue('同名')
+    await user.clear(name)
+    await user.type(name, input)
+    await user.click(row('保存规则'))
+    expect(await screen.findByRole('heading', { name: title })).toHaveFocus()
+    expect(save).toHaveBeenCalledWith({ revision: 'original', index: 1, definition: saved })
+    await user.click(row('← 返回 Trigger 列表'))
+    expect(row(title)).toHaveFocus()
+    expect(row('同名')).toHaveTextContent('Daily Bot')
+  })
+
+  it('keeps an invalid rule selected on delete failure and focuses the remaining row after retry', async () => {
+    const keep = item(0, definition('keep', call('daily')))
+    const broken = item(1, { id: 'broken', name: '故障规则' }, '缺少动作')
+    const remove = vi.fn(() => json({ revision: 'deleted', items: [keep] }))
+      .mockImplementationOnce(() => json({ message: '配置已变更' }, 409))
+    const confirm = vi.fn(() => true).mockReturnValueOnce(false)
+    vi.stubGlobal('confirm', confirm)
+    mockReads(() => json({ revision: 'original', items: [keep, broken] }), {}, { '/api/triggers/delete': remove })
+    const user = userEvent.setup()
+    render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: '故障规则' }))
+    await user.click(row('删除规则'))
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/故障规则.*broken/))
+    expect(remove).not.toHaveBeenCalled()
+    await user.click(row('删除规则'))
+    expect(await screen.findByText('配置已变更')).toBeVisible()
+    expect(screen.getByRole('heading', { name: '故障规则' })).toBeVisible()
+    expect(screen.getByLabelText('原始定义')).toHaveTextContent('broken')
+    expect(remove).toHaveBeenCalledWith({ revision: 'original', index: 1 })
+    await user.click(row('删除规则'))
+    expect(await screen.findByRole('button', { name: 'keep' })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: '故障规则' })).not.toBeInTheDocument()
+  })
+
+  it('changes the displayed document only after reload succeeds', async () => {
     const message = { type: 'send_message', target: { type: 'current_chief' }, input: 'Original note' }
-    const rule = definition('message', message, { fallbacks: [{ on: { domain: 'agent', error: 'ChiefAbsent' }, action: call('daily') }] })
+    const rule = definition('message', message)
     let attempt = 0
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
       '/api/triggers/reload': () => ++attempt === 1 ? json({ code: 'invalid', message: '加载失败' }, 422) : json({ revision: 'next', items: [item(0, { ...rule, action: { ...message, input: 'New note' } })] }),
@@ -439,11 +522,9 @@ describe('Trigger panel', () => {
     expect(screen.getByLabelText('消息正文')).toHaveTextContent('New note')
   })
 
-  it.each([{ type: 'current_chief' }, { type: 'agent', agent_id: 'agent-123' }])('saves message text without changing its target %j or fallbacks', async target => {
+  it.each([{ type: 'current_chief' }, { type: 'agent', agent_id: 'agent-123' }])('saves message text without changing its target %j', async target => {
     const original = '  Original\r\n\tnote  '
-    const rule = definition('message-edit', { type: 'send_message', target, input: original }, {
-      fallbacks: [{ on: { domain: 'agent', error: 'ChiefAbsent' }, action: call('daily') }],
-    })
+    const rule = definition('message-edit', { type: 'send_message', target, input: original })
     const saves: { definition: typeof rule }[] = []
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
       '/api/triggers/save': body => {
@@ -481,9 +562,7 @@ describe('Trigger panel', () => {
   })
 
   it('changes a message rule to a durable Chief Bot without saving Herdr options or stale text', async () => {
-    const rule = definition('change-action', { type: 'send_message', target: { type: 'current_chief' }, input: 'old message' }, {
-      fallbacks: [{ on: { domain: 'agent', error: 'ChiefAbsent' }, action: call('daily') }],
-    })
+    const rule = definition('change-action', { type: 'send_message', target: { type: 'current_chief' }, input: 'old message' })
     const writes: unknown[] = []
     mockReads(() => json({ revision: 'original', items: [item(0, rule)] }), {}, {
       '/api/triggers/validate-action': () => json({ valid: true }),
@@ -514,13 +593,14 @@ describe('Trigger panel', () => {
     expect(writes).toEqual([{ ...rule, action: call('chief', { input: 'Chief Bot input', task_launch: {
       harness: 'pi-durable', model: 'default', thinking: '', prompt: 'TASK FIXED PROMPT',
     } }) }])
-    expect(within(screen.getByRole('region', { name: '主动作' })).getByLabelText('初始输入')).toHaveTextContent('Chief Bot input')
+    expect(within(screen.getByRole('region', { name: '动作' })).getByLabelText('初始输入')).toHaveTextContent('Chief Bot input')
   })
 
   it.each([
     { botId: 'daily', launch: { harness: 'omp', suite: null, skill: 'configured-skill', model: 'default' } },
+    { botId: 'ordinary', launch: { harness: 'pi-durable', model: 'configured-model' } },
     { botId: 'chief', launch: { harness: 'pi-durable', model: 'configured-model' } },
-  ])('AH19 roundtrips launch-only mode for $launch.harness without losing configured message fields', async ({ botId, launch }) => {
+  ])('AH19 roundtrips launch-only mode for $botId without losing configured message fields', async ({ botId, launch }) => {
     const file = { id: 'brief', dock_id: 'materials', path: 'brief.txt' }
     const snapshot = { ...launch, thinking: 'default', prompt: '固定指示' }
     const rule = definition('launch-only', call(botId, { input: '已配置输入', file_inputs: [file], task_launch: snapshot }))
@@ -564,7 +644,7 @@ describe('Trigger panel', () => {
     await user.click(screen.getByRole('button', { name: '保存规则' }))
     await screen.findByText('规则已保存并生效。')
     expect(save).toHaveBeenCalledWith({ revision: 'original', index: 0, definition: { ...rule, action: configured } })
-    expect(within(screen.getByRole('region', { name: '主动作' })).getByText('仅启动')).toBeVisible()
+    expect(within(screen.getByRole('region', { name: '动作' })).getByText('仅启动')).toBeVisible()
     dialog = await open()
     send = await dialog.findByRole('checkbox', { name: '发送初始指示' })
     expect(send).not.toBeChecked()

@@ -129,7 +129,7 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
       const { harness, model, thinking, prompt, sendInitialMessage, ...herdr } = patch
       const common = { model: model ?? value.launch.model, thinking: thinking ?? value.launch.thinking,
         prompt: prompt ?? value.launch.prompt,
-        ...(sendInitialMessage !== undefined && { sendInitialMessage: sendInitialMessage ? undefined : false }) }
+        ...(sendInitialMessage !== undefined && { sendInitialMessage: sendInitialMessage ? undefined : false as const }) }
       const launch = value.launch.harness === 'pi-durable' ? { ...value.launch, ...common }
         : { ...value.launch, ...herdr, ...common, harness: harness === 'pi' || harness === 'omp' ? harness : value.launch.harness }
       return { ...value, launch }

@@ -66,7 +66,6 @@ try {
     build.onLoad({ filter: entryFilter }, () => ({ contents: request.source, loader: "ts" }));
   } });
   // From here import can run user code, even before the default export is called.
-  // The host must stop considering fallbacks without waiting for either to finish.
   await send({ type: "started" });
   // The Bot binding selects this path at runtime.
   const module = await import(entryUrl);

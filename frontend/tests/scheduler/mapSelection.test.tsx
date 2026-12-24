@@ -61,6 +61,51 @@ it('recovers an unfinished Bot catalog when selecting a Map cancels initial load
   expect(screen.getByRole('button', { name: '刷新全部' })).toBeEnabled()
 })
 
+it('offers only Pi and OMP worker Tasks as node Bots and flags a chief binding entered by ID', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  const targets = [
+    { id: 'worker', taskType: 'normal', harness: 'omp' },
+    { id: 'reviewer', taskType: 'normal', harness: 'pi' },
+    { id: 'chief', taskType: 'chief', harness: 'pi-durable' },
+    { id: 'console', taskType: 'normal', harness: 'pi-durable' },
+    { id: 'manager', taskType: 'manager', harness: 'pi-durable' },
+  ]
+  const node = { title: 'Review', bot_id: 'worker', dock: '', input_message: '', blocked_by: [] }
+  vi.stubGlobal('fetch', async (url: string) => {
+    switch (url) {
+      case '/api/scheduler/maps': return response({ files: ['demo.json'] })
+      case '/api/scheduler/maps/demo.json': return response({ ...map('Demo'), nodes: { review: node } })
+      case '/api/scheduler/maps/demo.json/nodes/edit': return response({ id: 'review', content: node, revision: { file: 'demo.json', original: '' } })
+      case '/api/scheduler/bots': return response({ bots: targets.map(({ id }) => ({
+        id, name: id, task_id: id, visible: true, when: '', description: '', input_rule: '', output_rule: '',
+      })) })
+      case '/api/tasks': return response({ tasks: targets.map(task => ({
+        ...task, name: task.id, model: 'default', thinking: 'default', skill: null, prompt: `${task.id} prompt`,
+      })), options: { harnesses: ['pi', 'omp', 'pi-durable'], models: ['default'], skills: [], thinking: {} } })
+      default: throw new Error(`Unexpected request ${url}`)
+    }
+  })
+  render(<SchedulerPanel onConsoleLaunched={vi.fn()} active view="map" onViewChange={vi.fn()} onTask={vi.fn()} onDocks={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'demo.json' }))
+  const graph = await screen.findByRole('group', { name: 'Map 依赖图' })
+  fireEvent.click(within(graph).getByRole('button', { name: 'Review review' }))
+  fireEvent.click(screen.getByRole('button', { name: '修改 node' }))
+  const picker = within(await screen.findByRole('combobox', { name: '选择已有 Bot' }))
+  expect(await picker.findByRole('option', { name: 'worker · worker' })).toBeEnabled()
+  expect(picker.getByRole('option', { name: 'reviewer · reviewer' })).toBeEnabled()
+  expect(picker.queryByRole('option', { name: /chief|console|manager/ })).not.toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Bot ID'), { target: { value: 'chief' } })
+  expect(screen.getByRole('alert')).toHaveTextContent(/chief.*不能用于 Map 节点/)
+  expect(screen.queryByText('chief prompt')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Bot ID')).toBeInvalid()
+  fireEvent.click(screen.getByRole('button', { name: 'JSON 编辑' }))
+  const json = screen.getByLabelText('node 内容 JSON')
+  expect(json).toBeInvalid()
+  fireEvent.change(json, { target: { value: JSON.stringify({ ...node, bot_id: 'reviewer' }) } })
+  expect(json).toBeValid()
+  expect(screen.getByText('reviewer prompt')).toBeVisible()
+})
+
 it('keeps invalid nodes accessible and shows fresh server diagnostics only on request', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   const node = { title: 'Review', bot_id: 'reviewer', dock: '', input_message: 'Review this', inputs: { source: 'design' } }

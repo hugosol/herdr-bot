@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { GroupOptions, useGroupRefresh } from '../../app/entityGroups'
+import { botTaskUse } from '../../controllers/botController'
 import { fetchTasks, type Task } from '../../controllers/taskController'
 import { listMaps, type MapCatalog } from '../../controllers/schedulerController'
 
@@ -45,8 +46,8 @@ export function BotTargetSelect({ content, disabled, onChange }: Props) {
 
   const binding = typeof definition?.task_id === 'string' ? definition.task_id : null
   const selectedTask = tasks.find(task => task.id === binding)
-  const invalidBinding = binding !== null && (!selectedTask || selectedTask.taskType !== 'normal')
-  const invalidLabel = selectedTask ? `${selectedTask.name} · ${binding}（非 normal Task，不可执行）` : `${binding || '空 task_id'}（Task 不存在或不可用）`
+  const invalidBinding = binding !== null && !botTaskUse(selectedTask)
+  const invalidLabel = selectedTask ? `${selectedTask.name} · ${binding}（不能绑定此类型的 Task）` : `${binding || '空 task_id'}（Task 不存在或不可用）`
 
   function changeTarget(field: 'task_id' | 'map_file', value: string) {
     if (!definition || jsonError) return
@@ -73,12 +74,14 @@ export function BotTargetSelect({ content, disabled, onChange }: Props) {
         onChange={event => onChange(JSON.stringify({ ...definition, visible: event.target.checked }, null, 2))} />
       对 chief 可见（visible）
     </label>
-    <p id="bot-visibility-help">关闭后，chief 无法发现或直接委派此 Bot；不影响规划者选用、Map 内部执行、Trigger 或手动调用。</p>
+    <p id="bot-visibility-help">关闭后，chief 无法发现或直接委派此 Bot。此设置不影响 Trigger，也不能让 chief 委派仅供 Trigger 使用的 Bot。</p>
     <label htmlFor="bot-task-binding">Task
-      <select id="bot-task-binding" value={binding === null ? '' : `task:${binding}`} disabled={disabled || loading || error !== null || jsonError !== null} onChange={event => changeTarget('task_id', event.target.value.slice('task:'.length))} aria-describedby="bot-task-binding-help">
+      <select id="bot-task-binding" ref={field => { field?.setCustomValidity(selectedTask && invalidBinding ? invalidLabel : '') }} value={binding === null ? '' : `task:${binding}`} disabled={disabled || loading || error !== null || jsonError !== null} onChange={event => changeTarget('task_id', event.target.value.slice('task:'.length))} aria-describedby="bot-task-binding-help">
         <option value="">未绑定</option>
         {invalidBinding && <option value={`task:${binding}`} disabled>{loading || error ? `${binding || '空 task_id'}（尚未核实）` : invalidLabel}</option>}
-        <GroupOptions items={tasks.filter(task => task.taskType === 'normal')} groupOf={task => task.group}>{task => <option key={task.id} value={`task:${task.id}`}>{task.name} · {task.id}</option>}</GroupOptions>
+        <GroupOptions items={tasks.filter(task => botTaskUse(task))} groupOf={task => task.group}>{task =>
+          <option key={task.id} value={`task:${task.id}`}>{task.name} · {task.id}{botTaskUse(task) === 'trigger-only' ? '（仅 Trigger）' : ''}</option>
+        }</GroupOptions>
       </select>
     </label>
     <label htmlFor="bot-map-binding">Map
@@ -90,13 +93,13 @@ export function BotTargetSelect({ content, disabled, onChange }: Props) {
     </label>
     {scriptBinding && <p>TypeScript 脚本：<code>{scriptBinding}</code></p>}
     <p>脚本绑定请在下方 JSON 中编辑 script，填写 scripts 目录内的相对 .ts 路径。</p>
-    <p id="bot-task-binding-help">仅引用普通（normal）Task、Map 或TypeScript 脚本，不复制配置，三者互斥。可保持未绑定并保存；执行前必须绑定有效目标。选择与下方 JSON 中的 task_id / map_file / script 同步；Map 的 manager Task 由调用节点指定。</p>
+    <p id="bot-task-binding-help">可绑定普通 Task 或 pi-durable chief。绑定 pi-durable Task 的 Bot 仅供 Trigger 发起，不能用于 Map 节点或 chief 委派。manager 由 Map 指定。Task、Map 与脚本三选一，也可暂不绑定。选择会同步到下方 JSON。</p>
     {scriptBinding && <p>脚本仅在 Map 节点执行；接收 input 与命名文件材料，不发起 Agent，固定自动批准且无需关闭会话。</p>}
     {['task_id', 'map_file', 'script'].filter(key => definition?.[key] != null).length > 1 && <p>task_id、map_file 与 script 互斥；冲突绑定不会保存或按优先级执行。</p>}
     {mapError && <p role="status">{mapError} 当前引用和 JSON 草稿未改变。</p>}
     {loading && <p role="status">正在读取 Task 列表…</p>}
     {error && <p role="status">{error} 当前引用和 JSON 草稿未改变。</p>}
     {jsonError && <p>{jsonError}</p>}
-    {!loading && !error && invalidBinding && <p>当前引用无效：{invalidLabel}。不会自动替换；可保留保存，或主动选择其他 Task／未绑定。</p>}
+    {!loading && !error && invalidBinding && <p>当前引用无效：{invalidLabel}。{selectedTask ? '请选择其他 Task 或取消绑定后再保存。' : '不会自动替换；可保留保存，或主动选择其他 Task／未绑定。'}</p>}
   </div>
 }

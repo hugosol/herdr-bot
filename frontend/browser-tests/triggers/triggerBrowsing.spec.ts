@@ -16,12 +16,8 @@ test('browses configured Trigger definitions without changing files or executing
       {
         id: 'review-reminder', enabled: false, condition: { type: 'cron', expression: '15 9 * * 1', time_zone: 'Asia/Shanghai' },
         action: { type: 'call_bot', bot_id: 'review', dock_id: 'review-dock', input, file_inputs: [{ id: 'notes', dock_id: 'source-dock', path: 'docs/notes.md' }] },
-        fallbacks: [
-          { on: { domain: 'map', error: 'HarnessStartRejected' }, action: { type: 'send_message', target: { type: 'agent', agent_id: 'agent-archive' }, input: 'first fallback' } },
-          { on: { domain: 'agent', error: 'ChiefAbsent' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second fallback' } },
-        ],
       },
-      { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' }, fallbacks: [] },
+      { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' } },
     ], null, 2) + '\n'
     const botBytes = JSON.stringify({ id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json' })
     const mapBytes = JSON.stringify({ title: 'Review process', description: '', variables: [{ id: 'document' }],
@@ -63,11 +59,7 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(detail.getByText('文件输入 notes', { exact: true })).toBeVisible()
     await expect(detail.getByText('docs/notes.md', { exact: true })).toBeVisible()
     await expect(detail).toContainText('source-dock')
-    const choices = detail.getByRole('list', { name: '有序降级' }).getByRole('listitem')
-    await expect(choices.nth(0)).toContainText('Agent：agent-archive')
-    await expect(choices.nth(0)).toContainText('first fallback')
-    await expect(choices.nth(1)).toContainText('当前 chief')
-    await expect(choices.nth(1)).toContainText('second fallback')
+    await expect(detail.getByRole('heading', { name: '有序降级' })).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('trigger-desktop-detail.png'), fullPage: true, animations: 'disabled' })
     await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()
     await expect(row).toBeFocused()
@@ -124,6 +116,8 @@ test('creates Trigger rules from an empty list using the shared editor without d
     const id = await panel.getByRole('heading', { level: 2 }).innerText()
     expect(id).toMatch(/^trigger-[0-9-]+$/)
     await expect(panel.getByRole('heading', { level: 2 })).toBeFocused()
+    const name = panel.getByRole('textbox', { name: '规则名称' })
+    await name.fill('  审核提醒  ')
     await page.setViewportSize({ width: 390, height: 844 })
     const launch = panel.getByRole('button', { name: '编辑发起配置' })
     await launch.click()
@@ -161,14 +155,17 @@ test('creates Trigger rules from an empty list using the shared editor without d
     await panel.getByRole('button', { name: '保存规则' }).click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
     const original = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))[0]
-    expect(original).toEqual({ id, enabled: false, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, fallbacks: [],
+    expect(original).toEqual({ id, name: '审核提醒', enabled: false, condition: { type: 'once', at: '2099-12-01T09:00:00Z' },
       action: { type: 'send_message', target: { type: 'agent', agent_id: 'owned-agent' }, input: '  New message\nkeep whitespace  ' } })
-    await expect(panel.getByRole('region', { name: id, exact: true })).toBeVisible()
+    await expect(panel.getByRole('region', { name: '审核提醒', exact: true })).toContainText(id)
     await panel.getByRole('button', { name: '编辑规则', exact: true }).click()
+    await expect(name).toHaveValue('审核提醒')
+    await name.fill('周一审核提醒')
     await panel.getByLabel('消息正文').fill('Edited after creation')
     await panel.getByRole('button', { name: '保存规则' }).click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
-    const edited = { ...original, action: { ...original.action, input: 'Edited after creation' } }
+    await expect(panel.getByRole('heading', { name: '周一审核提醒' })).toBeVisible()
+    const edited = { ...original, name: '周一审核提醒', action: { ...original.action, input: 'Edited after creation' } }
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited])
     await panel.getByRole('button', { name: /返回 Trigger 列表/ }).click()
     await create.click()
@@ -180,10 +177,39 @@ test('creates Trigger rules from an empty list using the shared editor without d
     await panel.getByLabel('消息正文').fill('second rule')
     await panel.getByRole('button', { name: '保存规则' }).click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
-    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, {
-      id: secondId, enabled: false, condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' }, fallbacks: [],
+    const second = {
+      id: secondId, enabled: false, condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' },
       action: { type: 'send_message', target: { type: 'current_chief' }, input: 'second rule' },
-    }])
+    }
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, second])
+    await panel.getByRole('button', { name: /返回 Trigger 列表/ }).click()
+    const renamed = panel.getByRole('button', { name: '周一审核提醒', exact: true })
+    await renamed.click()
+    const remove = panel.getByRole('button', { name: '删除规则' })
+    await expect(remove).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.screenshot({ path: testInfo.outputPath('named-rule-320.png'), fullPage: true, animations: 'disabled' })
+    let confirmation = ''
+    page.once('dialog', dialog => {
+      confirmation = dialog.message()
+      return dialog.dismiss()
+    })
+    await remove.click()
+    expect(confirmation).toContain(edited.name)
+    expect(confirmation).toContain(id)
+    await expect(remove).toBeEnabled()
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, second])
+    page.once('dialog', dialog => dialog.accept())
+    await remove.click()
+    const remaining = panel.getByRole('button', { name: secondId, exact: true })
+    await expect(remaining).toBeVisible()
+    await expect(renamed).toHaveCount(0)
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([second])
+    await remaining.click()
+    page.once('dialog', dialog => dialog.accept())
+    await remove.click()
+    await expect(panel.getByText('没有配置 Trigger。')).toBeVisible()
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([])
     expect(server.herdrCalls()).toEqual([])
   } finally {
     await server.cleanup()
@@ -219,14 +245,8 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     fs.writeFileSync(path.join(mapDirectory, 'diagram.json'), JSON.stringify({ title: 'Diagram', description: '', variables: [], nodes: {} }))
     fs.mkdirSync(path.dirname(triggerFile), { recursive: true })
     const rules = [
-      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', dock_id: 'work', input: 'original input', file_inputs: [] }, fallbacks: [
-        { on: { domain: 'agent', error: 'HarnessStartRejected' }, action: {
-          type: 'call_bot', bot_id: 'first', dock_id: 'work', input: 'backup input', file_inputs: [],
-          task_launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-            prompt: 'independent fallback' },
-        } },
-      ] },
-      { id: 'read-message', enabled: false, condition: { type: 'startup' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'original chief message' }, fallbacks: [] },
+      { id: 'edit-me', enabled: false, condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'first', dock_id: 'work', input: 'original input', file_inputs: [] } },
+      { id: 'read-message', enabled: false, condition: { type: 'startup' }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'original chief message' } },
     ]
     const original = JSON.stringify(rules)
     fs.writeFileSync(triggerFile, original)
@@ -237,9 +257,6 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await panel.getByRole('button', { name: 'edit-me', exact: true }).click()
     const detail = panel.getByRole('region', { name: 'edit-me', exact: true })
-    const fallbacks = detail.getByRole('list', { name: '有序降级' })
-    await expect(fallbacks).toContainText('independent fallback')
-    await expect(fallbacks).not.toContainText('Workspace')
     const edit = detail.getByRole('button', { name: '编辑规则' })
     const launch = detail.getByRole('button', { name: '编辑发起配置' })
     const reload = panel.getByRole('button', { name: '重新加载规则' })
@@ -279,7 +296,7 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await dialog.screenshot({ path: testInfo.outputPath('trigger-launch-dialog.png'), animations: 'disabled' })
     await dialog.getByRole('button', { name: '确认发起配置' }).click()
     await expect(dialog).toBeHidden()
-    await expect(detail.getByRole('region', { name: '主动作' }).getByLabel('Task prompt')).toHaveText('frozen instruction')
+    await expect(detail.getByLabel('Task prompt')).toHaveText('frozen instruction')
     expect(fs.readFileSync(triggerFile, 'utf8')).toBe(original)
 
     await detail.getByLabel('启用规则').check()
@@ -292,18 +309,15 @@ test('AH19 edits and reloads Trigger rules without dispatching them', async ({ p
     await detail.getByLabel('时间（RFC3339）').fill('2099-12-01T09:00:00Z')
     await detail.getByRole('button', { name: '保存规则' }).click()
     await expect(panel.getByText('规则已保存并生效。')).toBeVisible()
-    const primary = detail.getByRole('region', { name: '主动作' })
-    await expect(primary).toContainText('调用 Bot')
-    await expect(primary).toContainText('Second Task')
-    await expect(primary.getByLabel('Task prompt')).toHaveText('frozen instruction')
-    await expect(primary.getByLabel('初始输入')).toHaveText('frozen input')
+    await expect(detail).toContainText('调用 Bot')
+    await expect(detail).toContainText('Second Task')
+    await expect(detail.getByLabel('Task prompt')).toHaveText('frozen instruction')
+    await expect(detail.getByLabel('初始输入')).toHaveText('frozen input')
     await detail.screenshot({ path: testInfo.outputPath('trigger-readonly-snapshot.png'), animations: 'disabled' })
     const saved = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
-    expect(saved[0].action.task_launch).not.toHaveProperty('workspaceTarget')
-    expect(saved[0].fallbacks).toEqual(rules[0].fallbacks)
-    expect(saved[0]).toMatchObject({ enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
-      bot_id: 'second', input: 'frozen input', task_launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null,
-        prompt: 'frozen instruction' },
+    expect(saved[0]).toEqual({ id: 'edit-me', enabled: true, condition: { type: 'once', at: '2099-12-01T09:00:00Z' }, action: {
+      type: 'call_bot', bot_id: 'second', dock_id: 'work', input: 'frozen input', file_inputs: [],
+      task_launch: { harness: 'omp', suite: null, model: 'default', thinking: 'default', skill: null, prompt: 'frozen instruction' },
     } })
 
     await detail.getByRole('button', { name: /返回 Trigger 列表/ }).click()

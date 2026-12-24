@@ -1,0 +1,10 @@
+{
+  "id": "chief-bot",
+  "name": "chief-bot",
+  "visible": false,
+  "when": "",
+  "description": "",
+  "input_rule": "",
+  "output_rule": "",
+  "task_id": "durable-chief-bot"
+}

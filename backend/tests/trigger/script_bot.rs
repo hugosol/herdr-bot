@@ -30,8 +30,8 @@ fn action(bot: &str, dock: &str, input: &str, files: Value) -> Value {
     json!({"type":"call_bot","bot_id":bot,"dock_id":dock,"input":input,"file_inputs":files})
 }
 
-fn rule(id: &str, action: Value, fallbacks: Value) -> Value {
-    json!({"id":id,"enabled":true,"condition":{"type":"startup"},"action":action,"fallbacks":fallbacks})
+fn rule(id: &str, action: Value) -> Value {
+    json!({"id":id,"enabled":true,"condition":{"type":"startup"},"action":action})
 }
 
 fn log(fixture: &Fixture) -> String {
@@ -100,7 +100,7 @@ export default async function(context) {
     fs::write(fixture.path().join("task-default/material.txt"), b"owned-by-other-dock\r\n").unwrap();
     fixture.definitions(json!([rule("export", action("export", "selected", "  原文\r\n\tinput  ", json!([
         {"id":"note","dock_id":"task-default","path":"material.txt"}
-    ])), json!([]))]));
+    ])))]));
     let backend = fixture.start().await;
     let report = fixture.path().join("selected/report.txt");
     let expected = "BOUND-BUN\n  原文\r\n\tinput  \nnote:owned-by-other-dock\r\n".as_bytes();
@@ -113,14 +113,8 @@ export default async function(context) {
     assert!(fixture.host.calls().is_empty(), "{:?}", fixture.host.calls());
 }
 
-fn fallback(domain: &str, error: &str, action: Value) -> Value {
-    json!({"on":{"domain":domain,"error":error},"action":action})
-}
-
-// P11/P23/P24: an executable control proves these invalid rules were
-// rejected, not simply missed. No rule may select a path or unknown error.
 #[tokio::test]
-async fn direct_paths_and_non_whitelisted_script_errors_do_not_register() {
+async fn direct_paths_and_escaped_bindings_cannot_run_scripts() {
     let fixture = fixture().await;
     bind(&fixture, "writer", "writer.ts");
     bind(&fixture, "escaped", "../outside.ts");
@@ -129,41 +123,35 @@ async fn direct_paths_and_non_whitelisted_script_errors_do_not_register() {
     fs::write(fixture.path().join("meta-data/outside.ts"), writer).unwrap();
     let mut direct = action("writer", "selected", "", json!([]));
     direct["script"] = json!("writer.ts");
-    let denied = action("writer", "selected", "", json!([]));
-    let mut rules = vec![
-        rule("direct-path", direct, json!([])),
-        rule("bad-binding-path", action("escaped", "selected", "", json!([])), json!([])),
-        rule("control", action("writer", "disabled", "", json!([])), json!([])),
-    ];
-    for (id, name) in [("deny-unknown", "Unknown"), ("deny-wildcard", "*"), ("deny-exit-code", "37")] {
-        rules.push(rule(id, denied.clone(), json!([fallback("script", name, denied.clone())])));
-    }
-    fixture.definitions(json!(rules));
+    fixture.definitions(json!([
+        rule("direct-path", direct),
+        rule("bad-binding-path", action("escaped", "selected", "", json!([]))),
+        rule("control", action("writer", "disabled", "", json!([]))),
+    ]));
     let _backend = fixture.start().await;
-    assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-succeeded")).await, "{}", log(&fixture));
+    assert!(wait_until(DEADLINE, || {
+        let diagnostic = log(&fixture);
+        diagnostic.contains("outcome=script-succeeded") && diagnostic.contains("outcome=bot-invalid")
+    }).await, "{}", log(&fixture));
     assert_eq!(fs::read(fixture.path().join("disabled/effect.txt")).unwrap(), b"real Bun");
     let diagnostic = log(&fixture);
     assert!(diagnostic.contains("rule=direct-path definition-invalid"), "{diagnostic}");
-    for id in ["deny-unknown", "deny-wildcard", "deny-exit-code"] {
-        assert!(diagnostic.contains(&format!("rule={id} definition-rejected")), "{diagnostic}");
-    }
-    assert!(diagnostic.contains("rule=bad-binding-path condition=startup action=1 bot_id=\"escaped\" outcome=bot-invalid"), "{diagnostic}");
+    assert!(diagnostic.contains("rule=bad-binding-path condition=startup bot_id=\"escaped\" outcome=bot-invalid"), "{diagnostic}");
     assert!(!fixture.path().join("selected/effect.txt").exists());
     assert!(fixture.host.calls().is_empty());
 }
 
 // P24: an owned Bun preload drops only the startup receipt, leaving the real
-// selected script, file write, native exit and fallback logic in the path.
+// selected script, file write, and native exit in the path.
 #[tokio::test]
 async fn lost_bun_start_receipt_is_unknown_even_after_real_partial_effects() {
     let fixture = fixture().await;
     bind(&fixture, "primary", "primary.ts");
-    source(&fixture, "primary.ts", r#"export default async function () {
-        await Bun.write('effect.txt', 'real script ran before a nonzero exit');
+    source(&fixture, "primary.ts", r#"import { appendFileSync } from 'node:fs';
+    export default async function () {
+        appendFileSync('effect.txt', 'real script ran before a nonzero exit');
         process.exit(37);
     }"#);
-    bind(&fixture, "backup", "backup.ts");
-    source(&fixture, "backup.ts", "export default async () => { await Bun.write('unexpected.txt', 'unexpected'); return {status:'success'}; }");
     let dock = fixture.path().join("selected");
     fs::write(dock.join("bunfig.toml"), "preload = ['./lose-start.ts']\n").unwrap();
     fs::write(dock.join("lose-start.ts"), r#"
@@ -176,50 +164,31 @@ process.stdout.write = function (frame, ...args) {
     }
     return write(frame, ...args);
 };"#).unwrap();
-    fixture.definitions(json!([rule("lost", action("primary", "selected", "", json!([])), json!([
-        fallback("script", "BindingRejected", action("backup", "disabled", "", json!([])))
-    ]))]));
+    fixture.definitions(json!([rule("lost", action("primary", "selected", "", json!([])))]));
     let _backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-start-unknown")).await, "{}", log(&fixture));
     assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), b"real script ran before a nonzero exit");
     let diagnostic = log(&fixture);
-    assert!(diagnostic.contains("launch_effect=Unknown fallback_candidate=-") && diagnostic.contains("exit_code=Some(37)"), "{diagnostic}");
-    assert!(!diagnostic.contains("outcome=script-started") && !diagnostic.contains("action=2"), "{diagnostic}");
-    assert!(!fixture.path().join("disabled/unexpected.txt").exists());
+    assert!(diagnostic.contains("launch_effect=Unknown") && diagnostic.contains("exit_code=Some(37)"), "{diagnostic}");
+    assert!(!diagnostic.contains("outcome=script-started"), "{diagnostic}");
     assert!(fixture.host.calls().is_empty());
 }
 
-const WRITE_INPUT: &str = r#"
-export default async function(context) {
-    const [file] = context.inputs;
-    if (context.inputs.length !== 1) throw Error('expected exactly one named file');
-    await Bun.write('report.txt', context.input + '\n' + file.id + ':' + await Bun.file(file.path).text());
-    return {status:'success'};
-}"#;
-
-// P23/P19: the primary points to a missing entry, with a runnable decoy of
-// the same basename elsewhere. The only script effect must be the fallback's
-// independent dock, verbatim input and single differently named material.
 #[tokio::test]
-async fn rejected_binding_falls_back_to_independent_script_input_before_any_primary_code() {
+async fn rejected_binding_does_not_run_a_script_with_the_same_basename() {
     let fixture = fixture().await;
-    bind(&fixture, "primary", "missing/main.ts");
-    source(&fixture, "main.ts", WRITE_INPUT);
-    bind(&fixture, "backup", "backup.ts");
-    source(&fixture, "backup.ts", WRITE_INPUT);
-    fs::write(fixture.path().join("selected/primary.txt"), b"NOT THE BACKUP FILE").unwrap();
-    fs::write(fixture.path().join("task-default/backup.txt"), b"only backup bytes").unwrap();
-    let primary = action("primary", "selected", "MUST NOT BECOME BACKUP INPUT", json!([
-        {"id":"old","dock_id":"selected","path":"primary.txt"}
-    ]));
-    let backup = action("backup", "disabled", "  独立备用\r\n\t  ", json!([
-        {"id":"new","dock_id":"task-default","path":"backup.txt"}
-    ]));
-    fixture.definitions(json!([rule("prestart", primary, json!([fallback("script", "BindingRejected", backup)]))]));
+    bind(&fixture, "missing", "missing/main.ts");
+    source(&fixture, "main.ts", "export default async () => { await Bun.write('report.txt', 'unexpected'); return {status:'success'}; }");
+    fixture.definitions(json!([rule("prestart", action("missing", "selected", "private input", json!([])))]));
     let _backend = fixture.start().await;
-    assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-succeeded")).await, "{}", log(&fixture));
-    assert_eq!(fs::read(fixture.path().join("disabled/report.txt")).unwrap(), "  独立备用\r\n\t  \nnew:only backup bytes".as_bytes());
+    assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-binding-rejected")).await, "{}", log(&fixture));
+    let diagnostic = log(&fixture);
+    let mut records = diagnostic.lines().filter(|line| line.contains("rule=prestart "));
+    let rejected = records.next().unwrap();
+    assert!(records.next().is_none(), "{diagnostic}");
+    assert!(rejected.contains(r#"condition=startup bot_id="missing""#), "{rejected}");
+    assert!(rejected.contains("outcome=script-binding-rejected launch_effect=NotStarted reason=binding-rejected"), "{rejected}");
+    assert!(!rejected.contains("private input"));
     assert!(!fixture.path().join("selected/report.txt").exists());
-    assert!(log(&fixture).lines().any(|line| line.contains("action=1") && line.contains("launch_effect=NotStarted") && line.contains("fallback_candidate=BindingRejected")));
     assert!(fixture.host.calls().is_empty());
 }

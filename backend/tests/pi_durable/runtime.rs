@@ -577,7 +577,7 @@ mod launch {
     }
 
     #[tokio::test]
-    async fn rejects_durable_through_chief_and_trigger() {
+    async fn rejects_durable_through_herdr_launch_and_mismatched_trigger_snapshot() {
         // S1/S2 / P49: configured targets reach each public entry, not an
         // earlier missing-target rejection. Any fallback into Herdr is observable.
         let fixture = Fixture::new();
@@ -630,7 +630,7 @@ mod launch {
                 "prompt":""}
         }}).to_string()).await;
         assert_eq!(trigger.status, 400, "{}", trigger.body);
-        assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
+        assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "task-launch-harness-mismatch");
         assert!(host.calls().is_empty(), "{:?}", host.calls());
         assert!(host.tabs().is_empty());
         assert!(!fixture.durable_root().exists());

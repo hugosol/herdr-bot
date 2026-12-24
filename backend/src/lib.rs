@@ -434,6 +434,7 @@ pub fn try_prepared_app(
         .route("/api/config/mode", get(|| async { controllers::config_controller::mode("normal") }))
         .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/triggers/save", post(controllers::trigger_controller::save))
+        .route("/api/triggers/delete", post(controllers::trigger_controller::delete))
         .route("/api/triggers/reload", post(controllers::trigger_controller::reload))
         .route("/api/triggers/validate-action", post(controllers::trigger_controller::validate_action))
         .route("/api/scheduler/maps", get(controllers::scheduler_controller::list_maps))

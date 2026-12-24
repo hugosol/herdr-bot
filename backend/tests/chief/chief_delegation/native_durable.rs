@@ -191,6 +191,33 @@ async fn saved_node_report_requires_its_own_manager_conversation() {
 }
 
 #[tokio::test]
+async fn trigger_chief_bot_cannot_be_delegated_or_used_as_a_map_node() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let task = Chief::task(f, "Startup chief", "chief", "").await;
+    fs::write(f.config.scheduler.bot_directory.join("startup.json"), json!({
+        "id":"startup", "name":"Startup chief", "task_id":task["id"],
+        "when":"", "description":"", "input_rule":"", "output_rule":""
+    }).to_string()).unwrap();
+    let mut request = args();
+    request["botId"] = "startup".into();
+    let plan = chief.op("delegate-chief", json!({"type":"nativePrepareDelegation","args":request})).await;
+    assert_eq!(plan["error"]["code"], "durable-execution-unsupported", "{plan}");
+
+    fs::create_dir_all(&f.config.scheduler.map_directory).unwrap();
+    fs::write(f.config.scheduler.map_directory.join("root.json"), json!({
+        "title":"Root", "description":"", "variables":[], "nodes":{
+            "work":{"title":"Work", "bot_id":"startup", "input_message":"", "dock":"work-dock", "blocked_by":[]}
+        }
+    }).to_string()).unwrap();
+    let map = chief.op("load-chief-node", json!({"type":"nativeLoadMap","map":"root.json"})).await;
+    assert_eq!(map["error"]["code"], "map-check-failed", "{map}");
+    assert!(map["error"]["issues"].as_array().unwrap().iter().any(|issue|
+        issue["code"] == "node-target-invalid" && issue["taskId"] == task["id"]), "{map}");
+    chief.close().await;
+}
+
+#[tokio::test]
 async fn bot_rejects_ambiguous_task_then_resolves_the_bundled_copy_after_repair() {
     let chief = Chief::start().await;
     let f = &chief.fixture;

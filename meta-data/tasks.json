@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "durable-chief-bot",
-      "name": "durable-chief-bot",
+      "name": "chief-bot",
       "group": "meta-task",
       "harness": "pi-durable",
       "taskType": "chief",
