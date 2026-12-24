@@ -12,7 +12,7 @@ pub(crate) mod messaging;
 pub mod resume;
 pub(crate) mod startup;
 
-use crate::{AppState, tasks, herdr};
+use crate::{AppState, tasks, agent_host};
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -117,13 +117,13 @@ pub(crate) async fn preview_agent(state: &AppState, input: AgentPreviewRequest) 
     })
 }
 
-pub use crate::herdr::HarnessStartOutcome;
+pub use crate::agent_host::HarnessStartOutcome;
 
 /// Only a classified refusal is eligible for fallback. Even a known effect of
 /// `NotStarted` is insufficient when the underlying error is unclassified.
 #[derive(Debug)]
 pub enum AgentLaunchError {
-    HarnessStartRejected(HerdrError),
+    HarnessStartRejected(HostError),
     Unclassified { effect: HarnessStartOutcome, diagnostic: AgentLaunchDiagnostic },
 }
 
@@ -186,7 +186,7 @@ impl AgentLaunchError {
 #[derive(Debug)]
 pub enum AgentLaunchDiagnostic {
     Preparation(AgentPreparationError),
-    Host(HerdrError),
+    Host(HostError),
     Placement { code: &'static str, message: String },
     Binding(AgentBindingFailure),
     Prompt(anyhow::Error),
@@ -350,7 +350,7 @@ async fn prepare_launch(
     }
 
     let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve(&task, input.send_initial_message)).map_err(task_preparation_error)?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+    crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
     if let Err(message) = preset.env.check_entrypoints() {
         return Err(Error::Internal(
             "extension-entrypoint-invalid",
@@ -386,12 +386,12 @@ async fn accept_launch(state: AppState, prepared: PreparedLaunch) -> Result<Acce
     let view = AgentLaunch::starting(launch_id, name, dock.clone(), task.id.clone())
         .observed(started_at, selection.send_initial_message);
     let job = state.agent_launches.insert(view.clone()).await;
-    let herdr = Arc::clone(&state.herdr);
+    let host = Arc::clone(&state.agent_host);
     let prompts = state.prompts.clone();
     let completion = tokio::spawn(async move {
         let send = selection.send_initial_message;
         let result = run_launch(
-            herdr,
+            host,
             Arc::clone(&state.launches),
             prompts,
             &job,
@@ -434,7 +434,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-use crate::herdr::{HerdrClient, HerdrError};
+use crate::agent_host::{HostClient, HostError};
 use crate::tasks::Task;
 
 /// Agent 显示名短编号的长度（小写十六进制字符数）。
@@ -706,8 +706,8 @@ pub(crate) struct AgentLaunchSelection {
 ///
 /// 每次发起都须核验原生身份、接入和输入就绪，不等待模型作答。
 pub(crate) async fn run_launch(
-    herdr: Arc<HerdrClient>,
-    launches: Arc<herdr::launch::Launches>,
+    host: Arc<HostClient>,
+    launches: Arc<agent_host::launch::Launches>,
     prompts: crate::prompts::PromptDictionary,
     job: &Mutex<AgentLaunch>,
     task: &Task,
@@ -725,7 +725,7 @@ pub(crate) async fn run_launch(
         let mut view = job.lock().await;
         (view.name.clone(), Arc::clone(&view.trace().events))
     };
-    use herdr::herdr_host::StartError;
+    use agent_host::host::StartError;
     use startup::{Destination, LaunchSelection, TaskStartFailure};
     let kind = task.harness.label();
     let progress = async |effect| {
@@ -737,9 +737,9 @@ pub(crate) async fn run_launch(
     let AgentLaunchSelection { dock_id, quick_title, send_initial_message, input, skill_args, file_inputs, retro_input, retro } = selection;
     let launch_selection = LaunchSelection {
         events: Some(events),
-        role: if authority.is_some() { herdr::launch::LaunchRole::Chief }
-            else if delegation.is_some() { herdr::launch::LaunchRole::Business }
-            else { herdr::launch::LaunchRole::Standalone },
+        role: if authority.is_some() { agent_host::launch::LaunchRole::Chief }
+            else if delegation.is_some() { agent_host::launch::LaunchRole::Business }
+            else { agent_host::launch::LaunchRole::Standalone },
         dock_id: Some(&dock_id),
         quick_title, send_initial_message, input, skill_args, retro,
         origin: Some(match &delegation {
@@ -747,7 +747,7 @@ pub(crate) async fn run_launch(
             None => history::LaunchOrigin::Task,
         }),
     };
-    let started = match startup::start_task(herdr.agent_host(), &launches,
+    let started = match startup::start_task(host.launcher(), &launches,
         Destination { cwd: Some(dock), title: &name, kind }, &preset, task, launch_selection, progress).await
     {
         Ok(started) => started,
@@ -756,7 +756,7 @@ pub(crate) async fn run_launch(
                 let mut view = job.lock().await;
                 view.trace().host.get_or_insert_with(Instant::now);
                 view.agent_id = error.admitted.map(|(agent_id, _)| agent_id);
-                view.admission_timed_out = matches!(error.kind, TaskStartFailure::Admission(HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)));
+                view.admission_timed_out = matches!(error.kind, TaskStartFailure::Admission(HostError::Timeout(agent_host::launch::ADMISSION_WAIT)));
             }
             let (stage, diagnostic) = match error.kind {
                 TaskStartFailure::Start(StartError::Workspace(error)) => (FailureStage::Workspace, error),
@@ -814,7 +814,7 @@ pub(crate) async fn run_launch(
     }
     if let Err(error) = started.ready().await {
         let reason = match error {
-            HerdrError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
+            HostError::Timeout(_) => "等待原生输入就绪超时。".to_owned(),
             _ => error.message(),
         };
         let message = format!("{reason}初始指示未提交，不会自动重发。请检查终端和 connect-argo 扩展。");
@@ -827,7 +827,7 @@ pub(crate) async fn run_launch(
     if let Some(chief) = authority {
         let _membership = chief.membership.lock().await;
         if chief.qualify(agent_id).is_err() {
-            let error = HerdrError::AgentAdmission { code: "chief-not-current", message: "本次发起已失去当前 chief 角色；未提交初始输入。" };
+            let error = HostError::AgentAdmission { code: "chief-not-current", message: "本次发起已失去当前 chief 角色；未提交初始输入。" };
             return Err(fail(job, FailureStage::Start, error, authority, Started).await);
         }
     }
@@ -910,21 +910,21 @@ pub(crate) async fn run_launch(
 
 /// 记录失败：阶段固定为 `failed`，失败位置、类别与说明保留；已取得的标识不动。
 async fn fail(
-    job: &Mutex<AgentLaunch>, stage: FailureStage, error: HerdrError,
+    job: &Mutex<AgentLaunch>, stage: FailureStage, error: HostError,
     chief: Option<&crate::chief::Authority>, effect: HarnessStartOutcome,
 ) -> AgentLaunchError {
     // Keep the existing chief ledger policy separate from the launch result.
     let definite = matches!(stage,FailureStage::Workspace)
         || (matches!(stage,FailureStage::Tab | FailureStage::Start)
-            && matches!(error, HerdrError::CommandFailed { .. } | HerdrError::HarnessStartRejected { .. }
-                | HerdrError::NotStarted(_)));
+            && matches!(error, HostError::CommandFailed { .. } | HostError::HarnessStartRejected { .. }
+                | HostError::NotStarted(_)));
     record_failure(job, chief, definite, effect, UnconfirmedInput::NotSubmitted, Failure {
         stage,
         code: error.code().to_string(),
         message: stage_message(stage, &error, effect),
     }).await;
     match error {
-        error @ HerdrError::HarnessStartRejected { .. } if effect == HarnessStartOutcome::NotStarted => {
+        error @ HostError::HarnessStartRejected { .. } if effect == HarnessStartOutcome::NotStarted => {
             AgentLaunchError::HarnessStartRejected(error)
         }
         error => AgentLaunchError::unclassified(effect, AgentLaunchDiagnostic::Host(error)),
@@ -953,11 +953,11 @@ async fn record_failure(
 ///
 /// 同一阶段里，“明确被拒绝”和“超时/响应不可理解”是两种不同事实：前者可以说提交失败，
 /// 后者只能说明结果未确认，不能把它表述成确定未发送。已经取得的对象标识不会被撤销。
-fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOutcome) -> String {
+fn stage_message(stage: FailureStage, error: &HostError, effect: HarnessStartOutcome) -> String {
     let base = error.message();
     let outcome_unknown = matches!(
         error,
-        HerdrError::Timeout(_) | HerdrError::Unavailable(_) | HerdrError::UnexpectedResponse { .. }
+        HostError::Timeout(_) | HostError::Unavailable(_) | HostError::UnexpectedResponse { .. }
     );
     match stage {
         FailureStage::Workspace => base,
@@ -971,7 +971,7 @@ fn stage_message(stage: FailureStage, error: &HerdrError, effect: HarnessStartOu
             format!("{base} 无法确认 Tab 是否已经创建；本次没有继续启动 harness。")
         }
         FailureStage::Tab => format!("{base} 新建 Tab 被拒绝；本次没有继续启动 harness。"),
-        FailureStage::Start if matches!(error, HerdrError::Timeout(herdr::launch::ADMISSION_WAIT)) => {
+        FailureStage::Start if matches!(error, HostError::Timeout(agent_host::launch::ADMISSION_WAIT)) => {
             format!("{base} Agent 接入超时，初始指示未提交。请先检查终端和 connect-argo 扩展，避免重复启动。")
         }
         FailureStage::Start => {

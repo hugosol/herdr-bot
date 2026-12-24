@@ -262,7 +262,7 @@ pub struct Effects {
     pub agent_name: Option<String>,
     pub agent_started: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness_start_outcome: Option<crate::herdr::HarnessStartOutcome>,
+    pub harness_start_outcome: Option<crate::agent_host::HarnessStartOutcome>,
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,

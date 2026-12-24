@@ -4,8 +4,8 @@
 use std::{future::{Future, ready}, sync::Arc, time::Instant};
 
 use crate::{
-    herdr::{AgentTarget, HerdrError,
-        herdr_host::{AgentHost, LaunchRequest, LaunchResult, StartError},
+    agent_host::{HostError,
+        host::{AgentHost, LaunchRequest, LaunchResult, StartError},
         launch::{Launch, LaunchRole, Launches}},
     tasks::{Task, catalog::ResolvedPreset},
 };
@@ -56,7 +56,7 @@ pub(crate) struct TaskStartError {
     pub(crate) effect: HarnessStartOutcome,
 }
 
-pub(crate) enum TaskStartFailure { Start(StartError), Admission(HerdrError) }
+pub(crate) enum TaskStartFailure { Start(StartError), Admission(HostError) }
 
 pub(crate) struct StartedTask {
     launch: Launch,
@@ -72,7 +72,7 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
     let connect_argo = preset.env.extensions.iter().find(|extension| extension.is_connect_argo())
         .and_then(|extension| extension.entrypoint.to_str())
         .ok_or_else(|| TaskStartError {
-            kind: TaskStartFailure::Start(StartError::Tab(HerdrError::NotStarted("缺少可用的 connect-argo 固定入口".into()))),
+            kind: TaskStartFailure::Start(StartError::Tab(HostError::NotStarted("缺少可用的 connect-argo 固定入口".into()))),
             admitted: None,
             effect: HarnessStartOutcome::NotStarted,
         })?;
@@ -112,11 +112,11 @@ pub(crate) async fn start_task<F: Future<Output = ()> + Send>(
 impl StartedTask {
     pub(crate) fn agent_id(&self) -> &str { &self.agent_id }
 
-    pub(crate) async fn require_admission(&self) -> Result<(), HerdrError> {
+    pub(crate) async fn require_admission(&self) -> Result<(), HostError> {
         self.launch.require_admission(&self.agent_id).await
     }
 
-    pub(crate) async fn ready(&self) -> Result<(), HerdrError> {
+    pub(crate) async fn ready(&self) -> Result<(), HostError> {
         self.launch.ready(&self.agent_id, self.deadline).await
     }
 
@@ -143,12 +143,12 @@ pub(crate) struct RestoreError {
 
 pub(crate) enum RestoreFailure {
     Start(StartError),
-    Confirm(HerdrError),
-    Focus(HerdrError),
+    Confirm(HostError),
+    Focus(HostError),
 }
 
 pub(crate) struct Restored {
-    pub(crate) target: Option<Arc<dyn AgentTarget>>,
+    pub(crate) focused: bool,
     pub(crate) actual_cwd: String,
     pub(crate) session_id: String,
     pub(crate) session_file: Option<String>,
@@ -176,17 +176,16 @@ pub(crate) async fn restore(
     };
     let effect = start(host, &destination, &args, &launch, &connect_argo_entrypoint).await
         .map_err(|(error, effect)| failed(RestoreFailure::Start(error), effect))?;
-    let native = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
-    let target = launch.target().filter(|target| target.supports_focus());
-    if let Some(target) = &target {
-        if let Err(error) = target.focus().await {
+    let (native, focus) = launch.restored().await.map_err(|error| failed(RestoreFailure::Confirm(error), effect))?;
+    if let Some(instance) = &focus {
+        if let Err(error) = instance.focus().await {
             if let Ok(stamp) = launch.admission_stamp(agent_id) {
                 launch.sessions().warn_host_control(stamp, "会话已恢复，但终端定位失败。请手动切到原生终端继续。").await;
             }
             return Err(failed(RestoreFailure::Focus(error), HarnessStartOutcome::Started));
         }
     }
-    Ok(Restored { target, actual_cwd: native.cwd, session_id: native.session_id, session_file: native.session_file })
+    Ok(Restored { focused: focus.is_some(), actual_cwd: native.cwd, session_id: native.session_id, session_file: native.session_file })
 }
 
 

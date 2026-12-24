@@ -196,9 +196,9 @@ _Avoid_: 分支列表, 对话正文, 当前会话绑定
 Agent 历史中代表一个 Agent 的名称，发起时确定，不随原生会话改名、分支或恢复而改变。没有独立名称和发起名称时，才显示组内首次收录时间最晚的会话名称。
 _Avoid_: 根会话名称, 最近接入会话, 默认恢复会话
 
-**Agent 运行实例**:
-承载原生会话或 conversation 的一次 Harness 进程运行，进程内切换会话不产生新进程，但会改变当前会话及接入生命周期。它不等于持久 Agent 分组；裸连 Agent 的运行实例仍采用其独立的写入占用语义。
-_Avoid_: Agent, 原生会话, 在线状态
+**Agent 运行实例（AgentInstance）**:
+承载原生会话或 conversation 的一次 Harness 进程运行，裸连 Agent 的运行实例沿用独立的写入占用规则。通过 connect-argo 接入时，同一 Agent 可同时有多个运行实例，每个实例同一时刻至多有一个当前原生会话；切换会话会重新接入，也可能改变关联的 Agent，但不改变运行实例。
+_Avoid_: Agent, 原生会话, 会话登记, 在线状态
 
 **Agent 接入资格**:
 一个原生会话当前与 Pi-Argonauts 交互的资格，不等于分组归属或 Agent 持有的业务角色。每个原生会话最多一份有效登记；普通接入可在同一 Agent 下并存，业务接入另受 Agent 级独占约束。离线保留暂停业务操作但保留原作用域的占用。裸连资格由其独立运行管理确认，不表示取得 connect-argo 的业务权限。
@@ -259,8 +259,8 @@ _Avoid_: Herdr Workspace, 历史代码现场
 _Avoid_: omp-bot 主界面, 管理后台, 仪表盘
 
 **Agent 托管方式（Agent Host）**:
-启动和管理 Agent 运行实例的方式，例如 Herdr App 或 Herdr TUI。同一种 Harness 可以采用不同的托管方式，托管方式不决定原生会话的接入资格。
-_Avoid_: Harness, Agent 接入资格, 发起模式
+启动和管理 Agent 运行实例的方式，例如 Direct、Herdr TUI 或 Herdr App。每种托管方式都可以管理多个运行实例，即使各实例使用独立终端。同一种 Harness 可以采用不同的托管方式，托管方式不决定原生会话的接入资格。
+_Avoid_: Harness, 单个终端, Agent 接入资格, 发起模式
 
 **herdr**:
 独立的外部项目，负责托管 Agent 运行实例及其终端；Pi-Argonauts 不重复实现其会话管理。

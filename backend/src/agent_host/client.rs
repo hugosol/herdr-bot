@@ -1,13 +1,13 @@
 use std::sync::Arc;
-use super::herdr_host::AgentHost;
+use super::host::AgentHost;
 
 /// One supervised Worker for the selected TypeScript implementation.
-pub(crate) struct HerdrClient {
+pub(crate) struct HostClient {
     host: Arc<dyn AgentHost>,
     pub(super) tui_status: bool,
 }
 
-impl HerdrClient {
+impl HostClient {
     pub(crate) fn configured(config: &crate::Config) -> anyhow::Result<Self> {
         #[cfg(not(windows))]
         anyhow::bail!("AgentHost requires Windows");
@@ -21,5 +21,5 @@ impl HerdrClient {
         }
     }
 
-    pub(crate) fn agent_host(&self) -> Arc<dyn AgentHost> { self.host.clone() }
+    pub(crate) fn launcher(&self) -> Arc<dyn AgentHost> { self.host.clone() }
 }

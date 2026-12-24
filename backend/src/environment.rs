@@ -150,7 +150,7 @@ impl Report {
             let error = dep.error.as_ref().or(dep.check_error.as_ref());
             if third_party && declaration.check_params.is_some() && error.is_none() {
                 confirmation.get_or_insert_with(|| {
-                    crate::herdr::secure_id().expect("environment confirmation nonce")
+                    crate::agent_host::secure_id().expect("environment confirmation nonce")
                 });
             }
             dependencies.push(DependencyStatus {

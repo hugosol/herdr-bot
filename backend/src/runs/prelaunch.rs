@@ -120,13 +120,13 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let map = preparation.map;
         let dock = preparation.launch_options.dock;
         let task = checked.task;
-        let agent_id = crate::herdr::secure_id()
+        let agent_id = crate::agent_host::secure_id()
             .map_err(|cause| super::error(FailureKind::Failed, "console-trigger-id", &cause.to_string()))?;
         let start = crate::pi_durable::SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings), input };
         drop(operation);
         let receipt = crate::pi_durable::start_map(&state, &agent_id, &title, &task, &dock, start).await;
         let outcome = receipt.map(|_| ()).ok_or(map_launch::Error::Unknown {
-            effect: crate::herdr::HarnessStartOutcome::NotStarted,
+            effect: crate::agent_host::HarnessStartOutcome::NotStarted,
         });
         Ok(RootLaunch { id: agent_id, outcome })
     }).await.map_err(|cause| error(FailureKind::Failed, "run-start-interrupted", &cause.to_string()))?

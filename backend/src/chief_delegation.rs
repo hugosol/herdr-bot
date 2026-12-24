@@ -498,7 +498,7 @@ async fn task_preset(state: &AppState, task_id: &str) -> Result<(Task, ResolvedP
     state.tasks.validate_suite(&task).map_err(Error::Task)?;
     let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(&task,
         ExtensionScope::from(ExecutionRole::Standalone).with_chief_report())).map_err(Error::Task)?;
-    crate::herdr::native_status::select_host(&state.herdr, &mut preset.env);
+    crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
     preset.env.check_entrypoints().map_err(|error| rejected("extension-entrypoint-invalid", error))?;
     Ok((task, preset))
 }
@@ -670,7 +670,7 @@ async fn start_task_job(state: AppState, prepared: Prepared, view: AgentLaunch) 
             prompt: prepared.facts.prompt,
         };
         let _ = agents::run_launch(
-            Arc::clone(&state.herdr),
+            Arc::clone(&state.agent_host),
             Arc::clone(&state.launches),
             state.prompts.clone(),
             &job,

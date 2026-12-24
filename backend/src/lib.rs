@@ -41,7 +41,7 @@ extern crate self as pi_argonauts;
 
 pub mod agents;
 pub(crate) mod controllers;
-pub mod herdr;
+pub mod agent_host;
 mod chief;
 mod chief_delegation;
 mod chief_reports;
@@ -149,12 +149,12 @@ pub struct AppState {
     pub collect_wait: Duration,
     pub workflow_poll_interval_seconds: u32,
     pub runs: Arc<runs::Runs>,
-    pub(crate) herdr: Arc<herdr::HerdrClient>,
+    pub(crate) agent_host: Arc<agent_host::HostClient>,
     /// 已接受创建的进程内生命周期；只供提交创建的页面轮询同一次发起，不是 Agent 列表。
     pub agent_launches: Arc<agents::AgentLaunches>,
     #[cfg(windows)]
     pi_durable: Arc<pi_durable::Runtime>,
-    pub(crate) launches: Arc<herdr::launch::Launches>,
+    pub(crate) launches: Arc<agent_host::launch::Launches>,
     /// 同一历史 Agent 的实例内 Resume 资格；立即拒绝重复请求，不排队，与会话登记独立。
     pub(crate) resume_executions: Arc<resume::ResumeExecutions>,
     pub(crate) resume_default: Option<config::ResumeDefault>,
@@ -191,7 +191,7 @@ impl AppState {
         let auth = self.agent.as_ref().filter(|auth| auth.agent_id == agent_id)
             .ok_or(sessions::SessionEventError::InvalidCredentials)?;
         let membership = self.chief.membership.lock().await;
-        self.sessions.recheck(agent_id, auth.stamp).await?;
+        self.sessions.with_current_instance(agent_id, auth.stamp, |_| ()).await?;
         Ok(membership)
     }
 
@@ -315,7 +315,7 @@ pub fn try_prepared_app(
     sessions: Arc<sessions::SessionsState>,
     prepare: impl FnOnce(&Config) -> anyhow::Result<()>,
 ) -> anyhow::Result<(Router, AppState)> {
-    let herdr = Arc::new(herdr::HerdrClient::configured(config)?);
+    let agent_host = Arc::new(agent_host::HostClient::configured(config)?);
     prepare(config)?;
     let shutdown = shutdown::ShutdownState::new(
         Arc::clone(&sessions),
@@ -350,7 +350,7 @@ pub fn try_prepared_app(
         delegations: Arc::new(chief_delegation::Delegations::new(&config.data_directory)),
         topology,
         chief_reports: Arc::new(chief_reports::Reports::new(&config.data_directory)),
-        launches: Arc::new(herdr::launch::Launches::new(Arc::clone(&sessions))),
+        launches: Arc::new(agent_host::launch::Launches::new(Arc::clone(&sessions))),
         sessions,
         shutdown,
         docks: Arc::new(docks::Docks::new(config.docks.registry_file.clone())),
@@ -371,7 +371,7 @@ pub fn try_prepared_app(
         collect_wait: config.scheduler.collect_wait_seconds.duration(),
         workflow_poll_interval_seconds: config.scheduler.workflow_poll_interval_seconds.get(),
         runs: Arc::new(runs::Runs::default()),
-        herdr,
+        agent_host,
         agent_launches: Arc::new(agents::AgentLaunches::new()),
         #[cfg(windows)]
         pi_durable: Arc::new(pi_durable::Runtime::new(config, database)),

@@ -1,6 +1,6 @@
 /// Herdr 控制失败：每个类别都说明失败发生在哪个控制步骤，不把未知说成确定。
 #[derive(Debug, Clone)]
-pub enum HerdrError {
+pub enum HostError {
     Unsupported(&'static str),
     Workspace(WorkspaceFailure),
     /// CLI 未能生成进程，确认该次命令没有外部效果。
@@ -58,7 +58,7 @@ impl WorkspaceFailure {
     }
 }
 
-impl HerdrError {
+impl HostError {
     /// 机器可读的稳定类别。
     pub fn code(&self) -> &'static str {
         match self {
@@ -110,25 +110,25 @@ impl HerdrError {
 }
 
 pub(crate) enum StartError {
-    Workspace(HerdrError),
-    Tab(HerdrError),
-    Harness(HerdrError),
+    Workspace(HostError),
+    Tab(HostError),
+    Harness(HostError),
 }
 
 pub(crate) enum LaunchVerificationError {
     Ended,
-    Unproven(HerdrError),
-    ReportedIdentity(HerdrError),
+    Unproven(HostError),
+    ReportedIdentity(HostError),
 }
 
-impl From<HerdrError> for LaunchVerificationError {
-    fn from(error: HerdrError) -> Self { Self::Unproven(error) }
+impl From<HostError> for LaunchVerificationError {
+    fn from(error: HostError) -> Self { Self::Unproven(error) }
 }
 
-impl From<LaunchVerificationError> for HerdrError {
+impl From<LaunchVerificationError> for HostError {
     fn from(error: LaunchVerificationError) -> Self {
         match error {
-            LaunchVerificationError::Ended => HerdrError::CommandFailed { command: "verify", message: "启动终端已结束".into() },
+            LaunchVerificationError::Ended => HostError::CommandFailed { command: "verify", message: "启动终端已结束".into() },
             LaunchVerificationError::Unproven(error)
             | LaunchVerificationError::ReportedIdentity(error) => error,
         }

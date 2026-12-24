@@ -679,7 +679,7 @@ async fn start_prepared(state: &AppState, prepared: PreparedLaunch) -> Result<wa
     let runtime = Arc::clone(&state.pi_durable);
     let PreparedLaunch { launch, cwd, source_task_id, launch_options, initial_input, purpose } = prepared;
     let config = launch_config(&runtime, purpose).map_err(StartError::Configuration)?.clone();
-    let id = crate::herdr::secure_id().map_err(|_| StartError::Identity)?;
+    let id = crate::agent_host::secure_id().map_err(|_| StartError::Identity)?;
     let runtime_kind = RuntimeKind::selected(purpose, &config);
     let metadata = Metadata { agent_id: id, conversation_id: 0, anchor_conversation_id: None, launch_run_id: None,
         runtime_kind, cwd, launch, source_task_id, launch_options, purpose, instructions: None };
@@ -1013,7 +1013,7 @@ pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim
         if text.trim().is_empty() || text.len() > MAX_INPUT {
             return Err(MessageError::NativeRejected("invalid-console-input"));
         }
-        let request_id = crate::herdr::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
+        let request_id = crate::agent_host::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
         if let Some(claim_id) = claim_id {
             let _membership = state.chief.membership.lock().await;
             state.chief.authorize(agent_id, |current| {
@@ -1327,7 +1327,7 @@ fn not_found() -> Response {
 impl Agent {
     fn new(metadata: history::StoredAgent, resume_conversation: Option<u64>, chief: Arc<crate::chief::Authority>) -> io::Result<Arc<Self>> {
         let Metadata { agent_id: id, conversation_id, launch_run_id, launch, cwd, source_task_id, launch_options, purpose, runtime_kind, instructions, .. } = metadata;
-        let run_id = crate::herdr::secure_id()?;
+        let run_id = crate::agent_host::secure_id()?;
         let initial = View {
             agent_id: id.clone(), run_id: run_id.clone(), conversation_id: resume_conversation.map(|_| conversation_id),
             focused_conversation_id: resume_conversation.map(|_| conversation_id),

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 
 use super::{LaunchProof, LaunchVerificationError, StartError};
-use crate::herdr::{NativeSession, launch::{Bootstrap, reported_native_session}};
+use crate::agent_host::{NativeSession, launch::{Bootstrap, reported_native_session}};
 
 /// The agent process effect, separate from placement or readiness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -36,7 +36,7 @@ pub(crate) struct OwnerEvidence<'a> {
 }
 
 impl OwnerEvidence<'_> {
-    pub(in crate::herdr) async fn reported_identity(self) -> Result<NativeSession, LaunchVerificationError> {
+    pub(in crate::agent_host) async fn reported_identity(self) -> Result<NativeSession, LaunchVerificationError> {
         reported_native_session(self.kind, self.cwd, self.id, self.file).await.map_err(LaunchVerificationError::ReportedIdentity)
     }
 }

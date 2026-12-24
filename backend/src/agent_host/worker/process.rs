@@ -9,7 +9,7 @@ use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::{
     WaitForSingleObject,
 }};
 use crate::{
-    herdr::{HerdrError, NativeSession, herdr_host::{LaunchProof, LaunchVerificationError, OwnerEvidence},
+    agent_host::{HostError, NativeSession, host::{LaunchProof, LaunchVerificationError, OwnerEvidence},
         launch::{Bootstrap, CONNECT_ARGO_ENTRYPOINT_ENV, LAUNCH_ID_ENV}},
     windows_owned_runtime::{push_arg, wide_z},
 };
@@ -174,7 +174,7 @@ impl LaunchProof for Process {
         Box::pin(async move {
             if owner.pid != self.pid || self.bound_child().is_some() {
                 if owner.kind != "omp" || self.supervised_child(owner.pid).is_none() {
-                    return Err(HerdrError::NativeSessionMismatch.into());
+                    return Err(HostError::NativeSessionMismatch.into());
                 }
             }
             if self.live_pid().is_none() {

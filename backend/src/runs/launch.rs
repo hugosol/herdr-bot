@@ -208,7 +208,7 @@ async fn selection(state: &AppState, submitted: &Selection) -> Result<(String, R
 
 async fn preview(state: &AppState, submitted: Selection) -> Result<Preview, RunError> {
     let (map, options, checked) = selection(state, &submitted).await?;
-    let preview_id = crate::herdr::secure_id().map_err(journal_error)?;
+    let preview_id = crate::agent_host::secure_id().map_err(journal_error)?;
     let expires_at = now() + PREVIEW_MS;
     let title = checked.run.naming.manager_title();
     let message = serde_json::to_string_pretty(&checked.display(&options, &map)).expect("serializable preview");

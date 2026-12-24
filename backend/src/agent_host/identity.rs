@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::HerdrError;
+use super::HostError;
 
 pub(super) const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -21,7 +21,7 @@ pub struct NativeSession {
     pub(crate) startup_identity_path: Option<String>,
 }
 
-pub(crate) async fn read_existing_native(path: &str, kind: &str) -> Result<Option<NativeSession>, HerdrError> {
+pub(crate) async fn read_existing_native(path: &str, kind: &str) -> Result<Option<NativeSession>, HostError> {
     Ok(match read_native_file(path, kind).await? {
         NativeHeader::Present(native) => Some(native),
         NativeHeader::Missing(_) => None,
@@ -75,7 +75,7 @@ pub(super) async fn omp_continues(selected_id: &str, selected_file: Option<&str>
     }).await.is_ok_and(|result| result.is_some())
 }
 
-async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HerdrError> {
+async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HostError> {
     let path = PathBuf::from(path);
     if !path.is_absolute() { return Err(native_error("native reference path is not absolute")); }
     let allow_title = kind == "omp";
@@ -84,14 +84,14 @@ async fn read_native_file(path: &str, kind: &str) -> Result<NativeHeader, HerdrE
         .map_err(|error| native_error(&format!("native identity reader failed: {error}")))?
 }
 
-pub(super) fn native_error(detail: &str) -> HerdrError {
-    HerdrError::UnexpectedResponse { command: "agent get native identity", detail: detail.to_owned() }
+pub(super) fn native_error(detail: &str) -> HostError {
+    HostError::UnexpectedResponse { command: "agent get native identity", detail: detail.to_owned() }
 }
 
 /// Read only the metadata prefix of this exact file. OMP reserves a title line
 /// before the session header; Pi starts with the session header. Neither agent
 /// is inferred from the JSON shape, and conversation entries are never imported.
-pub(super) fn native_header_or_pending(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant, pending: Option<NativeSession>) -> Result<NativeSession, HerdrError> {
+pub(super) fn native_header_or_pending(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant, pending: Option<NativeSession>) -> Result<NativeSession, HostError> {
     read_native_header(path, allow_title_metadata, deadline)?.require(pending)
 }
 
@@ -101,7 +101,7 @@ enum NativeHeader {
 }
 
 impl NativeHeader {
-    fn require(self, pending: Option<NativeSession>) -> Result<NativeSession, HerdrError> {
+    fn require(self, pending: Option<NativeSession>) -> Result<NativeSession, HostError> {
         match self {
             Self::Present(native) => Ok(native),
             Self::Missing(error) => pending.ok_or_else(|| native_error(&format!("native header unavailable: {error}"))),
@@ -109,11 +109,11 @@ impl NativeHeader {
     }
 }
 
-fn read_native_header(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant) -> Result<NativeHeader, HerdrError> {
+fn read_native_header(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant) -> Result<NativeHeader, HostError> {
     read_native_metadata(path, allow_title_metadata, deadline).map(|(header, _)| header)
 }
 
-fn read_native_metadata(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant) -> Result<(NativeHeader, Option<String>), HerdrError> {
+fn read_native_metadata(path: PathBuf, allow_title_metadata: bool, deadline: tokio::time::Instant) -> Result<(NativeHeader, Option<String>), HostError> {
     use std::io::Read;
     if tokio::time::Instant::now() >= deadline {
         return Err(native_error("native identity acquisition deadline expired"));

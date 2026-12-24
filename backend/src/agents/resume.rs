@@ -2,7 +2,7 @@
 use super::{Error, history::{HistorySelection, LaunchOptions, LaunchOrigin, RecordSelector}, startup::RestoreEnvironment};
 use serde_json::Value;
 use serde_json::json;
-use crate::{AppState, herdr::HerdrError, tasks::{Task, TaskError}};
+use crate::{AppState, agent_host::HostError, tasks::{Task, TaskError}};
 use std::{borrow::Cow, path::Path, sync::{Arc, Mutex}};
 
 type SourceTask = Option<Result<Task, TaskError>>;
@@ -144,14 +144,14 @@ pub(crate) async fn post_resume(state: AppState, request: RecordSelector) -> Res
 enum SavedFileError<'a> {
     Missing(&'a str),
     Mismatch,
-    Unreadable(HerdrError),
+    Unreadable(HostError),
 }
 
 async fn verified_saved_file<'a>(selected: &'a HistorySelection, kind: &str) -> Result<Option<(&'a str, String)>, SavedFileError<'a>> {
     let Some(file) = selected.session_file.as_deref().or(selected.startup_identity_path.as_deref())
         .or_else(|| std::path::Path::new(&selected.session_id).is_absolute().then_some(selected.session_id.as_str()))
         else { return Ok(None); };
-    match crate::herdr::read_existing_native(file, kind).await {
+    match crate::agent_host::read_existing_native(file, kind).await {
         Ok(Some(native)) if native.session_id == selected.session_id => Ok(Some((file, native.cwd))),
         Ok(Some(_)) => Err(SavedFileError::Mismatch),
         Ok(None) => Err(SavedFileError::Missing(file)),
@@ -260,7 +260,7 @@ async fn recovery_directory<'a>(state: &'a AppState, selected: &'a HistorySelect
 }
 
 async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'static str, environment: EnvironmentPlan, settings: degradation::Feedback) -> Result<Value, Error> {
-    use crate::herdr::herdr_host::StartError;
+    use crate::agent_host::host::StartError;
     use super::startup::{self, Destination, RestoreError, RestoreFailure};
     let mut feedback = degradation::Feedback::default();
     let id = selected.session_id.as_str();
@@ -307,7 +307,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     let name = &selected.display_title;
     let restores_chief = environment.chief;
     if restores_chief { state.chief.restoring_effect(&selected.agent_id, false).map_err(Error::Chief)?; }
-    let restored_agent = match startup::restore(state.herdr.agent_host(), &state.launches,
+    let restored_agent = match startup::restore(state.agent_host.launcher(), &state.launches,
         Destination { cwd: Some(cwd), title: name, kind }, &selected.agent_id, id, load, environment).await
     {
         Ok(restored_agent) => restored_agent,
@@ -321,7 +321,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
                 RestoreFailure::Focus(error) => ("focus", error),
             };
             let uncertain = effect == super::HarnessStartOutcome::Unknown
-                || matches!(error, HerdrError::Timeout(_)) && stage != "focus"
+                || matches!(error, HostError::Timeout(_)) && stage != "focus"
                 || stage == "start" && effect == super::HarnessStartOutcome::Started;
             if uncertain {
                 return feedback.unconfirmed(stage, &error);
@@ -335,7 +335,7 @@ async fn restore_history(state: &AppState, selected: &HistorySelection, kind: &'
     feedback.start = Some(super::HarnessStartOutcome::Started);
     let actual_cwd = &restored_agent.actual_cwd;
     let message = feedback.restored_message(actual_cwd, fallback);
-    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_agent.target.is_some() { "focused" } else { "confirmed" },"matchCount":0,"actualCwd":actual_cwd,
+    Ok(feedback.response(json!({"outcome":"restored","stage":if restored_agent.focused { "focused" } else { "confirmed" },"matchCount":0,"actualCwd":actual_cwd,
         "agentId":selected.agent_id,"sessionId":restored_agent.session_id,"sessionFile":restored_agent.session_file,
         "requestedSessionId":id,"message":message})))
 }
@@ -483,14 +483,14 @@ mod degradation {
                 (suite, ExecutionRole::from(task.task_type))
             };
             let scope = associated_scope.unwrap_or_else(|| role.into());
-            let env = self.environment(&catalog, harness, scope, &state.herdr);
+            let env = self.environment(&catalog, harness, scope, &state.agent_host);
             Ok(PlannedEnvironment {
                 selected: Some(SelectedEnvironment { harness, suite, env }),
                 chief: false, connect_argo_entrypoint: entrypoint.to_owned(),
             })
         }
 
-        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, harness: Harness, scope: ExtensionScope, herdr: &crate::herdr::HerdrClient) -> crate::tasks::catalog::ResolvedEnvConfig {
+        fn environment(&mut self, catalog: &crate::tasks::catalog::Catalog, harness: Harness, scope: ExtensionScope, host: &crate::agent_host::HostClient) -> crate::tasks::catalog::ResolvedEnvConfig {
             use crate::tasks::catalog::{ExtensionKind, ResolvedEnvConfig};
             for id in scope.required_ids(harness) {
                 if !catalog.extensions.iter().any(|extension| extension.id == id) {
@@ -503,7 +503,7 @@ mod degradation {
                     .filter(|extension| extension.applies_to(harness, scope) && extension.kind == ExtensionKind::Fixed)
                     .cloned().collect(),
             };
-            crate::herdr::native_status::select_host(herdr, &mut env);
+            crate::agent_host::native_status::select_host(host, &mut env);
             env.extensions.retain_mut(|extension| extension.is_connect_argo() || match extension.check_entrypoint() {
                 Ok(()) => true,
                 Err(reason) => {
@@ -570,9 +570,9 @@ mod degradation {
             value
         }
 
-        pub(super) fn unconfirmed(&self, stage: &str, error: &HerdrError) -> Result<Value, Error> {
+        pub(super) fn unconfirmed(&self, stage: &str, error: &HostError) -> Result<Value, Error> {
             Err(Error::ResumeFailure(self.response(json!({"outcome":"unconfirmed","stage":stage,"code":"restore-unconfirmed",
-                "admissionTimedOut":matches!(error, HerdrError::Timeout(crate::herdr::launch::ADMISSION_WAIT)),
+                "admissionTimedOut":matches!(error, HostError::Timeout(crate::agent_host::launch::ADMISSION_WAIT)),
                 "detail":error.message(),"message":UNCONFIRMED,
                 "progress":{"startSubmitted":self.start != Some(crate::agents::HarnessStartOutcome::NotStarted),"conversationConfirmed":false,"focused":false},
             }))))

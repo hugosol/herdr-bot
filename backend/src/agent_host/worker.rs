@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::Mutex;
 use crate::{Config, config::{AgentHostConfig, NodeStartupError}, node::resolve_node, windows_owned_runtime::WindowsOwnedRuntime};
 use super::{
-    HerdrError, NativeSession, herdr_host::{AgentHost, HarnessStartOutcome, AgentTarget, LaunchProof,
+    HostError, NativeSession, host::{AgentHost, HarnessStartOutcome, AgentTarget, LaunchProof,
         LaunchRequest, LaunchResult, LaunchVerificationError, OwnerEvidence, StartError},
     launch::{CONNECT_ARGO_ENTRYPOINT_ENV, LAUNCH_ID_ENV},
 };
@@ -146,30 +146,30 @@ impl Worker {
         Ok(Self { settings, state: Mutex::new(Supervisor { remaining: REBUILD_LIMIT, current }) })
     }
 
-    async fn request(&self, bytes: Vec<u8>, owner: Option<&Target>, bindings: Option<Bindings>) -> Result<String, HerdrError> {
+    async fn request(&self, bytes: Vec<u8>, owner: Option<&Target>, bindings: Option<Bindings>) -> Result<String, HostError> {
         let mut state = self.state.lock().await;
         let generation = match state.current.take().filter(Generation::alive) {
             Some(current) => current,
             None if state.remaining == 0 => {
                 eprintln!("{EXHAUSTED}");
-                return Err(HerdrError::NotStarted(EXHAUSTED.into()));
+                return Err(HostError::NotStarted(EXHAUSTED.into()));
             }
             None => {
                 state.remaining -= 1;
                 let settings = self.settings.clone();
                 tokio::task::spawn_blocking(move || settings.spawn()).await.ok().and_then(Result::ok)
-                    .ok_or_else(|| HerdrError::NotStarted(if state.remaining == 0 { EXHAUSTED.into() }
+                    .ok_or_else(|| HostError::NotStarted(if state.remaining == 0 { EXHAUSTED.into() }
                         else { format!("AgentHost Worker 重建失败，剩余 {} 次", state.remaining) }))?
             }
         };
         // Never rely on liveness observed before queuing or rebuilding.
         if owner.is_some_and(|target| target.revoked.load(Ordering::Acquire) || target.proof.live_pid().is_none()) {
             state.current = Some(generation);
-            return Err(HerdrError::NativeSessionMismatch);
+            return Err(HostError::NativeSessionMismatch);
         }
         // Serialize writes, not host operations. Each binding and final reply
         // is routed to the caller that issued this generation-local ID.
-        let interrupted = || HerdrError::Unavailable("AgentHost Worker 回执中断".into());
+        let interrupted = || HostError::Unavailable("AgentHost Worker 回执中断".into());
         let Generation { mut input, next_id: id, session } = generation;
         let (reply, rx) = tokio::sync::oneshot::channel();
         session.lock().unwrap().as_mut().ok_or_else(interrupted)?.pending.insert(id, Pending { bindings, reply });
@@ -276,7 +276,7 @@ impl Proof {
             let pid = owner.pid;
             let child = process::Process::pin(pid, self.issued).ok_or(LaunchVerificationError::Ended)?;
             if !tokio::task::spawn_blocking(move || super::launch::process_is_descendant(root, pid)).await.unwrap_or(false) {
-                return Err(HerdrError::NativeSessionMismatch.into());
+                return Err(HostError::NativeSessionMismatch.into());
             }
             return self.descendant.get_or_init(|| child).verify(owner).await;
         }
@@ -292,27 +292,27 @@ impl Proof {
 impl Target {
     fn new(proof: Proof) -> Self { Self { proof: Arc::new(proof), revoked: AtomicBool::new(false) } }
 
-    async fn control(&self, operation: &'static str) -> Result<(), HerdrError> {
+    async fn control(&self, operation: &'static str) -> Result<(), HostError> {
         #[derive(serde::Serialize)]
         struct Command<'a> { operation: &'static str, target: &'a serde_json::Value, pid: u32 }
-        let pid = self.proof.live_pid().ok_or(HerdrError::NativeSessionMismatch)?;
+        let pid = self.proof.live_pid().ok_or(HostError::NativeSessionMismatch)?;
         let controls = self.proof.data.as_ref().unwrap();
         if !(if operation == "focus" { controls.focus } else { controls.close }) {
-            return Err(HerdrError::Unsupported(operation));
+            return Err(HostError::Unsupported(operation));
         }
         let bytes = serde_json::to_vec(&Command { operation, target: &controls.data, pid }).expect("stored JSON target");
         let line = tokio::time::timeout(Duration::from_secs(30), self.proof.worker.request(bytes, Some(self), None))
-            .await.map_err(|_| HerdrError::Timeout(operation))??;
+            .await.map_err(|_| HostError::Timeout(operation))??;
         match line.as_str() {
             "ok" if operation == "close" => {
                 let agent = self.proof.descendant.get().or(self.proof.process.as_ref()).unwrap();
                 if agent.exited().await { Ok(()) }
-                else { Err(HerdrError::Unavailable("AgentHost 已回执关闭，但未确认目标进程退出".into())) }
+                else { Err(HostError::Unavailable("AgentHost 已回执关闭，但未确认目标进程退出".into())) }
             }
             "ok" => Ok(()),
-            "unsupported" => Err(HerdrError::Unsupported(operation)),
-            "refused" => Err(HerdrError::CommandFailed { command: operation, message: "AgentHost 拒绝操作此目标".into() }),
-            _ => Err(HerdrError::Unavailable(format!("AgentHost {operation} 回执不确定"))),
+            "unsupported" => Err(HostError::Unsupported(operation)),
+            "refused" => Err(HostError::CommandFailed { command: operation, message: "AgentHost 拒绝操作此目标".into() }),
+            _ => Err(HostError::Unavailable(format!("AgentHost {operation} 回执不确定"))),
         }
     }
 }
@@ -324,15 +324,15 @@ impl AgentTarget for Target {
     fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> {
         Some(Arc::new(Self { proof: self.proof.clone(), revoked: AtomicBool::new(false) }))
     }
-    fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>> { Box::pin(self.control("focus")) }
-    fn close(&self) -> BoxFuture<'_, Result<(), HerdrError>> { Box::pin(self.control("close")) }
+    fn focus(&self) -> BoxFuture<'_, Result<(), HostError>> { Box::pin(self.control("focus")) }
+    fn close(&self) -> BoxFuture<'_, Result<(), HostError>> { Box::pin(self.control("close")) }
 }
 
 impl AgentHost for Worker {
     fn launch<'a>(self: Arc<Self>, request: LaunchRequest<'a>) -> BoxFuture<'a, LaunchResult> {
         Box::pin(async move {
             if let Some(message) = &self.settings.host_entry_error {
-                return Err((StartError::Harness(HerdrError::NotStarted(message.clone())), HarnessStartOutcome::NotStarted));
+                return Err((StartError::Harness(HostError::NotStarted(message.clone())), HarnessStartOutcome::NotStarted));
             }
             let bootstrap = request.bootstrap;
             let mut payload = serde_json::json!({
@@ -344,7 +344,7 @@ impl AgentHost for Worker {
             });
             let entry = |key| self.settings.roots.environment_entry(key)
                 .map(|path| path.filter(|p| p.is_absolute()))
-                .map_err(|error| (StartError::Harness(HerdrError::NotStarted(error.to_string())), HarnessStartOutcome::NotStarted));
+                .map_err(|error| (StartError::Harness(HostError::NotStarted(error.to_string())), HarnessStartOutcome::NotStarted));
             let omp = request.kind == "omp";
             if let Some(path) = entry(if omp { "core.omp" } else { "core.pi" })? {
                 payload["harnessPath"] = serde_json::json!(path);
@@ -380,7 +380,7 @@ impl AgentHost for Worker {
                     }
                 }
             });
-            if let Ok(Err(error @ HerdrError::NotStarted(_))) = reply {
+            if let Ok(Err(error @ HostError::NotStarted(_))) = reply {
                 return Err((StartError::Harness(error), HarnessStartOutcome::NotStarted));
             }
             let line = reply.as_ref().ok().and_then(|line| line.as_deref().ok());
@@ -389,7 +389,7 @@ impl AgentHost for Worker {
                 struct Plan { terminal: process::Terminal }
                 let process = if let Some(plan) = line.and_then(|text| serde_json::from_str::<Plan>(text).ok()) {
                     Some(plan.terminal.start(request.args, request.cwd, request.title, request.bootstrap).map_err(|error| (
-                        StartError::Harness(HerdrError::NotStarted(format!("无法启动独立终端：{error}"))),
+                        StartError::Harness(HostError::NotStarted(format!("无法启动独立终端：{error}"))),
                         HarnessStartOutcome::NotStarted,
                     ))?)
                 } else { None };
@@ -400,13 +400,13 @@ impl AgentHost for Worker {
                 }
                 if started { return Ok(HarnessStartOutcome::Started); }
             } else if !pinned && line == Some("started") {
-                return Err((StartError::Harness(HerdrError::Unavailable("无法确认 AgentHost 启动的进程".into())),
+                return Err((StartError::Harness(HostError::Unavailable("无法确认 AgentHost 启动的进程".into())),
                     HarnessStartOutcome::Started));
             }
             if let Some(payload) = line.and_then(|reply| reply.strip_prefix("workspace:"))
                 && let Ok(failure) = serde_json::from_str(payload)
             {
-                return Err((StartError::Workspace(HerdrError::Workspace(failure)), HarnessStartOutcome::NotStarted));
+                return Err((StartError::Workspace(HostError::Workspace(failure)), HarnessStartOutcome::NotStarted));
             }
             match line {
                 Some("started") => Ok(HarnessStartOutcome::Started),
@@ -416,12 +416,12 @@ impl AgentHost for Worker {
                         "unavailable" => "AgentHost 展示位置不可用",
                         _ => "AgentHost 无法确认本机展示位置",
                     };
-                    Err((StartError::Tab(HerdrError::NotStarted(message.into())), HarnessStartOutcome::NotStarted))
+                    Err((StartError::Tab(HostError::NotStarted(message.into())), HarnessStartOutcome::NotStarted))
                 }
-                Some("not_started") => Err((StartError::Harness(HerdrError::HarnessStartRejected {
+                Some("not_started") => Err((StartError::Harness(HostError::HarnessStartRejected {
                     message: "AgentHost 拒绝启动".into(),
                 }), HarnessStartOutcome::NotStarted)),
-                _ => Err((StartError::Harness(HerdrError::Unavailable("AgentHost 启动回执不确定".into())), HarnessStartOutcome::Unknown)),
+                _ => Err((StartError::Harness(HostError::Unavailable("AgentHost 启动回执不确定".into())), HarnessStartOutcome::Unknown)),
             }
         })
     }

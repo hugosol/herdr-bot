@@ -230,7 +230,7 @@ fn transcript(executable: &Path, cli: &Path, storage: &Path, agent: &StoredAgent
 fn read_transcript(reader: &mut WindowsOwnedRuntime, storage: &Path, agent: &StoredAgent, conversation_id: u64) -> Result<(Vec<Message>, Vec<ToolSummary>), Failure> {
     let mut stderr = reader.stderr.take().unwrap();
     tokio::task::spawn_blocking(move || io::copy(&mut stderr, &mut io::sink()));
-    let run_id = crate::herdr::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
+    let run_id = crate::agent_host::secure_id().map_err(|_| FailureCode::ObservationFailed.failure())?;
     let mut stdin = reader.stdin.take().unwrap();
     let mut init = serde_json::json!({"agentId":agent.agent_id, "runId":run_id,
         "database":storage.join(DATABASE), "conversationId":agent.anchor_conversation_id.unwrap_or(agent.conversation_id)});

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use super::NativeSession;
 
-pub use error::HerdrError;
+pub use error::HostError;
 pub(crate) use error::{LaunchVerificationError, StartError};
 pub use types::HarnessStartOutcome;
 pub(crate) use types::{LaunchRequest, LaunchResult, OwnerEvidence};
@@ -35,6 +35,6 @@ pub(crate) trait AgentTarget: LaunchProof {
     fn revoke_pending(&self) {}
     fn for_next_admission(self: Arc<Self>) -> Option<Arc<dyn AgentTarget>> { self.target() }
 
-    fn focus(&self) -> BoxFuture<'_, Result<(), HerdrError>>;
-    fn close(&self) -> BoxFuture<'_, Result<(), HerdrError>>;
+    fn focus(&self) -> BoxFuture<'_, Result<(), HostError>>;
+    fn close(&self) -> BoxFuture<'_, Result<(), HostError>>;
 }

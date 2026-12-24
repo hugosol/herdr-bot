@@ -6,14 +6,16 @@ use std::{fs::File, io::Read};
 mod client;
 #[cfg(windows)]
 mod worker;
-pub(crate) mod herdr_host;
+pub(crate) mod host;
 mod identity;
+mod instance;
 pub(crate) mod launch;
 pub(crate) mod native_status;
 
-pub(crate) use client::HerdrClient;
-pub use herdr_host::{HarnessStartOutcome, HerdrError};
-pub(crate) use herdr_host::{AgentTarget, LaunchVerificationError, OwnerEvidence};
+pub(crate) use client::HostClient;
+pub(crate) use instance::AgentInstance;
+pub use host::{HarnessStartOutcome, HostError};
+pub(crate) use host::{AgentTarget, LaunchVerificationError, OwnerEvidence};
 pub use identity::NativeSession;
 pub(crate) use identity::read_existing_native;
 
