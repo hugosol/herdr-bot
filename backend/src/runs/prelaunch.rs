@@ -115,8 +115,8 @@ pub(super) async fn start_trigger(state: &AppState, preparation: Preparation) ->
         let operation = lock.lock().await;
         let checked = check_current(&state, &preparation).await
             .map_err(|failure| RunError::PreparedRejected { id, failure })?;
+        let title = checked.manager_title(&crate::agents::new_agent_no());
         let launch::Checked { config, input, .. } = checked;
-        let title = checked.run.naming.manager_title();
         let map = preparation.map;
         let dock = preparation.launch_options.dock;
         let task = checked.task;

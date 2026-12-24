@@ -105,7 +105,10 @@ pub(crate) async fn preview_agent(state: &AppState, input: AgentPreviewRequest) 
         return Err(Error::Task(error, ""));
     }
     let agent_no = new_agent_no();
-    let name = render_agent_name(&task.name, &input.dock, &agent_no, None);
+    let name = match task.harness {
+        tasks::Harness::PiDurable => console_task_name(task.task_type, &agent_no)?,
+        tasks::Harness::Pi | tasks::Harness::Omp => render_agent_name(&task.name, &input.dock, &agent_no, None),
+    };
     Ok(AgentPreviewResponse {
         agent_no,
         name,
@@ -649,6 +652,14 @@ pub(crate) fn normalize_quick_title(input: Option<String>) -> Result<Option<Stri
         return Err(Error::Invalid("invalid-quick-title", "快捷标题必须是单行文本。".into()));
     }
     Ok(Some(if trimmed.len() == title.len() { title } else { trimmed.to_owned() }))
+}
+
+pub(crate) fn console_task_name(task_type: tasks::TaskType, suffix: &str) -> Result<String, Error> {
+    match task_type {
+        tasks::TaskType::Normal => Ok(format!("Agent · {suffix}")),
+        tasks::TaskType::Chief => Ok(format!("Chief · {suffix}")),
+        tasks::TaskType::Manager => Err(Error::Invalid("console-manager-map-required", "manager 必须通过 Map 发起。".into())),
+    }
 }
 
 /// 使用 Dock ID 末段而非本机目录；快捷标题只替代编号，不参与初始输入。

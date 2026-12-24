@@ -170,7 +170,7 @@
 .dock-preview output { color: var(--nier-resource); font: 14px/1.55 var(--nier-code-font); overflow-wrap: anywhere; }
 @media (max-width: 460px) {
   .docks--register .dock-dialog__actions:has(> :nth-child(3)) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dock-dialog__actions > :nth-child(3) { grid-column: 1 / -1; }
+  .docks--register .dock-dialog__actions > :nth-child(3) { grid-column: 1 / -1; }
   .dock-preview { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
 @media (max-width: 900px) {

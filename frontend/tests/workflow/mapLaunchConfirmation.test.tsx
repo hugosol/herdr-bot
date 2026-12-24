@@ -4,16 +4,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MapLaunchConfirmation } from '../../src/workflow/launch/MapLaunchConfirmation'
 
 const dialog = { title: '审批流程', active: true, working: false, onBack: vi.fn() }
-const preview = () => ({ fields: [], previewId: 'owned-preview', title: '确认 Map 发起', message: '仅在隔离目录执行\n输入：original', expiresAt: Date.now() + 60_000 })
+const preview = () => ({ fields: [], previewId: 'owned-preview', title: '确认 Map 发起', message: '仅在隔离目录执行\n输入：original', expiresAt: null })
 const consoleLaunch = { kind: 'console', agent: { agentId: 'owned-agent', runId: 'owned-process', conversationId: 7, name: 'Manager', model: 'fixture/model', thinking: 'off', status: 'ready' } }
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
-it('submits the approved preview once and opens the manager in console', async () => {
+it('keeps the original preview available for approval after a day and submits it only once', async () => {
   const user = userEvent.setup()
   const fetcher = vi.fn().mockResolvedValue(Response.json(consoleLaunch))
   vi.stubGlobal('fetch', fetcher)
   const started = vi.fn()
   render(<MapLaunchConfirmation {...dialog} preview={preview()} onStarted={started} onClose={vi.fn()} />)
+  vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
   expect(screen.getByRole('dialog')).toHaveTextContent('输入：original')
   expect(fetcher).not.toHaveBeenCalled()
   await user.dblClick(screen.getByRole('button', { name: '确认发起' }))
@@ -22,19 +23,14 @@ it('submits the approved preview once and opens the manager in console', async (
   await waitFor(() => expect(started).toHaveBeenCalledWith(consoleLaunch))
 })
 
-it.each(['reject', 'close', 'expired'] as const)('does not submit when approval is %s', async action => {
+it.each(['escape', 'close'] as const)('does not submit when approval is %s', async action => {
   const user = userEvent.setup()
   const fetcher = vi.fn()
   vi.stubGlobal('fetch', fetcher)
   const closed = vi.fn()
-  const value = preview()
-  if (action === 'expired') value.expiresAt = Date.now() - 1
-  render(<MapLaunchConfirmation {...dialog} preview={value} onStarted={vi.fn()} onClose={closed} />)
-  if (action === 'close') fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
-  else {
-    if (action === 'expired') expect(screen.getByRole('button', { name: '确认发起' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: '关闭' }))
-  }
+  render(<MapLaunchConfirmation {...dialog} preview={preview()} onStarted={vi.fn()} onClose={closed} />)
+  if (action === 'escape') fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+  else await user.click(screen.getByRole('button', { name: '关闭' }))
   expect(closed).toHaveBeenCalledOnce()
   expect(fetcher).not.toHaveBeenCalled()
 })

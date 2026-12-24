@@ -173,7 +173,7 @@ _Avoid_: 发起名称, Agent 分组名称
 _Avoid_: 命名规则, 原生会话名称, Agent 备忘
 
 **发起名称**:
-使用 Task 发起 Agent 时统一采用「[Task 名称] Dock ID 末段 · 快捷标题」的名称；未填写快捷标题时，末项为 Agent 显示编号。它与原生会话名称相互独立，不随原生会话改名或来源 Task 的修改而改变。
+发起 Agent 时确定的名称，末项为快捷标题或 Agent 显示编号，不随恢复、原生会话改名或来源 Task 的修改而改变。通过 Task 发起 Pi 或 OMP 会话时，主体为「[Task 名称] Dock ID 末段」；Console 中，chief 用「Chief」，管理者用 Map 名称，普通对话用「Agent」。
 _Avoid_: 原生会话名称, Task 名称
 
 **Harness（宿主）**:

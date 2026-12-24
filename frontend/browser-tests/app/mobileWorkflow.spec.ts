@@ -228,12 +228,30 @@ for (const profile of PROFILES) {
           await expect(task).toBeDisabled()
         } else await expect(task).toBeEnabled()
         await page.keyboard.press('Tab')
-        const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
-        await expect(title).toBeFocused()
-        await page.keyboard.press('Tab')
         await expect(dockField).toBeFocused()
-        await page.keyboard.press('Shift+Tab')
+        const title = dialog.getByRole('textbox', { name: '快捷标题', exact: true })
+        const close = dialog.getByTestId('agent-launch-close')
+        const submit = dialog.getByTestId('agent-launch-submit')
+        await expect(title).toHaveAttribute('placeholder', '快捷标题（可选）')
+        await close.press('Tab')
         await expect(title).toBeFocused()
+        await page.keyboard.press('Shift+Tab')
+        await expect(close).toBeFocused()
+        await page.keyboard.press('Tab')
+        await expect(title).toBeFocused()
+        const field = (await title.boundingBox())!
+        const action = (await submit.boundingBox())!
+        const cancel = (await close.boundingBox())!
+        expect(action.y).toBeCloseTo(cancel.y)
+        if (profile.isMobile) {
+          expect(field.y + field.height).toBeLessThanOrEqual(cancel.y)
+          expect(field.x).toBeCloseTo(cancel.x)
+          expect(field.x + field.width).toBeCloseTo(action.x + action.width)
+        } else {
+          expect(field.y).toBeCloseTo(action.y)
+          expect(field.x).toBeGreaterThanOrEqual(cancel.x + cancel.width)
+          expect(field.x + field.width).toBeLessThanOrEqual(action.x)
+        }
         // Even a direct focus request cannot move focus behind a native modal.
         await page.getByTestId('server-button').focus()
         await expect(title).toBeFocused()

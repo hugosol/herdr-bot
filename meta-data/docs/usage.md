@@ -37,7 +37,11 @@ Run、Agent 历史和 Dock 登记是本机运行数据，默认在 `.data`。Map
 
 ## Agent 显示编号与身份
 
-使用 Task 发起时，名称统一为 `[Task 名称] Dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] pi-argonauts · a7f3c2`，与登记目录无关。快捷标题只替换末尾的编号。自动发起不设快捷标题；Map 管理者等原本独立命名的场景不变。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
+用 Task 发起 Pi 或 OMP 会话时，名称为 `[Task 名称] Dock ID 末段 · 显示编号`。例如 `myhub/pi-argonauts` 对应 `[审查] pi-argonauts · a7f3c2`，与登记目录无关。
+
+Console 新对话按用途命名。普通对话为 `Agent · a7f3c2`，chief 为 `Chief · 1ec9ca`，独立发起的 Map 管理者使用 Map 名称，例如 `创建bot-V2 · 8b2d41`。会话树中的节点和子 Map 沿用原名。
+
+手动发起普通对话或 chief 时，快捷标题只替换末尾的编号。自动发起和 Map 管理者不设快捷标题。六位小写十六进制显示编号不保证递增或全局唯一，不用于查询、关联或消息投递。
 
 手动发起时，将预览返回的 `agentNo` 原样提交，确保显示名称与预览一致。`POST /api/agents` 和 `GET /api/agents/{launchId}` 的响应都用 `launchId` 标识本次发起。用它查询进度，不要把它当作 `agentId`。`agentId` 标识持久的 Agent，供历史、chief 和 Run 关联使用。Resume 和消息投递仍针对具体 Session。
 
@@ -288,7 +292,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 
 `omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Agent 装配对应入口；pi-durable Map 管理者使用原生模块接收报告，不再加载 `manager-chat`。普通独立 Agent 和内部节点不加载 chief-report。内部节点用 `report` 向本 Run 的 pi-durable manager 交接。
 
-新进程 Resume 按同一 Agent 的已保存委派和执行关联装配 chief-report，不根据当前 Task 或 Suite 选择推断。Suite 固定扩展区显示“chief 直接委派的 Agent”，这不是 Task 类型，也不是可选项。原生工具每次展示完整报告并单独确认。固定入口存在不等于后端授权。
+新进程 Resume 按同一 Agent 的已保存委派和执行关联装配 chief-report，不根据当前 Task 或 Suite 选择推断。Suite 固定扩展区显示“chief 直接委派的 Agent”，这不是 Task 类型，也不是可选项。首次发送和重发都要展示完整报告，等待用户单独确认，没有倒计时。拒绝、取消或接入失效时不发送。固定入口存在不等于后端授权。
 
 `POST /api/chief/reports` 是同机工具的报告提交入口。请求只接受 `agentId` 和 `body`；后端按真实委派记录授权独立 Agent 或直接 Map manager，不按 Task 名称、扩展是否加载或调用者提供的 Bot／Run／收件人参数授权。Map 内部节点仍用 `/api/workflow/node/report` 向自己的 manager 报告。
 
@@ -337,7 +341,7 @@ Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在�
 Task 型 Bot 委派使用公开 HTTP：
 
 1. 当前有效 chief 调用 `POST /api/chief/delegations/preview`，明确提供 `agentId`、`botId`、`dockId`、本次业务 `input`，以及 `materials: [{id, dockId, path}]`；可提供本次文件要求 `outputRule: [{id}]`（工具参数为 `output_rule`）。输出 ID 必须非空且唯一，空规则省略，不是 Bot 的文字 `output_rule` 或 Task 的静态接口。材料的 `path` 为对应已登记 Dock 内的相对文件路径；即使与执行 Dock 相同，也要显式指定。空业务输入、重复材料 ID、不可读／越界材料、冲突 Bot、没有 Task 目标或目标非普通 Task 均拒绝。
-2. 返回 `previewId` 与完整 `facts`，另以 `facts.businessInputs` 提供本次业务输入。原生确认框显示 Bot 名称、Task 型、Dock 与实际目录，以及 `businessInputs` 中的 `userInput` 原文、普通材料的原始位置和本次输出要求。业务字段使用英文字段名，嵌套对象缩进、数组逐项、多行文本保留原文。不展示完整定义、固定指示、拼装后的 prompt、内部身份或 HTTP JSON。HTTP 预览不是批准，也不会创建 Herdr Tab。取消或拒绝时不提交启动。
+2. 返回 `previewId`、`expiresAt: null` 与完整 `facts`。等待批准没有时间限制。另以 `facts.businessInputs` 提供本次业务输入。原生确认框显示 Bot 名称、Task 型、Dock 与实际目录，以及 `businessInputs` 中的 `userInput` 原文、普通材料的原始位置和本次输出要求。业务字段使用英文字段名，嵌套对象缩进、数组逐项、多行文本保留原文。不展示完整定义、固定指示、拼装后的 prompt、内部身份或 HTTP JSON。HTTP 预览不是批准，也不会创建 Herdr Tab。取消或拒绝时不提交启动。
 3. 只在批准后调用 `POST /api/chief/delegations`，请求仅含 `{agentId, previewId}`。预览单次消费，不能附带替换业务输入或 `outputRule`。批准的 `outputRule` 随原请求持久保存在委派的 `facts.request`，并给到实际执行 Agent。提交时重新核对 chief 权威及 Bot／Task、Dock／材料绑定、提示词词典产生的完整文本和模型／扩展选择；批准期间含义发生变化则拒绝并要求重新预览确认，不会执行旧目标或替代工作。预览仅在本次后端进程内有效，重启后须重新确认。
 4. `202` 回执和普通发起一样返回 `launchId`，通过 `GET /api/agents/{launchId}` 观察启动。只有 Herdr 就绪、真实原生身份及来源历史／委派关联保存、批准文本投递已确认后才是 `succeeded`；它只表示发起成功，**不表示业务完成**，不等待模型完成业务。失败保留现有阶段、类别、Tab／Pane／agent 与投递结果不确定说明，不自动清理或重试。
 
@@ -698,7 +702,7 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 首次选择和每次切换 Task 都将 Harness、Suite、model、thinking 和初始 Skill 刷新为该 Task 的设置，之后仍可手动修改。发起弹窗与 Task 编辑器共用选项联动和兼容性校验：切换 Harness 将 model、thinking 重置为“沿用 Harness 默认值”，保留 Suite 和 Skill；不兼容的选择须显式修正。切换模型保留兼容的思考级别，不兼容则重置并提示。
 
-弹窗顶部预览发起名称，点击编号即可填写 **快捷标题**。单行纯文本，忽略首尾空白，允许重名，清空后恢复显示编号。切换 Task 和 Dock 不清空快捷标题。补充说明随内容伸缩，达到可视区域高度的一半（手机为 40%）后可在框内滚动，不截断输入。长文可切换到 **专注编辑**，点击退出或按 Escape 回到表单。只切换 Dock 不重置 harness、Suite、model、thinking、Skill 或补充说明。重复选择当前 Task 或 Dock 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Agent，不回写 Task；关闭后重新打开不保留临时修改。点击发起或仅启动后，Pi 和 OMP 的发起弹窗保留表单，并在下方显示只读进度。终端启动后，**初始化 Harness** 会显示正在等待 Pi 或 OMP 初始化。后端确认原生会话身份时，这一项显示已完成。Agent 接入和输入就绪分别显示，确认顺序不限。关闭弹窗不取消发起。
+弹窗顶部实时预览发起名称。提交前可在底部操作栏填写 **快捷标题**，窄屏时输入框位于按钮上方。按 Enter 只结束编辑，不会发起 Agent。标题为单行纯文本，忽略首尾空白，允许重名，清空后恢复显示编号。切换 Task 和 Dock 不清空快捷标题。补充说明随内容伸缩，达到可视区域高度的一半（手机为 40%）后可在框内滚动，不截断输入。长文可切换到 **专注编辑**，点击退出或按 Escape 回到表单。只切换 Dock 不重置 harness、Suite、model、thinking、Skill 或补充说明。重复选择当前 Task 或 Dock 不会清除已有名称预览。后端先合并 Task 默认值与本次覆盖值，再校验实际选项；覆盖后有效的选择无需先修改 Task。所有修改仅用于本次 Agent，不回写 Task；关闭后重新打开不保留临时修改。点击发起或仅启动后，Pi 和 OMP 的发起弹窗保留表单，并在下方显示只读进度。终端启动后，**初始化 Harness** 会显示正在等待 Pi 或 OMP 初始化。后端确认原生会话身份时，这一项显示已完成。Agent 接入和输入就绪分别显示，确认顺序不限。关闭弹窗不取消发起。
 
 名称预览与发起请求均接受可选 `harness` 和 `suite`。省略时沿用 Task，`suite: null` 表示本次不选 Suite。发起请求还接受本次固定指示 `prompt`，省略时沿用 Task，空字符串表示本次不提交固定指示；不修改保存的 Task。手动发起可提交可选的 `quickTitle`，`expectedName` 应为替换后的完整预览名称。自动发起的 node、manager 和 chief 委派仍使用其 Task 配置，不继承其他手动 Agent 的覆盖值。
 
@@ -718,7 +722,7 @@ App 的已保留启动归属用于核实当前定位目标；它不再作为 Res
 
 页头 `server` 左侧的 `chief bot` 按钮每次点击都读取后端当前 chief，不使用浏览器本地选择。有当前 chief 时，通过 `POST /api/chief/locate` 只定位当前登记的原生目标，不自动恢复；需要恢复时进入该 Agent 历史并选择具体记录。仍在启动、结果不确定或查询失败时显示反馈，不另建 Agent。
 
-后端没有当前 chief 时，打开既有 Agent 发起窗口，只列出 `harness=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，预览名称由 Task 名称、Dock ID 末段和显示编号组成。可以改选其他 pi-durable chief Task、已登记 Dock、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
+后端没有当前 chief 时，打开既有 Agent 发起窗口，只列出 `harness=pi-durable` 的 chief Task。初始选择为 `durable-chief-bot`、`default/bot-playground`，预览名称为 `Chief · 显示编号`，填写快捷标题后为 `Chief · 快捷标题`。可以改选其他 pi-durable chief Task、已登记 Dock、模型、思考级别及本次名称，修改仅用于本次启动，不保存 Task。pi/omp chief Task 不再可选。
 
 默认 Dock 未登记时，显示“请选择已登记 Dock”，“发起”按钮保持禁用；必须手动选择有效登记，不自动选用唯一项，也不创建目录或绑定。初始 input 与成功／失败反馈继续使用同一窗口。启动与其他浏览器竞争时以服务端接受／拒绝为准，不自动重试。
 

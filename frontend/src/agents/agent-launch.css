@@ -53,10 +53,11 @@
 }
 .agent-name-preview { font: inherit; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; margin-block: auto; }
 .agent-dialog input.agent-quick-title {
-  flex: 1 0 7em;
-  width: 0;
+  flex: 1;
+  min-width: 0;
   max-width: 22em;
-  min-height: 38px;
+  margin-inline-start: auto;
+  min-height: 44px;
   padding: 3px 5px;
   border: 0;
   border-radius: 0;
@@ -69,10 +70,9 @@
   border-bottom: 2px solid var(--nier-info);
   background: var(--nier-raised);
 }
-.agent-title-hint { flex: none; font-size: 12px; }
 .agent-dialog > .dock-dialog__actions { border-top: var(--nier-panel-edge); }
 .agent-dialog__scroll {
-  min-height: 6rem;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 16px;
@@ -288,13 +288,20 @@
   .agent-modal { --agent-clearance: 1.5rem; }
   .agent-dialog__body { --label-width: 4.5rem; gap: 12px; padding-block: 14px 10px; }
   .agent-dialog > .dock-dialog__title { gap: 6px; padding-block: 4px; }
-  .agent-dialog input.agent-quick-title { font-size: 16px; min-height: 44px; }
-  .agent-title-hint { display: none; }
+  .agent-dialog input.agent-quick-title { font-size: 16px; }
   .agent-dialog textarea#agent-input { padding-inline: 12px; }
   .agent-settings > summary { grid-template-columns: 1fr; gap: 7px; }
   .agent-summary > span { column-gap: 14px; }
   .agent-options { grid-template-columns: var(--label-width) minmax(0, 1fr); column-gap: 12px; }
   .agent-dialog .agent-options select { min-height: 44px; font-size: 16px; }
+}
+@media (max-width: 480px) {
+  .agent-dialog input.agent-quick-title {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: 100%;
+    max-width: none;
+  }
 }
 @media (max-width: 360px) {
   .agent-dialog__body { grid-template-columns: minmax(0, 1fr); }

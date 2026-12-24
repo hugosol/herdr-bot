@@ -471,7 +471,7 @@ function NativeConfirmationQueue({ agent, confirmations, active }: {
   return <>
     {review && (review.form === undefined
       ? <OperationConfirmation key={review.confirmationId}
-        delegation={review.delegation} title={review.title} message={review.message} expiresAt={review.expiresAt}
+        delegation={review.delegation} title={review.title} message={review.message}
         busy={false} error={feedback?.id === review.confirmationId ? feedback.message : null}
         onApprove={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: true }, false)}
         onReject={() => void answer({ confirmationId: review.confirmationId, title: review.title, approved: false }, false)}
@@ -844,7 +844,7 @@ export function ConsoleAgentWorkspace({ agents, selectedId, active = true, onSel
       const tasks = atRoot ? directTasks(transcript?.tools, agent.conversationId) : view.tasks
       const showTree = calls.length > (root ? 1 : 0) || Boolean(tasks?.size)
       const navigation = calls.length || showTree ? managerBranches(calls, root, mapTitles) : undefined
-      const conversationTitle = selectedCall ? navigation!.branches.get(selectedCall.callId)!.mapName : agent.name
+      const conversationTitle = !atRoot && selectedCall ? navigation!.branches.get(selectedCall.callId)!.mapName : agent.name
       const inspected = view.inspectedCallId ? navigation?.branches.get(view.inspectedCallId)?.call : undefined
       const detailCall = inspected ?? selectedCall
       const panelId = 'console-details-' + agent.agentId

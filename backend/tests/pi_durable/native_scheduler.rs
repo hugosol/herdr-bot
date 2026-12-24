@@ -186,10 +186,44 @@ fn options(request: &str) -> Value {
     json!({"managerTaskId":"manager","dock":"runtime-dock","userInput":request})
 }
 
+fn assert_numbered_name(name: &Value, expected: &str) {
+    let (title, number) = name.as_str().unwrap().rsplit_once(" · ").unwrap();
+    assert_eq!(title, expected);
+    assert_eq!(number.len(), 6);
+    assert!(number.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
+}
+
 async fn approve(server: &Backend, commit: &str) -> Value {
     let result = body(post_json_over_tcp(server.addr(), commit, r#"{"approved":true}"#).await, 200);
     assert_eq!(result["kind"], "console");
     result
+}
+
+#[tokio::test]
+async fn native_scheduler_previews_wait_for_approval_but_not_across_restarts() {
+    let setup = SchedulerFixture::new();
+    fs::write(&setup.map, setup.definition("Wait for approval").to_string()).unwrap();
+    let server = setup.start().await;
+    let preview = body(post_json_over_tcp(server.addr(), PREVIEW, &options(REQUEST).to_string()).await, 200);
+    assert_eq!(preview.get("expiresAt"), Some(&Value::Null));
+    let id = preview["previewId"].as_str().unwrap();
+    let receipt = format!("/api/workflow/launches/{id}");
+    let journal = setup.fixture.data_root().join("workflow-runs.launches").join(format!("{id}.json"));
+    let mut saved: Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    assert!(saved.get("deadline").is_none());
+    saved["deadline"] = json!(0);
+    fs::write(journal, saved.to_string()).unwrap();
+    assert_eq!(body(get_over_tcp(server.addr(), &receipt).await, 409)["code"], "launch-pending");
+    assert_empty_history(server.addr()).await;
+    drop(server);
+
+    let server = Backend::start(&setup.fixture, &setup.source).await;
+    assert_eq!(body(get_over_tcp(server.addr(), &receipt).await, 409)["code"], "launch-preview-expired");
+    let commit = post_json_over_tcp(server.addr(), &format!("{receipt}/commit"), r#"{"approved":true}"#).await;
+    assert_eq!(body(commit, 409)["code"], "launch-preview-expired");
+    assert_empty_history(server.addr()).await;
+    drop(server);
+    setup.fixture.close().await;
 }
 
 #[tokio::test]
@@ -217,6 +251,7 @@ async fn native_scheduler_freezes_approved_parameters_and_materializes_only_afte
     };
     let denied = check_preview(post_json_over_tcp(addr, PREVIEW, &form.to_string()).await);
     assert_eq!(body(post_json_over_tcp(addr, &denied, r#"{"approved":false}"#).await, 409)["code"], "launch-not-approved");
+    assert_eq!(body(post_json_over_tcp(addr, &denied, r#"{"approved":true}"#).await, 409)["code"], "launch-not-approved");
     let mut partial = options(REQUEST);
     partial["parameters"] = json!({"github_url":""});
     let preview = body(post_json_over_tcp(addr, PREVIEW, &partial.to_string()).await, 200);
@@ -446,12 +481,16 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     let preview = post_json_over_tcp(server.addr(), PREVIEW, &options("cut before ready").to_string()).await;
     assert_eq!(preview.status, 200, "{}", preview.body);
     let commit = launch_commit_path(&preview);
+    let preview = body(preview, 200);
+    assert_numbered_name(&preview["title"], "Scheduler map");
     let first = approve(&server, &commit).await;
     let manager = &first["agent"];
+    assert_eq!(manager["name"], preview["title"]);
+    assert_eq!(manager["agentId"], preview["previewId"]);
     assert_eq!(manager["status"], "released");
     assert_eq!(manager["conversationId"], 17);
     assert_eq!(approve(&server, &commit).await, first);
-    let preview_id = commit.split('/').nth_back(1).unwrap();
+    let preview_id = preview["previewId"].as_str().unwrap();
     let journal = setup.fixture.data_root().join("workflow-runs.launches").join(format!("{preview_id}.json"));
     let previous = json!({"stage":"accepted","result":{"kind":"orchestrate","agent":manager}});
     fs::write(journal, previous.to_string()).unwrap();
@@ -486,6 +525,7 @@ async fn native_scheduler_lifecycle_recovers_receipt_written_before_ready() {
     let list = body(get_over_tcp(server.addr(), &format!("{CREATE}/history")).await, 200);
     assert_eq!(list["total"], 1);
     assert_eq!(list["agents"][0]["agentId"], id);
+    assert_eq!(list["agents"][0]["name"], preview["title"]);
     let resumed = body(post_json_over_tcp(server.addr(), &format!("{url}/resume"), "{}").await, 201);
     let process = OwnedNode::open(&resumed);
     assert_eq!(resumed["conversationId"], manager["conversationId"]);
@@ -823,6 +863,7 @@ async fn durable_trigger_starts_a_manager_map() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let manager = manager.expect("durable trigger manager did not start");
+    assert_numbered_name(&manager["name"], "Trigger map");
     let id = manager["agentId"].as_str().unwrap();
     let manager_url = format!("{CREATE}/{id}");
     let manager_view = body(get_over_tcp(server.addr(), &manager_url).await, 200);
@@ -957,9 +998,7 @@ for await (const line of lines) {
     let process = OwnedNode::open(&active);
     assert_eq!(active["purpose"], "chief");
     assert_eq!(active["sourceTaskId"], task["id"]);
-    let number = active["name"].as_str().unwrap().strip_prefix("[Fixture Chief] runtime-dock · ").unwrap();
-    assert_eq!(number.len(), 6);
-    assert!(number.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
+    assert_numbered_name(&active["name"], "Chief");
     assert_eq!(claim().await["target"]["agentId"], id);
 
     let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);

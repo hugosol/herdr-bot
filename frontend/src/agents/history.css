@@ -149,7 +149,8 @@
 .history-records .history-disclosure { align-self: center; }
 .history-records .history-disclosure summary { line-height: 44px; }
 
-.history-table--console > thead th:first-child { width: 44%; }
+.history-table--console > thead th:first-child { width: 36%; }
+.history-table--console > thead th:nth-child(2) { width: 164px; }
 .history-table--console > thead th:last-child { width: 122px; text-align: right; }
 .history-table .console-history-row > td { padding-block: 10px; }
 .history-table .console-history-action { text-align: right; }
@@ -176,7 +177,7 @@
   .console-history-identity { display: flex; flex-wrap: wrap; align-items: center; }
   .console-history-row .history-disclosure[open] { flex-basis: 100%; }
   .console-history-open { width: auto; flex: 1 1 160px; }
-  .history-table .console-history-row > td:is(.console-history-status, .console-history-dock) { padding-top: 21px; }
+  .history-table .console-history-row > td[data-label] { padding-top: 21px; }
 }
 .console-history-status { color: var(--nier-muted); }
 .console-history-status [data-status='ready'] { color: var(--nier-positive); }
@@ -227,7 +228,7 @@
   .console-history-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 10px var(--history-gutter); }
   .history-table--console > tbody > .console-history-row > td { padding: 0; min-width: 0; }
   .console-history-action { grid-column: 2; grid-row: 1; }
-  .console-history-row > td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+  .console-history-row > td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; }
   .console-history-row > td[data-label]::before { display: block; }
   .console-history-detail, .console-history-feedback, .history-table--console > tbody > tr > td[colspan] { display: block; }
 }

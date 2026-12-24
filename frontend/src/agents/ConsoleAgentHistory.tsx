@@ -11,6 +11,15 @@ const STATUS: Record<ConsoleHistoryItem['status'], string> = {
   releasing: '释放中', 'release-unconfirmed': '释放未确认', failed: '运行失败', occupied: '运行存储已占用',
 }
 
+const twoDigits = (value: number) => String(value).padStart(2, '0')
+
+function RecordedAt({ at }: { at: number }) {
+  const date = new Date(at)
+  const day = `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`
+  const time = `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
+  return <time dateTime={date.toISOString()}>{day} {time}</time>
+}
+
 export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onResume: (agent: ConsoleAgent) => void }) {
   const panel = useRef<HTMLElement>(null)
   const [query, setQuery] = useState('')
@@ -92,7 +101,10 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
       {list && <>
         {list.agents.length === 0 ? <p role="status">{selection.q ? '没有匹配的历史。试试其他名称。' : '暂无 Console 历史。'}</p> :
           <table className="history-table history-table--console" aria-label="历史 Agent">
-            <thead><tr><th scope="col">名称</th><th scope="col">Dock</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+            <thead><tr>
+              <th scope="col">名称</th><th scope="col">首次收录时间</th><th scope="col">Dock</th>
+              <th scope="col">状态</th><th scope="col">操作</th>
+            </tr></thead>
             <tbody>{list.agents.map(item => {
               const selected = selectedId === item.agentId
               const detailId = `console-history-detail-${item.agentId}`
@@ -110,6 +122,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                         <dt>Conversation ID</dt><dd>{item.conversationId}</dd></dl>
                     </details>
                   </div></td>
+                  <td data-label="首次收录时间"><RecordedAt at={item.firstRecordedAt} /></td>
                   <td className="console-history-dock" data-label="Dock">{item.dockId}</td>
                   <td className="console-history-status" data-label="状态"><span data-status={item.status}>{STATUS[item.status]}</span></td>
                   <td className="console-history-action">
@@ -119,8 +132,8 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                     </NierButton>
                   </td>
                 </tr>
-                {operations[item.agentId]?.error && <tr className="console-history-feedback"><td colSpan={4}><p role="alert">{operations[item.agentId].error}</p></td></tr>}
-                {selected && <tr className="console-history-detail"><td colSpan={4}>
+                {operations[item.agentId]?.error && <tr className="console-history-feedback"><td colSpan={5}><p role="alert">{operations[item.agentId].error}</p></td></tr>}
+                {selected && <tr className="console-history-detail"><td colSpan={5}>
                   <article id={detailId} aria-label={`${item.name} 的历史正文`}>
                     <div className="console-history-detail-heading">
                       <h3>历史正文</h3>

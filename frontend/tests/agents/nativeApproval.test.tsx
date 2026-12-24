@@ -93,7 +93,7 @@ it('restores omitted and explicit empty values independently without losing the 
 it('keeps Task delegation read-only with the exact target and a direct rejection', async () => {
   const user = userEvent.setup()
   const onReject = vi.fn()
-  render(<OperationConfirmation title="确认委派" message="原始操作内容" expiresAt={null} busy={false} error={null}
+  render(<OperationConfirmation title="确认委派" message="原始操作内容" busy={false} error={null}
     delegation={{ ...common, kind: 'task', taskId: 'worker', taskName: '文档审阅' }}
     onApprove={vi.fn()} onDismiss={vi.fn()} onReject={onReject} />)
   expect(screen.getByText('Task', { selector: 'span' })).toBeVisible()

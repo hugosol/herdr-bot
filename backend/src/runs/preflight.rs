@@ -37,7 +37,6 @@ pub(crate) struct RunPreflightRequest {
 }
 
 pub(crate) struct RunPreflight {
-    pub naming: super::RunNaming,
     pub map: WorkflowMap,
     pub dock_bindings: BTreeMap<String, String>,
     pub map_source: String,
@@ -210,9 +209,5 @@ pub(super) async fn check_source(
     if !issues.is_empty() { return Err(PreflightFailure(issues)); }
     let dock_bindings = docks.roots.into_iter()
         .map(|(id, path)| (id.to_owned(), path.expect("validated Dock").to_owned())).collect();
-    let naming = super::RunNaming {
-        map_path: vec![map.title.clone()],
-        node_titles: map.nodes.iter().map(|(id, node)| (id.clone(), node.0.title.clone())).collect(),
-    };
-    Ok((RunPreflight { naming, map, dock_bindings, map_source }, task.clone()))
+    Ok((RunPreflight { map, dock_bindings, map_source }, task.clone()))
 }

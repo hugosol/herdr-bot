@@ -89,13 +89,16 @@ test('pi-durable Trigger starts chief and Map manager and delivers chief message
       expect(response.ok(), await response.text()).toBe(true)
       return (await response.json()).agents
     }
-    const chiefName = /^\[Trigger native chief\] native-trigger · [0-9a-f]{6}$/
-    await expect.poll(async () => (await agents()).map(agent => agent.name).sort()).toEqual(['[M]Trigger native Map', expect.stringMatching(chiefName)])
+    const chiefName = /^Chief · [0-9a-f]{6}$/
+    const managerName = /^Trigger native Map · [0-9a-f]{6}$/
+    await expect.poll(async () => (await agents()).map(agent => agent.name).sort()).toEqual([
+      expect.stringMatching(chiefName), expect.stringMatching(managerName),
+    ])
     await expect.poll(() => received.some(text => text.includes('CHIEF-FIXED-INSTRUCTIONS') && text.includes('CHIEF-TRIGGER-INPUT') && text.includes(brief))).toBe(true)
     await expect.poll(() => received.filter(text => text.startsWith('Workflow work input:\n')).map(text => JSON.parse(text.slice(text.indexOf('\n') + 1)))
       .find(work => work.request === 'MAP-TRIGGER-INPUT')?.files).toContainEqual(expect.objectContaining({ id: 'brief', path: brief }))
     const initialAgents = await agents()
-    const manager = initialAgents.find(agent => agent.name === '[M]Trigger native Map')!
+    const manager = initialAgents.find(agent => managerName.test(agent.name))!
     await expect.poll(async () => {
       const snapshot = await (await page.request.get(server.baseURL + '/api/agents/console/' + manager.agentId)).json()
       return snapshot.workflow.calls[0]?.bindings.map(({ id, path }: { id: string; path: string }) =>

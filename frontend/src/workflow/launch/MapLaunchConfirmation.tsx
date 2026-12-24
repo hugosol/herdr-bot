@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { commitMapLaunch, isMapTextInputs, queryMapLaunch, type MapLaunchPreview, type MapLaunchResult } from '../../controllers/workflowController'
 import type { LaunchField } from './LaunchParameters'
 import './map-launch.css'
@@ -65,12 +65,9 @@ export function MapLaunchConfirmation({ title, active, working, preview, childre
   const heading = useRef<HTMLHeadingElement>(null)
   const [state, setState] = useState<State>({ kind: 'review', message: null })
   const [open, setOpen] = useState(true)
-  const [expiredAt, setExpiredAt] = useState<number>()
   const inFlight = useRef(false)
   const submitted = useRef(false)
   const busy = working || state.kind === 'submitting' || state.kind === 'querying'
-  const deadline = preview?.expiresAt
-  const expired = deadline !== undefined && (deadline <= Date.now() || deadline === expiredAt)
 
   useLayoutEffect(() => {
     if (!open || !active) return
@@ -79,14 +76,9 @@ export function MapLaunchConfirmation({ title, active, working, preview, childre
     return () => element.close()
   }, [active, open])
   useLayoutEffect(() => { if (active && open) heading.current?.focus() }, [active, open, preview])
-  useEffect(() => {
-    if (deadline === undefined || expired) return
-    const timer = window.setTimeout(() => setExpiredAt(deadline), deadline - Date.now())
-    return () => window.clearTimeout(timer)
-  }, [deadline, expired])
 
   async function request(query: boolean) {
-    if (!preview || inFlight.current || (!query && (submitted.current || Date.now() >= preview.expiresAt))) return
+    if (!preview || inFlight.current || (!query && submitted.current)) return
     inFlight.current = true
     if (!query) submitted.current = true
     setState({ kind: query ? 'querying' : 'submitting', message: null })
@@ -114,13 +106,12 @@ export function MapLaunchConfirmation({ title, active, working, preview, childre
   return <dialog className="map-launch" ref={dialog} aria-label={`发起 Map · ${title}`} aria-busy={busy}
     onCancel={event => { event.preventDefault(); dismiss() }}>
     <header>
-      <h2 ref={heading} tabIndex={-1}>{preview ? '确认发起' : '发起 Map'} · {title}</h2>
+      <h2 ref={heading} tabIndex={-1}>{preview ? `确认发起 · ${preview.title}` : `发起 Map · ${title}`}</h2>
       <button type="button" className="launch-quiet" aria-label="关闭" disabled={busy} onClick={dismiss}>×</button>
     </header>
     {!preview ? children : <>
       <div className="launch-body launch-summary">
         <Summary preview={preview} />
-        {expired && !submitted.current && <p role="status">发起预览已过期，请返回修改后重新预览。</p>}
         {busy && <p role="status">{state.kind === 'querying' ? '正在核实启动结果…' : '正在提交发起请求…'}</p>}
         {state.message && <p role="alert">{state.message}</p>}
       </div>
@@ -130,7 +121,7 @@ export function MapLaunchConfirmation({ title, active, working, preview, childre
           setState({ kind: 'review', message: null })
           onBack()
         }}>返回修改</button>}
-        <button type="button" className="launch-primary" disabled={busy || expired || submitted.current} onClick={() => void request(false)}>确认发起</button>
+        <button type="button" className="launch-primary" disabled={busy || submitted.current} onClick={() => void request(false)}>确认发起</button>
       </footer>
     </>}
   </dialog>

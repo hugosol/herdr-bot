@@ -95,6 +95,9 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
     assert_eq!(first["pageSize"], 50);
     assert_eq!(first["total"], 52);
     assert_eq!(first["totalPages"], 2);
+    assert_eq!(first["agents"][0]["name"], "Review 100%_ done");
+    assert_eq!(first["agents"][0]["firstRecordedAt"], 946_684_800_002_i64);
+    assert_eq!(first["agents"][1]["firstRecordedAt"], 946_684_800_001_i64);
     assert_eq!(ids(&first), std::iter::once(52).chain(1..=49).map(id).collect::<Vec<_>>());
     let last = body(get_over_tcp(server.addr(), &format!("{search}&page=2")).await, 200);
     assert_eq!(last["page"], 2);
@@ -271,7 +274,7 @@ async fn launch_only_skips_oversized_input_and_persists_the_launch_choice() {
     process.assert_exited().await;
 
     let history = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 200);
-    assert_eq!(history["name"], "[pi-durable-test] runtime-dock · Review {agent.no}");
+    assert_eq!(history["name"], "Agent · Review {agent.no}");
     assert_eq!(history["launchOptions"]["quickTitle"], "Review {agent.no}");
     assert_eq!(history["launchOptions"]["sendInitialMessage"], false);
     assert_eq!(history["launchOptions"]["prompt"], "Launch directive");
@@ -315,6 +318,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     assert_eq!(initial["model"], "mechanical");
     assert_eq!(initial["reasoning_effort"], "high");
     let before = committed(&server, id, "initial").await;
+    let first_recorded_at = body(get_over_tcp(server.addr(), HISTORY).await, 200)["agents"][0]["firstRecordedAt"].as_u64().unwrap();
     assert_eq!(transcript(&before), [("user", "Actual directive\n\nTyped once"), ("assistant", ANSWER)]);
     save_task(&server, "gpt-6.2-astra", "low", "Different current directive").await;
     body(operate(&server, &old, "release").await, 200);
@@ -344,6 +348,7 @@ async fn resumes_same_conversation_with_the_actual_options_and_never_replays_ini
     assert!(requests.try_recv().is_err(), "Resume replayed initial input");
     let history = body(get_over_tcp(server.addr(), HISTORY).await, 200);
     assert_eq!(history["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(history["agents"][0]["firstRecordedAt"], first_recorded_at);
     let previous_history = get_over_tcp(server.addr(), "/api/agents/history").await;
     assert_eq!(previous_history.status, 200);
     assert!(!previous_history.body.contains(id), "console Agent leaked into Herdr history");

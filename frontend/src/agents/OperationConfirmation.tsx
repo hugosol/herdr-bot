@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { ConsoleDelegation } from '../controllers/agentController'
 import { ApprovalInputs } from './ApprovalInputs'
 import './operation-confirmation.css'
@@ -7,7 +7,6 @@ type Props = {
   title: string
   message: string
   delegation?: ConsoleDelegation
-  expiresAt: number | string | null
   busy: boolean
   error: string | null
   approveDisabled?: boolean
@@ -37,12 +36,9 @@ function ExecutionDetails({ delegation }: { delegation: ConsoleDelegation }) {
   </details>
 }
 
-export function OperationConfirmation({ title, message, delegation, expiresAt, busy, error, approveDisabled, dismissOnEscape = true, children, changes = 0, actions, onApprove, onReject, onDismiss = onReject }: Props) {
+export function OperationConfirmation({ title, message, delegation, busy, error, approveDisabled, dismissOnEscape = true, children, changes = 0, actions, onApprove, onReject, onDismiss = onReject }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const deadline = typeof expiresAt === 'string' ? Date.parse(expiresAt) : expiresAt
-  const [expiredDeadline, setExpiredDeadline] = useState<number>()
-  const expired = deadline !== null && (!Number.isFinite(deadline) || deadline <= Date.now() || expiredDeadline === deadline)
 
   useLayoutEffect(() => {
     const element = dialog.current!
@@ -76,12 +72,6 @@ export function OperationConfirmation({ title, message, delegation, expiresAt, b
     if (error) dialog.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [error])
 
-  useEffect(() => {
-    if (deadline === null || expired) return
-    const timer = window.setTimeout(() => setExpiredDeadline(deadline), deadline - Date.now())
-    return () => window.clearTimeout(timer)
-  }, [deadline, expired])
-
   const preview = <pre tabIndex={0} aria-label="完整操作预览">{message}</pre>
   return <dialog className="operation-confirmation" ref={dialog} aria-labelledby={titleId} aria-busy={busy}
     data-large={delegation?.kind === 'map' || !!children || undefined}
@@ -114,13 +104,11 @@ export function OperationConfirmation({ title, message, delegation, expiresAt, b
       </>}
     </div>
     <footer>
-      {busy ? <span role="status">正在提交审核…</span> : expired ? <span role="status">本次审核已过期。</span>
+      {busy ? <span role="status">正在提交审核…</span>
         : changes > 0 && !actions && <span role="status" className="approval-changed">已修改 {changes} 项</span>}
       {actions ?? <>
-        {!expired && !approveDisabled && <button className="nier-button" data-variant="danger" type="button" disabled={busy} onClick={onReject}>拒绝本次操作</button>}
-        <button className="nier-button" data-variant="primary" type="button" disabled={busy || expired || approveDisabled} onClick={() => {
-          if (deadline === null || Date.now() < deadline) onApprove()
-        }}>批准本次操作</button>
+        {!approveDisabled && <button className="nier-button" data-variant="danger" type="button" disabled={busy} onClick={onReject}>拒绝本次操作</button>}
+        <button className="nier-button" data-variant="primary" type="button" disabled={busy || approveDisabled} onClick={onApprove}>批准本次操作</button>
       </>}
     </footer>
   </dialog>

@@ -44,7 +44,7 @@ export function preflightRun(file: string, input: RunPreflightInput): Promise<Ru
   return validateLaunch(`${schedulerMapPath(file)}/preflight`, jsonRequest('POST', input))
 }
 
-export type MapLaunchPreview = { previewId: string; title: string; message: string; expiresAt: number }
+export type MapLaunchPreview = { previewId: string; title: string; message: string; expiresAt: null }
 export type MapLaunchResult = { kind: 'native'; runId: string } | { kind: 'console'; agent: ConsoleAgent }
 export type MapLaunchReceipt = { kind: 'accepted'; result: MapLaunchResult } | { kind: 'rejected' | 'uncertain'; message: string }
 
@@ -52,7 +52,7 @@ async function launchPreview(url: string, command: RequestInit): Promise<MapLaun
   const response = await fetch(url, command)
   const value = await response.json()
   if (response.ok && typeof value?.previewId === 'string' && value.previewId.length > 0 &&
-      typeof value.title === 'string' && typeof value.message === 'string' && Number.isFinite(value.expiresAt)) return value
+      typeof value.title === 'string' && typeof value.message === 'string' && value.expiresAt === null) return value
   const rejection = launchRejection(value)
   if (rejection) return rejection
   throw new Error(value?.message ?? '未取得有效发起预览；尚未请求批准或执行。')

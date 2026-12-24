@@ -40,7 +40,7 @@ export function NativeMapApproval({ title, message, delegation, form, initial, b
   </> : undefined
 
   return <OperationConfirmation dismissOnEscape={false} title={title} message={message} delegation={delegation}
-    expiresAt={null} busy={busy} error={error} changes={changes} actions={rejectingActions}
+    busy={busy} error={error} changes={changes} actions={rejectingActions}
     onApprove={() => onApprove(values)} onReject={() => setRejecting(true)} onDismiss={onDismiss}>
     {rejecting && <label className="approval-feedback">拒绝反馈<GrowingText autoFocus rows={3} value={feedback} disabled={busy}
       onChange={event => setFeedback(event.target.value)} /></label>}

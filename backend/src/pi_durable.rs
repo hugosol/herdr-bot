@@ -245,7 +245,7 @@ impl LaunchRequest {
                 if !agents::is_valid_agent_no(&agent_no) {
                     return Err(Error::Invalid("agent-no-invalid", "短编号必须为 6 个小写十六进制字符。".into()));
                 }
-                let name = agents::render_agent_name(&task.name, &dock_id, &agent_no, quick_title.as_deref());
+                let name = agents::console_task_name(task.task_type, quick_title.as_deref().unwrap_or(&agent_no))?;
                 if input.expected_name.is_some_and(|expected| expected != name) {
                     return Err(Error::Conflict("name-preview-stale", "本次名称已不同；请重新预览后再发起。".into()));
                 }

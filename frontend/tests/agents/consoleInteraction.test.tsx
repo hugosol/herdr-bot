@@ -12,8 +12,11 @@ const beta = { agentId: 'beta', runId: 'run-beta', conversationId: 1, name: 'Bet
 const launches = [alpha, beta]
 const firstPage = base + '/history?page=1'
 
-function historyPage(agents: unknown[], page = 1, total = agents.length) {
-  return Response.json({ agents, page, pageSize: 50, total, totalPages: Math.max(1, Math.ceil(total / 50)) })
+const firstRecordedAt = new Date(2025, 0, 3, 8, 4, 59).getTime()
+
+function historyPage(agents: object[], page = 1, total = agents.length) {
+  return Response.json({ agents: agents.map(agent => ({ firstRecordedAt, ...agent })),
+    page, pageSize: 50, total, totalPages: Math.max(1, Math.ceil(total / 50)) })
 }
 
 function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined) {
@@ -31,7 +34,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
     })
     if (url === '/api/scheduler/bots') return Response.json({ bots: [] })
     if (url === '/api/docks') return Response.json({ docks: [{ id: 'dock', path: 'C:\\owned' }] })
-    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Preset] dock · a7f3c2', dock: 'C:\\owned',
+    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Agent · a7f3c2', dock: 'C:\\owned',
       taskId: 'preset', harness: 'pi-durable', taskName: 'Preset', dockName: 'dock' })
     if (url === base && !init?.method) return Response.json({ agents: [] })
     if (url === base && init?.method === 'POST' && launch < launches.length) return Response.json(launches[launch++], { status: 201 })
@@ -45,7 +48,7 @@ function openApp(onFetch?: (url: string, init?: RequestInit) => Response | Promi
 
 async function submitLaunch(user: UserEvent) {
   await user.click(screen.getByRole('button', { name: '发起 Agent' }))
-  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Preset] dock · a7f3c2'))
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(screen.getByTestId('agent-launch-submit'))
 }
 
@@ -159,6 +162,8 @@ it('console:history_resume reads released history and focuses the right run with
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const section = within(await screen.findByRole('region', { name: 'Console 历史' }))
   expect(await section.findByRole('cell', { name: /history-dock/ })).toBeVisible()
+  expect(section.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['名称', '首次收录时间', 'Dock', '状态', '操作'])
+  expect(section.getAllByRole('cell')[1]).toHaveTextContent(/^2025-01-03 08:04$/)
   expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
   await user.click(await section.findByRole('button', { name: 'Alpha' }))
   const committed = await section.findByText('Committed Alpha reply')
@@ -192,6 +197,13 @@ it('console:history_resume reads released history and focuses the right run with
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(screen.getAllByRole('tab', { name: 'Alpha' })).toHaveLength(1)
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
+})
+
+it('reports a history read failure when the recording time is outside the Date range', async () => {
+  const user = openApp(url => url === firstPage
+    ? historyPage([{ ...alpha, dockId: 'dock', firstRecordedAt: Number.MAX_SAFE_INTEGER }]) : undefined)
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法读取 Console 历史目录。')
 })
 
 it.each([0, 1, 50])('shows all %i console records without phantom pagination', async count => {
@@ -2583,20 +2595,23 @@ it('launches the selected pi-durable chief Task from the shared chief entry', as
         model: 'fixture/model', thinking: 'medium', skill: null, prompt: '' }],
       options: { harnesses: ['pi-durable'], models: ['fixture/model'], thinking: { 'pi-durable': { 'fixture/model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: '[Durable chief] dock · a7f3c2', dock: 'C:\\owned',
+    if (url === '/api/agents/preview') return Response.json({ agentNo: 'a7f3c2', name: 'Chief · a7f3c2', dock: 'C:\\owned',
       taskId: 'durable-chief-bot', harness: 'pi-durable', taskName: 'Durable chief', dockName: 'dock' })
     if (url === base && init?.method === 'POST') {
       submitted = JSON.parse(String(init.body))
-      return Response.json(alpha, { status: 201 })
+      return Response.json({ ...alpha, name: 'Chief · Review' }, { status: 201 })
     }
   })
   await user.click(screen.getByRole('button', { name: 'chief bot' }))
   await pickLaunchOption(user, await screen.findByTestId('task'), 'durable-chief-bot')
   await pickLaunchOption(user, screen.getByTestId('agent-dock'), 'dock')
-  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[Durable chief] dock · a7f3c2'))
+  await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Chief · a7f3c2'))
+  await user.type(screen.getByRole('textbox', { name: '快捷标题' }), '  Review  ')
+  expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Chief · Review')
   await user.click(screen.getByTestId('agent-launch-submit'))
-  expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
-  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', dockId: 'dock' })
+  expect(await screen.findByRole('tab', { name: 'Chief · Review', selected: true })).toBeVisible()
+  expect(submitted).toMatchObject({ taskId: 'durable-chief-bot', purpose: 'chief', dockId: 'dock',
+    agentNo: 'a7f3c2', quickTitle: 'Review', expectedName: 'Chief · Review' })
 })
 
 it('selects only the pi-durable chief in the shared chief dialog', async () => {

@@ -181,19 +181,6 @@ pub struct RunNaming {
     pub node_titles: BTreeMap<String, String>,
 }
 
-impl RunNaming {
-    pub(crate) fn manager_title(&self) -> String {
-        let (current, ancestors) = self.map_path.split_last().expect("new Run has a Map title");
-        if ancestors.is_empty() {
-            format!("[M]{current}")
-        } else {
-            format!("[S]{current}-{}", ancestors.join("/"))
-        }
-    }
-
-    
-}
-
 pub(crate) struct AgentRunAssociation {
     pub(crate) run_id: String,
     pub(crate) role: crate::tasks::catalog::ExecutionRole,
@@ -298,7 +285,7 @@ pub struct Runs {
     files: FileStore,
     active: Mutex<BTreeMap<String, Option<StartupFailure>>>,
     operations: Mutex<BTreeMap<String, std::sync::Arc<Mutex<()>>>>,
-    launch_epoch: std::sync::OnceLock<(String, tokio::time::Instant)>,
+    launch_epoch: std::sync::OnceLock<String>,
 }
 impl Runs {
     fn paths(state: &AppState, id: &str) -> [PathBuf; 3] {

@@ -191,7 +191,7 @@ Map 可为一个 node 设置 `end_node: true`（省略为 `false`）。该节点
 }
 ```
 
-`fileInputs` 的 `path` 是服务器本地绝对文件地址。`parameters` 的值必须是字符串。两者都可省略。输入名必须已声明且模式匹配，同次不能重复。预检通过返回 `{"valid":true}`。拒绝时按 `run-preflight-rejected` 的 `issues` 定位问题。预览返回 `previewId`、`title`、`message` 和 `expiresAt`。取得用户批准后，向 `POST /api/workflow/launches/{previewId}/commit` 提交 `{"approved":true}`。若结果未知，使用 `GET /api/workflow/launches/{previewId}` 查询原请求，不要重复发起。
+`fileInputs` 的 `path` 是服务器本地绝对文件地址。`parameters` 的值必须是字符串。两者都可省略。输入名必须已声明且模式匹配，同次不能重复。预检通过返回 `{"valid":true}`。拒绝时按 `run-preflight-rejected` 的 `issues` 定位问题。预览返回 `previewId`、`title`、`message` 和 `expiresAt: null`。等待批准没有时间限制。服务重启或发起参数变化后，请重新预览。取得用户批准后，向 `POST /api/workflow/launches/{previewId}/commit` 提交 `{"approved":true}`。若结果未知，使用 `GET /api/workflow/launches/{previewId}` 查询原请求，不要重复发起。
 
 ## 目录与定义管理
 

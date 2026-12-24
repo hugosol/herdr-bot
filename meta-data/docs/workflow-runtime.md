@@ -90,7 +90,7 @@ Task 固定指示、整次调用的要求、节点 `input_message` 和文件地�
 
 一次尝试内，只有可完成报告才累积候选。新地址替代同名候选，未提及的保留。`can_complete:false` 保存进展或阻塞，不增删或更换候选，并使最近报告不满足完成条件。未知名、同一报告内重名或非法地址会拒绝整次提交，不改变原候选。重复投递同一报告不重复生效。
 
-`approve` 与报告分开。按节点模式自动批准，或由用户通过节点原生确认明确批准。更正候选不重置批准，批准不签署特定文件版本，也不等于业务保存授权。`collect` 只收通知，不绑定文件或派发工作。通知失败时先核对已保存报告，不要为重发通知重复业务操作。
+`approve` 与报告分开。按节点模式自动批准，或由用户通过节点原生确认明确批准。人工确认没有倒计时。取消、切换原生会话或接入失效会结束本次等待，不会自动批准。更正候选不重置批准，批准不签署特定文件版本，也不等于业务保存授权。`collect` 只收通知，不绑定文件或派发工作。通知失败时先核对已保存报告，不要为重发通知重复业务操作。
 
 ## 显式交接完成与结束 Run
 
@@ -216,7 +216,7 @@ workflow 区分冻结定义与已保存执行。有执行时读 `autoApproved`�
 | --- | --- |
 | `POST /api/scheduler/maps/{filename}/preflight` | `managerTaskId`、`dock`、`userInput` 三个字符串及可选 `fileInputs: [{id,path}]`；文件 ID 只属于当前 Map 的 `map_input_rule.files` 接口，必需项可暂缺；未声明／重复 ID 或已提供文件不可读仍拒绝。请求的 `dock` 是稳定 ID，空要求传 `""`。整图检查成功返回 `{"valid":true}`，不创建 Run/Agent。 |
 | `POST /api/scheduler/maps/{filename}/prepare` | 保存可不完整的发起参数，分配 ID、创建目录并复制 Map；HTTP 201 返回待启动详情，不启动 Agent 或脚本。 |
-| `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId,title,message,expiresAt`，不启动管理者。调用者填写参数，用户查看完整只读预览后决定是否批准。 |
+| `POST /api/scheduler/maps/{filename}/launch-preview` | 发起参数同预检。返回 `previewId`、`title`、`message` 和 `expiresAt: null`，不启动管理者。等待批准没有时间限制。服务重启或发起参数变化后必须重新预览。调用者填写参数，用户查看完整只读预览后决定是否批准。 |
 | `PUT /api/workflow/runs/{id}/launch-options` | 保存待启动 Run 的发起参数，字段同预启动；允许不完整，正式启动接受后拒绝修改。 |
 | `POST /api/workflow/runs/{id}/validate` | 无请求体；只读校验当前副本与已保存的发起参数，无执行效果。通过不免除正式启动的再次校验。 |
 | `POST /api/workflow/runs/{id}/launch-preview` | 无请求体。读取已保存的预启动副本和发起参数，返回同样的确认预览。 |
@@ -659,7 +659,7 @@ Content-Type: application/json
 
 > 历史记录说明。当前操作见[文件交接约定](#统一文件交接约定)。
 
-Map node 的可选 `auto_approved` 只接受布尔，省略默认 true；派发时冻结为 `execution.autoApproved`，初始 `approved=false`、`approvalSource=null`。自动模式仍须执行者主动 approve，不能派发即批准；人工模式只有官方宿主原生确认中的显式 Yes 才提交 manual 来源。原生确认只询问“当前会话的成果是否已达到预期，可以交接并推进后续流程？”，不要求成果说明、报告或文件；普通聊天同意与报告声称批准均不能替代。拒绝、取消、超时或无 UI 不提交批准、不变 failed，也不自动重试。HTTP 的同机调用只能验证后端事实，不证明原生 Yes。
+Map node 的可选 `auto_approved` 只接受布尔，省略默认 true；派发时冻结为 `execution.autoApproved`，初始 `approved=false`、`approvalSource=null`。自动模式仍须执行者主动 approve，不能派发即批准；人工模式只有官方宿主原生确认中的显式 Yes 才提交 manual 来源。原生确认只询问“当前会话的成果是否已达到预期，可以交接并推进后续流程？”，不要求成果说明、报告或文件；普通聊天同意与报告声称批准均不能替代。人工确认没有倒计时。拒绝、取消、原生会话切换、接入失效或无 UI 时，不提交批准，不把节点标为 failed，也不自动重试。HTTP 的同机调用只能验证后端事实，不证明原生 Yes。
 
 恢复原 Agent、recover 和派发核实沿用已保存执行模式与批准事实，不从当前 Map 改写；retry 是新执行，读取该 Run 的 Map 副本并重新从未批准开始，不继承旧批准或旧报告的完成资格。旧 execution 的模式、批准及报告仍保留；在途旧提交即使 retry 后才结束，也不能批准新 execution。正文与材料不冻结，批准后修改或报告不自动撤销批准；最新报告为 false 时仍拒绝 complete。
 
@@ -667,7 +667,7 @@ Map node 的可选 `auto_approved` 只接受布尔，省略默认 true；派发�
 
 后端进程退出后，公开 Run 详情仍可读取同次 execution 的冻结模式、批准及来源；重启不重放业务输入、不接管旧 Run，也不为旧 Agent 新增批准或管理权限。原 Agent 的合法恢复与后端重启后的只读历史是不同边界。无旧 Run 字段适配、静默补批准或历史改写；不承诺继续或呈现旧版本 Run。
 
-报告发送完全独立：批准前后都可 report，不需要原生发送确认，不改变批准；approve 不制造报告或通知 manager。正常成果交接由 node-agent 先 approve、后 report，后端不强制排序。manager complete 另行要求批准、当前最新 canComplete=true 和全部约定交付登记；批准本身不会 complete、dispatch 或 finish。结束节点不批准、不伪造 approved=true，由管理者显式 finish。节点无发送确认的规则不适用于 `chief_report`；后者保留独立确认。直接委派 Map 的 chief 报告按本次 `outputRule` 从已结束 Run 的公开成果取得所需文件，不接受路径覆盖，也不会自动 finish，见 [chief 报告保存与通知](usage.md#chief-报告保存与通知)。
+报告发送完全独立：批准前后都可 report，不需要原生发送确认，不改变批准；approve 不制造报告或通知 manager。正常成果交接由 node-agent 先 approve、后 report，后端不强制排序。manager complete 另行要求批准、当前最新 canComplete=true 和全部约定交付登记；批准本身不会 complete、dispatch 或 finish。结束节点不批准、不伪造 approved=true，由管理者显式 finish。`chief_report` 和 `chief_resend_report` 每次发送前都要单独确认，等待用户选择没有时间限制。直接委派 Map 的 chief 报告按本次 `outputRule` 从已结束 Run 的公开成果取得所需文件，不接受路径覆盖，也不会自动 finish，见 [chief 报告保存与通知](usage.md#chief-报告保存与通知)。
 
 已关联的 node Agent 用一次 `report` 提交简短 `body`、必填 boolean `can_complete` 和可选 `outputs` 数组（每项 `id` 与本机绝对文件地址 `path`）；toolkit 应映射为 HTTP 的 camelCase `canComplete`。正文说明完成情况、阻塞、限制、部分效果及需要的干预，不重复完整成果。普通 Task 的业务文件由 node 或外部程序生成，通过 `outputs` 登记；无文件约定的工作也可声明 true。子 manager 不传地址，正式交接时报告从已结束子 Run 取得公开成果；进度报告可无文件。两类角色都不自报 Run、node、执行 ID 或接收者。角色扩展须从 toolkit 公共 Session 能力取得当前原生身份，并调用：
 

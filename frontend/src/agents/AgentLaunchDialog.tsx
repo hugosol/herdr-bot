@@ -323,7 +323,7 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
   }, [launch])
 
   const quickTitle = title.trim() || undefined
-  const prefix = preview ? `[${preview.taskName}] ${preview.dockName} · ` : ''
+  const prefix = preview ? preview.name.slice(0, -preview.agentNo.length) : ''
   const suffix = quickTitle ?? preview?.agentNo ?? ''
   const name = prefix + suffix
   const validName = !/[\r\n]/.test(name)
@@ -408,22 +408,12 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
         <header className="dock-dialog__title">
           <h2 className="agent-name-preview" tabIndex={-1} data-testid="agent-name-preview" aria-live="polite"
             data-state={previewing ? 'loading' : preview === null ? 'unavailable' : 'ready'}>
-            {preview ? <>{prefix}<span className="nier-title-readable">{suffix}</span></>
+            {preview ? name
               : previewing ? '正在生成名称……'
               : previewError ? '名称暂不可用'
               : dockUnavailable || (selection && !compatible) ? '请先修正本次选择'
               : !taskId ? '选择 Task 后显示' : '选择 Dock 后显示'}
           </h2>
-          <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
-            value={title} placeholder={preview?.agentNo ?? '快捷标题（可选）'} disabled={disabled}
-            onChange={event => setTitle(event.target.value)} onBlur={() => setTitle(title.trim())}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault()
-                event.currentTarget.blur()
-              }
-            }} />
-          <span className="agent-title-hint">快捷标题（可选）</span>
         </header>
         <div className="agent-dialog__scroll" ref={body} role="region" aria-label="发起设置与结果" tabIndex={-1}>
           <div className="agent-dialog__body" ref={fields}>
@@ -597,6 +587,15 @@ export function AgentLaunchDialog({ chief = false, dock: initialDock = chief ? '
           >
             关闭
           </NierButton>
+          <input aria-label="快捷标题" data-testid="agent-quick-title" className="agent-quick-title" type="text"
+            value={title} placeholder="快捷标题（可选）" disabled={disabled}
+            onChange={event => setTitle(event.target.value)} onBlur={() => setTitle(title.trim())}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.currentTarget.blur()
+              }
+            }} />
           <NierButton
             type="submit"
             variant="primary"

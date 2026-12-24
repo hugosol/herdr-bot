@@ -526,7 +526,7 @@ const consoleBase = '/api/agents/console'
 const consoleAgentUrl = (agentId: string) => consoleBase + '/' + encodeURIComponent(agentId)
 const consoleHistoryUrl = consoleBase + '/history'
 
-export type ConsoleHistoryItem = {
+type ConsoleHistoryMetadata = {
   dockId: string
   agentId: string
   name: string
@@ -534,10 +534,11 @@ export type ConsoleHistoryItem = {
   status: ConsoleSnapshot['status'] | 'starting' | 'occupied'
 }
 
+export type ConsoleHistoryItem = ConsoleHistoryMetadata & { firstRecordedAt: number }
 export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools'>
-export type ConsoleHistoryTranscript = ConsoleHistoryItem & ConsoleTranscript & { transcriptConversationId?: number }
+export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
-function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryItem, 'dockId'> {
+function isHistoryItem(value: unknown): value is Omit<ConsoleHistoryMetadata, 'dockId'> {
   if (!value || typeof value !== 'object') return false
   const item = value as Record<string, unknown>
   return isString(item.agentId) && isString(item.name) && typeof item.conversationId === 'number' &&
@@ -570,7 +571,9 @@ export function fetchConsoleHistory({ page, q }: { page: number; q: string }, si
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
       isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.agents) &&
-      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId))
+      body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId) &&
+        'firstRecordedAt' in agent && typeof agent.firstRecordedAt === 'number' &&
+        Number.isSafeInteger(agent.firstRecordedAt) && Math.abs(agent.firstRecordedAt) <= 8.64e15)
   })
 }
 

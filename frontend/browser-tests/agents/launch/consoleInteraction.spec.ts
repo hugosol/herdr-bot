@@ -97,6 +97,8 @@ test('console:history_resume opens persisted history, restores the same conversa
       await page.goto(server.baseURL)
       await consoleTab(page).click()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
+      await expect(history.getByRole('columnheader', { name: '首次收录时间' })).toBeVisible()
+      await expect(history.getByRole('cell', { name: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/ })).toBeVisible()
       await history.locator('summary').click()
       await expect(history.getByText(original.agentId, { exact: true })).toBeVisible()
       await expect(history.getByRole('cell', { name: 'history-dock', exact: true })).toBeVisible()
@@ -256,7 +258,7 @@ test('console:interaction follows two real Agents across tab switches, streamed 
       const { tasks } = await server.getTasks()
       await page.goto(server.baseURL)
       await consoleTab(page).click()
-      const title = (name: string) => `[${name}] owned-browser-parallel · Parallel`
+      const title = (name: string) => `Agent · Parallel ${name}`
       const tab = (name: string) => page.getByRole('tab', { name: title(name), exact: true })
       const panel = (name: string) => page.getByRole('tabpanel', { name: title(name), exact: true })
       const draft = (name: string) => panel(name).getByRole('textbox', { name: '消息' })
@@ -265,14 +267,15 @@ test('console:interaction follows two real Agents across tab switches, streamed 
         await page.getByRole('button', { name: '发起 Agent' }).click()
         const dialog = page.getByTestId('agent-launch-dialog')
         await selectAgentOption(dialog.getByTestId('task'), tasks.find(task => task.name === name)!.id)
-        await dialog.getByTestId('agent-quick-title').fill('Parallel')
+        await dialog.getByTestId('agent-quick-title').fill(`Parallel ${name}`)
+        await expect(dialog.getByTestId('agent-name-preview')).toHaveText(title(name))
         // Allow the backend's 30-second initialization deadline to settle before ending the scenario.
         const receipt = page.waitForResponse(reply => reply.url() === server.baseURL + AGENTS && reply.request().method() === 'POST', { timeout: 35_000 })
         await dialog.getByTestId('agent-launch-submit').click()
         const response = await receipt
         const launch = await response.json()
         expect(response.status(), JSON.stringify(launch)).toBe(201)
-        expect(response.request().postDataJSON().quickTitle).toBe('Parallel')
+        expect(response.request().postDataJSON().quickTitle).toBe(`Parallel ${name}`)
         expect(launch.name).toBe(title(name))
         nodes.push(await holdNode(launch.pid))
         await expect(tab(name)).toHaveAttribute('aria-selected', 'true')
@@ -486,7 +489,7 @@ test('console:reconnect refreshes, reconnects and reopens a real page without re
       })
       let current = page
       try {
-        const panel = () => current.getByRole('tabpanel', { name: /^\[Owned reconnect Agent\] owned-reconnect · [0-9a-f]{6}$/ })
+        const panel = () => current.getByRole('tabpanel', { name: /^Agent · [0-9a-f]{6}$/ })
         const screenshot = async (stage: string) => {
           const output = testInfo.outputPath(stage + '.png')
           await current.screenshot({ path: output, fullPage: true })

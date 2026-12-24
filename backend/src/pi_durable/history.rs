@@ -14,6 +14,14 @@ struct HistoryItem {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct HistoryRow {
+    #[serde(flatten)]
+    item: HistoryItem,
+    first_recorded_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HistoryView {
     #[serde(flatten)]
     item: HistoryItem,
@@ -143,7 +151,7 @@ struct Page<T> {
     total_pages: usize,
 }
 
-fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<StoredAgent>> {
+fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(StoredAgent, i64)>> {
     let search = query.q.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
     let tx = db.transaction()?;
     let total: usize = if search.is_empty() {
@@ -155,11 +163,13 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<St
     let page = query.page.unwrap_or(1).clamp(1, pages);
     let mut agents = Vec::with_capacity(total.min(PAGE_SIZE));
     if total > 0 {
-        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS} FROM inner_agents
+        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at FROM inner_agents
             WHERE ?1='' OR instr(lower(name), ?1)
             ORDER BY first_recorded_at DESC, agent_id LIMIT ?2 OFFSET ?3"))?;
         let mut rows = stmt.query(params![search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
-        while let Some(row) = rows.next()? { agents.push(from_row(row)?); }
+        while let Some(row) = rows.next()? {
+            agents.push((from_row(row)?, row.get("first_recorded_at")?));
+        }
     }
     tx.commit()?;
     Ok(Page { agents, page, page_size: PAGE_SIZE, total, total_pages: pages })
@@ -168,18 +178,18 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<St
 pub(super) async fn list(State(state): State<AppState>, Query(query): Query<HistoryQuery>) -> Response {
     let runtime = state.pi_durable;
     let Some(config) = runtime.config.as_ref() else {
-        return Json(Page::<HistoryItem> { agents: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
+        return Json(Page::<HistoryRow> { agents: vec![], page: 1, page_size: PAGE_SIZE, total: 0, total_pages: 1 }).into_response();
     };
     let root = config.data_directory.clone();
     let Ok(page) = runtime.db.call(move |db| read_page(db, query)).await else {
         return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response();
     };
     match tokio::task::spawn_blocking(move || {
-        let agents = page.agents.into_iter().map(|metadata| {
+        let agents = page.agents.into_iter().map(|(metadata, first_recorded_at)| {
             let status = status(&runtime, &root.join(&metadata.agent_id), &metadata.agent_id);
-            HistoryItem { metadata, status }
+            HistoryRow { item: HistoryItem { metadata, status }, first_recorded_at }
         }).collect();
-        Page::<HistoryItem> { agents, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
+        Page::<HistoryRow> { agents, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
     }).await {
         Ok(page) => Json(page).into_response(),
         Err(_) => (StatusCode::BAD_GATEWAY, Json(FailureCode::ObservationFailed.failure())).into_response(),

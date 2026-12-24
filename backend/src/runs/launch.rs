@@ -4,8 +4,6 @@ use crate::{scheduler::maps::{OutputRule, ResolvedFile, WorkflowMap}, tasks::Tas
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(crate) const PREVIEW_MS: u64 = 120_000;
-
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ManagerConfig {
@@ -93,6 +91,10 @@ fn validate_output(map: &WorkflowMap, output: &[OutputRule]) -> Result<(), Prefl
 }
 
 impl Checked {
+    pub(super) fn manager_title(&self, agent_no: &str) -> String {
+        format!("{} · {agent_no}", self.run.map.title)
+    }
+
     fn display(&self, options: &RunPreflightRequest, map: &str) -> Value {
         json!({"map":map,"mapTitle":self.run.map.title,"managerTaskId":self.task.id,"manager":self.task.name,"harness":self.task.harness,
             "dockId":options.dock,"cwd":self.config.cwd,"businessInput":options.user_input,
@@ -107,7 +109,14 @@ enum Selection { Shared { map: String, options: RunPreflightRequest }, Prepared 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "stage", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Receipt {
-    Preview { selection: Selection, digest: String, epoch: String, deadline: u64 },
+    Preview {
+        selection: Selection,
+        digest: String,
+        epoch: String,
+        // Older previews still need to deserialize so the epoch check can expire them.
+        #[serde(default)]
+        agent_no: String,
+    },
     Submitted { target: Target, run_id: String },
     Accepted { result: Value },
     Rejected { rejection: Rejection, payload: Value },
@@ -148,11 +157,10 @@ enum Target { Native, Durable }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Preview { preview_id: String, title: String, message: String, expires_at: u64 }
+pub(crate) struct Preview { preview_id: String, title: String, message: String, expires_at: () }
 
-pub(crate) fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
-fn epoch(state: &AppState) -> &(String, tokio::time::Instant) {
-    state.runs.launch_epoch.get_or_init(|| (crate::agents::new_launch_id(), tokio::time::Instant::now()))
+fn epoch(state: &AppState) -> &str {
+    state.runs.launch_epoch.get_or_init(crate::agents::new_launch_id)
 }
 fn journal(state: &AppState, id: &str) -> PathBuf {
     let mut directory = state.run_directory.as_os_str().to_os_string();
@@ -163,7 +171,7 @@ fn journal_error(e: impl ToString) -> RunError { error(FailureKind::Failed, "lau
 fn missing() -> RunError { RunError::Conflict(json!({"code":"launch-preview-missing","message":"发起预览不存在或已停用。"})) }
 fn unknown(id: &str) -> RunError { RunError::Conflict(json!({"code":"launch-unknown","previewId":id,"message":"尚未确认本次发起是否已接纳。只能查询同一次发起。"})) }
 fn pending(id: &str) -> RunError { RunError::Conflict(json!({"code":"launch-pending","previewId":id,"message":"本次发起尚未接纳。"})) }
-fn expired(id: &str) -> RunError { RunError::Conflict(json!({"code":"launch-preview-expired","previewId":id,"message":"发起预览已过期，请重新预览。"})) }
+fn expired(id: &str) -> RunError { RunError::Conflict(json!({"code":"launch-preview-expired","previewId":id,"message":"服务已重启，请重新预览后再发起。"})) }
 
 fn save(state: &AppState, id: &str, record: &Receipt) -> Result<(), RunError> {
     let path = journal(state, id);
@@ -209,13 +217,11 @@ async fn selection(state: &AppState, submitted: &Selection) -> Result<(String, R
 async fn preview(state: &AppState, submitted: Selection) -> Result<Preview, RunError> {
     let (map, options, checked) = selection(state, &submitted).await?;
     let preview_id = crate::agent_host::secure_id().map_err(journal_error)?;
-    let expires_at = now() + PREVIEW_MS;
-    let title = checked.run.naming.manager_title();
+    let agent_no = crate::agents::new_agent_no();
+    let title = checked.manager_title(&agent_no);
     let message = serde_json::to_string_pretty(&checked.display(&options, &map)).expect("serializable preview");
-    let (boot_id, started) = epoch(state);
-    let deadline = started.elapsed().as_millis() as u64 + PREVIEW_MS;
-    save(state, &preview_id, &Receipt::Preview { selection: submitted, digest: digest(&checked, &options), epoch: boot_id.clone(), deadline })?;
-    Ok(Preview { preview_id, title, message, expires_at })
+    save(state, &preview_id, &Receipt::Preview { selection: submitted, digest: digest(&checked, &options), epoch: epoch(state).to_owned(), agent_no })?;
+    Ok(Preview { preview_id, title, message, expires_at: () })
 }
 
 pub(crate) async fn preview_shared(state: &AppState, map: String, options: RunPreflightRequest) -> Result<Preview, RunError> {
@@ -224,9 +230,8 @@ pub(crate) async fn preview_shared(state: &AppState, map: String, options: RunPr
 
 async fn outcome(state: &AppState, id: &str, record: Receipt) -> Result<Value, RunError> {
     match record {
-        Receipt::Preview { epoch: preview_boot, deadline, .. } => {
-            let (boot_id, started) = epoch(state);
-            Err(if &preview_boot == boot_id && deadline > started.elapsed().as_millis() as u64 { pending(id) } else { expired(id) })
+        Receipt::Preview { epoch: preview_boot, .. } => {
+            Err(if preview_boot == epoch(state) { pending(id) } else { expired(id) })
         }
         Receipt::Accepted { mut result } => {
             if result["kind"] == "orchestrate" {
@@ -254,11 +259,10 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
         let lock = state.runs.operations.lock().await.entry(format!("preview:{id}")).or_default().clone();
         let _operation = lock.lock().await;
         let record = load(&state, &id)?;
-        let Receipt::Preview { selection: submitted, digest: approved_digest, epoch: preview_boot, deadline } = record else {
+        let Receipt::Preview { selection: submitted, digest: approved_digest, epoch: preview_boot, agent_no } = record else {
             return outcome(&state, &id, record).await;
         };
-        let (boot_id, started) = epoch(&state);
-        if &preview_boot != boot_id || deadline <= started.elapsed().as_millis() as u64 {
+        if preview_boot != epoch(&state) {
             return Err(expired(&id));
         }
         if !approved {
@@ -276,9 +280,9 @@ pub(crate) async fn commit(state: AppState, id: String, approved: bool) -> Resul
         let submitted_record = Receipt::Submitted { target: Target::Durable, run_id: run_id.clone() };
         let deliberate_copy = matches!(submitted, Selection::Prepared { .. });
         save(&state, &id, &submitted_record)?;
+        let title = checked.manager_title(&agent_no);
         let Checked { config, input, .. } = checked;
         let result = {
-            let title = checked.run.naming.manager_title();
             use crate::pi_durable::SchedulerMap;
             let start = SchedulerMap::Native { manager: config, map, definition: crate::pi_durable::native::map_definition(checked.run.map, &checked.run.dock_bindings), input };
             if deliberate_copy {

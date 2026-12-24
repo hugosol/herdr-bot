@@ -144,7 +144,7 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     if (url === '/api/agents/preview') return jsonResponse(200, {
       ...PREVIEW, harness: 'pi-durable', dockName: 'alpha', taskId: 'pi-durable-test', taskName: 'pi-durable-test',
-      name: '[pi-durable-test] alpha · a7f3c2',
+      name: 'Agent · a7f3c2',
     })
     if (url === '/api/agents/console' && method === 'POST') return pending.promise
     if (url.startsWith('/api/agents/history')) return jsonResponse(200, { sessions: [], page: 1, pageSize: 50, total: 0, totalPages: 1 })
@@ -154,10 +154,10 @@ it('console:launch selects each new initialized Agent and keeps failed attempts 
   await user.click(screen.getByRole('tab', { name: 'task' }))
   await user.click(await screen.findByTestId('task-launch-agent'))
   const submit = async () => {
-    await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('[pi-durable-test] alpha · a7f3c2'))
+    await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
     await user.click(screen.getByTestId('agent-launch-submit'))
   }
-  const name = '[pi-durable-test] alpha · 配对'
+  const name = 'Agent · 配对'
   await user.type(screen.getByRole('textbox', { name: '快捷标题' }), '  配对  ')
   await vi.waitFor(() => expect(screen.getByTestId('agent-name-preview')).toHaveTextContent(name))
   await user.click(screen.getByTestId('agent-launch-submit'))
@@ -237,7 +237,7 @@ it('console:launch uses the latest Task default when docks arrive after selectio
       tasks: [preset, { ...preset, id: 'second', name: 'Second', defaultDock: 'test/alpha' }],
       options: { harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [] },
     })
-    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', taskId: 'second', taskName: 'Second', name: '[Second] alpha · a7f3c2' })
+    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', taskId: 'second', taskName: 'Second', name: 'Agent · a7f3c2' })
     return jsonResponse(404, {})
   })
   render(<AgentLaunchDialog consoleOnly useTaskDefaultDock onConsoleLaunched={vi.fn()} onClose={vi.fn()} />)
@@ -261,7 +261,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
       harnesses: ['pi-durable'], models: ['pi-model'], thinking: { 'pi-durable': { 'pi-model': ['medium'] } }, skills: [], suites: [],
     } })
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
-    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable' })
+    if (url === '/api/agents/preview') return jsonResponse(200, { ...PREVIEW, harness: 'pi-durable', name: 'Agent · a7f3c2' })
     if (url === '/api/agents/console' && method === 'POST') return jsonResponse(502, {
       agentId: 'owned-agent', runId: 'owned-run', status: 'failed',
       failure: { code: 'auth-missing', message: '指定的 Pi 认证文件没有所选 provider 的凭据。' },
@@ -273,7 +273,7 @@ it('console:auth_errors displays a failed startup in the launch alert, not as an
   await user.click(screen.getByRole('tab', { name: 'task' }))
   await user.click(await screen.findByTestId('task-launch-agent'))
   const dialog = within(screen.getByTestId('agent-launch-dialog'))
-  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent(PREVIEW.name))
+  await vi.waitFor(() => expect(dialog.getByTestId('agent-name-preview')).toHaveTextContent('Agent · a7f3c2'))
   await user.click(dialog.getByTestId('agent-launch-submit'))
   expect(await dialog.findByTestId('agent-request-error')).toHaveTextContent('指定的 Pi 认证文件没有所选 provider 的凭据。')
   expect(dialog.queryByTestId('agent-launch-success')).not.toBeInTheDocument()
@@ -835,6 +835,9 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     await user.click(title)
     await user.paste('  发布  {agent.no} · {harness}  ')
     expect(preview.textContent).toBe('[审查] beta · 发布  {agent.no} · {harness}')
+    await user.keyboard('{Enter}')
+    expect(title).not.toHaveFocus()
+    expect(title).toHaveValue('发布  {agent.no} · {harness}')
     await user.clear(title)
     expect(preview.textContent).toBe(beta.name)
     expect(within(dialog).getByTestId('agent-launch-submit')).toBeEnabled()

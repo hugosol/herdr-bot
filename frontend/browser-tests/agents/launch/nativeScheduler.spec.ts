@@ -160,7 +160,10 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     await page.getByRole('textbox', { name: '本次要求', exact: true }).fill(requestText)
     await page.getByRole('button', { name: '仅校验', exact: true }).click()
     await expect(page.getByText(/配置校验通过/)).toBeVisible()
+    const preview = page.waitForResponse(`${endpoint}/api/scheduler/maps/${rootMap}/launch-preview`)
     await page.getByRole('button', { name: '下一步', exact: true }).click()
+    const { title } = await (await preview).json()
+    expect(title).toMatch(/^Native scheduler Map · [0-9a-f]{6}$/)
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText(requestText)
     expect(requests).toEqual([])
@@ -172,11 +175,12 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     expect(committed.ok(), await committed.text()).toBe(true)
     const launch = await committed.json()
     expect(launch.kind).toBe('console')
-    expect(launch.agent).toMatchObject({ purpose: 'manager', thinking: 'low' })
+    expect(launch.agent).toMatchObject({ name: title, purpose: 'manager', thinking: 'low' })
     const identity = launch.agent
     const agentUrl = `${endpoint}/api/agents/console/${identity.agentId}`
     const consoleTab = page.getByRole('tab', { name: 'console', exact: true })
     await expect(consoleTab).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: title, exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '确认 Bot 委派启动', exact: true })).toHaveCount(0)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start')).toEqual([
       expect.objectContaining({ agent_kind: harness, args: expect.arrayContaining([entrypoint]) }),
@@ -437,7 +441,7 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const resumed = await resumedResponse
     expect(resumed.ok(), await resumed.text()).toBe(true)
     const reopened = await resumed.json()
-    expect(reopened).toMatchObject({ agentId: identity.agentId, conversationId: identity.conversationId })
+    expect(reopened).toMatchObject({ agentId: identity.agentId, conversationId: identity.conversationId, name: title })
     expect(reopened.runId).not.toBe(identity.runId)
     expect(fs.existsSync(path.join(maps, rootMap))).toBe(false)
     await rootEdge.click()

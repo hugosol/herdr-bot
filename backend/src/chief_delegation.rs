@@ -192,14 +192,14 @@ struct PreviewFile {
     previews: BTreeMap<String, PreviewReceipt>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+// Accept the obsolete deadline in older v1 files without writing it back.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PreviewReceipt {
     claim_id: String,
     agent_no: String,
     request: DispatchRequest,
     digest: String,
-    deadline: u64,
     epoch: String,
 }
 
@@ -247,39 +247,27 @@ impl Delegations {
             access.replace(&self.previews_file, &bytes)
         })?
     }
-    fn retain_live_previews(&self, file: &mut PreviewFile) -> bool {
-        let now = crate::runs::launch::now();
-        let before = file.previews.len();
-        file.previews.retain(|_, receipt| receipt.epoch == self.epoch && receipt.deadline > now);
-        if file.previews.len() == before { return false; }
-        let live: std::collections::HashSet<String> = file.previews.keys().cloned().collect();
-        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).retain(|id, _| live.contains(id));
-        true
-    }
     fn stage(&self, id: &str, receipt: PreviewReceipt, stamp: crate::sessions::AgentStamp) -> io::Result<()> {
+        let mut stamps = self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner());
         let mut file = self.read_previews()?;
-        self.retain_live_previews(&mut file);
+        file.previews.retain(|_, receipt| receipt.epoch == self.epoch);
         file.previews.insert(id.to_owned(), receipt);
         self.save_previews(&file)?;
-        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).insert(id.to_owned(), stamp);
+        stamps.insert(id.to_owned(), stamp);
         Ok(())
     }
     fn preview_state(&self, id: &str) -> io::Result<PreviewState> {
-        let mut file = self.read_previews()?;
-        let now = crate::runs::launch::now();
-        let expired = file.previews.get(id).is_some_and(|receipt| receipt.epoch != self.epoch || receipt.deadline <= now);
-        let found = file.previews.get(id).filter(|receipt| receipt.epoch == self.epoch && receipt.deadline > now).cloned();
-        if self.retain_live_previews(&mut file) { self.save_previews(&file)?; }
-        Ok(match found {
-            Some(receipt) => PreviewState::Ready(receipt),
-            None if expired => PreviewState::Expired,
+        Ok(match self.read_previews()?.previews.remove(id) {
+            Some(receipt) if receipt.epoch == self.epoch => PreviewState::Ready(receipt),
+            Some(_) => PreviewState::Expired,
             None => PreviewState::Missing,
         })
     }
     fn remove_preview(&self, id: &str) -> io::Result<()> {
-        self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner()).remove(id);
+        let mut stamps = self.preview_stamps.lock().unwrap_or_else(|error| error.into_inner());
         let mut file = self.read_previews()?;
         if file.previews.remove(id).is_some() { self.save_previews(&file)?; }
+        stamps.remove(id);
         Ok(())
     }
     fn stamp_is(&self, id: &str, stamp: &crate::sessions::AgentStamp) -> bool {
@@ -574,17 +562,15 @@ pub(crate) async fn preview(state: &AppState, input: DispatchRequest) -> Result<
     if state.chief.qualify(agent_id).map_err(Error::Chief)?.claim_id != claim.claim_id {
         return Err(Error::Chief(crate::chief::Error::NotCurrent));
     }
-    let expires_at = crate::runs::launch::now() + crate::runs::launch::PREVIEW_MS;
     let receipt = PreviewReceipt {
         claim_id: claim.claim_id,
         agent_no,
         digest: digest(&prepared)?,
         request: prepared.facts.request.clone(),
-        deadline: expires_at,
         epoch: state.delegations.epoch.clone(),
     };
     state.delegations.stage(&id, receipt, state.caller().stamp).map_err(Error::Storage)?;
-    Ok(json!({"previewId":id,"expiresAt":expires_at,"facts":prepared.facts}))
+    Ok(json!({"previewId":id,"expiresAt":null,"facts":prepared.facts}))
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -616,8 +602,8 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
     }
     let receipt = match state.delegations.preview_state(&input.preview_id).map_err(Error::Storage)? {
         PreviewState::Ready(receipt) => receipt,
-        PreviewState::Expired => return Err(rejected("delegation-preview-expired", "委派预览已过期；请重新预览。")),
-        PreviewState::Missing => return Err(rejected("delegation-preview-missing", "预览不存在或已过期；请重新核实并确认。")),
+        PreviewState::Expired => return Err(rejected("delegation-preview-expired", "服务已重启，请重新预览后再委派。")),
+        PreviewState::Missing => return Err(rejected("delegation-preview-missing", "预览不存在或已失效；请重新核实并确认。")),
     };
     if receipt.claim_id != claim_id || receipt.request.agent_id != input.agent_id {
         return Err(rejected("chief-not-current", "预览不属于当前 chief claim。"));
@@ -626,7 +612,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
         return Err(rejected("chief-not-current", "预览不属于当前接入、原生会话和 chief claim。"));
     }
     state.delegations.remove_preview(&input.preview_id).map_err(Error::Storage)?;
-    let mut fresh = match resolve(&state, receipt.request.clone(), &input.preview_id, &receipt.agent_no).await {
+    let mut fresh = match resolve(&state, receipt.request, &input.preview_id, &receipt.agent_no).await {
         Ok(fresh) => fresh,
         Err(error) => {
             return Err(Error::Stale(Box::new(error)));
@@ -889,6 +875,25 @@ pub(crate) fn get(state: &AppState, id: &str) -> Result<Record, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delegation_preview_ignores_legacy_deadline_but_not_a_service_restart() {
+        let directory = std::env::temp_dir().join(format!("delegation-{}", agents::new_launch_id()));
+        std::fs::create_dir(&directory).unwrap();
+        let store = Delegations::new(&directory);
+        let legacy = json!({"version":1,"previews":{"draft":{
+            "claimId":"claim", "agentNo":"00abcd", "digest":"original", "deadline":0, "epoch":store.epoch,
+            "request":{"agentId":"chief", "botId":"worker", "input":"review"}
+        }}});
+        std::fs::write(&store.previews_file, legacy.to_string()).unwrap();
+        let pending = store.preview_state("draft");
+        let restarted = Delegations::new(&directory).preview_state("draft");
+        std::fs::remove_dir_all(directory).unwrap();
+        let PreviewState::Ready(receipt) = pending.unwrap() else { panic!("draft lost before approval") };
+        assert_eq!(receipt.request.input, "review");
+        assert!(serde_json::to_value(receipt).unwrap().get("deadline").is_none());
+        assert!(matches!(restarted.unwrap(), PreviewState::Expired));
+    }
 
     #[test]
     fn historical_delegation_keeps_recorded_names_without_reinterpreting_the_task() {
