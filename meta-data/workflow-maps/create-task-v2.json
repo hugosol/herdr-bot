@@ -7,11 +7,12 @@
   "variables": [
     {
       "id": "created_task",
-      "description": "已创建 Task 的身份 JSON 文件，唯一字段 task_id 为正式配置的 Task ID；用于读取或引用该 Task，不是完整配置副本。"
+      "description": "已创建 Task 的身份文件。UTF-8 纯文本，只含正式 Task ID，无包装、无末尾换行。"
     },
     {
-      "id": "request",
-      "description": "新 Task 的目标定位 JSON 文件，另存为与身份文件不同的文件。"
+      "id": "target_type",
+      "description": "创建bot-V2 的目标类型。",
+      "default": {"text": "task"}
     },
     {
       "id": "created_bot",
@@ -30,7 +31,8 @@
       "manager_task_id": "task-18ee08eb121a3bd4-0",
       "input_message": "",
       "inputs": {
-        "request": "request"
+        "target_type": "target_type",
+        "target_ref": "created_task"
       },
       "outputs": {
         "created_bot": "created_bot"
@@ -44,13 +46,12 @@
       ]
     },
     "create_task": {
-      "title": "创建 Task 并准备 V2 委托",
+      "title": "创建 Task",
       "bot_id": "create-task",
-      "input_message": "交付 created_task 或 request 前，读取 ${core.roots.meta_data}/workflow-maps/create-task-v2/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
+      "input_message": "写入身份文件前，读取 ${core.roots.meta_data}/workflow-maps/create-task-v2/materials.md「created_task」和「材料写入授权」。",
       "inputs": {},
       "outputs": {
-        "created_task": "created_task",
-        "request": "request"
+        "created_task": "created_task"
       },
       "auto_approved": false,
       "auto_close": true,

@@ -23,6 +23,8 @@ import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
 import './bots/bot-workspace.css'
+import type { MapTextInputs } from '../controllers/workflowController'
+import { type SchedulerNavigation, createBotLaunch } from './navigation'
 
 type MapTab = { kind: 'nodes'; retainedFlow?: number } | { kind: 'flow'; focusNode?: string; generation: number }
 type DraftState = { dirty: boolean; busy: boolean }
@@ -46,7 +48,7 @@ function DeleteMenu({ target, disabled, onDelete }: { target: 'Map' | 'node'; di
   </details>
 }
 
-export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onDocks, navigationRequest, onNavigateTask, onConsoleLaunched }: { onConsoleLaunched: (agent: ConsoleAgent) => void; navigationRequest?: { kind: 'bot' | 'map'; id: string } | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onDocks: () => void }) {
+export function SchedulerPanel({ active, view, onViewChange, navigationGuard, onTask, onDocks, navigationRequest, onNavigateTask, onConsoleLaunched }: { onConsoleLaunched: (agent: ConsoleAgent) => void; navigationRequest?: SchedulerNavigation | null; onNavigateTask?: (id: string) => void; active: boolean; view: 'bot' | 'map'; onViewChange: (view: 'bot' | 'map') => void; navigationGuard?: RefObject<(() => boolean) | null>; onTask: (id?: string) => void; onDocks: () => void }) {
   const botView = view === 'bot'
   const editorState = useSchedulerEditor({ active, view, onViewChange })
   const { listing, bots, file, preview, selectedId, botId, draft, editingBusy, editError, returnProblem, deleteMapTarget, deletingMap, deleteMapError,
@@ -84,7 +86,10 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const flowView = mapTab.kind === 'flow'
   const mapTitle = useRef<DraftState>(null)
   const mapRules = useRef<DraftState>(null)
-  const [launchOpen, setLaunchOpen] = useState(false)
+  const [launch, setLaunch] = useState<{ key: number; parameters?: MapTextInputs } | null>(null)
+  useEffect(() => {
+    if (preview?.kind === 'error') setLaunch(null)
+  }, [preview?.kind])
   const [rulesOpen, setRulesOpen] = useState(false)
   const [taskLookup, setTaskLookup] = useState<TaskResult | null>(null)
   const handledNavigation = useRef<typeof navigationRequest>(null)
@@ -126,7 +131,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       element.showModal()
       cancelMapDeletion.current?.focus()
     } else if (previousDeleteTarget.current !== null && file === null) {
-      setLaunchOpen(false)
+      setLaunch(null)
       directoryHeading.current?.focus()
     }
     previousDeleteTarget.current = deleteMapTarget
@@ -203,12 +208,14 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   }
 
   function selectFile(name: string) {
-    if (editorState.selectFile(name)) { setLaunchOpen(false); setRulesOpen(false); setDirectoryOpen(false) }
+    if (editorState.selectFile(name)) { setLaunch(null); setRulesOpen(false); setDirectoryOpen(false) }
   }
 
-  function followDefinition(target: { kind: 'bot' | 'map'; id: string }) {
+  function followDefinition(target: SchedulerNavigation) {
     if (!discardForNavigation()) return
-    setLaunchOpen(false); setRulesOpen(false); setDirectoryOpen(false)
+    const parameters = target.kind === 'map' ? target.parameters : undefined
+    setLaunch(previous => parameters ? { key: (previous?.key ?? 0) + 1, parameters } : null)
+    setRulesOpen(false); setDirectoryOpen(false)
     if (target.kind === 'bot') botDirectory.reset()
     else { setFilter(''); setMapGroup('all') }
     focusDestination.current = true
@@ -229,13 +236,15 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     const destination = `${mapTarget ? 'Scheduler / Map' : 'Task'}：${label}`
     return <button type="button" className="scheduler-target" title={`打开 ${destination}`} aria-label={`打开 ${destination}`} disabled={editingBusy || !ready || name == null || (!mapTarget && !onNavigateTask)} onClick={() => {
       if (mapTarget) followDefinition({ kind: 'map', id })
-      else if (discardForNavigation()) { setLaunchOpen(false); setRulesOpen(false); onNavigateTask?.(id) }
+      else if (discardForNavigation()) { setLaunch(null); setRulesOpen(false); onNavigateTask?.(id) }
     }}><EntityLinkLabel kind={mapTarget ? 'map' : 'task'} name={label} /></button>
   }
 
   function associatedBot(name: string) {
     const matches = bots.kind === 'ready' ? bots.bots.filter(item => item.map_file === name) : []
-    if (bots.kind === 'ready' && !matches.length) return null
+    if (bots.kind === 'ready' && !matches.length) return <button type="button" className="scheduler-associated-bot"
+      title="为此 Map 创建 Bot" aria-label="无关联 Bot" disabled={editingBusy || rulesOpen || draft !== null}
+      onClick={() => followDefinition(createBotLaunch('map', name))}><EntityLinkLabel kind="bot" name="无关联 Bot" /></button>
     const label = bots.kind !== 'ready' ? bots.kind === 'loading' ? '正在读取 Bot…' : 'Bot 读取失败'
       : matches.length > 1 ? '关联冲突' : matches[0].name
     return <button type="button" className="scheduler-associated-bot" title={matches.length === 1 ? `打开 Bot：${label}` : label} aria-label={matches.length === 1 ? `打开 Bot：${label}` : label} disabled={editingBusy || matches.length !== 1} onClick={() => followDefinition({ kind: 'bot', id: matches[0].id })}><EntityLinkLabel kind="bot" name={label} /></button>
@@ -287,7 +296,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
         {map && <NierButton variant="quiet" aria-label="编辑 Map 公开规则" disabled={editingBusy || rulesOpen} onClick={() => setRulesOpen(true)}>编辑规则</NierButton>}
         <DeleteMenu target="Map" disabled={editingBusy || deletingMap || rulesOpen} onDelete={requestMapDeletion} />
       </>}
-      {map && <NierButton variant="primary" className="scheduler-execution-button" aria-haspopup="dialog" disabled={editingBusy || rulesOpen} onClick={() => setLaunchOpen(true)}>发起 Map</NierButton>}
+      {map && <NierButton variant="primary" className="scheduler-execution-button" aria-haspopup="dialog" disabled={editingBusy || rulesOpen} onClick={() => setLaunch({ key: 0 })}>发起 Map</NierButton>}
     </>}
   </div>
 
@@ -368,10 +377,10 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
         {editError && <p role="alert">{editError}</p>}
         {editingNode && !map && editor}
         {!map && mapActions}
-        {launchOpen && file && <RunLaunchForm key={file} file={file} map={map ?? undefined} active={active && !draft}
-          onConsoleLaunched={onConsoleLaunched} onClose={() => setLaunchOpen(false)}
-          onNode={id => { setLaunchOpen(false); selectMapTab('nodes'); selectNode(id); void beginEdit(id, 'node') }}
-          onBot={id => { setLaunchOpen(false); openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}
+        {launch && file && <RunLaunchForm key={launch.key} file={file} map={map ?? undefined} initialParameters={launch.parameters} active={active && !!map && !draft}
+          onConsoleLaunched={onConsoleLaunched} onClose={() => setLaunch(null)}
+          onNode={id => { setLaunch(null); selectMapTab('nodes'); selectNode(id); void beginEdit(id, 'node') }}
+          onBot={id => { setLaunch(null); openBot(id); if (bots.kind === 'ready' && bots.bots.some(bot => bot.id === id)) void beginEdit(id, 'Bot') }}
           onTask={onTask} onDocks={onDocks} />}
         {file === null && <div className="scheduler-placeholder"><h3>选择一个 Map</h3><p>从目录中选择文件，阅读节点定义与前置依赖。</p></div>}
         {preview?.kind === 'loading' && <p role="status" className="scheduler-placeholder">正在读取 Map……</p>}

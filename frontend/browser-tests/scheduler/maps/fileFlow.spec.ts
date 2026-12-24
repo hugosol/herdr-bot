@@ -24,7 +24,13 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   const maps = path.join(server.cwd, 'meta-data/workflow-maps'), bots = path.join(server.cwd, 'meta-data/bots')
   fs.mkdirSync(maps, { recursive: true }); fs.mkdirSync(bots, { recursive: true })
   const samples = path.resolve(import.meta.dirname, '../../../../meta-data/workflow-maps')
-  for (const name of ['plan_workflow.json', 'create-task-v2.json', 'create-bot-v2.json']) fs.copyFileSync(path.join(samples, name), path.join(maps, name))
+  const parents = [
+    { file: 'create-task-v2.json', title: '创建task-V2', type: 'task', identity: 'created_task', producer: 'create_task' },
+    { file: 'create-task-script-type.json', title: '创建task-script type', type: 'script', identity: 'created_script', producer: 'create_script' },
+  ]
+  for (const name of ['plan_workflow.json', 'create-bot-v2.json', ...parents.map(parent => parent.file)]) {
+    fs.copyFileSync(path.join(samples, name), path.join(maps, name))
+  }
   for (const [id, map_file] of Object.entries({ 'bot-map-create-bot-v2': 'create-bot-v2.json', prepare: 'prepare.json', publish: 'publish.json' })) {
     fs.writeFileSync(path.join(bots, `${id}.json`), JSON.stringify({ id, name: id, when: '', description: '', input_rule: '', output_rule: '', map_file }))
   }
@@ -170,14 +176,31 @@ test('static handoffs preserve direct branches, nested scopes and each reading p
   const moved = await view.evaluate(el => getComputedStyle(el).transform)
   await nodesTab.click(); await expect(selected).toHaveAttribute('aria-pressed', 'true')
   await filesTab.click(); await expect(view).toHaveCSS('transform', moved)
-  await button('创建task-V2').click()
-  await expect(button('进入 调用创建bot-V2')).toBeEnabled()
-  await button('适应画布').click()
-  await expect(button('文件 request')).toHaveCount(1)
-  await button('文件 request').click()
-  await expect(details).toContainText('对齐 Bot 需求')
-  await expect(details).toContainText('整体分层设计并创建 Bot')
-  await checkLayout(graph); await capture('04-child')
+  for (const { file, title, type, identity, producer } of parents) {
+    const response = await page.request.get(`${server.baseURL}/api/scheduler/maps/${file}`)
+    expect(response.ok(), await response.text()).toBe(true)
+    const parent = await response.json()
+    expect(parent.variables).toContainEqual(expect.objectContaining({ id: 'target_type', default: { text: type } }))
+    expect(parent.variables).not.toContainEqual(expect.objectContaining({ id: 'request' }))
+    expect(parent.nodes[producer].outputs).toEqual({ [identity]: identity })
+    expect(parent.nodes.create_bot_v2.inputs).toEqual({ target_type: 'target_type', target_ref: identity })
+    expect(parent.outputs).toEqual({ [identity]: identity, created_bot: 'created_bot' })
+
+    await button(title).click()
+    await expect(graph.getByRole('button', { name: /^进入 调用创建bot-V2/ })).toBeEnabled()
+    await button('适应画布').click()
+    await expect(button('文件 request')).toHaveCount(0)
+    await expect(button('文件 target_ref')).toHaveCount(0)
+    await expect(button(`文件 ${identity}`)).toContainText('流程交付')
+    await button(`文件 ${identity}`).click()
+    await expect(details).toContainText(`父级变量 ${identity} → 流程输入 target_ref（必需 · 文本）`)
+    await expect(details).toContainText('对齐 Bot 需求（输入名：target_ref）')
+    await expect(details).toContainText('整体分层设计并创建 Bot（输入名：target_ref）')
+    await checkLayout(graph); await capture(`04-child-${type}`)
+    await button('文件 target_type').click()
+    await expect(details).toContainText(`独立默认文本："${type}"`)
+    await expect(details).toContainText('父级变量 target_type → 流程输入 target_type（必需 · 文本）')
+  }
   await button('并行审阅').click()
   await expect(button('进入 准备材料')).toBeEnabled(); await expect(button('进入 发布审阅')).toBeEnabled()
   await button('适应画布').click(); await checkLayout(graph)

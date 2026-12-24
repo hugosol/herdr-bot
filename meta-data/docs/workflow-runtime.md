@@ -108,7 +108,8 @@ Task 固定指示、整次调用的要求、节点 `input_message` 和文件地�
 
 ### 随附 Map 的交接
 
-- [创建 Bot](../workflow-maps/create-bot-v2/materials.md) 复用 `request` 并交付 `created_bot`。[创建 Task](../workflow-maps/create-task-v2.json) 和[创建脚本类型 Task](../workflow-maps/create-task-script-type.json) 分别交付自己的身份文件，接收子 Map 的 `created_bot`。身份文件中的 JSON 属于业务内容。
+- [创建 Bot](../workflow-maps/create-bot-v2/materials.md) 接收两个必填文本参数 `target_type` 和 `target_ref`，交付 `created_bot` 身份 JSON 文件。
+- [创建 Task](../workflow-maps/create-task-v2.json) 和[创建脚本类型 Task](../workflow-maps/create-task-script-type.json) 的内部变量 `target_type` 分别默认为 `task` 和 `script`。前者交付 `created_task`（Task ID），后者交付 `created_script`（脚本相对路径）。各自的身份文件只含 UTF-8 纯文本原值，不带末尾换行。父 Map 将同一变量传给子 Map 的 `target_ref`，并接收 `created_bot`。
 - [创建 Map](../workflow-maps/plan_workflow.json) 的 `generate_map` 产生 `map`。`optimize_map` 经前置链取得 `outline`，原地修订 `map`，另交付 `handoff` 和 `created_map`。`finish` 按公开名交付身份文件，不执行生成的业务。见[阶段交接标准](../workflow-maps/plan_workflow/planning-deliverables.md#创建-map-的整图交接)。
 
 ## 无 Agent 的执行与报告表示契约

@@ -2,22 +2,23 @@
 
 准备或消费材料时读取对应章节。文件位置使用本次命名绑定；需求、约束、已有确认及参考资料路径与用途由本次要求提供。
 
-## request
+## target_type 与 target_ref
 
-UTF-8 JSON 对象，包含两个非空字符串字段：
+发起时分别填写两个必填文本参数。节点从同名绑定中读取原文。
 
-- type：目标类型，task、script 或 map。
-- ref：type 为 task 时，提供 Task ID 或可唯一定位的名称；为 script 时，按产品仓库 meta-data/docs/scheduler.md「TypeScript 脚本目标的表示契约」提供脚本路径；为 map 时，提供 Map 文件名或可唯一定位的名称。
+| `target_type` | `target_ref` |
+| --- | --- |
+| `task` | 既有 normal Task 的 ID 或能唯一定位它的名称。 |
+| `map` | 既有 Map 的文件名或能唯一定位它的名称。 |
+| `script` | 既有 TypeScript 脚本的相对路径，遵循产品仓库 meta-data/docs/scheduler.md「TypeScript 脚本目标的表示契约」。 |
 
-目标为既有 normal Task、Map 或 TypeScript 脚本。W1 核实实际对象，歧义由用户澄清；准确身份记录在需求交接中，原始 request 保持不变。
+需求对齐者核实实际目标，遇到歧义请用户澄清。将准确身份记入 `bot_requirements`，保留两份原始输入不变。
 
-W2 直接消费同一 request，结合需求交接中的准确身份读取当前目标。
+设计创建者读取同一组输入，结合 `bot_requirements` 中的准确身份读取目标的当前配置或源码。
 
 ## bot_requirements
 
-W1 生成、W2 消费的 UTF-8 Markdown 需求交接文件，内容遵循「Bot 需求对齐者」Task 的“交付需求”要求。
-
-保留已确认结论及必要上下文；完整配置和源码由 W2 从真实目标读取，不另行生成目标快照。
+需求对齐者按「Bot 需求对齐者」Task 的“交付需求”要求生成 UTF-8 Markdown 文件。保留已确认结论及必要上下文，不另行生成目标快照。
 
 ## created_bot
 

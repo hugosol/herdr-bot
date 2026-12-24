@@ -1,28 +1,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { startServer } from '../support/support'
+import { installCreateBot, mapFile, release, stages } from './bots/createBot'
 
 test.use({ launchOptions: process.env.RUST_SCRIPT_CHROME ? { executablePath: process.env.RUST_SCRIPT_CHROME } : {} })
 
-const release = fileURLToPath(new URL('../../../meta-data/', import.meta.url))
-const mapFile = 'create-bot-v2.json'
-const stages = [
-  { node: 'align_requirements', file: 'bot-1794846408546638600-12332-0.json', bot: 'align-bot-requirements-v2', task: 'task-18e892cb6456b0d0-0' },
-  { node: 'design_and_create', file: 'bot-1794850150349270100-12332-3.json', bot: 'bot-task-18e89651aa593290-1', task: 'task-18e89651aa593290-1' },
-] as const
-
-// Inspect the shipped standalone Map, not a live Run. Both nodes need the original
-// request; the second also needs the first node's handoff, not a configuration copy.
 test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定义，浏览不启动 Run', async ({ page, browser, request }, info) => {
   const server = await startServer({ separateCwd: true, herdr: {} })
   const record: Record<string, unknown> = { browser: browser.version(), passed: false, processesExited: false }
   try {
-    const maps = path.join(server.cwd, 'meta-data/workflow-maps')
-    const bots = path.join(server.cwd, 'meta-data/bots')
-    fs.mkdirSync(maps, { recursive: true })
-    fs.mkdirSync(bots, { recursive: true })
     fs.copyFileSync(path.join(release, 'tasks.json'), server.storageFile)
     const suite = 'codebase-exploration-omp'
     const suiteRoot = path.join(path.dirname(server.configPath), 'meta-data', 'suites', suite)
@@ -31,8 +18,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       fs.copyFileSync(path.join(release, 'suites', suite, file), path.join(suiteRoot, file))
     }
     await server.restart()
-    fs.copyFileSync(path.join(release, 'workflow-maps', mapFile), path.join(maps, mapFile))
-    for (const { file } of stages) fs.copyFileSync(path.join(release, 'bots', file), path.join(bots, file))
+    installCreateBot(server)
 
     const response = await request.get(`${server.baseURL}/api/scheduler/maps/${mapFile}`)
     expect(response.status()).toBe(200)
@@ -40,16 +26,21 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     record.maps = { [mapFile]: map }
     const shippedMap = JSON.parse(fs.readFileSync(path.join(release, 'workflow-maps', mapFile), 'utf8'))
     expect(map).toEqual(shippedMap)
-    expect(map.inputs).toEqual({ request: { variable: 'request', mode: 'file', required: true } })
+    expect(map.inputs).toEqual({
+      target_type: { variable: 'target_type', mode: 'text', required: true },
+      target_ref: { variable: 'target_ref', mode: 'text', required: true },
+    })
+    expect(map.variables).not.toContainEqual(expect.objectContaining({ id: 'request' }))
     expect(map.outputs).toEqual({ created_bot: 'created_bot' })
     expect(Object.keys(map.nodes).sort()).toEqual(stages.map(stage => stage.node))
+    const target = { target_type: 'target_type', target_ref: 'target_ref' }
+    expect(map.nodes.align_requirements.inputs).toEqual(target)
+    expect(map.nodes.design_and_create.inputs).toEqual({ ...target, bot_requirements: 'bot_requirements' })
     expect(map.nodes.align_requirements).toMatchObject({
-      blocked_by: [], inputs: { request: 'request' }, outputs: { bot_requirements: 'bot_requirements' },
+      blocked_by: [], outputs: { bot_requirements: 'bot_requirements' },
     })
     expect(map.nodes.design_and_create).toMatchObject({
-      blocked_by: ['align_requirements'],
-      inputs: { request: 'request', bot_requirements: 'bot_requirements' },
-      outputs: { created_bot: 'created_bot' },
+      blocked_by: ['align_requirements'], outputs: { created_bot: 'created_bot' },
     })
 
     await page.goto(server.baseURL)
@@ -59,10 +50,12 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     await preview.getByRole('tab', { name: '文件流转' }).click()
     const files = preview.getByRole('region', { name: '文件变量列表' })
     await expect(files.getByRole('button', { name: /created_bot/ })).toContainText('流程交付')
-    await files.getByRole('button', { name: /request/ }).click()
     const file = preview.getByRole('complementary', { name: '文件详情' })
-    await expect(file).toContainText('必需')
-    for (const { node } of stages) await expect(file).toContainText(map.nodes[node].title)
+    for (const id of ['target_type', 'target_ref']) {
+      await files.getByRole('button', { name: new RegExp(`^${id}`) }).click()
+      await expect(file).toContainText(`流程输入 ${id}（必需 · 文本）`)
+      for (const { node } of stages) await expect(file).toContainText(`${map.nodes[node].title}（输入名：${id}）`)
+    }
     await preview.getByRole('tab', { name: '节点视图' }).click()
     const nodes = preview.getByRole('region', { name: '节点列表' })
     const details = preview.getByRole('region', { name: 'node 详情' })
@@ -76,15 +69,21 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
     await page.getByRole('button', { name: '发起 Map', exact: true }).click()
     const launch = page.getByRole('form', { name: '发起 Map' })
     await expect(launch.getByRole('textbox', { name: '本次要求', exact: true })).toBeVisible()
-    await expect(launch.getByRole('textbox', { name: '文件输入 request' })).toBeVisible()
-    await expect(launch).toContainText('必需')
+    const fields = launch.getByRole('region', { name: '流程参数' })
+    await expect(fields.getByRole('textbox')).toHaveCount(2)
+    for (const id of ['target_type', 'target_ref']) {
+      const field = fields.getByRole('textbox', { name: `文本输入 ${id}`, exact: true })
+      await expect(field).toBeVisible()
+      await expect(field).toHaveJSProperty('required', true)
+    }
     await page.screenshot({ path: info.outputPath(`${mapFile}.png`), fullPage: true })
     await page.setViewportSize({ width: 390, height: 740 })
-    const dialog = page.getByRole('dialog', { name: /发起 Map/ })
+    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })
     await expect(dialog.getByRole('button', { name: '下一步' })).toBeInViewport()
-    await expect(dialog.getByRole('textbox', { name: '文件输入 request' })).toBeVisible()
+    await expect(fields.getByRole('textbox', { name: '文本输入 target_type' })).toBeVisible()
+    await expect(fields.getByRole('textbox', { name: '文本输入 target_ref' })).toBeVisible()
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await page.screenshot({ path: info.outputPath('file-input-narrow.png') })
+    await page.screenshot({ path: info.outputPath('text-inputs-narrow.png') })
     await page.setViewportSize({ width: 1280, height: 900 })
 
     const { tasks } = await server.getTasks()
@@ -105,6 +104,7 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
 
       await page.goto(server.baseURL)
       await page.getByTestId('tab-bot').click()
+      await page.getByRole('button', { name: '仅显示 visible Bot', pressed: true }).click()
       await page.getByRole('button', { name: `${shipped.name} · ${id}`, exact: true }).click()
       const botPreview = page.getByRole('region', { name: 'Bot 预览', exact: true })
       await expect(botPreview.getByRole('button', { name: `打开 Task：${target!.name}`, exact: true })).toBeEnabled()

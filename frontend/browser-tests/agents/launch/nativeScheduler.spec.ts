@@ -1,8 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test } from '@playwright/test'
-import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { expect, test, type TestInfo } from '@playwright/test'
+import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { jsonPost } from '../../support/ui'
+import { installCreateBot, mapFile, release, stages } from '../../scheduler/bots/createBot'
 
 const rootMap = 'scheduler-root.json'
 const childMap = 'scheduler-child.json'
@@ -24,16 +26,13 @@ function messageText(content: ProviderRequest['messages'][number]['content']) {
 
 test.use({ hasTouch: true })
 
-// Mechanism only: the loopback provider selects tools, and controlled Herdr records the Pi/OMP launch.
-// The authenticated fixture node writes and reports its file; no installed host, Suite extension, or real model runs.
-for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens a native manager with an external ${harness} node (controlled mechanism)`, async ({ page }, info) => {
+async function withNativeScheduler(harness: 'pi' | 'omp', info: TestInfo, run: (fixture: {
+  server: E2EServer; requests: ProviderRequest[]; followUpInput: string; followUpReply: string
+}) => Promise<void>) {
   const module = process.env.NATIVE_WORKFLOW_MODULE
   if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
   const server = await startServer({ herdr: {} })
   const directory = path.dirname(server.localConfigPath)
-  const dock = path.join(directory, 'scheduler-dock')
-  const artifact = path.join(dock, 'result.txt')
-  const outputs = [{ id: 'result', path: artifact }]
   const requests: ProviderRequest[] = []
   const followUpInput = `Child manager follow-up ${harness}.`
   const followUpReply = `Child manager follow-up reply ${harness}.`
@@ -73,6 +72,33 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     response.end(frame(delta, null) + frame({}, command ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n')
   })
   try {
+    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
+    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
+      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', reasoning: true,
+        compat: { supportsReasoningEffort: true, thinkingFormat: 'openai' } }],
+    } } }))
+    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "scheduler-model"\nlabel = "Scheduler fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["low"] }\n')
+    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
+      '\n[core.agent.pi-durable]' +
+      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
+    await run({ server, requests, followUpInput, followUpReply })
+  } finally {
+    try {
+      await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
+      await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
+    } finally {
+      try { await server.cleanup() } finally { await provider.close() }
+    }
+  }
+}
+
+// Mechanism only: the loopback provider selects tools, and controlled Herdr records the Pi/OMP launch.
+// The authenticated fixture node writes and reports its file; no installed host, Suite extension, or real model runs.
+for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens a native manager with an external ${harness} node (controlled mechanism)`,
+  async ({ page }, info) => withNativeScheduler(harness, info, async ({ server, requests, followUpInput, followUpReply }) => {
+    const dock = path.join(path.dirname(server.localConfigPath), 'scheduler-dock')
+    const artifact = path.join(dock, 'result.txt')
+    const outputs = [{ id: 'result', path: artifact }]
     fs.mkdirSync(dock)
     const definitions = path.join(server.cwd, 'meta-data')
     const maps = path.join(definitions, 'workflow-maps')
@@ -83,15 +109,6 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     const entrypoint = path.join(definitions, 'scheduler-suite.ts')
     fs.writeFileSync(entrypoint, "throw new Error('Controlled Herdr must not execute Suite extensions')\n")
     writeSuite(server, { id: suite, name: 'Scheduler fixture', harness, extensions: [entrypoint] })
-    fs.writeFileSync(path.join(directory, 'auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: fixtureKey } }))
-    fs.writeFileSync(path.join(directory, 'models.json'), JSON.stringify({ providers: { fixture: {
-      baseUrl: provider.baseURL + '/v1', api: 'openai-completions', models: [{ id: 'mechanical', reasoning: true,
-        compat: { supportsReasoningEffort: true, thinkingFormat: 'openai' } }],
-    } } }))
-    fs.appendFileSync(server.metadataFile, '\n[[models]]\nid = "scheduler-model"\nlabel = "Scheduler fixture model"\nprovider_model = "fixture/mechanical"\nthinking = { pi-durable = ["low"] }\n')
-    fs.appendFileSync(server.localConfigPath, '\nproject = ' + JSON.stringify(fileURLToPath(new URL('../../../../', import.meta.url))) +
-      '\n[core.agent.pi-durable]' +
-      '\nauth_file = "auth.json"\n[core.agent.pi-durable.native_workflow]\nmodule = ' + JSON.stringify(module) + '\n')
     const sessionId = 'native-scheduler-' + harness
     const sessionFile = path.join(dock, 'session.jsonl')
     fs.writeFileSync(sessionFile, JSON.stringify({ type: 'session', version: 3, id: sessionId, cwd: dock }) + '\n')
@@ -430,9 +447,62 @@ for (const harness of ['pi', 'omp'] as const) test(`scheduler starts and reopens
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     await page.getByRole('button', { name: '释放会话', exact: true }).click()
     await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
-  } finally {
-    await info.attach('provider-requests', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' })
-    await info.attach('backend-log', { body: server.diagnostics(), contentType: 'text/plain' })
-    try { await server.cleanup() } finally { await provider.close() }
-  }
-})
+  }))
+
+test('无关联 Bot previews and commits edited Map parameters to the native scheduler',
+  async ({ page }, info) => withNativeScheduler('pi', info, async ({ server, requests }) => {
+    const maps = installCreateBot(server)
+    const source = 'create-task-v2.json'
+    const replacement = 'create-task-script-type.json'
+    for (const file of [source, replacement]) fs.copyFileSync(path.join(release, 'workflow-maps', file), path.join(maps, file))
+    fs.appendFileSync(server.configPath, `\n[core.roots]\nmeta_data = '${path.dirname(maps)}'\n`)
+    const manager = 'task-18ee08eb121a3bd4-0'
+    fs.writeFileSync(server.storageFile, JSON.stringify({ tasks: [
+      { id: manager, name: 'Local manager', taskType: 'manager', harness: 'pi-durable', model: 'scheduler-model', thinking: 'low', skill: null, prompt: managerPrompt },
+      ...stages.map(({ task, node }) => ({ id: task, name: node, taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' })),
+    ] }))
+    await server.restart()
+    const endpoint = server.baseURL
+    for (const id of ['default/bot-playground', 'hugosol/pi-argonauts']) {
+      const dock = path.join(server.cwd, id)
+      fs.mkdirSync(dock, { recursive: true })
+      await jsonPost(endpoint, '/api/docks', { id, path: dock })
+    }
+    await page.goto(endpoint)
+    await page.getByTestId('tab-scheduler').click()
+    await page.getByRole('button', { name: '创建task-V2', exact: true }).click()
+    await page.getByRole('region', { name: 'Map 预览', exact: true }).getByRole('button', { name: '无关联 Bot', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '发起 Map · 创建bot-V2', exact: true })
+    const ref = dialog.getByRole('textbox', { name: '文本输入 target_ref', exact: true })
+    await expect(dialog.getByRole('textbox', { name: '文本输入 target_type', exact: true })).toHaveValue('map')
+    await expect(ref).toHaveValue(source)
+    await ref.fill(replacement)
+    const preview = page.waitForResponse(`${endpoint}/api/scheduler/maps/${mapFile}/launch-preview`)
+    await dialog.getByRole('button', { name: '下一步', exact: true }).click()
+    const reviewed = await preview
+    expect(reviewed.ok(), await reviewed.text()).toBe(true)
+    const { previewId } = await reviewed.json()
+    await expect(dialog.getByText('map', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(replacement, { exact: true })).toBeVisible()
+    expect(requests).toEqual([])
+    const commit = page.waitForResponse(`${endpoint}/api/workflow/launches/${previewId}/commit`)
+    await dialog.getByRole('button', { name: '确认发起', exact: true }).click()
+    const committed = await commit
+    expect(committed.ok(), await committed.text()).toBe(true)
+    const launch = await committed.json()
+    expect(launch).toMatchObject({ kind: 'console', agent: { purpose: 'manager' } })
+    await expect(page.getByRole('tab', { name: 'console', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(() => {
+      const input = requests[0]?.messages.find(message => message.role === 'user')
+      return input && JSON.parse(messageText(input.content).split('\n')[1])
+    }).toMatchObject({ role: 'manager', map: mapFile })
+    const response = await page.request.get(`${endpoint}/api/agents/console/${launch.agent.agentId}`)
+    expect(response.ok(), await response.text()).toBe(true)
+    const state = await response.json()
+    const [call] = state.workflow.calls
+    expect(call.mapTitle).toBe(mapFile)
+    const bindings = call.bindings.map(({ id, path }: { id: string; path: string }) => [id, fs.readFileSync(path, 'utf8')])
+    expect(Object.fromEntries(bindings)).toEqual({ target_type: 'map', target_ref: replacement })
+    await page.getByRole('button', { name: '释放会话', exact: true }).click()
+    await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
+  }))

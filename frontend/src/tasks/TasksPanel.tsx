@@ -28,6 +28,7 @@ import { listBots, type Bot } from '../controllers/botController'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { suiteOption } from '../controllers/suiteController'
+import { type SchedulerNavigation, createBotLaunch } from '../scheduler/navigation'
 
 const cardFaces = [
   { id: 'front', label: '正面' },
@@ -127,15 +128,14 @@ function draftFrom(task: Task): TaskInput {
  * Task 由后端持久保存，电脑与手机读取同一份。页面不缓存列表：每次进入 task 入口都重新读取，
  * 保存/删除成功后才用后端返回的完整列表更新界面；保存失败不表示已保存。
  */
-export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onBot, onConsoleLaunched }: {
+export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRequest, onNavigate, onConsoleLaunched }: {
   onConsoleLaunched?: (agent: ConsoleAgent) => void
   active: boolean
   editRequest: { id: string } | null
   onEditRequestHandled: () => void
   /** Fresh object per cross-link: discard the draft, refresh saved data, clear filters and reveal details. */
   detailRequest?: { id: string }
-  /** Navigate to the sole Bot whose saved task_id references this Task. */
-  onBot?: (id: string) => void
+  onNavigate?: (target: SchedulerNavigation) => void
 }) {
   const [data, setData] = useState<TaskList | null>(null)
   const [loading, setLoading] = useState(false)
@@ -575,9 +575,14 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
                     {(() => {
                       const unique = linked?.length === 1 ? linked[0] : null
                       const label = botFailure ? 'Bot 读取失败' : bots === null ? '正在读取 Bot…' : linked && linked.length > 1 ? '关联冲突' : unique ? unique.name : '无关联 Bot'
-                      return <NierButton className="task-item__bot" data-testid="task-linked-bot" title={unique ? `打开 Bot：${unique.name}` : label} aria-label={unique ? `打开 Bot：${unique.name}` : label}
-                        disabled={bots === null || botFailure !== null || unique === null || !onBot || saving || deleting !== null}
-                        onClick={() => { if (unique && onBot) { discardDraft(); onBot(unique.id) } }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
+                      const create = canLaunch && !linked?.length
+                      const action = unique ? `打开 Bot：${unique.name}` : label
+                      return <NierButton className="task-item__bot" data-testid="task-linked-bot" title={create ? '为此 Task 创建 Bot' : action} aria-label={action}
+                        disabled={busy || !onNavigate || (!unique && !create)}
+                        onClick={() => {
+                          discardDraft()
+                          onNavigate?.(unique ? { kind: 'bot', id: unique.id } : createBotLaunch('task', task.id))
+                        }}><EntityLinkLabel kind="bot" name={label} /></NierButton>
                     })()}
                     {canLaunch && <NierButton className="task-item__launch" data-testid="task-launch-agent"
                       disabled={busy} onClick={launch}>发起 Agent</NierButton>}

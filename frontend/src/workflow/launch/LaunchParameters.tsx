@@ -4,6 +4,10 @@ import { mapFileInputs, type MapFileInput, type WorkflowMap } from '../../contro
 import type { RunPreflightInput } from '../../controllers/workflowController'
 import { DockFilePicker, dockFilePath } from './DockFilePicker'
 
+export function launchControl(mode: MapFileInput['mode'], id: string) {
+  return `run-${mode}-input-${id}`
+}
+
 export function launchFields(map: WorkflowMap, docks: DockRegistration[], managerDock: string) {
   const defaults = new Map(map.variables.map(variable => [variable.id, variable.default]))
   return mapFileInputs(map).map(input => {
@@ -12,7 +16,7 @@ export function launchFields(map: WorkflowMap, docks: DockRegistration[], manage
     const dock = file?.dock_id ?? managerDock
     const root = file && docks.find(item => item.id === dock)?.path
     const fallback = file ? (root ? dockFilePath(root, file.path) : file.path) : initial && 'text' in initial ? initial.text : undefined
-    return { ...input, control: `run-${input.mode}-input-${input.id}`, dock, fallback }
+    return { ...input, control: launchControl(input.mode, input.id), dock, fallback }
   })
 }
 

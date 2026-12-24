@@ -196,6 +196,51 @@ it('manager 卡片不提供独立 Agent 入口，仍可管理并打开编辑器'
   expect(editor.getByTestId('task-type')).toHaveValue('manager')
 })
 
+it('只有未关联的普通 Task 能创建 Bot，关联冲突和管理角色不能发起创建', async () => {
+  const user = userEvent.setup()
+  const roles = ['manager', 'chief'].map(taskType => ({ ...TASK, id: taskType, name: taskType, taskType, harness: 'pi-durable' }))
+  const options = { ...OPTIONS, harnesses: [...OPTIONS.harnesses, 'pi-durable'],
+    thinking: { ...OPTIONS.thinking, 'pi-durable': { default: [] } } }
+  const bots = ['one', 'two'].map(id => ({ id, name: id, task_id: SECOND_TASK.id, visible: true,
+    when: '', description: '', input_rule: '', output_rule: '' }))
+  mockTaskFetch(() => jsonResponse(200, { tasks: [TASK, SECOND_TASK, ...roles], options }), undefined, () => jsonResponse(200, { bots }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} onNavigate={vi.fn()} />)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  expect(await screen.findByRole('button', { name: '关联冲突' })).toBeDisabled()
+  const action = (name: string) => within(screen.getByRole('heading', { name }).closest('li')!).getByRole('button', { name: '无关联 Bot' })
+  expect(action(TASK.name)).toBeEnabled()
+  for (const role of roles) expect(action(role.name)).toBeDisabled()
+})
+
+it('从创建 Bot 窗口去管理 Task 后，另一条快捷发起不沿用之前的目标或要求', async () => {
+  const user = userEvent.setup()
+  const fields = ['target_type', 'target_ref']
+  mockTaskFetch(url => {
+    if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, SECOND_TASK], options: OPTIONS })
+    if (url === '/api/scheduler/maps') return jsonResponse(200, { files: ['create-bot-v2.json'] })
+    if (url === '/api/scheduler/maps/create-bot-v2.json') return jsonResponse(200, {
+      title: '创建bot-V2', description: '', nodes: {}, variables: fields.map(id => ({ id })),
+      inputs: Object.fromEntries(fields.map(variable => [variable, { variable, mode: 'text', required: true }])),
+    })
+    return jsonResponse(404, { message: '未知请求' })
+  })
+  render(<App />)
+  await openTasks(user)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  async function launchFor(name: string) {
+    const row = (await screen.findByRole('heading', { name })).closest('li')!
+    await user.click(await within(row).findByRole('button', { name: '无关联 Bot' }))
+    return within(await screen.findByRole('dialog', { name: '发起 Map · 创建bot-V2' }))
+  }
+  const first = await launchFor(TASK.name)
+  expect(first.getByLabelText('文本输入 target_ref')).toHaveValue(TASK.id)
+  await user.type(first.getByLabelText('本次要求'), '只读审查')
+  await user.click(await first.findByRole('button', { name: '管理 Task' }))
+  const second = await launchFor(SECOND_TASK.name)
+  expect(second.getByLabelText('文本输入 target_ref')).toHaveValue(SECOND_TASK.id)
+  expect(second.getByLabelText('本次要求')).toHaveValue('')
+})
+
 it('切换 Task 视图保留搜索、Harness、可见性和分组折叠状态', async () => {
   const user = userEvent.setup()
   const tasks = [{ ...TASK, group: '开发' }, SECOND_TASK, { ...TASK, id: 'pi-review', harness: 'pi', name: '代码审查' }]

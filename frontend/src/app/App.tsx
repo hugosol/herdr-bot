@@ -24,6 +24,7 @@ import { ShutdownControl } from '../server/shutdown/ShutdownControl'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
 import type { DockWatchFeed } from '../docks/dockWatch'
 import { selectedReaderLocation } from '../docks/reader/readerLocation'
+import type { SchedulerNavigation } from '../scheduler/navigation'
 
 type PanelState =
   | { kind: 'idle' }
@@ -115,7 +116,7 @@ export default function App({
   const [serverOpen, setServerOpen] = useState(false)
   const [taskEditRequest, setTaskEditRequest] = useState<{ id: string } | null>(null)
   const [taskDetailRequest, setTaskDetailRequest] = useState<{ id: string }>()
-  const [schedulerNavigationRequest, setSchedulerNavigationRequest] = useState<{ kind: 'bot' | 'map'; id: string }>()
+  const [schedulerNavigationRequest, setSchedulerNavigationRequest] = useState<SchedulerNavigation>()
   const schedulerNavigationGuard = useRef<(() => boolean) | null>(null)
   const acceptedHash = useRef(window.location.hash)
   const touchStart = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null)
@@ -486,7 +487,11 @@ export default function App({
       >
         <TasksPanel onConsoleLaunched={openConsoleAgent} active={!serverOpen && tab === 'tasks'} editRequest={taskEditRequest} onEditRequestHandled={() => setTaskEditRequest(null)}
           detailRequest={taskDetailRequest}
-          onBot={(id) => { setTaskEditRequest(null); setSchedulerNavigationRequest({ kind: 'bot', id }); selectTab('bot', false) }} />
+          onNavigate={target => {
+            setTaskEditRequest(null)
+            setSchedulerNavigationRequest(target)
+            selectTab(target.kind === 'bot' ? 'bot' : 'scheduler', false)
+          }} />
       </div>
 
       <div id="panel-suite" role="tabpanel" aria-labelledby="tab-suite" className="tabpanel" hidden={serverOpen || tab !== 'suite'}>

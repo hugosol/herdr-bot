@@ -5,11 +5,12 @@ import type { WorkflowMap } from '../../controllers/schedulerController'
 import { preflightRun, previewMapLaunch, type MapLaunchPreview, type PreflightIssue, type RunPreflightInput, type RunPreflightResult } from '../../controllers/workflowController'
 import type { ConsoleAgent } from '../../controllers/agentController'
 import { MapLaunchConfirmation } from './MapLaunchConfirmation'
-import { GrowingText, LaunchParameter, launchFields, launchOverrides, type LaunchField } from './LaunchParameters'
+import { GrowingText, LaunchParameter, launchControl, launchFields, launchOverrides, type LaunchField } from './LaunchParameters'
 
 type Props = {
   file: string
   map?: WorkflowMap
+  initialParameters?: RunPreflightInput['parameters']
   active: boolean
   onClose: () => void
   onNode: (id: string) => void
@@ -34,9 +35,15 @@ function Description({ content }: { content: string }) {
     ? <details><summary>Map 说明</summary>{description}</details> : description
 }
 
-export function RunLaunchForm({ file, map, active, onClose, onNode, onBot, onTask, onDocks, onConsoleLaunched }: Props) {
+export function RunLaunchForm({ file, map, initialParameters, active, onClose, onNode, onBot, onTask, onDocks, onConsoleLaunched }: Props) {
   const [selection, setSelection] = useState<Partial<RunPreflightInput>>({})
-  const [edits, setEdits] = useState(() => new Map<string, string>())
+  const [edits, setEdits] = useState(() => {
+    const values = new Map<string, string>()
+    if (initialParameters) {
+      for (const [id, value] of Object.entries(initialParameters)) values.set(launchControl('text', id), value)
+    }
+    return values
+  })
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState<(MapLaunchPreview & { fields: LaunchField[] }) | null>(null)
   const [result, setResult] = useState<RunPreflightResult | null>(null)
