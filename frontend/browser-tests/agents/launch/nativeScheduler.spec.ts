@@ -532,7 +532,7 @@ test('无关联 Bot previews and commits edited Map parameters to the native sch
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     const search = page.getByRole('searchbox', { name: '查找历史' })
     await search.fill('改名后的流程')
-    await expect(page.getByText('没有匹配的历史。试试其他名称。')).toBeVisible()
+    await expect(page.getByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
     await search.fill(quickTitle)
     await page.getByRole('button', { name: `Resume ${name}`, exact: true }).click()
     await expect(heading).toBeVisible()

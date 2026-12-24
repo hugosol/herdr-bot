@@ -537,7 +537,13 @@ type ConsoleHistoryMetadata = {
   status: ConsoleSnapshot['status'] | 'starting' | 'occupied'
 }
 
-export type ConsoleHistoryItem = ConsoleHistoryMetadata & { firstRecordedAt: number }
+export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
+  firstRecordedAt: number
+  purpose?: 'chief' | 'manager'
+  model: string
+  thinking: string
+}
+export type ConsoleHistoryQuery = { page: number; q: string; purpose?: ConsoleHistoryItem['purpose'] | 'normal' }
 export type ConsoleTranscript = Pick<ConsoleSnapshot, 'messages' | 'tools'>
 export type ConsoleHistoryTranscript = ConsoleHistoryMetadata & ConsoleTranscript & { transcriptConversationId?: number }
 
@@ -566,15 +572,18 @@ export type ConsoleHistoryPage = {
   totalPages: number
 }
 
-export function fetchConsoleHistory({ page, q }: { page: number; q: string }, signal: AbortSignal) {
+export function fetchConsoleHistory({ page, q, purpose }: ConsoleHistoryQuery, signal: AbortSignal) {
   const query = new URLSearchParams({ page: String(page) })
   if (q) query.set('q', q)
+  if (purpose) query.set('purpose', purpose)
   return request(`${consoleHistoryUrl}?${query}`, { signal, cache: 'no-store' }, (value): value is ConsoleHistoryPage => {
     if (!value || typeof value !== 'object') return false
     const body = value as Record<string, unknown>
     return isPositiveInteger(body.page) && body.pageSize === 50 && (body.total === 0 || isPositiveInteger(body.total)) &&
       isPositiveInteger(body.totalPages) && body.page <= body.totalPages && Array.isArray(body.agents) &&
       body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId) &&
+        'model' in agent && isString(agent.model) && 'thinking' in agent && isString(agent.thinking) &&
+        (!('purpose' in agent) || agent.purpose === 'chief' || agent.purpose === 'manager') &&
         'firstRecordedAt' in agent && typeof agent.firstRecordedAt === 'number' &&
         Number.isSafeInteger(agent.firstRecordedAt) && Math.abs(agent.firstRecordedAt) <= 8.64e15)
   })

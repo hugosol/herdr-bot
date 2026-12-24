@@ -170,7 +170,6 @@ test('native candidate approval survives page and execution reopen without a sec
     await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
     await page.getByRole('tab', { name: '历史', exact: true }).click()
     const history = page.getByRole('region', { name: 'Console 历史' })
-    await history.locator('summary').click()
     const resumeResponse = page.waitForResponse(response => response.url() === agentUrl + '/resume')
     await history.getByRole('button', { name: `Resume ${identity.name}`, exact: true }).click()
     const resumed = await resumeResponse

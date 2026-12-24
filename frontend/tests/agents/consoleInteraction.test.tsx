@@ -127,12 +127,9 @@ function emitSnapshot(agent: typeof alpha, update: object) {
 }
 
 it('console:history_resume reads released history and focuses the right run without accepting old events or receipts', async () => {
-  // S1/P18/P22/P25: history must be reachable after release, never
-  // show persisted native tool status as active, or reopen a departed run.
-  const released = { agentId: 'alpha', dockId: 'history-dock', conversationId: 1, name: 'Alpha', status: 'released' }
+  const released = { ...alpha, dockId: 'history-dock', status: 'released' }
   const reopened = { ...alpha, runId: 'run-alpha-reopened' }
-  const history = { ...released, working: false, messages: [{ entryId: 5, role: 'assistant', text: 'Committed Alpha reply' }],
-    tools: [{ conversationId: 1, entryId: 4, callId: 'archived-tool', name: 'read', path: 'owned.txt', status: 'running' }] }
+  const history = { ...released, working: false, messages: [{ entryId: 5, role: 'assistant', text: 'Committed Alpha reply' }] }
   const release = Promise.withResolvers<Response>()
   let resumes = 0
   const user = openApp((url) => {
@@ -161,17 +158,14 @@ it('console:history_resume reads released history and focuses the right run with
   expect(tab('Beta')).toHaveAttribute('aria-selected', 'true')
   await user.click(screen.getByRole('tab', { name: '历史' }))
   const section = within(await screen.findByRole('region', { name: 'Console 历史' }))
-  expect(await section.findByRole('cell', { name: /history-dock/ })).toBeVisible()
-  expect(section.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['名称', '首次收录时间', 'Dock', '状态', '操作'])
-  expect(section.getAllByRole('cell')[1]).toHaveTextContent(/^2025-01-03 08:04$/)
-  expect(section.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
-  await user.click(await section.findByRole('button', { name: 'Alpha' }))
-  const committed = await section.findByText('Committed Alpha reply')
-  expect(committed).toBeVisible()
-  expect(section.getByText('已释放 · 只读历史')).toBeVisible()
-  expect(section.queryByText('历史状态：running')).not.toBeInTheDocument()
-  await user.click(section.getByRole('button', { name: '显示工具详情' }))
-  expect(section.getByText('历史状态：running')).toBeVisible()
+  expect(await section.findByText('history-dock')).toBeVisible()
+  const row = within(section.getByRole('listitem'))
+  expect(row.getByText('08:04')).toHaveAttribute('datetime', new Date(firstRecordedAt).toISOString())
+  expect(row.getByText('Chat')).toBeVisible()
+  expect(row.getByText(alpha.model)).toBeVisible()
+  expect(row.getByText('· high')).toBeVisible()
+  expect(row.queryByText('已释放')).toBeNull()
+  expect(row.getByRole('button')).toHaveAccessibleName('Resume Alpha')
   expect(screen.queryByRole('textbox', { name: '消息' })).not.toBeInTheDocument()
   const resume = () => section.getByRole('button', { name: 'Resume Alpha' })
   await user.click(resume())
@@ -213,10 +207,10 @@ it.each([0, 1, 50])('shows all %i console records without phantom pagination', a
   const history = within(screen.getByRole('region', { name: 'Console 历史' }))
   if (count === 0) {
     expect(await history.findByText('暂无 Console 历史。')).toBeVisible()
-    expect(history.queryByRole('table')).toBeNull()
+    expect(history.queryByRole('list')).toBeNull()
   } else {
     expect(await history.findByText(count + ' 条 Agent')).toBeVisible()
-    expect(history.getAllByRole('row')).toHaveLength(count + 1)
+    expect(history.getAllByRole('listitem')).toHaveLength(count)
     expect(history.getByText('Report ' + (count - 1))).toBeVisible()
   }
   expect(history.queryByRole('navigation')).toBeNull()
@@ -230,7 +224,6 @@ it('searches the whole console catalog from the last page and resets paging when
     if (url === firstPage) return historyPage(agents.slice(0, 50), 1, 51)
     if (url === base + '/history?page=2') return historyPage([agents[50]], 2, 51)
     if (url === firstPage + '&q=Report+0') return historyPage([agents[0]])
-    if (url === base + '/history/agent-50') return Response.json({ ...agents[50], messages: [{ entryId: 1, role: 'assistant', text: 'Final report' }] })
     if (url === base + '/agent-50/resume') return Response.json(agents[50])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
@@ -240,22 +233,20 @@ it('searches the whole console catalog from the last page and resets paging when
   const top = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(top.getByText('第 2 / 2 页 · 共 51 条')).toBeVisible()
   expect(top.getByRole('button', { name: '下一页' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Report 50' }))
-  expect(await screen.findByText('Final report')).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Report 0' })).toBeNull()
+  expect(screen.getByText('Report 50')).toBeVisible()
+  expect(screen.queryByText('Report 0')).toBeNull()
   const search = screen.getByRole('searchbox', { name: '查找历史' })
   await user.click(search)
   await user.paste('Report 0')
-  expect(await screen.findByRole('button', { name: 'Report 0' })).toBeVisible()
+  expect(await screen.findByText('Report 0')).toBeVisible()
   expect(search).toHaveFocus()
-  expect(screen.queryByText('Final report')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Report 50' })).toBeNull()
+  expect(screen.queryByText('Report 50')).toBeNull()
   await user.click(screen.getByRole('button', { name: '清空搜索' }))
   expect(search).toHaveFocus()
   const first = within(await screen.findByRole('navigation', { name: '历史分页（顶部）' }))
   expect(first.getByRole('button', { name: '首页' })).toBeDisabled()
   await user.click(first.getByRole('button', { name: '下一页' }))
-  expect(await screen.findByText('Final report')).toBeVisible()
+  expect(await screen.findByText('Report 50')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Resume Report 50' }))
   expect(await screen.findByRole('tab', { name: 'Report 50', selected: true })).toBeVisible()
 })
@@ -271,7 +262,7 @@ it('console history waits for composition and 300 ms of idle input and ignores s
     if (url === firstPage + '&q=%25_%2B%26') return historyPage([{ ...beta, name: 'Beta %_+&', dockId: 'dock' }])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  await screen.findByRole('button', { name: 'Alpha' })
+  await screen.findByText('Alpha')
   const search = screen.getByRole('searchbox', { name: '查找历史' })
   search.focus()
   vi.useFakeTimers()
@@ -293,47 +284,69 @@ it('console history waits for composition and 300 ms of idle input and ignores s
   await advance(299)
   expect(reads).toHaveLength(2)
   await advance(1)
-  expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
+  expect(screen.getByText('Beta %_+&')).toBeVisible()
   await act(async () => { stale.resolve(historyPage([{ ...alpha, name: '报告', dockId: 'dock' }])) })
-  expect(screen.getByRole('button', { name: 'Beta %_+&' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: '报告' })).toBeNull()
+  expect(screen.getByText('Beta %_+&')).toBeVisible()
+  expect(screen.queryByText('报告')).toBeNull()
   expect(search).toHaveFocus()
 })
 
-it('console history searches names without resuming and keeps only the selected transcript open', async () => {
+it('groups Console records by local calendar day across midnight and shows purpose independently of the title', async () => {
+  vi.setSystemTime(new Date(2026, 0, 1, 12))
   const records = [
-    { ...alpha, agentId: 'agent-alpha-123', dockId: 'Project-One', status: 'released' },
-    { ...beta, agentId: 'agent-beta-456', dockId: 'Project-Two', status: 'released' },
+    { ...alpha, purpose: 'chief', firstRecordedAt: new Date(2026, 0, 1, 10).getTime() },
+    { ...beta, purpose: 'manager', firstRecordedAt: new Date(2026, 0, 1, 0, 1).getTime(), status: 'starting' },
+    { ...alpha, agentId: 'prev', name: 'Chief · same', firstRecordedAt: new Date(2025, 11, 31, 23, 59).getTime(), status: 'occupied' },
+    { ...beta, agentId: 'older', name: 'Older', firstRecordedAt, status: 'failed' },
   ]
+  const user = openApp(url => url === firstPage ? historyPage(records.map(row => ({ ...row, dockId: 'dock' }))) : undefined)
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  expect((await log.findAllByRole('heading')).map(node => node.textContent)).toEqual(['今天1月1日', '昨天2025年12月31日', '2025年1月3日'])
+  const rows = log.getAllByRole('listitem').map(node => within(node))
+  expect(rows[0].getByText('Chief')).toBeVisible()
+  expect(rows[0].getByTitle('已打开')).toBeVisible()
+  expect(rows[1].getByText('Map')).toBeVisible()
+  expect(rows[1].getByText('00:01')).toBeVisible()
+  expect(rows[1].getByText('启动中')).toBeVisible()
+  expect(rows[2].getByText('Chat')).toBeVisible()
+  expect(rows[2].getByText('运行存储已占用')).toBeVisible()
+  expect(rows[3].getByText('运行失败')).toBeVisible()
+})
+
+it('combines purpose with name search without fetching transcripts or resuming on title clicks', async () => {
+  const chief = { ...alpha, purpose: 'chief', dockId: 'Project-One' }
+  const ordinary = { ...beta, dockId: 'Project-Two' }
   const calls: string[] = []
-  const user = openApp((url) => {
+  const user = openApp(url => {
     calls.push(url)
-    if (url === firstPage) return historyPage(records)
-    if (url === firstPage + '&q=ALPHA') return historyPage([records[0]])
-    if (url === firstPage + '&q=not-present') return historyPage([])
-    const item = records.find(record => url === base + '/history/' + record.agentId)
-    if (item) return Response.json({ ...item, messages: [{ entryId: 1, role: 'assistant', text: `${item.name} saved reply` }] })
+    if (url === firstPage) return historyPage([chief, ordinary])
+    if (url === firstPage + '&purpose=chief' || url === firstPage + '&q=ALPHA&purpose=chief') return historyPage([chief])
+    if (url === firstPage + '&q=ALPHA&purpose=manager') return historyPage([])
+    if (url === firstPage + '&q=ALPHA') return historyPage([chief])
+    if (url === firstPage + '&purpose=normal') return historyPage([ordinary])
   })
   await user.click(screen.getByRole('tab', { name: '历史' }))
-  const search = await screen.findByRole('searchbox', { name: '查找历史' })
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  const search = log.getByRole('searchbox', { name: '查找历史' })
+  await user.click(await log.findByText('Beta'))
+  await user.click(log.getByRole('button', { name: 'Chief' }))
+  expect(await log.findByText('匹配 1 条 Agent')).toBeVisible()
+  expect(log.queryByText('Beta')).toBeNull()
   await user.type(search, ' ALPHA ')
-  expect(await screen.findByText('匹配 1 条 Agent')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Alpha' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Beta' })).not.toBeInTheDocument()
-  await user.clear(search)
-  await user.type(search, 'not-present')
-  expect(await screen.findByText('没有匹配的历史。试试其他名称。')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '清空搜索' }))
-  const alphaButton = await screen.findByRole('button', { name: 'Alpha' })
-  await user.click(alphaButton)
-  expect(await screen.findByText('Alpha saved reply')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Beta' }))
-  expect(await screen.findByText('Beta saved reply')).toBeVisible()
-  expect(screen.queryByText('Alpha saved reply')).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: '收起正文' }))
-  expect(screen.queryByText('Beta saved reply')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Beta' })).toHaveFocus()
-  expect(calls.some(url => url.endsWith('/resume'))).toBe(false)
+  await vi.waitFor(() => expect(calls).toContain(firstPage + '&q=ALPHA&purpose=chief'))
+  await user.click(log.getByRole('button', { name: 'Map' }))
+  expect(await log.findByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
+  await user.click(log.getByRole('button', { name: '全部' }))
+  expect(await log.findByText('Alpha')).toBeVisible()
+  expect(log.queryByText('Beta')).toBeNull()
+  await user.click(log.getByRole('button', { name: '清空搜索' }))
+  await log.findByText('Beta')
+  await user.click(log.getByRole('button', { name: 'Chat' }))
+  expect(await log.findByText('Beta')).toBeVisible()
+  expect(log.queryByText('Alpha')).toBeNull()
+  expect(log.queryByText('标识信息')).toBeNull()
+  expect(calls.some(url => url.includes(base + '/history/') || url.endsWith('/resume'))).toBe(false)
 })
 
 it('console:tools updates the original row through all native states and restores history without duplicates', async () => {

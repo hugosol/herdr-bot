@@ -74,11 +74,16 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
                 52 => ("Review 100%_ done", 2),
                 _ => ("Review 100%_ done", 1),
             };
+            let (kind, purpose, anchor, run) = match n {
+                0 | 51 => ("native", Some("chief"), None, None),
+                53 | 50 => ("native", Some("manager"), Some(2), Some("map-run")),
+                _ => ("legacy", None, None, None),
+            };
             tx.execute(
                 "INSERT INTO inner_agents (agent_id, conversation_id, runtime_kind, name, dock_id,
-                    cwd, model, thinking, first_recorded_at)
-                 VALUES (?1, 1, 'legacy', ?2, 'needle-dock', ?3, 'fixture/mechanical', 'off', ?4)",
-                rusqlite::params![id(n), name, dock.to_str().unwrap(), 946684800000_i64 + time],
+                    cwd, model, thinking, first_recorded_at, purpose, anchor_conversation_id, launch_run_id)
+                 VALUES (?1, 1, ?2, ?3, 'needle-dock', ?4, 'fixture/mechanical', 'off', ?5, ?6, ?7, ?8)",
+                rusqlite::params![id(n), kind, name, dock.to_str().unwrap(), 946684800000_i64 + time, purpose, anchor, run],
             ).unwrap();
         }
         tx.commit().unwrap();
@@ -104,6 +109,26 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
     assert_eq!(last["total"], 52);
     assert_eq!(ids(&last), [id(50), id(51)]);
     assert_eq!(body(get_over_tcp(server.addr(), &format!("{search}&page=999")).await, 200), last);
+    // Both matching special-purpose Agents fall beyond the first page of name matches.
+    for (purpose, newest, matching) in [("chief", 0, 51), ("manager", 53, 50)] {
+        let group = body(get_over_tcp(server.addr(), &format!("{HISTORY}?purpose={purpose}")).await, 200);
+        assert_eq!(group["total"], 2);
+        assert_eq!(ids(&group), [id(newest), id(matching)]);
+        let filtered = body(get_over_tcp(server.addr(), &format!("{search}&purpose={purpose}&page=2")).await, 200);
+        assert_eq!(filtered["total"], 1);
+        assert_eq!(filtered["totalPages"], 1);
+        assert_eq!(filtered["page"], 1);
+        assert_eq!(ids(&filtered), [id(matching)]);
+        assert_eq!(filtered["agents"][0]["purpose"], purpose);
+    }
+    let normal = body(get_over_tcp(server.addr(), &format!("{HISTORY}?purpose=normal")).await, 200);
+    assert_eq!(normal["total"], 50);
+    assert_eq!(ids(&normal), ids(&first));
+    assert!(normal["agents"].as_array().unwrap().iter().all(|agent| agent.get("purpose").is_none()));
+    for invalid in ["", "all", "map", "chat"] {
+        let response = get_over_tcp(server.addr(), &format!("{HISTORY}?purpose={invalid}")).await;
+        assert_eq!(response.status, 400, "purpose={invalid}: {}", response.body);
+    }
     for query in ["needle-dock".to_owned(), id(52)] {
         let empty = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q={query}&page=999")).await, 200);
         assert_eq!(empty, json!({"agents":[], "page":1, "pageSize":50, "total":0, "totalPages":1}));

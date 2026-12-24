@@ -1,55 +1,65 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
-import { ConsoleTranscriptRows, ToolToggle } from './ConsoleAgentWorkspace'
-import { ScriptPreviews } from './ScriptOutput'
-import { fetchConsoleHistory, fetchConsoleTranscript, resumeConsoleAgent, type ConsoleAgent,
-  type AgentResult, type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryTranscript } from '../controllers/agentController'
+import { fetchConsoleHistory, resumeConsoleAgent, type ConsoleAgent, type AgentResult,
+  type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryQuery } from '../controllers/agentController'
+import './console-history.css'
 
-const STATUS: Record<ConsoleHistoryItem['status'], string> = {
-  released: '已释放', ready: '已打开', starting: '启动中', aborting: '中止中',
-  releasing: '释放中', 'release-unconfirmed': '释放未确认', failed: '运行失败', occupied: '运行存储已占用',
+const PURPOSE = { chief: 'Chief', manager: 'Map', normal: 'Chat' } as const
+const filters = [undefined, 'chief', 'manager', 'normal'] as const
+const STATUS = {
+  ready: '已打开', starting: '启动中', aborting: '中止中', releasing: '释放中',
+  'release-unconfirmed': '释放未确认', failed: '运行失败', occupied: '运行存储已占用',
 }
 
-const twoDigits = (value: number) => String(value).padStart(2, '0')
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
-function RecordedAt({ at }: { at: number }) {
-  const date = new Date(at)
-  const day = `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`
-  const time = `${twoDigits(date.getHours())}:${twoDigits(date.getMinutes())}`
-  return <time dateTime={date.toISOString()}>{day} {time}</time>
+function groupByDay(agents: ConsoleHistoryItem[]) {
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  const groups: { day: string; label: string; date: string; rows: { item: ConsoleHistoryItem; at: Date }[] }[] = []
+  for (const item of agents) {
+    const at = new Date(item.firstRecordedAt)
+    const day = at.toDateString()
+    let group = groups.at(-1)
+    if (group?.day !== day) {
+      const label = day === today.toDateString() ? '今天' : day === yesterday.toDateString() ? '昨天' : ''
+      const year = at.getFullYear() === today.getFullYear() ? '' : `${at.getFullYear()}年`
+      group = { day, label, date: `${year}${at.getMonth() + 1}月${at.getDate()}日`, rows: [] }
+      groups.push(group)
+    }
+    group.rows.push({ item, at })
+  }
+  return groups
 }
 
 export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onResume: (agent: ConsoleAgent) => void }) {
   const panel = useRef<HTMLElement>(null)
   const [query, setQuery] = useState('')
   const [composing, setComposing] = useState(false)
-  const [selection, setSelection] = useState({ page: 1, q: '' })
+  const [selection, setSelection] = useState<ConsoleHistoryQuery>({ page: 1, q: '' })
   const [result, setResult] = useState<AgentResult<ConsoleHistoryPage>>()
+  const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
   const keyword = query.trim()
   const waiting = composing || keyword !== selection.q
   const list = result?.kind === 'ok' ? result.value : undefined
+  const filtered = selection.q || selection.purpose
   const pagination = list && list.totalPages > 1 && !waiting ? {
     panel, page: list.page, totalPages: list.totalPages, total: list.total,
-    navigate: (page: number) => navigate(page, selection.q),
+    navigate: (page: number) => navigate({ ...selection, page }),
   } : undefined
-  const [selectedId, setSelectedId] = useState<string>()
-  const [showTools, setShowTools] = useState(false)
-  const [detailResult, setDetailResult] = useState<{ agentId: string; value?: ConsoleHistoryTranscript; error?: string }>()
-  const detail = detailResult?.agentId === selectedId ? detailResult?.value : undefined
-  const detailError = detailResult?.agentId === selectedId ? detailResult?.error : undefined
-  const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
 
-  function navigate(page: number, q: string) {
+  function navigate(next: ConsoleHistoryQuery) {
     setResult(undefined)
-    setSelection({ page, q })
+    setSelection(next)
   }
 
   useEffect(() => {
     if (!active || composing || keyword === selection.q) return
-    const timer = window.setTimeout(() => navigate(1, keyword), 300)
+    const timer = window.setTimeout(() => navigate({ ...selection, page: 1, q: keyword }), 300)
     return () => window.clearTimeout(timer)
-  }, [active, composing, keyword, selection.q])
+  }, [active, composing, keyword, selection])
 
   useEffect(() => {
     if (!active) {
@@ -65,18 +75,6 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
     return () => controller.abort()
   }, [active, waiting, selection, result])
 
-  useEffect(() => {
-    setShowTools(false)
-    if (!active || !selectedId) return
-    let current = true
-    void fetchConsoleTranscript(selectedId).then(result => {
-      if (!current) return
-      setDetailResult(result.kind === 'ok' ? { agentId: selectedId, value: result.value }
-        : { agentId: selectedId, error: result.kind === 'rejected' ? result.message : '无法读取此 Agent 的历史正文。' })
-    })
-    return () => { current = false }
-  }, [active, selectedId])
-
   async function resume(item: ConsoleHistoryItem) {
     setOperations(current => ({ ...current, [item.agentId]: { pending: true } }))
     const result = await resumeConsoleAgent(item.agentId)
@@ -89,76 +87,52 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
     {active && <>
       <HistoryToolbar
         search={{
-          label: '查找历史', placeholder: 'Agent 名称', value: query, onChange: setQuery,
+          label: '查找历史', placeholder: '搜索会话名称', value: query, onChange: setQuery,
           onCompositionStart: () => setComposing(true),
           onCompositionEnd: value => { setQuery(value); setComposing(false) },
         }}
-        count={list && list.totalPages === 1 && list.total > 0 ? `${selection.q ? '匹配 ' : ''}${list.total} 条 Agent` : undefined}
+        count={list && list.totalPages === 1 && list.total > 0 ? `${filtered ? '匹配 ' : ''}${list.total} 条 Agent` : undefined}
         pagination={pagination}
-      />
+      >
+        <div className="console-history-filters" role="group" aria-label="会话用途">
+          {filters.map(purpose => <NierButton key={purpose ?? 'all'} variant="quiet" aria-pressed={purpose === selection.purpose}
+            onClick={() => { if (purpose !== selection.purpose) navigate({ ...selection, page: 1, purpose }) }}>
+            {purpose ? PURPOSE[purpose] : '全部'}
+          </NierButton>)}
+        </div>
+      </HistoryToolbar>
       {!result && <p role="status">正在读取历史目录…</p>}
       {result && result.kind !== 'ok' && <p role="alert">{result.kind === 'rejected' ? result.message : '无法读取 Console 历史目录。'}</p>}
       {list && <>
-        {list.agents.length === 0 ? <p role="status">{selection.q ? '没有匹配的历史。试试其他名称。' : '暂无 Console 历史。'}</p> :
-          <table className="history-table history-table--console" aria-label="历史 Agent">
-            <thead><tr>
-              <th scope="col">名称</th><th scope="col">首次收录时间</th><th scope="col">Dock</th>
-              <th scope="col">状态</th><th scope="col">操作</th>
-            </tr></thead>
-            <tbody>{list.agents.map(item => {
-              const selected = selectedId === item.agentId
-              const detailId = `console-history-detail-${item.agentId}`
-              return <Fragment key={item.agentId}>
-                <tr className="console-history-row" data-selected={selected}>
-                  <td className="history-name"><div className="console-history-identity">
-                    <button type="button" id={`console-history-name-${item.agentId}`} className="console-history-open"
-                      aria-expanded={selected} aria-controls={selected ? detailId : undefined}
-                      onClick={() => setSelectedId(selected ? undefined : item.agentId)}>
-                      <span aria-hidden="true">{selected ? '−' : '+'}</span><span>{item.name}</span>
-                    </button>
-                    <details className="history-disclosure">
-                      <summary>标识信息</summary>
-                      <dl><dt>Agent ID</dt><dd><code>{item.agentId}</code></dd>
-                        <dt>Conversation ID</dt><dd>{item.conversationId}</dd></dl>
-                    </details>
-                  </div></td>
-                  <td data-label="首次收录时间"><RecordedAt at={item.firstRecordedAt} /></td>
-                  <td className="console-history-dock" data-label="Dock">{item.dockId}</td>
-                  <td className="console-history-status" data-label="状态"><span data-status={item.status}>{STATUS[item.status]}</span></td>
-                  <td className="console-history-action">
-                    <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
-                      disabled={operations[item.agentId]?.pending} onClick={() => void resume(item)}>
-                      {operations[item.agentId]?.pending ? '恢复中…' : 'Resume'}
-                    </NierButton>
-                  </td>
-                </tr>
-                {operations[item.agentId]?.error && <tr className="console-history-feedback"><td colSpan={5}><p role="alert">{operations[item.agentId].error}</p></td></tr>}
-                {selected && <tr className="console-history-detail"><td colSpan={5}>
-                  <article id={detailId} aria-label={`${item.name} 的历史正文`}>
-                    <div className="console-history-detail-heading">
-                      <h3>历史正文</h3>
-                      {!!detail?.tools?.length && <ToolToggle visible={showTools} onChange={setShowTools} />}
-                      <NierButton onClick={() => {
-                        setSelectedId(undefined)
-                        document.getElementById(`console-history-name-${item.agentId}`)?.focus()
-                      }}>收起正文</NierButton>
-                    </div>
-                    {detailError && <p role="alert">{detailError}</p>}
-                    {!detailError && !detail && <p role="status">正在读取历史正文…</p>}
-                    {detail && <>
-                      <p>{STATUS[detail.status]} · 只读历史</p>
-                      {detail.messages.length === 0 && !(showTools && detail.tools?.length) && <p>此 Agent 暂无历史正文。</p>}
-                      <ol className="console-transcript" role="list" aria-label="历史对话正文">
-                        <ScriptPreviews agentId={item.agentId} tools={showTools ? detail.tools : undefined} active={active} historical>
-                          <ConsoleTranscriptRows transcript={detail} showTools={showTools} historical />
-                        </ScriptPreviews>
-                      </ol>
-                    </>}
-                  </article>
-                </td></tr>}
-              </Fragment>
-            })}</tbody>
-          </table>}
+        {!list.agents.length && <p role="status">{filtered ? '没有匹配的历史。试试其他名称或用途。' : '暂无 Console 历史。'}</p>}
+        {groupByDay(list.agents).map(group => <div className="console-history-day" key={group.day}>
+          <h3>{group.label ? <>{group.label}<small>{group.date}</small></> : group.date}</h3>
+          <ul aria-label="历史 Agent">
+            {group.rows.map(({ item, at }) => {
+              const purpose = item.purpose ?? 'normal'
+              const operation = operations[item.agentId]
+              return <li className="console-history-row" key={item.agentId}>
+                <time dateTime={at.toISOString()}>{clock.format(at)}</time>
+                <span className="console-history-purpose" data-purpose={purpose}>{PURPOSE[purpose]}</span>
+                <div className="console-history-name">
+                  <strong className="console-history-title">{item.name}</strong>
+                  {item.status !== 'released' && <span className="console-history-status" data-status={item.status}
+                    title={STATUS[item.status]}>{STATUS[item.status]}</span>}
+                </div>
+                <div className="console-history-meta">
+                  <span title={item.dockId}>{item.dockId}</span>
+                  <span title={item.model}>{item.model}</span>
+                  <span>· {item.thinking}</span>
+                </div>
+                <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
+                  disabled={operation?.pending} onClick={() => void resume(item)}>
+                  {operation?.pending ? '恢复中…' : 'Resume'}
+                </NierButton>
+                {operation?.error && <p role="alert">{operation.error}</p>}
+              </li>
+            })}
+          </ul>
+        </div>)}
         {pagination && <HistoryPagination {...pagination} position="bottom" />}
       </>}
     </>}

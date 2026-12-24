@@ -45,15 +45,18 @@ export function seedHistory(server: E2EServer, records: HistoryFixture[]) {
 }
 
 export function seedConsoleHistory(server: E2EServer, records: {
-  agentId: string; name: string; dockId: string; firstRecordedAt: number
+  agentId: string; name: string; dockId: string; firstRecordedAt: number; purpose: 'chief' | 'manager' | null
 }[]) {
   usingDatabase(server.dataDirectory, db => {
     const insert = db.prepare(`INSERT INTO inner_agents
-      (agent_id, conversation_id, runtime_kind, purpose, name, dock_id, cwd, model, thinking, first_recorded_at)
-      VALUES (?, 1, 'native', 'chief', ?, ?, ?, 'fixture/mechanical', 'off', ?)`)
+      (agent_id, conversation_id, anchor_conversation_id, launch_run_id, runtime_kind, purpose,
+       name, dock_id, cwd, model, thinking, first_recorded_at)
+      VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, 'fixture/mechanical', 'off', ?)`)
     db.exec('BEGIN IMMEDIATE')
     for (const record of records) {
-      insert.run(record.agentId, record.name, record.dockId, server.dataDirectory, record.firstRecordedAt)
+      const manager = record.purpose === 'manager'
+      insert.run(record.agentId, manager ? 2 : null, manager ? `run-${record.agentId}` : null,
+        record.purpose ? 'native' : 'legacy', record.purpose, record.name, record.dockId, server.dataDirectory, record.firstRecordedAt)
     }
     db.exec('COMMIT')
   })

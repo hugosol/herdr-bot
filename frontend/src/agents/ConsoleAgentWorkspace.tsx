@@ -21,7 +21,7 @@ function ToolDetail({ label, text, truncated }: { label: string; text: string; t
   </section>
 }
 
-function toolRow(tool: ToolSummary, historical: boolean) {
+function toolRow(tool: ToolSummary) {
   const description = (tool.summary ?? tool.command ?? tool.path)?.replace(/[\r\n\u2028\u2029]+[ \t]*/g, ' ')
   const result = tool.status !== 'done' ? null
     : tool.isError === true ? '错误' : tool.isError === undefined ? '结果未确认' : null
@@ -32,7 +32,7 @@ function toolRow(tool: ToolSummary, historical: boolean) {
       <summary>
         <span className="console-tool-name">{tool.name}</span>
         {description && description !== tool.name && <code>{description}</code>}
-        <span className="console-tool-status">{historical ? '历史状态：' + tool.status : tool.status}</span>
+        <span className="console-tool-status">{tool.status}</span>
         {result && <span className="console-tool-result">{result}</span>}
       </summary>
       {hasDetails && <div className="console-tool-detail" role="region" aria-label="工具详情" tabIndex={0}>
@@ -52,7 +52,7 @@ function toolRow(tool: ToolSummary, historical: boolean) {
   </li>
 }
 
-export function ToolToggle({ visible, onChange }: { visible: boolean; onChange: (visible: boolean) => void }) {
+function ToolToggle({ visible, onChange }: { visible: boolean; onChange: (visible: boolean) => void }) {
   const label = visible ? '隐藏工具详情' : '显示工具详情'
   return <button type="button" className="console-tool-toggle" aria-label={label} aria-expanded={visible}
     title={label} onClick={() => onChange(!visible)}>
@@ -73,8 +73,8 @@ function messageTime(timestamp: number, today: Date) {
   return <time dateTime={date.toISOString()} title={`${year}-${day} ${time}:${twoDigits(date.getSeconds())}`}>{prefix}{time}</time>
 }
 
-export function ConsoleTranscriptRows({ transcript, showTools, historical = false }: {
-  transcript: ConsoleTranscript; showTools: boolean; historical?: boolean
+function ConsoleTranscriptRows({ transcript, showTools }: {
+  transcript: ConsoleTranscript; showTools: boolean
 }) {
   const rows = []
   const today = new Date()
@@ -84,7 +84,7 @@ export function ConsoleTranscriptRows({ transcript, showTools, historical = fals
   let tool = tools?.[toolIndex]
   for (const message of messages) {
     while (tool && tool.entryId < message.entryId) {
-      rows.push(toolRow(tool, historical))
+      rows.push(toolRow(tool))
       tool = tools?.[++toolIndex]
     }
     rows.push(<li key={message.entryId} className="console-message" data-role={message.role}
@@ -95,7 +95,7 @@ export function ConsoleTranscriptRows({ transcript, showTools, historical = fals
     </li>)
   }
   while (tool) {
-    rows.push(toolRow(tool, historical))
+    rows.push(toolRow(tool))
     tool = tools?.[++toolIndex]
   }
   return rows

@@ -142,6 +142,7 @@ const PAGE_SIZE: usize = 50;
 pub(super) struct HistoryQuery {
     page: Option<usize>,
     q: Option<String>,
+    purpose: Option<TaskType>,
 }
 
 #[derive(Serialize)]
@@ -155,21 +156,28 @@ struct Page<T> {
 }
 
 fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(StoredAgent, i64)>> {
+    // SQLite IS matches the NULL stored for ordinary Agents, distinct from omitting the filter.
+    const MATCHING: &str = "FROM inner_agents WHERE (?1 OR purpose IS ?2) AND (?3='' OR instr(lower(name), ?3))";
+    let (all_purposes, purpose) = match query.purpose {
+        None => (true, None),
+        Some(TaskType::Normal) => (false, None),
+        Some(TaskType::Chief) => (false, Some("chief")),
+        Some(TaskType::Manager) => (false, Some("manager")),
+    };
     let search = query.q.as_deref().unwrap_or_default().trim().to_ascii_lowercase();
     let tx = db.transaction()?;
-    let total: usize = if search.is_empty() {
+    let total: usize = if all_purposes && search.is_empty() {
         tx.query_row("SELECT count(*) FROM inner_agents", [], |r| r.get(0))?
     } else {
-        tx.query_row("SELECT count(*) FROM inner_agents WHERE instr(lower(name), ?)", [&search], |r| r.get(0))?
+        tx.query_row(&format!("SELECT count(*) {MATCHING}"), params![all_purposes, purpose, search], |r| r.get(0))?
     };
     let pages = total.div_ceil(PAGE_SIZE).max(1);
     let page = query.page.unwrap_or(1).clamp(1, pages);
     let mut agents = Vec::with_capacity(total.min(PAGE_SIZE));
     if total > 0 {
-        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at FROM inner_agents
-            WHERE ?1='' OR instr(lower(name), ?1)
-            ORDER BY first_recorded_at DESC, agent_id LIMIT ?2 OFFSET ?3"))?;
-        let mut rows = stmt.query(params![search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
+        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at {MATCHING}
+            ORDER BY first_recorded_at DESC, agent_id LIMIT ?4 OFFSET ?5"))?;
+        let mut rows = stmt.query(params![all_purposes, purpose, search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
         while let Some(row) = rows.next()? {
             agents.push((from_row(row)?, row.get("first_recorded_at")?));
         }

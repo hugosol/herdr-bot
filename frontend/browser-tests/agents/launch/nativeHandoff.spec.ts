@@ -261,7 +261,6 @@ export function createNativeWorkflow(sdk, context, options) {
       await expect(page.getByText('尚无打开的 Console Agent。', { exact: true })).toBeVisible()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       const historyPanel = page.getByRole('region', { name: 'Console 历史' })
-      await historyPanel.locator('summary').click()
       const resumedResponse = page.waitForResponse(response => response.url() === agentUrl + '/resume')
       await historyPanel.getByRole('button', { name: `Resume ${identity.name}`, exact: true }).click()
       const resumed = await resumedResponse
