@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { NierButton } from '../app/NierButton'
 import type { Suite } from '../controllers/suiteController'
@@ -31,7 +31,9 @@ function nativeConfig(kind: Native, raw: string): Record<string, unknown> | null
   return null
 }
 
-function describe(kind: Capability, editor: Editor) {
+type Summary = { items: string[]; count: string; changed: boolean }
+
+function describe(kind: Capability, editor: Editor): Summary {
   const fields = editor.fields!
   const unit = capabilities[kind][1]
   if (kind === 'mcp' || kind === 'lsp' || kind === 'dap') {
@@ -58,24 +60,7 @@ export function shortPath(path: string) {
 function Sample({ kind, items, changed }: { kind: Capability; items: string[]; changed: boolean }) {
   const core = kind === 'skills' || kind === 'extensions'
   const rows = core ? 5 : kind === 'mcp' ? 4 : 3
-  const maxColumns = Math.min(Math.ceil(items.length / rows), core ? 3 : kind === 'mcp' ? 2 : 1)
-  const sample = useRef<HTMLSpanElement>(null)
-  const [capacity, setCapacity] = useState(1)
-
-  // The sidebar can resize a tile without resizing the viewport. Allow 154px per name plus the gap between columns.
-  useLayoutEffect(() => {
-    const node = sample.current
-    if (!node || maxColumns < 2) return
-    const gap = 16
-    const fit = (width: number) => setCapacity(Math.min(maxColumns, Math.max(1, Math.floor((width + gap) / (154 + gap)))))
-    fit(node.clientWidth)
-    const observer = new ResizeObserver(([entry]) => fit(entry.contentRect.width))
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [maxColumns])
-
-  const columns = Math.min(maxColumns, capacity)
-  const visible = Math.min(items.length, rows * columns)
+  const visible = Math.min(items.length, rows)
   const remaining = items.length - visible
   const names = []
   for (let i = 0; i < visible; i++) {
@@ -83,10 +68,7 @@ function Sample({ kind, items, changed }: { kind: Capability; items: string[]; c
     names.push(<code key={i}>{core || kind === 'prompts' ? shortPath(item) : item}</code>)
   }
   return <>
-    {visible > 0 && <span className="suite-sample" ref={sample}
-      style={{ gridTemplateRows: `repeat(${Math.ceil(visible / columns)}, auto)` }}>
-      {names}
-    </span>}
+    {visible > 0 && <span className="suite-sample">{names}</span>}
     {(changed || remaining > 0) && <span className="suite-more">
       {changed && <strong>未保存</strong>}{remaining > 0 && `还有 ${remaining} 项`}
     </span>}
@@ -155,13 +137,12 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
     } else update()
   }
 
-  function tile(kind: Capability) {
+  function tile(kind: Capability, summary: Summary | null) {
     const title = capabilities[kind][0]
-    const summary = expanded ? null : describe(kind, editor)
-    const density = !summary ? 'expanded' : !summary.items.length ? 'empty' : summary.items.length > 3 ? 'dense' : 'sparse'
-    return <section key={kind} data-kind={kind} data-density={density} className="suite-tile" aria-label={title}
+    const state = !summary ? 'expanded' : summary.items.length ? 'preview' : 'empty'
+    return <section key={kind} data-kind={kind} data-state={state} className="suite-tile" aria-label={title}
       style={{ viewTransitionName: `suite-${kind}` }}>
-      {density !== 'empty' && <SuiteCorners kind={kind} />}
+      {state !== 'empty' && <SuiteCorners kind={kind} />}
       <button type="button" className="suite-toggle" aria-label={expanded ? '收起' : title} aria-expanded={!!expanded}
         aria-describedby={summary ? `suite-${kind}-count` : undefined} onClick={() => toggle(kind)}>
         <span className="suite-caption">
@@ -176,10 +157,22 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
     </section>
   }
 
+  function overview() {
+    const previews = []
+    const empty = []
+    for (const kind of kinds) {
+      const summary = describe(kind, editor)
+      const entry = tile(kind, summary)
+      if (summary.items.length) previews.push(entry)
+      else empty.push(entry)
+    }
+    return <>
+      {previews.length > 0 && <div className="suite-previews">{previews}</div>}
+      {empty.length > 0 && <div className="suite-empty-slots">{empty}</div>}
+    </>
+  }
+
   return <div className="suite-board" ref={board} data-expanded={!!expanded}>
-    {expanded ? tile(expanded) : <>
-      <div className="suite-core">{kinds.slice(0, 2).map(tile)}</div>
-      <div className="suite-aux">{kinds.slice(2).map(tile)}</div>
-    </>}
+    {expanded ? tile(expanded, null) : overview()}
   </div>
 }

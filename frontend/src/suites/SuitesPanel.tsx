@@ -202,13 +202,6 @@ export function SuitesPanel({ active }: { active: boolean }) {
                     <code>{editor.id}</code>
                   </>}
                 </div>
-                {!identity && fields?.harness === 'pi' && <label className="suite-mode">
-                  Codemode only
-                  <input type="checkbox" role="switch" checked={fields.codemode === 'only'} onChange={event => {
-                    if (!draft) setFeedback(null)
-                    setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
-                  }} />
-                </label>}
                 {selected && fields && <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
@@ -224,6 +217,17 @@ export function SuitesPanel({ active }: { active: boolean }) {
                 </>}
               </header>
               {feedbackNode}
+              {!identity && fields?.harness === 'pi' && <label className="suite-mode">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                  <path d="M8 3H2v18h6M16 3h6v18h-6M6 8l4 4-4 4m6 0h6" />
+                </svg>
+                <span>Codemode only</span>
+                <input type="checkbox" role="switch"
+                  checked={fields.codemode === 'only'} onChange={event => {
+                    if (!draft) setFeedback(null)
+                    setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
+                  }} />
+              </label>}
               {identity ? <SuiteIdentity editor={editor} onChange={setDraft} /> : !fields ? <>
                 <p className="suites-alert">{data.errors.find(error => error.id === editor.id)?.message}</p>
                 <RepairFields editor={editor} onChange={setDraft} />

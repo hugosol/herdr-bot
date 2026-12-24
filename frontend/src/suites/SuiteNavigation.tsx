@@ -26,7 +26,6 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
   const [scope, setScope] = useState<Host | 'all'>('all')
   const [query, setQuery] = useState('')
   const [folded, setFolded] = useState({ omp: false, pi: false })
-  const [collapsed, setCollapsed] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [fixed, setFixed] = useState(false)
   const [errorsOpen, setErrorsOpen] = useState(false)
@@ -66,13 +65,11 @@ export function SuiteNavigation({ data, notice, current, workspace, busy, onCrea
         </section>)}
       </div>
     </section>
-    return <aside className="suite-rail" data-collapsed={collapsed}>
+    return <aside className="suite-rail">
       <div className="work-actions">{back}
-        <NierButton variant="quiet" className="suite-collapse" aria-expanded={!collapsed}
-          aria-label={collapsed ? '展开侧栏' : '收起侧栏'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '»' : '«'}</NierButton>
         <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Suite</NierButton>
       </div>
-      {!collapsed && !drawer && switcher}
+      {!drawer && switcher}
       {drawer && <SuiteDialog drawer title="切换 Suite" onClose={() => setDrawer(false)}>{switcher}</SuiteDialog>}
     </aside>
   }
