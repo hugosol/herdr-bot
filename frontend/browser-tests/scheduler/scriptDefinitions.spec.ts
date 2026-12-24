@@ -100,9 +100,11 @@ test(`P30 ${capability} is maintained and reloaded without copying Task or Map c
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(preview).toContainText(capability)
   for (const section of ['when', 'description', 'input_rule', 'output_rule']) {
-    await preview.getByRole('button', { name: section, exact: true }).click()
     await expect(preview.getByRole('region', { name: section, exact: true })).toBeEmpty()
-    await expect(preview.getByRole('status')).toHaveText(`当前 ${section}：空文本`)
+    const message = `当前 ${section}：空文本`
+    const status = preview.getByRole('status').filter({ hasText: message })
+    await expect(status).toBeVisible()
+    await expect(status).toHaveText(message)
   }
   const first = await readBot(page)
   expect(first.content).toEqual({ ...guides, script: capability })

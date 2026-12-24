@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { EntityGroups, GroupButton } from '../app/entityGroups'
 import { EntityLinkLabel } from '../app/EntityLinkLabel'
 import { NierButton } from '../app/NierButton'
-import { VisibilityFilter, WorkbenchHeading } from '../app/Workbench'
+import { WorkbenchHeading } from '../app/Workbench'
 import { useSchedulerEditor } from './useSchedulerEditor'
 import { MapCheck } from './maps/MapCheck'
 import { MapGraph } from './maps/MapGraph'
@@ -10,6 +10,7 @@ import { NodePolicyIcons, nodePolicyLabel } from './maps/NodePolicyIcons'
 import { FileFlow } from './maps/flow/FileFlow'
 import { orderedMapNodeIds } from './maps/mapNodeOrder'
 import { MapNodeDetails } from './maps/MapNodeDetails'
+import { BotDirectory, useBotDirectory } from './bots/BotDirectory'
 import { BotPreview } from './bots/BotPreview'
 import { BotTargetSelect } from './bots/BotTargetSelect'
 import { RunLaunchForm } from '../workflow/launch/RunLaunchForm'
@@ -17,29 +18,14 @@ import type { ConsoleAgent } from '../controllers/agentController'
 import { MapRulesEditor } from './maps/MapRulesEditor'
 import { EditableTitle } from '../app/EditableTitle'
 import { fetchTasks, type TaskResult } from '../controllers/taskController'
-import { BOT_TARGETS, botKind, loadBotDraft, saveBot, type Bot, type BotKind } from '../controllers/botController'
+import { loadBotDraft, saveBot, type Bot } from '../controllers/botController'
 import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
+import './bots/bot-workspace.css'
 
 type MapTab = { kind: 'nodes'; retainedFlow?: number } | { kind: 'flow'; focusNode?: string; generation: number }
 type DraftState = { dirty: boolean; busy: boolean }
-
-const botSections = [...BOT_TARGETS, { kind: 'unbound', name: '未绑定' }] as const
-
-function filterBots(bots: Bot[], { visibleOnly, group, search }: { visibleOnly: boolean; group: string; search: string }) {
-  const sections: Record<BotKind | 'unbound', Bot[]> = { task: [], map: [], script: [], unbound: [] }
-  const query = search.toLocaleLowerCase()
-  let matched = 0
-  for (const item of bots) {
-    if (visibleOnly && !item.visible) continue
-    if (group !== 'all' && (group === 'ungrouped' ? item.group != null : item.group !== group.slice(6))) continue
-    if (query && !`${item.name} ${item.id} ${item.group ?? '未分组'}`.toLocaleLowerCase().includes(query)) continue
-    sections[botKind(item) ?? 'unbound'].push(item)
-    matched++
-  }
-  return { sections, matched }
-}
 
 function DeleteMenu({ target, disabled, onDelete }: { target: 'Map' | 'node'; disabled: boolean; onDelete: () => void }) {
   const label = target === 'Map' ? '更多 Map 操作' : '更多节点操作'
@@ -120,9 +106,8 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const editorHeading = useRef<HTMLHeadingElement>(null)
   const [filter, setFilter] = useState('')
   const [mapGroup, setMapGroup] = useState('all')
-  const [botFilter, setBotFilter] = useState('')
-  const [botGroup, setBotGroup] = useState('all')
-  const [visibleOnly, setVisibleOnly] = useState(true)
+  const botDirectory = useBotDirectory()
+  const botDrawer = useRef<HTMLElement>(null)
   const botListPosition = useRef({ top: 0, button: null as HTMLButtonElement | null })
   const deleteMapDialog = useRef<HTMLDialogElement>(null)
   const cancelMapDeletion = useRef<HTMLButtonElement>(null)
@@ -148,10 +133,18 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     return () => element?.close()
   }, [deleteMapTarget, file])
 
+  const botDetailOpen = botId !== null || draft !== null
+  const editingBot = draft?.kind === 'Bot'
   useEffect(() => {
-    // Internal Bot links move into their content; outer navigation keeps its own focus.
-    if (botView && schedulerRoot.current?.contains(document.activeElement)) botHeading.current?.focus()
-  }, [botView, botId])
+    if (!active || !botView || !botDetailOpen || !botDrawer.current) return
+    botDrawer.current.scrollTop = 0
+    if (schedulerRoot.current?.contains(document.activeElement) || document.activeElement === document.body) {
+      botDrawer.current.focus({ preventScroll: true })
+      const button = botListPosition.current.button
+      if (button?.getClientRects().length) button.scrollIntoView({ block: 'nearest' })
+      else botDrawer.current.scrollIntoView?.({ block: 'start' })
+    }
+  }, [active, botView, botDetailOpen, botId, editingBot])
 
   const editingNode = draft?.kind === 'node' && !draft.quick
   useEffect(() => {
@@ -168,10 +161,6 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const visibleFiles = listing.kind === 'ready'
     ? listing.files.filter((name) => (mapGroup === 'all' || (mapGroup === 'ungrouped' ? listing.groups?.[name] == null : listing.groups?.[name] === mapGroup.slice(6)))
       && `${listing.titles?.[name] ?? ''} ${name} ${listing.groups?.[name] ?? '未分组'}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase())) : []
-  const botGroups = bots.kind === 'ready' ? [...new Set(bots.bots.flatMap(item => item.group == null ? [] : [item.group]))].sort() : []
-  const directory = botView && bots.kind === 'ready'
-    ? filterBots(bots.bots, { visibleOnly, group: botGroup, search: botFilter }) : null
-  const botDetailOpen = botId !== null || draft !== null
   useEffect(() => {
     if (!active || !focusDestination.current || busy) return
     const target = schedulerRoot.current?.querySelector<HTMLElement>(botView ? '[aria-label="Bot 预览"] h3' : '[aria-label="Map 预览"] h3')
@@ -182,7 +171,9 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     if (!abandonDraft()) return
     openBot(null)
     requestAnimationFrame(() => {
-      botListPosition.current.button?.focus({ preventScroll: true })
+      const { button } = botListPosition.current
+      const destination = button?.isConnected ? button : botHeading.current
+      destination?.focus({ preventScroll: true })
       window.scrollTo({ top: botListPosition.current.top })
     })
   }
@@ -217,7 +208,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   function followDefinition(target: { kind: 'bot' | 'map'; id: string }) {
     if (!discardForNavigation()) return
     setLaunchOpen(false); setRulesOpen(false); setDirectoryOpen(false)
-    if (target.kind === 'bot') { setBotFilter(''); setBotGroup('all') }
+    if (target.kind === 'bot') botDirectory.reset()
     else { setFilter(''); setMapGroup('all') }
     focusDestination.current = true
     navigateDefinition(target)
@@ -283,6 +274,11 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
 
   const refreshButton = <NierButton variant="quiet" disabled={busy || editingBusy} onClick={refreshAll}>刷新全部</NierButton>
 
+  const botActions = botView && <>
+    {!draft && <NierButton variant={botDetailOpen ? 'secondary' : 'primary'} disabled={editingBusy} onClick={() => void beginEdit(null)}>新增 Bot</NierButton>}
+    {refreshButton}
+  </>
+
   const mapActions = file && <div className="work-actions scheduler-map-actions" role="group" aria-label="Map 操作">
     {map && !flowView && <GroupButton name={map.title} group={map.group} names={listing.kind === 'ready' ? Object.values(listing.groups ?? {}) : []} disabled={editingBusy} onSave={group => changeGroup('maps', file, group)} />}
     {!draft && <>
@@ -296,10 +292,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   </div>
 
   return <section ref={schedulerRoot} className={`workbench scheduler${!botView ? ' scheduler-workspace' : ''}`} aria-label={botView ? 'Bot 目录' : 'Map 目录'} data-node-open={!flowView && (selectedId !== null || draft?.kind === 'node') ? 'true' : undefined} data-directory-open={directoryOpen || file === null ? 'true' : undefined}>
-    {botView ? <WorkbenchHeading title="Bot" headingRef={botHeading} description="管理共享 Bot 的执行目标与输入输出规则。">
-      {!draft && <NierButton variant={botDetailOpen ? 'secondary' : 'primary'} disabled={editingBusy} onClick={() => void beginEdit(null)}>新增 Bot</NierButton>}
-      {refreshButton}
-    </WorkbenchHeading> : <WorkbenchHeading title="Scheduler" description="Map 定义与节点编排。">
+    {!botView && <WorkbenchHeading title="Scheduler" description="Map 定义与节点编排。">
       <NierButton className="scheduler-directory-toggle" aria-expanded={directoryOpen || file === null} aria-controls="scheduler-map-directory" onClick={() => setDirectoryOpen(value => !value)}>Map 目录</NierButton>
     </WorkbenchHeading>}
     {(listing.kind === 'loading' || bots.kind === 'loading') && <p role="status">正在读取工作定义……</p>}
@@ -316,48 +309,36 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
       </section>}
     </div>
     {botView ? <div className="scheduler-bot-page" data-detail-open={botDetailOpen}>
-      {editError && <p role="alert">{editError}</p>}
+      {!botDetailOpen && editError && <p role="alert">{editError}</p>}
       <div className="scheduler-bot-layout">
-        <section aria-label="共享 Bot 列表" className="scheduler-bot-directory">
-          <div className="work-filters">
-            <label>筛选 Bot<input type="search" value={botFilter} onChange={(event) => setBotFilter(event.target.value)} placeholder="名称、ID 或组名" /></label>
-            <label>分组<select value={botGroup} onChange={event => setBotGroup(event.target.value)}>
-              <option value="all">全部分组</option>
-              <option value="ungrouped">未分组</option>
-              {botGroups.map(name => <option key={name} value={'group:' + name}>{name}</option>)}
-              {botGroup.startsWith('group:') && !botGroups.includes(botGroup.slice(6)) && <option value={botGroup}>{botGroup.slice(6)}（已无 Bot）</option>}
-            </select></label>
-            {bots.kind === 'ready' && directory && <VisibilityFilter entity="Bot" matched={directory.matched} total={bots.bots.length}
-              visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
-              hasOtherFilters={botFilter !== '' || botGroup !== 'all'}
-              clearOtherFilters={() => { setBotFilter(''); setBotGroup('all') }} />}
+        <BotDirectory directory={botDirectory} headingRef={botHeading} actions={botActions} selected={botId} disabled={editingBusy}
+          bots={bots.kind === 'ready' ? bots.bots : undefined}
+          showEmpty={bots.kind === 'ready' && !bots.bots.length && !bots.problems?.length}
+          onSelect={(id, button) => {
+            botListPosition.current = { top: window.scrollY, button }
+            openBot(id)
+          }} />
+        {botDetailOpen && <aside ref={botDrawer} className="work-detail scheduler-bot-main" aria-label="Bot 详情" tabIndex={-1}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && !editingBusy && event.target instanceof Element && !event.target.closest('dialog')) returnToBotList()
+          }}>
+          <div className="bot-drawer-bar">
+            <NierButton className="scheduler-bot-back" variant="quiet" aria-label="← 返回 Bot 列表" title="返回 Bot 列表" disabled={editingBusy} onClick={returnToBotList}>×</NierButton>
+            <div className="work-actions">{botActions}</div>
           </div>
-          {bots.kind === 'ready' && directory && <>
-            {bots.bots.length === 0 && !bots.problems?.length && <p data-testid="scheduler-bot-empty">共享 Bot 目录没有 Bot JSON 文件。</p>}
-            {bots.bots.length > 0 && directory.matched === 0 && <p>没有匹配的 Bot。清除筛选可查看全部。</p>}
-            {botSections.map(({ kind, name }) => {
-              const items = directory.sections[kind]
-              if (!items.length) return null
-              return <details key={kind} className="scheduler-bot-category" open>
-                <summary>{name}<span>（{items.length}）</span></summary>
-                <EntityGroups items={items} groupOf={item => item.group} listClass="work-options scheduler-map-list">{(item) => <li key={item.id}>
-                  <button type="button" className="work-option" disabled={editingBusy} aria-pressed={botId === item.id} aria-label={`${item.name} · ${item.id}`} onClick={event => { botListPosition.current = { top: window.scrollY, button: event.currentTarget }; openBot(item.id) }}><strong>{item.name}</strong><small title={item.id}>{item.id}</small></button>
-                </li>}</EntityGroups>
-              </details>
-            })}
-          </>}
-        </section>
-        <div className="work-detail scheduler-bot-main">
-          {botDetailOpen && <NierButton className="scheduler-bot-back" disabled={editingBusy} onClick={returnToBotList}>← 返回 Bot 列表</NierButton>}
-          {draft ? editor : botId === null ? <div className="scheduler-placeholder"><h3>选择一个 Bot</h3><p>从左侧列表选择 Bot，分别阅读 when、description、input_rule 与 output_rule。</p></div> : <>
-            {bot && !botProblem && <div className="scheduler-actions work-actions"><GroupButton name={bot.name} group={bot.group} names={bots.kind === 'ready' ? bots.bots.map(item => item.group) : []} disabled={editingBusy} onSave={group => changeGroup('bots', bot.id, group)} /><NierButton variant="primary" disabled={editingBusy} onClick={() => void beginEdit(bot.id)}>编辑 Bot</NierButton><NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeBot()}>删除 Bot</NierButton></div>}
-            <section aria-label="Bot 预览" className="scheduler-details">
-              {bots.kind === 'ready' && (botProblem
-                ? <p role="alert">共享 Bot {botId}：{botProblem.message}</p>
-                : bot ? <BotPreview key={bot.id} bot={bot} target={targetLink(bot)} active={active && botView && !draft} disabled={editingBusy} onToggleVisibility={toggleBotVisibility} onRename={name => renameBot(bot, name)} /> : <p role="alert">缺失共享 Bot：{botId}</p>)}
-            </section>
-          </>}
-        </div>
+          {editError && <p role="alert">{editError}</p>}
+          {draft ? editor : <section aria-label="Bot 预览" className="scheduler-details">
+            {bots.kind === 'ready' && (botProblem
+              ? <p role="alert">共享 Bot {botId}：{botProblem.message}</p>
+              : bot ? <BotPreview key={bot.id} bot={bot} target={targetLink(bot)} active={active} disabled={editingBusy}
+                onToggleVisibility={toggleBotVisibility} onRename={name => renameBot(bot, name)}
+                groupControl={<GroupButton name={bot.name} group={bot.group} names={bots.bots.map(item => item.group)} disabled={editingBusy} onSave={group => changeGroup('bots', bot.id, group)} />}
+                actions={<>
+                  <NierButton variant="danger" className="work-delete" disabled={editingBusy} onClick={() => void removeBot()}>删除 Bot</NierButton>
+                  <NierButton variant="primary" disabled={editingBusy} onClick={() => void beginEdit(bot.id)}>编辑 Bot</NierButton>
+                </>} /> : <p role="alert">缺失共享 Bot：{botId}</p>)}
+          </section>}
+        </aside>}
       </div>
     </div> : <div className="scheduler-layout">
       <aside id="scheduler-map-directory" className="scheduler-directory" aria-label="Map 文件目录">

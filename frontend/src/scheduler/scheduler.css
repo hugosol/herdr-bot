@@ -76,41 +76,13 @@
 .scheduler-identifier { color: var(--nier-ink); font-family: var(--nier-code-font); font-size: 13px; }
 .scheduler-path { color: var(--nier-resource); font-size: 13px; overflow-wrap: anywhere; }
 .scheduler-details .scheduler-reference { color: var(--nier-ink); }
-.scheduler-bot-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
-.scheduler-bot-page[data-detail-open="true"] .scheduler-bot-layout { grid-template-columns: 340px minmax(0, 1fr); }
-.scheduler-bot-directory { min-width: 0; }
-.scheduler-bot-category { margin-block: 12px; }
-.scheduler-bot-category > summary { cursor: pointer; padding: 10px 12px; border-inline-start: 3px solid var(--nier-info); background: var(--nier-control); font-size: 15px; font-weight: 700; }
-.scheduler-bot-category > summary:hover { background: var(--nier-info-bg); }
-.scheduler-bot-category > summary span { color: var(--scheduler-muted); font-size: 13px; font-weight: 400; }
-.scheduler-bot-category > .entity-group { margin: 0 0 8px 16px; }
-@media (min-width: 1101px) {
-  .scheduler-bot-page[data-detail-open="false"] .scheduler-map-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
-  .scheduler-bot-page[data-detail-open="true"] .work-filters { display: grid; grid-template-columns: minmax(0, 1fr) 120px; }
-  .scheduler-bot-page[data-detail-open="true"] .work-results { grid-column: 1 / -1; }
-}
-.scheduler-details > .scheduler-target { margin-top: 12px; text-align: left; }
-.scheduler-bot-directory strong { color: inherit; display: block; font-size: 15px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
-.scheduler-bot-directory small { display: block; font: 13px/1.5 var(--nier-code-font); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scheduler-bot-page button:where(:not(.work-option, .nier-button))[aria-pressed="true"] { background: var(--nier-info-bg); border-color: var(--nier-info); font-weight: 600; }
-.scheduler-bot-page[data-detail-open="false"] .scheduler-bot-main { display: none; }
-.scheduler-bot-main .scheduler-bot-back { margin: 0 0 12px; border-radius: 0; }
 .scheduler-bot-main .scheduler-editor :is(input, select, textarea) { min-height: 44px; background: var(--nier-raised); }
 .scheduler-bot-main .scheduler-editor textarea { min-height: 24rem; }
 .scheduler-bot-main .scheduler-editor :is(input, select, textarea, summary) { scroll-margin-bottom: 80px; }
 @media (min-height: 480px) {
   .scheduler-bot-main .scheduler-editor .scheduler-actions { position: sticky; bottom: 0; padding: 12px 0 max(12px, env(safe-area-inset-bottom)); background: var(--nier-surface); }
 }
-.scheduler-bot-main > .scheduler-actions { margin-bottom: 16px; justify-content: flex-start; }
 .scheduler-bot-main .scheduler-details h3 { font-size: 22px; font-weight: 700; color: var(--nier-ink); }
-.scheduler-bot-main .scheduler-details dd { background: var(--nier-raised); }
-.scheduler-bot-main .scheduler-details pre { font-size: 14px; line-height: 1.7; }
-.scheduler-bot-sections { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 0; margin-bottom: 16px; border-bottom: 1px solid var(--scheduler-line); }
-.scheduler-bot-sections button { font-size: 13px; }
-@media (max-width: 1100px) {
-  .scheduler-bot-page[data-detail-open="true"] .scheduler-bot-layout { grid-template-columns: minmax(0, 1fr); }
-  .scheduler-bot-page[data-detail-open="true"] .scheduler-bot-directory { display: none; }
-}
 @media (max-width: 650px) {
   .scheduler-bot-main .scheduler-editor :is(input, select, textarea) { font-size: 16px; }
   .scheduler-bot-main .scheduler-editor .scheduler-actions > button { flex: 1; }

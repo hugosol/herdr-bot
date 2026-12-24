@@ -109,8 +109,10 @@ test('P23 创建 Bot V2：核对两阶段材料交接、Task 绑定及完整定�
       const botPreview = page.getByRole('region', { name: 'Bot 预览', exact: true })
       await expect(botPreview.getByRole('button', { name: `打开 Task：${target!.name}`, exact: true })).toBeEnabled()
       for (const field of ['when', 'description', 'input_rule', 'output_rule']) {
-        await botPreview.getByRole('button', { name: field, exact: true }).click()
-        await expect(botPreview.getByRole('region', { name: field, exact: true })).toHaveText(shipped[field])
+        const region = botPreview.getByRole('region', { name: field, exact: true })
+        await expect(region).toHaveText(shipped[field])
+        if (shipped[field]) await expect(region).toBeVisible()
+        else await expect(botPreview.getByRole('status').filter({ hasText: `当前 ${field}：空文本` })).toBeVisible()
       }
       await page.screenshot({ path: info.outputPath(`${id}.png`), fullPage: true })
       await page.getByRole('button', { name: '编辑 Bot', exact: true }).click()

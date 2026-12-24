@@ -86,8 +86,12 @@ test('P18 P27 P28 business text and path parameters stay inert through preview e
   await unchanged()
   const selectAndExpand = async () => {
     await expect(page.getByRole('heading', { name: html, exact: true })).toBeVisible()
-    await expect(page.getByRole('region', { name: 'Map 预览', exact: true }).getByText(script, { exact: true })).toBeVisible()
+    const preview = page.getByRole('region', { name: 'Map 预览', exact: true })
+    const description = preview.getByRole('paragraph').filter({ hasText: script })
+    await expect(description).toBeVisible()
+    await expect(description).toHaveText(script)
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: `${style} A`, exact: true }).click()
+    await expect(preview.getByRole('region', { name: 'node 配置概览' }).getByText(script, { exact: true })).toBeVisible()
     await expect(page.getByTestId('node-input')).toContainText(outside)
     await expect(page.getByTestId('node-input')).toContainText(instruction)
     await expect(page.getByTestId('node-input')).toContainText(html)
@@ -97,9 +101,11 @@ test('P18 P27 P28 business text and path parameters stay inert through preview e
     const details = page.getByRole('region', { name: 'Bot 预览', exact: true })
     await expect(details.getByRole('heading', { name: script, exact: true })).toBeVisible()
     for (const [title, value] of [['when', html], ['description', instruction], ['input_rule', style + '\n' + html + '\n' + script]]) {
-      await details.getByRole('button', { name: title, exact: true }).click()
-      await expect(details.getByRole('region', { name: title, exact: true })).toHaveText(value)
+      const region = details.getByRole('region', { name: title, exact: true })
+      await expect(region).toBeVisible()
+      await expect(region).toHaveText(value)
     }
+    await expect(details.locator('img, script, style, iframe')).toHaveCount(0)
     await details.getByRole('button', { name: '查看 JSON', exact: true }).click()
     expect(JSON.parse(await details.getByLabel('Bot 原始定义').innerText())).toEqual(capability)
     await unchanged('Bot 目录')

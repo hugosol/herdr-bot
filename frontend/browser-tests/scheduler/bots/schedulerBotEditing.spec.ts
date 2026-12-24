@@ -83,6 +83,7 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
       await expect(list.getByRole('status')).toHaveText('显示 0 / 1 个 Bot')
       await list.getByRole('button', { name: '清除筛选' }).click()
     }
+    await expect(list.getByRole('status')).toHaveText('显示 1 / 1 个 Bot')
     await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
     await expect(toggle).toHaveAttribute('aria-pressed', String(!visible))
     await toggle.click()
@@ -129,11 +130,14 @@ test('editing loads only real content, keeps immutable identity and original fil
   expect(response.status()).toBe(200)
   expect(await response.json()).toMatchObject({ id: 'audit-only', content: updated, revision: { file: 'personal-filename.JSON' } })
   await open(page)
-  await page.getByRole('button', { name: /audit-only$/ }).click()
+  const entry = page.getByRole('button', { name: '· audit-only', exact: true })
+  await expect(entry).toHaveText('audit-only')
+  await entry.click()
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
   for (const field of ['when', 'description', 'input_rule', 'output_rule'] as const) {
-    await preview.getByRole('button', { name: field, exact: true }).click()
-    await expect(preview.getByRole('region', { name: field, exact: true })).toHaveText(updated[field])
+    const section = preview.getByRole('region', { name: field, exact: true })
+    await expect(section).toBeVisible()
+    await expect(section).toHaveText(updated[field])
   }
 })
 
@@ -398,7 +402,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
   const before = inventory(root)
   const raw = JSON.stringify(content, null, 3)
   const { agentId } = await registerAgent(server, 'navigation-agent', { harness: 'omp', cwd: server.cwd, sessionName: '导航目标会话' })
-  for (const action of ['map', 'list', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
+  for (const action of ['map', 'list', 'return', 'refresh', 'tab', 'keyboard-tab', 'hash', 'server']) {
     if (await page.getByTestId('server-back').isVisible()) await page.getByTestId('server-back').click()
     await page.getByTestId('tab-scheduler').click()
     await page.getByTestId('tab-bot').click()
@@ -410,6 +414,8 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       const url = page.url()
       const desktop = page.viewportSize()!
       await page.setViewportSize({ width: 900, height: desktop.height })
+      await expect(page.getByRole('button', { name: '切换目标能力 · navigation-target', exact: true })).toBeHidden()
+      await expect(page.getByRole('button', { name: '← 返回 Bot 列表', exact: true })).toBeVisible()
       const menu = page.getByRole('button', { name: '展开导航' })
       await menu.click()
       await expect(page.getByRole('tab', { name: 'bot', exact: true })).toBeFocused()
@@ -435,6 +441,7 @@ test('modified bot drafts confirm bot selection, return, tab and server navigati
       else if (action === 'hash') await page.evaluate(id => { window.location.hash = '#agent/history/' + encodeURIComponent(id) }, agentId)
       else if (action === 'server') await page.getByTestId('server-button').click()
       else if (action === 'list') await destination.click()
+      else if (action === 'return') await page.getByRole('button', { name: '← 返回 Bot 列表', exact: true }).click()
       else if (action === 'map') await page.getByTestId('tab-scheduler').click()
       else await page.getByRole('button', { name: '刷新全部', exact: true }).click()
     }

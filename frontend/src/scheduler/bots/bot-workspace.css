@@ -1,0 +1,112 @@
+.panel:has(> .tabpanel:not([hidden]) > .scheduler .scheduler-bot-page) { width: min(100%, 1800px); }
+.scheduler-bot-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 24px; }
+.scheduler-bot-page[data-detail-open='true'] .scheduler-bot-layout { grid-template-columns: minmax(0, 1fr) min(62%, 1100px); }
+.scheduler-bot-directory { min-width: 0; container-type: inline-size; }
+.bot-toolbar.nier-toolbar { gap: 12px 20px; padding-bottom: 14px; margin-bottom: 22px; border-bottom: 1px solid var(--nier-line); }
+.bot-toolbar h1 { font-size: 25px; }
+.bot-toolbar .work-actions { margin-left: auto; }
+.bot-filters { display: grid; flex: 1 1 530px; grid-template-columns: minmax(0, 400px) minmax(120px, 180px) 1fr; min-width: 0; align-items: center; gap: 8px 12px; }
+.bot-filters .work-results { white-space: nowrap; flex-wrap: nowrap; }
+.bot-filters .work-visibility { border-color: transparent; }
+.bot-filters input[type='search'], .scheduler .bot-group-filter > button {
+  width: 100%; min-width: 0; border: var(--nier-control-edge); border-radius: 0; background: var(--nier-raised); color: var(--nier-ink); font: inherit;
+}
+.scheduler .bot-toolbar :is(input[type='search'], button) { min-height: 36px; padding: 6px 10px; font-size: 13px; border-radius: 0; }
+.scheduler .bot-toolbar input[type='search'] { font-size: 14px; }
+.bot-group-filter { min-width: 0; position: relative; }
+.scheduler .bot-group-filter > button { display: flex; gap: 6px; justify-content: space-between; align-items: center; background: var(--nier-surface); }
+.bot-group-filter > button span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bot-group-options {
+  position: absolute; z-index: 5; inset: calc(100% + 5px) 0 auto auto; width: min(268px, 100cqi); padding: 10px;
+  background: var(--nier-raised); border: var(--nier-control-edge); box-shadow: 3px 4px 0 color-mix(in srgb, var(--nier-ink) 20%, transparent);
+}
+.bot-group-mode { display: grid; grid-template-columns: 1fr 1fr; }
+.scheduler .bot-group-mode button[aria-pressed='true'], .scheduler .bot-names button[aria-pressed='true'] {
+  color: var(--nier-raised); background: var(--nier-ink); border-color: var(--nier-ink);
+}
+.bot-group-choices { padding-block: 6px; max-height: 40dvh; overflow: auto; }
+.bot-group-choices label { display: flex; gap: 10px; align-items: center; padding: 5px 8px; min-height: 36px; cursor: pointer; overflow-wrap: anywhere; }
+.bot-group-choices label:is(:hover, :focus-within) { background: var(--nier-surface); }
+.bot-group-choices label span:last-child { margin-left: auto; font-size: 12px; color: var(--nier-muted); font-variant-numeric: tabular-nums; }
+.bot-group-choices input { flex: none; margin: 0; width: 15px; height: 15px; accent-color: var(--nier-ink); }
+.scheduler .bot-group-options > button { width: 100%; border: 0; border-top: 1px solid var(--nier-line); text-align: left; }
+@container (max-width: 960px) {
+  .bot-filters { order: 1; flex-basis: 100%; }
+}
+@container (max-width: 670px) {
+  .bot-filters { grid-template-columns: minmax(0, 1fr) 40%; gap: 8px; }
+  .bot-filters .work-results { grid-column: 1 / -1; flex-wrap: wrap; }
+  .bot-toolbar.nier-toolbar { column-gap: 6px; }
+  .scheduler .bot-toolbar .nier-button { padding-inline: 7px; }
+}
+
+/* Leave room for the shared work-option rails above and below each heading. */
+.workbench .scheduler-bot-category { margin-block: 0 22px; }
+.workbench .scheduler-bot-category > summary.work-option {
+  background: var(--nier-control); text-transform: uppercase; letter-spacing: .1em; font-size: 15px; min-height: 36px; padding: 6px 12px;
+}
+.scheduler-bot-category .entity-group__count { letter-spacing: normal; }
+.bot-names {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); gap: 8px 10px;
+  margin: 0; padding: 14px 0 0; list-style: none;
+}
+.scheduler .bot-names button {
+  width: 100%; min-height: 36px; height: 100%; padding: 7px 10px; border-color: var(--nier-control); background: var(--nier-surface);
+  font-size: 14px; line-height: 1.45; text-align: left; transition: background-color var(--nier-motion), border-color var(--nier-motion);
+}
+.scheduler .bot-names button[aria-pressed='false']:enabled:hover { background: var(--nier-raised); border-color: var(--nier-border); }
+.bot-names button span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+@container (max-width: 420px) {
+  .bot-names { grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr)); gap: 8px; }
+}
+
+.scheduler-bot-main {
+  position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;
+  border-inline-start: 2px solid var(--nier-ink); box-shadow: -4px 0 0 var(--nier-control); scroll-padding-block: 48px 80px;
+}
+.scheduler-bot-main:focus { outline: none; }
+.bot-drawer-bar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; height: 0; }
+.bot-drawer-bar .work-actions { display: none; }
+.scheduler-bot-main .scheduler-bot-back { flex: none; width: 44px; height: 44px; padding: 0; font-size: 24px; line-height: 1; background: var(--nier-surface); }
+.scheduler-bot-main :is(.editable-title, .scheduler-section-heading, .scheduler-details > [role='alert']) { margin-right: 48px; }
+.scheduler-bot-main .scheduler-filename { margin: 2px 44px 12px 0; color: var(--nier-muted); }
+.bot-metadata { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding-block: 10px; border-block: 1px solid var(--nier-line); }
+.bot-metadata > * { min-width: 0; max-width: 100%; }
+.bot-metadata .scheduler-target { text-align: left; }
+.bot-group { display: flex; align-items: center; gap: 8px; }
+.scheduler .bot-metadata .scheduler-bot-visibility { margin: 0; font-size: 13px; }
+.bot-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); margin-block: 22px; }
+.bot-fields > :first-child { padding-right: 20px; }
+.bot-fields > .bot-field { padding-left: 20px; border-left: 1px solid var(--nier-line); }
+.bot-field + .bot-field { margin-top: 20px; }
+.bot-field h4 { font: 600 14px/1.5 var(--nier-code-font); margin: 0 0 8px; }
+.bot-field [role='status'] { color: var(--nier-muted); font-size: 13px; margin: 0; }
+.scheduler-details .bot-raw { margin-block: 18px; }
+.bot-preview-actions { border-top: 1px solid var(--nier-line); padding-top: 12px; }
+.bot-preview-actions button:first-child { margin-right: auto; }
+@media (min-height: 480px) {
+  .bot-preview-actions { position: sticky; bottom: calc(-1 * var(--work-pad)); background: var(--nier-surface); padding-bottom: var(--work-pad); margin-bottom: calc(-1 * var(--work-pad)); }
+}
+@media (max-width: 900px) {
+  .scheduler-bot-page[data-detail-open='true'] .scheduler-bot-layout { grid-template-columns: minmax(0, 1fr); }
+  .scheduler-bot-page[data-detail-open='true'] .scheduler-bot-directory { display: none; }
+  .scheduler-bot-main { position: relative; top: auto; border: 0; box-shadow: none; margin: calc(-1 * var(--work-pad)); min-height: 100dvh; max-height: none; overflow: visible; }
+  .bot-drawer-bar { height: auto; align-items: center; justify-content: space-between; background: var(--nier-surface); top: 0; margin-bottom: 12px; }
+  .bot-drawer-bar .work-actions { display: flex; }
+  .scheduler-bot-main :is(.editable-title, .scheduler-section-heading, .scheduler-filename) { margin-right: 0; }
+  .bot-fields { display: block; }
+  .bot-fields > :first-child { padding-right: 0; }
+  .bot-fields > .bot-field { padding: 0; margin-top: 20px; border: 0; }
+  .bot-preview-actions .nier-button { padding-inline: 7px; }
+}
+@media (max-width: 760px), (any-pointer: coarse) {
+  .scheduler .bot-toolbar :is(input[type='search'], button), .scheduler .bot-names button, .workbench .scheduler-bot-category > summary.work-option, .bot-group-choices label { min-height: 44px; }
+  .scheduler .bot-toolbar input[type='search'] { font-size: 16px; }
+}
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  .scheduler-bot-main { animation: bot-drawer-in 180ms ease-out; }
+  @keyframes bot-drawer-in { from { opacity: 0; transform: translateX(16px); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scheduler .bot-names button { transition: none; }
+}

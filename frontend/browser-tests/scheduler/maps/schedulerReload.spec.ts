@@ -6,8 +6,8 @@ import { startServer, type E2EServer } from '../../support/support'
 let server: E2EServer | null = null
 test.afterEach(async () => { await server?.cleanup(); server = null })
 
-const originalBot = { id: 'shared', name: '原能力标题', when: '原适用说明', description: '原能力说明', input_rule: JSON.stringify({ inputs: { target: '原输入说明' }, outputs: { report: '原输出说明' } }), output_rule: '' }
-const updatedBot = { id: 'shared', name: '新能力标题', when: '新适用说明', description: '新能力说明', input_rule: JSON.stringify({ inputs: { target: '新输入说明' }, outputs: { report: '新输出说明' } }), output_rule: '' }
+const originalBot = { id: 'shared', name: '原能力标题', when: '原适用说明', description: '原能力说明', input_rule: JSON.stringify({ inputs: { target: '原输入说明' }, outputs: { report: '原输出说明' } }), output_rule: '原报告格式' }
+const updatedBot = { id: 'shared', name: '新能力标题', when: '新适用说明', description: '新能力说明', input_rule: JSON.stringify({ inputs: { target: '新输入说明' }, outputs: { report: '新输出说明' } }), output_rule: '新报告格式' }
 const originalMap = { title: '原计划', description: '原计划说明', variables: [], nodes: {
   A: { title: '原准备', bot_id: 'shared', input_message: JSON.stringify({ target: 'old-alpha' }), dock: 'unregistered-dock', blocked_by: [] },
   B: { title: '原核对', bot_id: 'shared', input_message: JSON.stringify({ target: 'old-beta' }), dock: 'unregistered-dock', blocked_by: ['A'] },
@@ -64,9 +64,16 @@ async function holdResponse(page: Page, url: string) {
   return { captured: captured.promise, release: release.resolve, delivered: delivered.promise }
 }
 
-async function openBot(page: Page, name: string) {
+async function openBot(page: Page, expected: typeof originalBot) {
   await page.getByTestId('tab-bot').click()
-  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: `${name} · shared`, exact: true }).click()
+  await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: `${expected.name} · ${expected.id}`, exact: true }).click()
+  const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
+  await expect(preview.getByRole('heading', { name: expected.name, exact: true })).toBeVisible()
+  for (const field of ['when', 'description', 'input_rule', 'output_rule'] as const) {
+    const region = preview.getByRole('region', { name: field, exact: true })
+    await expect(region).toBeVisible()
+    await expect(region).toHaveText(expected[field])
+  }
 }
 
 // S1 P26. Old A responses contain the original plan/capability, while B has
@@ -84,16 +91,12 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
-  await openBot(page, '原能力标题')
-  await page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('button', { name: 'description', exact: true }).click()
-  await expect(page.getByText('原能力说明', { exact: true })).toBeVisible()
+  await openBot(page, originalBot)
   await page.getByTestId('tab-scheduler').click()
   if (scenario === 'selection') {
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
-    await openBot(page, '原能力标题')
-    await page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('button', { name: 'description', exact: true }).click()
-    await expect(page.getByText('原能力说明', { exact: true })).toBeVisible()
+    await openBot(page, originalBot)
   }
   // Selection reuses a ready Bot catalog. Hold the tab refresh so selection
   // must request both resources, rather than waiting for a cache hit to send HTTP.
@@ -114,9 +117,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '新计划', exact: true }).click()
     await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '新核对 B', exact: true }).click()
-    await openBot(page, '新能力标题')
-    await page.getByRole('region', { name: 'Bot 预览', exact: true }).getByRole('button', { name: 'description', exact: true }).click()
-    await expect(page.getByRole('region', { name: 'Bot 预览', exact: true }).getByText('新能力说明', { exact: true })).toBeVisible()
+    await openBot(page, updatedBot)
     await page.getByTestId('tab-scheduler').click()
     returning?.release()
     map.release()
@@ -141,10 +142,7 @@ test(`P26 @time-contract late ${scenario} responses cannot replace current graph
     await expect(details.getByText('B', { exact: true })).toBeVisible()
     await expect(details.getByTestId('node-input')).toContainText('new-beta')
     await expect(details.getByTestId('node-input')).toContainText('17')
-    const capability = page.getByRole('region', { name: 'Bot 预览', exact: true })
-    await openBot(page, '新能力标题')
-    await capability.getByRole('button', { name: 'description', exact: true }).click()
-    await expect(capability.getByText('新能力说明', { exact: true })).toBeVisible()
+    await openBot(page, updatedBot)
     await page.getByTestId('tab-scheduler').click()
     for (const stale of ['原计划', '原准备', '原核对', 'old-alpha', 'old-beta', '原能力标题']) await expect(preview).not.toContainText(stale)
   } finally {
@@ -166,8 +164,7 @@ test('Scheduler tab refresh @time-contract cannot replace a subsequently selecte
   await page.getByTestId('tab-scheduler').click()
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
-  await openBot(page, '原能力标题')
-  await expect(page.getByRole('region', { name: 'Bot 预览', exact: true })).toContainText('原能力标题')
+  await openBot(page, originalBot)
   const returning = await holdResponse(page, '**/api/scheduler/maps/current.json')
   try {
     await page.getByTestId('tab-scheduler').click()
@@ -219,11 +216,8 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   await page.getByRole('button', { name: '原计划', exact: true }).click()
   await page.getByRole('region', { name: '节点列表', exact: true }).getByRole('button', { name: '原核对 B', exact: true }).click()
   const details = page.getByRole('region', { name: 'node 详情', exact: true })
-  const capability = page.getByRole('region', { name: 'Bot 预览', exact: true })
   await expect(details.getByTestId('node-input')).toContainText('old-beta')
-  await openBot(page, '原能力标题')
-  await capability.getByRole('button', { name: 'description', exact: true }).click()
-  await expect(capability.getByText('原能力说明', { exact: true })).toBeVisible()
+  await openBot(page, originalBot)
   await page.getByTestId('tab-scheduler').click()
 
   const newMapBytes = `${JSON.stringify(updatedMap)}\n`
@@ -246,15 +240,7 @@ test('P25 explicit reload replaces dependencies parameters and every bot field w
   await expect(details.getByTestId('node-input')).toContainText('17')
   await page.getByText('更多配置', { exact: true }).click()
   await expect(details.getByRole('region', { name: 'blocked_by' }).getByRole('listitem')).toHaveCount(0)
-  await openBot(page, '新能力标题')
-  await expect(capability.getByRole('heading', { name: '新能力标题', exact: true })).toBeVisible()
-  await expect(capability.getByRole('region', { name: 'when', exact: true })).toHaveText('新适用说明')
-  await capability.getByRole('button', { name: 'description', exact: true }).click()
-  await expect(capability.getByRole('region', { name: 'description', exact: true })).toHaveText('新能力说明')
-  await capability.getByRole('button', { name: 'input_rule', exact: true }).click()
-  for (const text of ['target', '新输入说明', 'report', '新输出说明']) {
-    await expect(capability.getByRole('region', { name: 'input_rule', exact: true })).toContainText(text)
-  }
+  await openBot(page, updatedBot)
   await page.getByTestId('tab-scheduler').click()
   await graph.getByRole('button', { name: '新准备 A', exact: true }).click()
   await expect(details.getByTestId('node-input')).toContainText('new-alpha')

@@ -17,7 +17,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     async function openBotDirectory() {
       await clickMainTab(page, 'bot')
       const back = page.getByRole('button', { name: '← 返回 Bot 列表', exact: true })
-      if (viewport.width <= 1100 && await back.isVisible()) await back.click()
+      if (viewport.width <= 900 && await back.isVisible()) await back.click()
     }
     server = await startServer({ separateCwd: true, herdr: {} })
     await page.goto(server.baseURL)
@@ -79,11 +79,16 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await openBotDirectory()
     await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: / · destination-weather$/, exact: true }).click()
     const bot = page.getByRole('region', { name: 'Bot 预览', exact: true })
-    await expect(bot.getByRole('region', { name: 'when', exact: true })).toHaveText('出行前需要了解目的地天气与随身物品建议时。')
-    await bot.getByRole('button', { name: 'description', exact: true }).click()
-    await expect(bot.getByRole('region', { name: 'description', exact: true })).toHaveText('## 能力职责\n整理天气与出行建议。\n\n## 能力边界\n不预订行程，不保证实时查询。')
-    await bot.getByRole('button', { name: 'input_rule', exact: true }).click()
-    await expect(bot.getByRole('region', { name: 'input_rule', exact: true })).toHaveText('指定城市、计划出行日期与偏好。')
+    for (const [field, text] of [
+      ['when', '出行前需要了解目的地天气与随身物品建议时。'],
+      ['description', '## 能力职责\n整理天气与出行建议。\n\n## 能力边界\n不预订行程，不保证实时查询。'],
+      ['input_rule', '指定城市、计划出行日期与偏好。'],
+      ['output_rule', '温度、降水与随身物品建议的文本摘要，标明信息来源和不确定性。'],
+    ]) {
+      const region = bot.getByRole('region', { name: field, exact: true })
+      await expect(region).toBeVisible()
+      await expect(region).toHaveText(text)
+    }
     await page.screenshot({ path: testInfo.outputPath('details.png'), fullPage: true })
     await clickMainTab(page, 'scheduler')
     await showMapDirectory(page).then(() => page.getByRole('button', { name: '另一张出行计划（人工示例）', exact: true }).click())
@@ -102,6 +107,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await openBotDirectory()
     await page.getByRole('region', { name: '共享 Bot 列表', exact: true }).getByRole('button', { name: / · destination-weather$/, exact: true }).click()
     await expect(bot.getByRole('heading', { name: '更新后的目的地天气摘要', exact: true })).toBeVisible()
+    await expect(bot.getByRole('region', { name: 'input_rule', exact: true })).toHaveText(updatedWeatherGuide)
     await clickMainTab(page, 'scheduler')
     fs.copyFileSync(path.join(examples, 'maps/another-trip.json'), path.join(root, 'plans/new-copy.json'))
     await showMapDirectory(page).then(() => page.getByRole('button', { name: '刷新全部', exact: true }).click())

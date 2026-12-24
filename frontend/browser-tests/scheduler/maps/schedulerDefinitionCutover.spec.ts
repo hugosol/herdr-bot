@@ -13,7 +13,7 @@ test.afterEach(async () => { await server?.cleanup(); server = null })
 // The Herdr recorder is real HTTP/process boundary evidence, not native/model proof.
 // P1.01/P2.01/P3.01: literal contract fields, not derived from the application.
 // Violation: treating one document as a prerequisite, merging their contents,
-// or requiring Task binding before saving. Each tab is opened in reverse order.
+// or requiring Task binding before saving. All four documents must be visible together.
 test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task binding', async ({ page }, testInfo) => {
   server = await startServer({ separateCwd: true, herdr: {} })
   await page.goto(server.baseURL)
@@ -26,9 +26,11 @@ test('P1.01 P2.01 P3.01 Bot documents round-trip independently without a Task bi
   await page.getByRole('button', { name: '保存 Bot', exact: true }).click()
   await expect(page.getByRole('form', { name: 'Bot 编辑', exact: true })).toHaveCount(0)
   const preview = page.getByRole('region', { name: 'Bot 预览', exact: true })
-  for (const [tab, text] of [['input_rule', content.input_rule], ['output_rule', content.output_rule], ['description', content.description], ['when', content.when]]) {
-    await preview.getByRole('button', { name: tab, exact: true }).click()
-    await expect(preview.getByRole('region', { name: tab, exact: true })).toHaveText(text)
+  for (const field of ['when', 'description', 'input_rule', 'output_rule'] as const) {
+    const region = preview.getByRole('region', { name: field, exact: true })
+    await expect(region).toHaveText(content[field])
+    if (content[field]) await expect(region).toBeVisible()
+    else await expect(preview.getByRole('status').filter({ hasText: `当前 ${field}：空文本` })).toBeVisible()
   }
   await page.screenshot({ path: testInfo.outputPath('unbound-bot-documents.png'), fullPage: true })
   const catalog = await (await page.request.get(`${server.baseURL}/api/scheduler/bots`)).json()
