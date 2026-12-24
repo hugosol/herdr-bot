@@ -2,6 +2,8 @@
   "title": "创建task-V2",
   "group": "meta-map",
   "description": "创建可独立使用的 normal Task，并通过创建bot-V2 为其创建 Bot。在本次要求中说明拟创建能力的需求、约束、参考资料路径与用途，以及执行配置偏好。",
+  "default_manager_task_id": "task-18ee08eb121a3bd4-0",
+  "default_dock": "default/bot-playground",
   "variables": [
     {
       "id": "created_task",
@@ -17,27 +19,39 @@
     }
   ],
   "inputs": {},
-  "outputs": {"created_task": "created_task", "created_bot": "created_bot"},
+  "outputs": {
+    "created_bot": "created_bot",
+    "created_task": "created_task"
+  },
   "nodes": {
     "create_bot_v2": {
       "title": "调用创建bot-V2",
       "bot_id": "bot-map-create-bot-v2",
       "manager_task_id": "task-18ee08eb121a3bd4-0",
       "input_message": "",
-      "inputs": {"request": "request"},
-      "outputs": {"created_bot": "created_bot"},
+      "inputs": {
+        "request": "request"
+      },
+      "outputs": {
+        "created_bot": "created_bot"
+      },
       "auto_approved": true,
       "auto_close": true,
       "end_node": false,
       "dock": "hugosol/pi-argonauts",
-      "blocked_by": ["create_task"]
+      "blocked_by": [
+        "create_task"
+      ]
     },
     "create_task": {
       "title": "创建 Task 并准备 V2 委托",
       "bot_id": "create-task",
       "input_message": "交付 created_task 或 request 前，读取 ${core.roots.meta_data}/workflow-maps/create-task-v2/materials.md 中对应章节；写入交接文件前，读取同文档「材料写入授权」。",
       "inputs": {},
-      "outputs": {"created_task": "created_task", "request": "request"},
+      "outputs": {
+        "created_task": "created_task",
+        "request": "request"
+      },
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,

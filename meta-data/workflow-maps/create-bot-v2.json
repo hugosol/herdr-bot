@@ -2,6 +2,8 @@
   "title": "创建bot-V2",
   "group": "meta-map",
   "description": "根据 request 定位的既有 Task、Map 或 TypeScript 脚本及其引用资料创建 Bot。额外创建要求、约束或参考资料通过本次要求提供。",
+  "default_manager_task_id": "task-18ee08eb121a3bd4-0",
+  "default_dock": "default/bot-playground",
   "variables": [
     {
       "id": "request",
@@ -17,16 +19,26 @@
     }
   ],
   "inputs": {
-    "request": {"variable": "request", "mode": "file", "required": true}
+    "request": {
+      "variable": "request",
+      "mode": "file",
+      "required": true
+    }
   },
-  "outputs": {"created_bot": "created_bot"},
+  "outputs": {
+    "created_bot": "created_bot"
+  },
   "nodes": {
     "align_requirements": {
       "title": "对齐 Bot 需求",
       "bot_id": "align-bot-requirements-v2",
       "input_message": "读取 request 前，查阅 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md「request」；交付 bot_requirements 前，查阅同文档「bot_requirements」。写入交接文件前，读取同文档「材料写入授权」。",
-      "inputs": {"request": "request"},
-      "outputs": {"bot_requirements": "bot_requirements"},
+      "inputs": {
+        "request": "request"
+      },
+      "outputs": {
+        "bot_requirements": "bot_requirements"
+      },
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,
@@ -37,13 +49,20 @@
       "title": "整体分层设计并创建 Bot",
       "bot_id": "bot-task-18e89651aa593290-1",
       "input_message": "读取 request 或 bot_requirements 前，查阅 ${core.roots.meta_data}/workflow-maps/create-bot-v2/materials.md 中对应章节；交付 created_bot 前，查阅同文档「created_bot」。写入交接文件前，读取同文档「材料写入授权」。",
-      "inputs": {"request": "request", "bot_requirements": "bot_requirements"},
-      "outputs": {"created_bot": "created_bot"},
+      "inputs": {
+        "bot_requirements": "bot_requirements",
+        "request": "request"
+      },
+      "outputs": {
+        "created_bot": "created_bot"
+      },
       "auto_approved": false,
       "auto_close": true,
       "end_node": false,
       "dock": "hugosol/pi-argonauts",
-      "blocked_by": ["align_requirements"]
+      "blocked_by": [
+        "align_requirements"
+      ]
     }
   }
 }
