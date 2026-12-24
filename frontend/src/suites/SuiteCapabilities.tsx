@@ -5,6 +5,7 @@ import type { Suite } from '../controllers/suiteController'
 import { SuiteCorners, SuiteCrest } from './SuiteCrest'
 import { FileEditor, ResourceEditor, type EditProps } from './SuiteFields'
 import type { Editor } from './suiteDraft'
+import { SuiteOrbit } from './SuiteOrbit'
 import './SuiteCapabilities.css'
 
 export type Capability = 'skills' | 'extensions' | 'mcp' | 'lsp' | 'dap' | 'prompts'
@@ -31,7 +32,18 @@ function nativeConfig(kind: Native, raw: string): Record<string, unknown> | null
   return null
 }
 
-type Summary = { items: string[]; count: string; changed: boolean }
+type Summary = { items: string[]; count: string; changed: boolean; invalid?: boolean }
+
+// In the 1000 × 600 chart, the orbit occupies (250, 60) through (750, 460).
+// The elbow is also the inner end of the caption rule, independent of sample length.
+const positions = {
+  skills:     { x: 324, y: 184, elbow: 246, rule: 90, left: 8, right: 246 },
+  extensions: { x: 609, y: 108, elbow: 727, rule: 43, left: 727, right: 992 },
+  mcp:        { x: 375, y: 406, elbow: 246, rule: 348, left: 8, right: 246 },
+  lsp:        { x: 715, y: 239, elbow: 780, rule: 256, left: 780, right: 992 },
+  dap:        { x: 558, y: 411, elbow: 646, rule: 448, left: 646, right: 907 },
+  prompts:    { x: 691, y: 315, elbow: 743, rule: 360, left: 743, right: 992 },
+} satisfies Record<Capability, { x: number; y: number; elbow: number; rule: number; left: number; right: number }>
 
 function describe(kind: Capability, editor: Editor): Summary {
   const fields = editor.fields!
@@ -42,7 +54,7 @@ function describe(kind: Capability, editor: Editor): Summary {
     const text = editor.edits[file] ?? editor.source?.files[file]?.text
     if (!text?.trim()) return { items: [], count: changed && editor.source?.files[file] ? '待删除' : '未配置', changed }
     const config = nativeConfig(kind, text)
-    if (!config) return { items: [file], count: '格式有误', changed }
+    if (!config) return { items: [file], count: '格式有误', changed, invalid: true }
     const items = Object.keys(config)
     return { items, count: `${items.length} ${unit}`, changed }
   }
@@ -58,14 +70,13 @@ export function shortPath(path: string) {
 }
 
 function Sample({ kind, items, changed }: { kind: Capability; items: string[]; changed: boolean }) {
-  const core = kind === 'skills' || kind === 'extensions'
-  const rows = core ? 5 : kind === 'mcp' ? 4 : 3
-  const visible = Math.min(items.length, rows)
+  const paths = kind === 'skills' || kind === 'extensions' || kind === 'prompts'
+  const visible = Math.min(items.length, 5)
   const remaining = items.length - visible
   const names = []
   for (let i = 0; i < visible; i++) {
     const item = items[i]
-    names.push(<code key={i}>{core || kind === 'prompts' ? shortPath(item) : item}</code>)
+    names.push(<code key={i} title={item}>{paths ? shortPath(item) : item}</code>)
   }
   return <>
     {visible > 0 && <span className="suite-sample">{names}</span>}
@@ -128,51 +139,67 @@ export function SuiteCapabilities({ editor, onChange, editing, expanded, onExpan
     const update = () => {
       if (!board.current) return
       flushSync(() => onExpand(expanded ? null : kind))
-      const button = board.current?.querySelector<HTMLButtonElement>(`[data-kind="${kind}"] .suite-toggle`)
-      button?.focus({ preventScroll: true })
-      button?.scrollIntoView({ block: 'nearest' })
+      locate(kind, 'nearest')
     }
     if (document.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       document.startViewTransition(update)
     } else update()
   }
 
-  function tile(kind: Capability, summary: Summary | null) {
-    const title = capabilities[kind][0]
-    const state = !summary ? 'expanded' : summary.items.length ? 'preview' : 'empty'
-    return <section key={kind} data-kind={kind} data-state={state} className="suite-tile" aria-label={title}
-      style={{ viewTransitionName: `suite-${kind}` }}>
-      {state !== 'empty' && <SuiteCorners kind={kind} />}
-      <button type="button" className="suite-toggle" aria-label={expanded ? '收起' : title} aria-expanded={!!expanded}
-        aria-describedby={summary ? `suite-${kind}-count` : undefined} onClick={() => toggle(kind)}>
-        <span className="suite-caption">
-          <SuiteCrest kind={kind} />
-          <span className="suite-category">{title}</span>
-          {summary ? <span className="suite-count" id={`suite-${kind}-count`}>{summary.count}</span> : <span className="suite-contract">收起</span>}
-          <svg className="suite-arrow" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" /></svg>
-        </span>
-        {summary && <Sample kind={kind} items={summary.items} changed={summary.changed} />}
+  function locate(kind: Capability, block: ScrollLogicalPosition = 'center') {
+    const button = board.current?.querySelector<HTMLButtonElement>(`[data-kind="${kind}"] .suite-toggle`)
+    button?.focus({ preventScroll: true })
+    button?.scrollIntoView({ block })
+  }
+
+  const arrow = <svg className="suite-arrow" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" /></svg>
+  if (expanded) return <div className="suite-board" ref={board}>
+    <section className="suite-tile" data-kind={expanded} aria-label={capabilities[expanded][0]}>
+      <SuiteCorners kind={expanded} />
+      <button type="button" className="suite-toggle" aria-label="收起" aria-expanded="true" onClick={() => toggle(expanded)}>
+        <SuiteCrest kind={expanded} />
+        <span className="suite-category">{capabilities[expanded][0]}</span>
+        <span className="suite-contract">收起</span>{arrow}
       </button>
-      {expanded && <div className="suite-body"><Detail kind={kind} editor={editor} editing={editing} onChange={onChange} /></div>}
+      <div className="suite-body"><Detail kind={expanded} editor={editor} editing={editing} onChange={onChange} /></div>
     </section>
-  }
+  </div>
 
-  function overview() {
-    const previews = []
-    const empty = []
-    for (const kind of kinds) {
-      const summary = describe(kind, editor)
-      const entry = tile(kind, summary)
-      if (summary.items.length) previews.push(entry)
-      else empty.push(entry)
-    }
-    return <>
-      {previews.length > 0 && <div className="suite-previews">{previews}</div>}
-      {empty.length > 0 && <div className="suite-empty-slots">{empty}</div>}
-    </>
-  }
-
-  return <div className="suite-board" ref={board} data-expanded={!!expanded}>
-    {expanded ? tile(expanded, null) : overview()}
+  const slots = kinds.map(kind => {
+    const summary = describe(kind, editor)
+    const state = summary.invalid ? 'invalid' : summary.items.length ? 'preview' : 'empty'
+    return { kind, title: capabilities[kind][0], summary, state, position: positions[kind] }
+  })
+  return <div className="suite-board" ref={board}>
+    <div className="suite-chart">
+      <div className="suite-diagram">
+        <SuiteOrbit host={editor.fields!.harness} />
+        {slots.map(({ kind, title, position: { x, y }, state, summary }) =>
+          <button key={kind} type="button" className="suite-jump" data-kind={kind} data-state={state}
+            style={{ left: `${(x - 250) / 5}%`, top: `${(y - 60) / 4}%` }}
+            aria-label={`定位 ${title}`} aria-describedby={`suite-${kind}-count`} onClick={() => locate(kind)}>
+            <SuiteCrest kind={kind} />{summary.changed && <span className="suite-change" />}
+          </button>)}
+      </div>
+      {slots.map(({ kind, title, position: { x, y, left, right, elbow, rule }, summary, state }) =>
+        <section key={kind} data-kind={kind} data-state={state} className="suite-slot" aria-label={title}
+          style={{ gridTemplateRows: `${rule / 6}% auto 1fr`, gridTemplateColumns: `${left / 10}% ${(right - left) / 10}% 1fr` }}>
+          <button type="button" className="suite-toggle" aria-label={title} aria-expanded="false"
+            aria-describedby={`suite-${kind}-count`} onClick={() => toggle(kind)}>
+            <svg className="suite-leader" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+              <path d={`M${x} ${y}L${elbow} ${rule}H${left === elbow ? right : left}`} />
+              <circle cx={elbow} cy={rule} r="3" />
+            </svg>
+            <span className="suite-pin" style={{ left: `${x / 10}%`, top: `${y / 6}%` }}>
+              <SuiteCrest kind={kind} />{summary.changed && <span className="suite-change" />}
+            </span>
+            <span className="suite-caption">
+              <span className="suite-category">{title}</span>
+              <span className="suite-count" id={`suite-${kind}-count`}>{summary.count}</span>{arrow}
+            </span>
+            <Sample kind={kind} items={summary.items} changed={summary.changed} />
+          </button>
+        </section>)}
+    </div>
   </div>
 }

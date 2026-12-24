@@ -323,6 +323,62 @@ test('desktop filters by name, ID and host and retains only compatible open capa
   await expect(beta).toBeVisible()
 })
 
+test('dense Suite previews keep five entries per capability and narrow screens can jump to each list', async ({ page }) => {
+  server = await startServer()
+  const names = ['atlas', 'compiler', 'diagnostics-language-server-with-a-long-name', 'formatter', 'review', 'search']
+  const directory = writeSuite(server, {
+    id: 'atlas', name: '开发环境', harness: 'omp', skills: names.map(name => `./skills/${name}`),
+    extensions: names.map(name => `./extensions/${name}.ts`),
+  })
+  const services = Object.fromEntries(names.map(name => [name, { command: name }]))
+  for (const [file, key] of [['mcp', 'mcpServers'], ['lsp', 'servers'], ['dap', 'adapters']]) {
+    fs.writeFileSync(path.join(directory, `${file}.json`), JSON.stringify({ [key]: services }))
+  }
+  const pi = writeSuite(server, { id: 'light', name: '轻量审阅', harness: 'pi', skills: ['./review'] })
+  const manifest = path.join(pi, 'suite.json')
+  fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), prompts: names.map(name => `./${name}.md`) }))
+  await page.goto(server.baseURL)
+  await page.getByTestId('tab-suite').click()
+  await button(page, '开发环境 · atlas').click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const kinds = ['Skills', 'Extensions', 'MCP', 'LSP', 'DAP']
+  for (const kind of kinds) {
+    const preview = button(page, kind)
+    await expect(preview).toContainText('review')
+    await expect(preview).not.toContainText('search')
+    await expect(preview).toContainText('还有 1 项')
+  }
+  await expectNoHorizontalOverflow(page)
+  await page.screenshot({ animations: 'disabled', path: test.info().outputPath('full-orbit.png'), fullPage: true })
+  await button(page, '编辑 Suite').click()
+  await button(page, 'LSP').getByText('review', { exact: true }).click()
+  await page.getByLabel('lsp.json', { exact: true }).fill('{')
+  await button(page, '收起').click()
+  await expect(button(page, 'LSP')).toContainText('格式有误')
+  await expect(button(page, 'LSP')).toContainText('未保存')
+  await button(page, 'LSP').locator('.suite-pin').click()
+  await page.getByLabel('lsp.json', { exact: true }).fill('')
+  await button(page, '收起').click()
+  await expect(button(page, 'LSP')).toContainText('待删除')
+  page.once('dialog', dialog => dialog.accept())
+  await button(page, '轻量审阅 · light').click()
+  const prompts = button(page, 'Prompt Templates')
+  await expect(prompts).toContainText('review.md')
+  await expect(prompts).not.toContainText('search.md')
+  await expect(button(page, 'MCP')).toContainText('未配置')
+  await page.screenshot({ animations: 'disabled', path: test.info().outputPath('light-orbit.png'), fullPage: true })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 360, height: 640 })
+  await button(page, '定位 Prompt Templates').click()
+  await expect(prompts).toBeFocused()
+  await expect(prompts).toBeInViewport()
+  await expectNoHorizontalOverflow(page)
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('./search.md', { exact: true })).toBeVisible()
+  await button(page, '收起').click()
+  await expect(prompts).toBeFocused()
+})
+
 test('MCP shortcut opens a service match and saving a replacement updates only the filtered sidebar', async ({ page }) => {
   server = await startServer()
   const directory = writeSuite(server, { id: 'audit', name: 'Audit', harness: 'omp' })

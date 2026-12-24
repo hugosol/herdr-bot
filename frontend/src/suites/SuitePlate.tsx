@@ -4,8 +4,11 @@ import { byHost, capabilities, shortPath, type Capability } from './SuiteCapabil
 export function HostMark({ host }: { host: Suite['harness'] }) {
   return <svg className="suite-mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
     {host === 'omp'
-      ? <path d="M16 2 28 9v14l-12 7-12-7V9zM4 9l12 7 12-7M16 16v14" />
-      : <path d="M4 12Q5 8 9 8H28M12 8Q12 21 8 25M21 8Q17 29 27 23" strokeWidth="2.8" strokeLinecap="round" />}
+      ? <>
+        <path fill="currentColor" stroke="none" d="M0 4 9 9v6l-7-4zm32 0-9 5v6l7-4zM3 15l6 3 3 7-6-4zm26 0-6 3-3 7 6-4z" />
+        <path d="M16 3 21 9v10l-5 10-5-10V9zM13 12h6m-5 0v5m4-5v5" />
+      </>
+      : <path strokeLinecap="round" d="M16 28C12 17 3 20 1 6q10 4 15 15Q21 10 31 6c-2 14-11 11-15 22ZM11 5h10m-7 0-2 7m6-7 2 7" />}
   </svg>
 }
 
