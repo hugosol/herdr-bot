@@ -79,6 +79,10 @@ test('chief visibility toggles, persists on reload, and never removes the Bot fr
   const colors: string[] = []
   for (const visible of [false, true]) {
     await open(page)
+    if (visible) {
+      await expect(list.getByRole('status')).toHaveText('显示 0 / 1 个 Bot')
+      await list.getByRole('button', { name: '清除筛选' }).click()
+    }
     await list.getByRole('button', { name: `人工审计 · ${id}`, exact: true }).click()
     await expect(toggle).toHaveAttribute('aria-pressed', String(!visible))
     await toggle.click()

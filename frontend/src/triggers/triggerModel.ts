@@ -1,4 +1,4 @@
-import { listBots, type Bot } from '../controllers/botController'
+import { botKind, listBots, type Bot, type BotKind } from '../controllers/botController'
 import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
@@ -15,8 +15,6 @@ export type MessageTarget = { type: 'current_chief' } | { type: 'agent'; agent_i
 export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
 export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; dock?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: MapTextInputs }
 export type TriggerAction = BotAction | { kind: 'message'; target?: MessageTarget; input?: string }
-export type BotKind = 'task' | 'map' | 'script'
-export const BOT_KIND_NAMES = { task: 'Task', map: 'Map', script: 'Script' }
 
 export type CallBot = {
   type: 'call_bot'; bot_id: string; dock_id: string; input: string; file_inputs: TriggerFile[];
@@ -167,14 +165,6 @@ export async function readTriggerMetadata(triggers: Trigger[], editableBots: boo
     for (const task of taskResult.tasks) tasks.set(task.id, task)
   } else if (taskResult !== null) errors.push(taskResult.kind === 'rejected' ? taskResult.message : 'Task 列表读取失败。')
   return { bots, tasks, maps, taskOptions, docks: docks?.kind === 'ok' ? docks.docks : null, errors }
-}
-
-export function botKind(bot: Bot | undefined): BotKind | undefined {
-  if (!bot) return
-  const fields = [bot.task_id, bot.map_file, bot.script]
-  const bindings = fields.filter(value => value != null)
-  if (bindings.length !== 1 || typeof bindings[0] !== 'string' || !bindings[0].trim()) return
-  return bot.task_id != null ? 'task' : bot.map_file != null ? 'map' : 'script'
 }
 
 export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind): boolean {

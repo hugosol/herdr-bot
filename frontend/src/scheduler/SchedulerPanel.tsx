@@ -17,13 +17,29 @@ import type { ConsoleAgent } from '../controllers/agentController'
 import { MapRulesEditor } from './maps/MapRulesEditor'
 import { EditableTitle } from '../app/EditableTitle'
 import { fetchTasks, type TaskResult } from '../controllers/taskController'
-import { loadBotDraft, saveBot, type Bot } from '../controllers/botController'
+import { BOT_TARGETS, botKind, loadBotDraft, saveBot, type Bot, type BotKind } from '../controllers/botController'
 import { loadMapTitle, saveMapTitle } from '../controllers/schedulerController'
 import './scheduler.css'
 import './scheduler-workspace.css'
 
 type MapTab = { kind: 'nodes'; retainedFlow?: number } | { kind: 'flow'; focusNode?: string; generation: number }
 type DraftState = { dirty: boolean; busy: boolean }
+
+const botSections = [...BOT_TARGETS, { kind: 'unbound', name: '未绑定' }] as const
+
+function filterBots(bots: Bot[], { visibleOnly, group, search }: { visibleOnly: boolean; group: string; search: string }) {
+  const sections: Record<BotKind | 'unbound', Bot[]> = { task: [], map: [], script: [], unbound: [] }
+  const query = search.toLocaleLowerCase()
+  let matched = 0
+  for (const item of bots) {
+    if (visibleOnly && !item.visible) continue
+    if (group !== 'all' && (group === 'ungrouped' ? item.group != null : item.group !== group.slice(6))) continue
+    if (query && !`${item.name} ${item.id} ${item.group ?? '未分组'}`.toLocaleLowerCase().includes(query)) continue
+    sections[botKind(item) ?? 'unbound'].push(item)
+    matched++
+  }
+  return { sections, matched }
+}
 
 function DeleteMenu({ target, disabled, onDelete }: { target: 'Map' | 'node'; disabled: boolean; onDelete: () => void }) {
   const label = target === 'Map' ? '更多 Map 操作' : '更多节点操作'
@@ -106,7 +122,7 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
   const [mapGroup, setMapGroup] = useState('all')
   const [botFilter, setBotFilter] = useState('')
   const [botGroup, setBotGroup] = useState('all')
-  const [visibleOnly, setVisibleOnly] = useState(false)
+  const [visibleOnly, setVisibleOnly] = useState(true)
   const botListPosition = useRef({ top: 0, button: null as HTMLButtonElement | null })
   const deleteMapDialog = useRef<HTMLDialogElement>(null)
   const cancelMapDeletion = useRef<HTMLButtonElement>(null)
@@ -153,9 +169,8 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
     ? listing.files.filter((name) => (mapGroup === 'all' || (mapGroup === 'ungrouped' ? listing.groups?.[name] == null : listing.groups?.[name] === mapGroup.slice(6)))
       && `${listing.titles?.[name] ?? ''} ${name} ${listing.groups?.[name] ?? '未分组'}`.toLocaleLowerCase().includes(filter.toLocaleLowerCase())) : []
   const botGroups = bots.kind === 'ready' ? [...new Set(bots.bots.flatMap(item => item.group == null ? [] : [item.group]))].sort() : []
-  const visibleBots = bots.kind === 'ready'
-    ? bots.bots.filter((item) => (!visibleOnly || item.visible) && (botGroup === 'all' || (botGroup === 'ungrouped' ? item.group == null : item.group === botGroup.slice(6)))
-      && `${item.name} ${item.id} ${item.group ?? '未分组'}`.toLocaleLowerCase().includes(botFilter.toLocaleLowerCase())) : []
+  const directory = botView && bots.kind === 'ready'
+    ? filterBots(bots.bots, { visibleOnly, group: botGroup, search: botFilter }) : null
   const botDetailOpen = botId !== null || draft !== null
   useEffect(() => {
     if (!active || !focusDestination.current || busy) return
@@ -312,17 +327,24 @@ export function SchedulerPanel({ active, view, onViewChange, navigationGuard, on
               {botGroups.map(name => <option key={name} value={'group:' + name}>{name}</option>)}
               {botGroup.startsWith('group:') && !botGroups.includes(botGroup.slice(6)) && <option value={botGroup}>{botGroup.slice(6)}（已无 Bot）</option>}
             </select></label>
-            {bots.kind === 'ready' && <VisibilityFilter entity="Bot" matched={visibleBots.length} total={bots.bots.length}
+            {bots.kind === 'ready' && directory && <VisibilityFilter entity="Bot" matched={directory.matched} total={bots.bots.length}
               visibleOnly={visibleOnly} onVisibilityChange={setVisibleOnly}
               hasOtherFilters={botFilter !== '' || botGroup !== 'all'}
               clearOtherFilters={() => { setBotFilter(''); setBotGroup('all') }} />}
           </div>
-          {bots.kind === 'ready' && <>
+          {bots.kind === 'ready' && directory && <>
             {bots.bots.length === 0 && !bots.problems?.length && <p data-testid="scheduler-bot-empty">共享 Bot 目录没有 Bot JSON 文件。</p>}
-            {bots.bots.length > 0 && visibleBots.length === 0 && <p>没有匹配的 Bot。清除筛选可查看全部。</p>}
-            <EntityGroups items={visibleBots} groupOf={item => item.group} listClass="work-options scheduler-map-list">{(item) => <li key={item.id}>
-              <button type="button" className="work-option" disabled={editingBusy} aria-pressed={botId === item.id} aria-label={`${item.name} · ${item.id}`} onClick={event => { botListPosition.current = { top: window.scrollY, button: event.currentTarget }; openBot(item.id) }}><strong>{item.name}</strong><small title={item.id}>{item.id}</small></button>
-            </li>}</EntityGroups>
+            {bots.bots.length > 0 && directory.matched === 0 && <p>没有匹配的 Bot。清除筛选可查看全部。</p>}
+            {botSections.map(({ kind, name }) => {
+              const items = directory.sections[kind]
+              if (!items.length) return null
+              return <details key={kind} className="scheduler-bot-category" open>
+                <summary>{name}<span>（{items.length}）</span></summary>
+                <EntityGroups items={items} groupOf={item => item.group} listClass="work-options scheduler-map-list">{(item) => <li key={item.id}>
+                  <button type="button" className="work-option" disabled={editingBusy} aria-pressed={botId === item.id} aria-label={`${item.name} · ${item.id}`} onClick={event => { botListPosition.current = { top: window.scrollY, button: event.currentTarget }; openBot(item.id) }}><strong>{item.name}</strong><small title={item.id}>{item.id}</small></button>
+                </li>}</EntityGroups>
+              </details>
+            })}
           </>}
         </section>
         <div className="work-detail scheduler-bot-main">

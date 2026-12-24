@@ -4,7 +4,8 @@ import { LaunchStages } from '../agents/LaunchStages'
 import { NierTitleText } from '../app/NierTitleText'
 import { loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
 import { TriggerLaunchDialog } from './TriggerLaunchDialog'
-import { actionLabels, botKind, CONDITION_NAMES, conditionDetails, readAction, readTrigger, readTriggerMetadata, taskName, type SendMessage, type Trigger, type TriggerAction, type TriggerCondition, type TriggerMetadata } from './triggerModel'
+import { botKind } from '../controllers/botController'
+import { actionLabels, CONDITION_NAMES, conditionDetails, readAction, readTrigger, readTriggerMetadata, taskName, type SendMessage, type Trigger, type TriggerAction, type TriggerCondition, type TriggerMetadata } from './triggerModel'
 import './triggers.css'
 
 const STATUS = { enabled: '已启用', disabled: '已停用', invalid: '无效' } as const

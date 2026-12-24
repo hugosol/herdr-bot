@@ -30,6 +30,58 @@ test('P1 bot tab opens an empty list in the same page', async ({ page, context }
   await expect(page.getByRole('complementary', { name: 'Map 文件目录', exact: true })).toBeVisible()
 })
 
+test('Bot target sections keep shared groups separate and count only filtered matches', async ({ page }, info) => {
+  server = await startServer({ separateCwd: true })
+  const root = path.join(server.cwd, 'meta-data', 'bots')
+  fs.mkdirSync(root, { recursive: true })
+  const definitions = [
+    { id: 'draft', name: '待配置' },
+    { id: 'script', name: '数据清洗', script: 'clean.ts', group: '工具' },
+    { id: 'map', name: '审查流程', map_file: 'review.json', group: '审查' },
+    { id: 'other', name: '临时任务', task_id: 'other' },
+    { id: 'task', name: '代码审查', task_id: 'review', group: '审查' },
+    { id: 'hidden', name: '内部审查', task_id: 'internal', group: '审查', visible: false },
+  ]
+  for (const bot of definitions) {
+    fs.writeFileSync(path.join(root, `${bot.id}.json`), JSON.stringify({ when: '', description: '', input_rule: '', output_rule: '', ...bot }))
+  }
+  await page.goto(server.baseURL)
+  await page.getByTestId('tab-bot').click()
+  const list = page.getByRole('region', { name: '共享 Bot 列表' })
+  const headings = list.locator('summary')
+  await expect(list.getByRole('status')).toHaveText('显示 5 / 6 个 Bot')
+  await expect(headings).toHaveText([
+    'Task（2）', '组：审查（1）', '未分组（1）', 'Map（1）', '组：审查（1）',
+    'Script（1）', '组：工具（1）', '未绑定（1）', '未分组（1）',
+  ])
+  await expect(list.getByRole('listitem').getByRole('button')).toHaveText([
+    '代码审查task', '临时任务other', '审查流程map', '数据清洗script', '待配置draft',
+  ])
+  await list.screenshot({ path: info.outputPath('bot-directory.png') })
+  const task = list.getByRole('button', { name: '代码审查 · task' })
+  const map = list.getByRole('button', { name: '审查流程 · map' })
+  await headings.filter({ hasText: /^Task/ }).click()
+  await expect(task).toBeHidden()
+  await expect(map).toBeVisible()
+  await headings.filter({ hasText: /^Task/ }).click()
+  await headings.filter({ hasText: /^组：审查/ }).first().click()
+  await expect(task).toBeHidden()
+  await expect(list.getByRole('button', { name: '临时任务 · other' })).toBeVisible()
+  await expect(map).toBeVisible()
+  await headings.filter({ hasText: /^组：审查/ }).first().click()
+  await list.getByRole('combobox', { name: '分组' }).selectOption({ label: '审查' })
+  await expect(headings).toHaveText(['Task（1）', '组：审查（1）', 'Map（1）', '组：审查（1）'])
+  await expect(task).toBeVisible()
+  await expect(map).toBeVisible()
+  await list.getByRole('searchbox').fill('流程')
+  await expect(headings).toHaveText(['Map（1）', '组：审查（1）'])
+  await expect(map).toBeVisible()
+  await list.getByRole('button', { name: '清除筛选' }).click()
+  await expect(list.getByRole('status')).toHaveText('显示 6 / 6 个 Bot')
+  await expect(headings.first()).toHaveText('Task（3）')
+  await expect(list.getByRole('button', { name: '内部审查 · hidden' })).toBeVisible()
+})
+
 test('bot list sorts by descending mtime, breaks ties by filename, and reorders on refresh', async ({ page }) => {
   server = await startServer({ separateCwd: true })
   const bots = path.join(server.cwd, 'meta-data', 'bots')

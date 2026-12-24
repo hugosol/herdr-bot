@@ -65,10 +65,8 @@ it('filters visible Bots without saving, combines search and groups, and clears 
   const user = userEvent.setup()
   const list = within(screen.getByRole('region', { name: '共享 Bot 列表' }))
   const toggle = await list.findByRole('button', { name: '仅显示 visible Bot' })
-  expect(toggle).toHaveAttribute('aria-pressed', 'false')
-  expect(list.getAllByRole('listitem')).toHaveLength(3)
   const requests = fetcher.mock.calls.length
-  await user.click(toggle)
+  expect(list.getAllByRole('listitem')).toHaveLength(2)
   expect(toggle).toHaveAttribute('aria-pressed', 'true')
   expect(list.queryByRole('button', { name: 'Closed review · closed' })).not.toBeInTheDocument()
   expect(list.getByRole('status')).toHaveTextContent('显示 2 / 3 个 Bot')
@@ -142,7 +140,8 @@ it('defaults legacy Bots to open and keeps a closed Bot editable when changing i
   expect(JSON.parse(jsonEditor().value)).toEqual({ ...legacy, visible: false })
   await editor.save()
   expect(editor.saved()).toEqual({ ...legacy, visible: false })
-
+  expect(screen.queryByRole('button', { name: 'Review Bot · review' })).not.toBeInTheDocument()
+  await editor.user.click(button('仅显示 visible Bot'))
   await editor.open()
   expect(visibility()).not.toBeChecked()
   const map = screen.getByRole('combobox', { name: 'Map' })

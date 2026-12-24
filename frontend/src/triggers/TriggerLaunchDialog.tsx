@@ -9,9 +9,9 @@ import { fetchDocks, type DockRegistration } from '../controllers/dockController
 import { changeTaskModel, TaskModelControls } from '../tasks/TaskModelControls'
 import { TaskSelectionControls, TaskSuiteControl } from '../tasks/TaskSelectionControls'
 import { RunFileFields, RunLaunchFields } from '../workflow/launch/RunLaunchFields'
-import { BOT_KIND_NAMES, botKind, eligibleBot, type BotAction, type BotKind, type CallBot, type TaskLaunchSnapshot, type TriggerFile, type TriggerMetadata } from './triggerModel'
+import { BOT_TARGETS, botKind } from '../controllers/botController'
+import { eligibleBot, type BotAction, type CallBot, type TaskLaunchSnapshot, type TriggerFile, type TriggerMetadata } from './triggerModel'
 
-const KINDS: BotKind[] = ['task', 'map', 'script']
 type CommonDraft = { botId: string; dock: string; input: string; files: TriggerFile[] }
 type Draft = CommonDraft & (
   | { kind: '' } | { kind: 'task'; launch?: TaskLaunchSnapshot }
@@ -180,13 +180,13 @@ export function TriggerLaunchDialog({ action, metadata, onConfirm, onClose }: {
       <label className="dock-form__label" htmlFor="trigger-bot-kind">发起类型</label>
       <select id="trigger-bot-kind" ref={typeField} className="dock-form__input dock-form__select" value={kind} disabled={busy}
         onChange={event => {
-          const next = KINDS.find(value => value === event.target.value) ?? ''
+          const next = BOT_TARGETS.find(target => target.kind === event.target.value)?.kind ?? ''
           setDraft(emptyDraft(next))
           setError(null)
           setNotice(null)
         }}>
         <option value="">请选择发起类型</option>
-        {KINDS.map(value => <option key={value} value={value}>{BOT_KIND_NAMES[value]}</option>)}
+        {BOT_TARGETS.map(({ kind, name }) => <option key={kind} value={kind}>{name}</option>)}
       </select>
       <label className="dock-form__label" htmlFor="trigger-bot">Bot</label>
       <select id="trigger-bot" className="dock-form__input dock-form__select" value={draft.botId} disabled={!kind || busy} onChange={event => changeBot(event.target.value)}>

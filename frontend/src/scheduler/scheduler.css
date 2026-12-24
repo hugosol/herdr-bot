@@ -79,6 +79,11 @@
 .scheduler-bot-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .scheduler-bot-page[data-detail-open="true"] .scheduler-bot-layout { grid-template-columns: 340px minmax(0, 1fr); }
 .scheduler-bot-directory { min-width: 0; }
+.scheduler-bot-category { margin-block: 12px; }
+.scheduler-bot-category > summary { cursor: pointer; padding: 10px 12px; border-inline-start: 3px solid var(--nier-info); background: var(--nier-control); font-size: 15px; font-weight: 700; }
+.scheduler-bot-category > summary:hover { background: var(--nier-info-bg); }
+.scheduler-bot-category > summary span { color: var(--scheduler-muted); font-size: 13px; font-weight: 400; }
+.scheduler-bot-category > .entity-group { margin: 0 0 8px 16px; }
 @media (min-width: 1101px) {
   .scheduler-bot-page[data-detail-open="false"] .scheduler-map-list { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
   .scheduler-bot-page[data-detail-open="true"] .work-filters { display: grid; grid-template-columns: minmax(0, 1fr) 120px; }

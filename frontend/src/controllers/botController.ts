@@ -12,6 +12,25 @@ export type Bot = {
   script?: string
 }
 
+export const BOT_TARGETS = [
+  { kind: 'task', field: 'task_id', name: 'Task' },
+  { kind: 'map', field: 'map_file', name: 'Map' },
+  { kind: 'script', field: 'script', name: 'Script' },
+] as const
+export type BotKind = typeof BOT_TARGETS[number]['kind']
+
+export function botKind(bot: Bot | undefined): BotKind | undefined {
+  if (!bot) return
+  let bound: BotKind | undefined
+  for (const { kind, field } of BOT_TARGETS) {
+    const value = bot[field]
+    if (value == null) continue
+    if (bound || typeof value !== 'string' || !value.trim()) return
+    bound = kind
+  }
+  return bound
+}
+
 export type BotProblem = { code: string; message: string; files: string[]; bot_id?: string }
 export type BotCatalog = { bots: Bot[]; problems?: BotProblem[] }
 
