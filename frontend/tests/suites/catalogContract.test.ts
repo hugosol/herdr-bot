@@ -30,6 +30,8 @@ describe('Suite package HTTP responses', () => {
   it.each([
     { ...list, errors: undefined }, { ...list, errors: [{ id: 'bad' }] },
     { ...list, fixedExtensions: undefined }, { ...list, mcp: [] },
+    { ...list, nativeNames: { 'tools-pi': { mcp: { search: {} } } } },
+    { ...list, nativeNames: { 'tools-pi': { lsp: [null] } } },
     { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], kind: 'optional' }] },
     { ...list, fixedExtensions: [{ ...list.fixedExtensions[0], roles: ['unknown'] }] },
     ...[

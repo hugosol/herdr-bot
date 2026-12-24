@@ -7,7 +7,7 @@ mod package;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::{BTreeMap, HashSet}, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -186,11 +186,40 @@ pub(crate) fn environment_suites(directory: &std::path::Path, roots: &crate::pat
 struct BrokenSuite { id: String, message: String }
 
 #[derive(Serialize)]
+struct NativeNames {
+    #[serde(skip_serializing_if = "Vec::is_empty")] mcp: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")] lsp: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")] dap: Vec<String>,
+}
+
+impl Native {
+    const MCP_GROUP: &str = "mcpServers";
+    const LSP_GROUP: &str = "servers";
+    const DAP_GROUP: &str = "adapters";
+
+    // Only the list response can discard the validated settings and move out their keys.
+    fn take_names(&mut self) -> Option<NativeNames> {
+        fn keys(document: Option<Value>, group: &str) -> Vec<String> {
+            let Some(mut document) = document else { return Vec::new() };
+            let Value::Object(entries) = document[group].take() else { unreachable!() };
+            entries.into_iter().map(|(name, _)| name).collect()
+        }
+        let mcp = keys(self.mcp.take(), Self::MCP_GROUP);
+        let lsp = keys(self.lsp.take(), Self::LSP_GROUP);
+        let dap = keys(self.dap.take(), Self::DAP_GROUP);
+        if mcp.is_empty() && lsp.is_empty() && dap.is_empty() { return None; }
+        Some(NativeNames { mcp, lsp, dap })
+    }
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SuiteList {
     suites: Vec<Suite>,
     errors: Vec<BrokenSuite>,
     fixed_extensions: Vec<crate::tasks::catalog::FixedExtensionOption>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    native_names: BTreeMap<String, NativeNames>,
 }
 
 pub(crate) enum CatalogAction<'a> {
@@ -208,6 +237,10 @@ pub(crate) fn listing(state: &AppState, action: CatalogAction<'_>) -> Result<Sui
         CatalogAction::Save(target, edit) => state.suites.save(target, edit)?,
         CatalogAction::Delete { id, revision } => state.suites.delete(id, revision, &state.tasks)?,
     }
-    let (suites, errors) = Suites::catalog(&state.suites.directory)?;
-    Ok(SuiteList { suites, errors, fixed_extensions })
+    let (mut suites, errors) = Suites::catalog(&state.suites.directory)?;
+    let native_names = suites.iter_mut().filter_map(|suite| {
+        let names = suite.native.take_names()?;
+        Some((suite.id.clone(), names))
+    }).collect();
+    Ok(SuiteList { suites, errors, fixed_extensions, native_names })
 }

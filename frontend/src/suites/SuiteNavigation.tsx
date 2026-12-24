@@ -1,65 +1,115 @@
-import { useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { harnessLabels, type Suite, type SuiteList } from '../controllers/suiteController'
+import type { Capability } from './SuiteCapabilities'
+import { SuiteDialog } from './SuiteDialog'
+import { catalogEntries, HostMark, SuitePlate } from './SuitePlate'
+import './suiteNavigation.css'
 
 type Host = Suite['harness']
-export type Scope = Host | 'all'
 const hosts = ['omp', 'pi'] as const
 
 type NavigationProps = {
   data: SuiteList
-  notice?: string
+  notice: ReactNode
   current?: string
-  fixed: boolean
+  workspace: boolean
   busy: boolean
-  scope: Scope
-  query: string
-  onScope: (scope: Scope) => void
-  onQuery: (query: string) => void
-  onCreate: () => void
-  onSelect: (suite: Suite) => void
+  onCreate: (host: Host) => void
+  onSelect: (suite: Suite, kind?: Capability) => void
   onRepair: (id: string) => void
-  onFixed: () => void
+  onBack: () => void
 }
 
-export function SuiteNavigation({ data, notice, current, fixed, busy, scope, query, onScope, onQuery,
-  onCreate, onSelect, onRepair, onFixed }: NavigationProps) {
-  const needle = query.trim().toLowerCase()
-  const matches = (text: string) => text.toLowerCase().includes(needle)
-  const rows = data.suites.filter(suite => (scope === 'all' || suite.harness === scope) && (matches(suite.name) || matches(suite.id)))
-  const errors = data.errors.filter(error => matches(error.id))
-  return <section className="suites-list" aria-label="Suite 列表">
+export function SuiteNavigation({ data, notice, current, workspace, busy, onCreate, onSelect, onRepair, onBack }: NavigationProps) {
+  const [scope, setScope] = useState<Host | 'all'>('all')
+  const [query, setQuery] = useState('')
+  const [folded, setFolded] = useState({ omp: false, pi: false })
+  const [collapsed, setCollapsed] = useState(false)
+  const [drawer, setDrawer] = useState(false)
+  const [fixed, setFixed] = useState(false)
+  const [errorsOpen, setErrorsOpen] = useState(false)
+  const groups = useMemo(() => {
+    const entries = catalogEntries(data, query)
+    return hosts.filter(host => scope === 'all' || host === scope).map(host => {
+      const rows = entries.filter(({ suite }) => suite.harness === host)
+      const names = new Set<string>()
+      const duplicates = new Set<string>()
+      for (const { suite } of rows) {
+        if (names.has(suite.name)) duplicates.add(suite.name)
+        names.add(suite.name)
+      }
+      return { host, rows, duplicates }
+    }).filter(group => group.rows.length)
+  }, [data, query, scope])
+  const count = groups.reduce((sum, group) => sum + group.rows.length, 0)
+  const filter = [scope === 'all' ? '' : harnessLabels[scope], query.trim()].filter(Boolean).join(' · ')
+  const back = <NierButton className="suite-back" variant="quiet" onClick={onBack} disabled={busy} aria-label="返回 Suite 列表">
+    <span aria-hidden="true">‹</span>全部 Suite</NierButton>
+
+  if (workspace) {
+    const switcher = <section className="suite-switcher" aria-label="Suite 切换">
+      {filter && <div className="suite-active-filter">
+        <span>筛选结果 · {count}</span><strong>{filter}</strong>
+        <button type="button" aria-label="清除筛选" title="清除筛选" onClick={() => { setScope('all'); setQuery('') }}>×</button>
+      </div>}
+      <div className="suite-switch-list">
+        {!count && <p>{filter ? '没有匹配的 Suite。' : '尚未定义 Suite'}</p>}
+        {groups.map(({ host, rows, duplicates }) => <section key={host}>
+          <h3>{harnessLabels[host]}</h3>
+          {rows.map(({ suite }) => <button key={suite.id} type="button" className="work-option suite-row" disabled={busy}
+            aria-label={`${suite.name} · ${suite.id}`} aria-pressed={current === suite.id} title={suite.id}
+            onClick={() => { setDrawer(false); onSelect(suite) }}>
+            <HostMark host={host} /><span>{suite.name}{duplicates.has(suite.name) && <code>{suite.id}</code>}</span>
+          </button>)}
+        </section>)}
+      </div>
+    </section>
+    return <aside className="suite-rail" data-collapsed={collapsed}>
+      <div className="work-actions">{back}
+        <NierButton variant="quiet" className="suite-collapse" aria-expanded={!collapsed}
+          aria-label={collapsed ? '展开侧栏' : '收起侧栏'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '»' : '«'}</NierButton>
+        <NierButton variant="quiet" className="suite-mobile-switch" aria-haspopup="dialog" onClick={() => setDrawer(true)}>切换 Suite</NierButton>
+      </div>
+      {!collapsed && !drawer && switcher}
+      {drawer && <SuiteDialog drawer title="切换 Suite" onClose={() => setDrawer(false)}>{switcher}</SuiteDialog>}
+    </aside>
+  }
+
+  return <section className="suite-catalog" aria-label="Suite 列表">
     <header className="work-actions">
       <h1><NierTitleText>Suite</NierTitleText></h1>
-      <NierButton disabled={busy} onClick={onCreate} aria-label="创建 Suite"><span aria-hidden="true">＋</span>创建</NierButton>
+      <NierButton variant="quiet" disabled={busy} aria-haspopup="dialog" onClick={() => setFixed(true)}>固定扩展</NierButton>
+      <NierButton variant="primary" disabled={busy} onClick={() => onCreate(scope === 'pi' ? 'pi' : 'omp')} aria-label="创建 Suite"><span aria-hidden="true">＋</span>创建</NierButton>
     </header>
-    {notice && <div role="status" className="suite-notice">{notice}</div>}
-    <input className="suite-input" type="search" aria-label="搜索 Suite" placeholder="搜索名称或 ID…"
-      value={query} onChange={event => onQuery(event.target.value)} />
-    <div className="suites-filters" role="group" aria-label="按宿主筛选">
-      {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => onScope(host)}>
-        {host === 'all' ? '全部' : harnessLabels[host]}
-      </button>)}
+    {notice}
+    {!!data.errors.length && <details className="suites-errors" open={errorsOpen} onToggle={event => setErrorsOpen(event.currentTarget.open)}>
+      <summary>配置错误 · {data.errors.length}</summary>
+      {data.errors.map(error => <div key={error.id}>
+        <p>{error.message}</p>
+        <NierButton disabled={busy} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>
+      </div>)}
+    </details>}
+    <div className="suite-search">
+      <input className="suite-input" type="search" aria-label="搜索 Suite" placeholder="搜索名称、ID、资源路径或服务名称…"
+        value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="suites-filters" role="group" aria-label="按宿主筛选">
+        {(['all', ...hosts] as const).map(host => <button type="button" key={host} aria-pressed={scope === host} onClick={() => setScope(host)}>
+          {host === 'all' ? '全部' : harnessLabels[host]}
+        </button>)}
+      </div>
     </div>
-    <div className="suites-scroll" key={`${scope}:${needle}`}>
-      {!rows.length && <p>{needle ? '没有匹配的 Suite。' : '尚未定义 Suite'}</p>}
-      {rows.map(suite => <button className="work-option suites-row" type="button" key={suite.id} disabled={busy}
-        aria-label={`${suite.name} · ${suite.id}`} aria-pressed={current === suite.id} onClick={() => onSelect(suite)}>
-        <strong>{suite.name}</strong><span>{harnessLabels[suite.harness]}</span>
-        <code>{suite.id}</code>
-      </button>)}
-      {errors.length > 0 && <section className="suites-errors" aria-label="配置错误">
-        <h3>配置错误</h3>
-        {errors.map(error => <div key={error.id}>
-          <p>{error.message}</p>
-          <NierButton disabled={busy} onClick={() => onRepair(error.id)}>修复 {error.id}</NierButton>
-        </div>)}
-      </section>}
-    </div>
-    <button className="suites-fixed-link" type="button" aria-label="固定扩展" aria-pressed={fixed} disabled={busy} onClick={onFixed}>
-      <strong>固定扩展</strong><span>只读　›</span>
-    </button>
+    {!count && <p>{filter ? '没有匹配的 Suite。' : '尚未定义 Suite'}</p>}
+    {groups.map(({ host, rows }) => <section className="suite-group" key={host}>
+      <h2><button type="button" aria-expanded={!folded[host]} onClick={() => setFolded({ ...folded, [host]: !folded[host] })}>
+        {harnessLabels[host]} <small>{rows.length}</small><span aria-hidden="true">{folded[host] ? '+' : '−'}</span>
+      </button></h2>
+      {!folded[host] && <div className="suite-plates">
+        {rows.map(entry => <SuitePlate key={entry.suite.id} {...entry} busy={busy} onSelect={onSelect} />)}
+      </div>}
+    </section>)}
+    {fixed && <SuiteDialog title="固定扩展" onClose={() => setFixed(false)}><FixedExtensions data={data} /></SuiteDialog>}
   </section>
 }
 

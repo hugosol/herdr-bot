@@ -106,9 +106,9 @@ impl Package {
             id: id.to_owned(),
             definition: definition(raw)?,
             native: Native {
-                mcp: native(Part::Mcp, "mcpServers", self.0.get(&Part::Mcp))?,
-                lsp: native(Part::Lsp, "servers", self.0.get(&Part::Lsp))?,
-                dap: native(Part::Dap, "adapters", self.0.get(&Part::Dap))?,
+                mcp: native(Part::Mcp, Native::MCP_GROUP, self.0.get(&Part::Mcp))?,
+                lsp: native(Part::Lsp, Native::LSP_GROUP, self.0.get(&Part::Lsp))?,
+                dap: native(Part::Dap, Native::DAP_GROUP, self.0.get(&Part::Dap))?,
             },
         };
         suite.validate()?;

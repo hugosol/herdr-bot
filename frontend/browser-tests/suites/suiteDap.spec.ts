@@ -118,6 +118,7 @@ test('same-file conflict keeps the draft and the newer disk version until explic
   await expect(edit).toBeVisible()
   await page.reload()
   await page.getByTestId('tab-suite').click()
+  await page.getByRole('button', { name: '并发编辑 · race', exact: true }).click()
   await edit.click()
   await expand.click()
   await expect(dap).toHaveValue(external)

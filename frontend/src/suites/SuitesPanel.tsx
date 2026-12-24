@@ -5,8 +5,9 @@ import {
 } from '../controllers/suiteController'
 import { byHost, SuiteCapabilities, type Capability } from './SuiteCapabilities'
 import { createEditor, editPackage, hasChanges, packageChanges, type Editor } from './suiteDraft'
+import { SuiteGuide } from './SuiteDialog'
 import { RepairFields, SuiteIdentity } from './SuiteFields'
-import { FixedExtensions, SuiteNavigation, type Scope } from './SuiteNavigation'
+import { SuiteNavigation } from './SuiteNavigation'
 import { SuiteRemoval } from './SuiteRemoval'
 import './suites.css'
 
@@ -20,27 +21,23 @@ function FeedbackMessage({ feedback }: { feedback: Feedback }) {
   return feedback.kind === 'error' ? <p className="suites-alert" role="alert">{feedback.message}</p> : <p className="suite-notice" role="status">{feedback.message}</p>
 }
 
-const fixed = Symbol('fixed')
-type Selection = Suite | typeof fixed | null
-
 export function SuitesPanel({ active }: { active: boolean }) {
   const [data, setData] = useState<SuiteList | null>(null)
-  const [selected, setSelected] = useState<Selection>(null)
+  const [selected, setSelected] = useState<Suite | null>(null)
   const [snapshot, setSnapshot] = useState<Editor | null>(null)
   const [draft, setDraft] = useState<Editor | null>(null)
   const [identity, setIdentity] = useState(false)
   const [expanded, setExpanded] = useState<Capability | null>(null)
-  const [scope, setScope] = useState<Scope>('all')
-  const [query, setQuery] = useState('')
-  const [mobileDetail, setMobileDetail] = useState(false)
+  const [guide, setGuide] = useState(false)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const wasActive = useRef(false)
   const panel = useRef<HTMLElement>(null)
   const detail = useRef<HTMLDivElement>(null)
-  const opener = useRef<HTMLElement | null>(null)
+  const origin = useRef({ label: '', scroll: 0 })
   const dirty = draft !== null && hasChanges(draft)
   const editor = draft ?? snapshot
+  const workspace = !!(selected || draft)
 
   useEffect(() => {
     if (!dirty) return
@@ -60,13 +57,13 @@ export function SuitesPanel({ active }: { active: boolean }) {
     } finally { setBusy(false) }
   }
 
-  function select(next: Selection) {
+  function select(next: Suite | null, kind = expanded) {
     setSelected(next)
     setDraft(null)
     setIdentity(false)
     setFeedback(null)
     if (next !== selected) setSnapshot(null)
-    if (!next || next === fixed || (expanded && !byHost[next.harness].includes(expanded))) setExpanded(null)
+    setExpanded(next && kind && byHost[next.harness].includes(kind) ? kind : null)
   }
 
   useEffect(() => {
@@ -76,13 +73,13 @@ export function SuitesPanel({ active }: { active: boolean }) {
     void run(async () => {
       const result = await suiteRequest()
       setData(result)
-      select(selected === fixed ? fixed : result.suites.find(item => item.id === selected?.id) ?? result.suites[0] ?? null)
+      select(result.suites.find(item => item.id === selected?.id) ?? null)
     })
   }, [active])
 
   // The detail view and edits use the very same file versions, not a second read at edit time.
   useEffect(() => {
-    if (!selected || selected === fixed) return
+    if (!selected) return
     let current = true
     readSuite(selected.id).then(source => {
       if (!current) return
@@ -100,50 +97,54 @@ export function SuitesPanel({ active }: { active: boolean }) {
   }
 
   function showDetail() {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setMobileDetail(true)
-    requestAnimationFrame(() => detail.current?.focus())
+    if (!workspace) origin.current = { label: document.activeElement?.getAttribute('aria-label') ?? '', scroll: window.scrollY }
+    requestAnimationFrame(() => {
+      detail.current?.focus({ preventScroll: true })
+      window.scrollTo(0, 0)
+    })
   }
 
-  function open(next: Selection) {
+  function open(next: Suite, kind?: Capability) {
     if (!canLeave()) return
     showDetail()
-    select(next)
+    select(next, kind)
   }
 
-  function create() {
-    if (!canLeave()) return
+  function create(host: Suite['harness']) {
     showDetail()
     setFeedback(null)
-    setExpanded(null)
     setIdentity(true)
-    setDraft(createEditor(scope === 'pi' ? 'pi' : 'omp'))
+    setDraft(createEditor(host))
   }
 
   function repair(id: string) {
-    if (!canLeave()) return
-    showDetail()
     void run(async () => {
       const source = await readSuite(id)
-      setIdentity(false)
-      setExpanded(null)
+      showDetail()
       setDraft(editPackage(source, true))
+    })
+  }
+
+  function returnToCatalog(deleted = false) {
+    select(null)
+    requestAnimationFrame(() => {
+      const { label, scroll } = origin.current
+      const target = deleted ? panel.current?.querySelector<HTMLButtonElement>('[aria-label="创建 Suite"]')
+        : panel.current?.querySelector<HTMLButtonElement>(`button[aria-label="${CSS.escape(label)}"]`)
+      const fallback = panel.current?.querySelector<HTMLInputElement>('input[type="search"]')
+      ;(target ?? fallback)?.focus({ preventScroll: true })
+      window.scrollTo(0, scroll)
     })
   }
 
   function cancel(backToList: boolean) {
     if (!canLeave()) return
-    setIdentity(false)
-    setDraft(null)
-    setFeedback(null)
-    if (backToList || (draft && (!draft.source || !draft.fields))) {
-      setMobileDetail(false)
-      requestAnimationFrame(() => {
-        const target = opener.current
-        if (target?.getClientRects().length) target.focus()
-        else panel.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
-      })
-    } else requestAnimationFrame(() => detail.current?.focus())
+    if (backToList || !selected) returnToCatalog()
+    else {
+      setDraft(null)
+      setFeedback(null)
+      requestAnimationFrame(() => detail.current?.focus())
+    }
   }
 
   function save(event: FormEvent) {
@@ -169,8 +170,6 @@ export function SuitesPanel({ active }: { active: boolean }) {
       const saved = result.suites.find(suite => suite.id === changes.id)
       if (!saved) throw new Error(result.errors.find(error => error.id === changes.id)?.message ?? '未能确认 Suite 已保存，请刷新页面。')
       setData(result)
-      if (scope !== 'all') setScope(saved.harness)
-      setQuery('')
       select(saved)
       setFeedback({ kind: 'notice', message: 'Suite 已保存。' })
       requestAnimationFrame(() => detail.current?.focus())
@@ -179,25 +178,18 @@ export function SuitesPanel({ active }: { active: boolean }) {
 
   function removed(result: SuiteList) {
     setData(result)
-    setQuery('')
-    select(result.suites.find(suite => scope === 'all' || suite.harness === scope) ?? null)
-    setMobileDetail(false)
+    returnToCatalog(true)
     setFeedback({ kind: 'notice', message: 'Suite 已删除。' })
-    requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>('[aria-label="创建 Suite"]')?.focus())
   }
 
-  const listNotice = !mobileDetail && feedback?.kind === 'notice' ? feedback.message : undefined
-  const feedbackNode = !listNotice && feedback && <FeedbackMessage feedback={feedback} />
+  const feedbackNode = feedback && <FeedbackMessage feedback={feedback} />
   const fields = editor?.fields
-  return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel} data-mobile-detail={mobileDetail}>
+  return <section className="workbench suites-panel" aria-label="Suite 管理" ref={panel}>
     {!data ? feedbackNode || <p role="status">正在读取 Suite…</p> : <>
-      <SuiteNavigation data={data} notice={listNotice} current={draft ? draft.source?.id : selected === fixed ? undefined : selected?.id}
-        fixed={!draft && selected === fixed} busy={busy} scope={scope} query={query} onScope={setScope} onQuery={setQuery}
-        onCreate={create} onSelect={open} onRepair={repair} onFixed={() => open(fixed)} />
-      <div className="suite-workspace" tabIndex={-1} ref={detail}>
-        <NierButton className="suite-back" variant="quiet" onClick={() => cancel(true)} disabled={busy}><span aria-hidden="true">‹</span>返回 Suite 列表</NierButton>
-        {!draft && selected === fixed ? <FixedExtensions data={data} /> : !editor || (!draft && !fields) ? feedbackNode ||
-          <p role="status">{selected ? '正在读取 Suite…' : '请选择或创建 Suite。'}</p> :
+      <SuiteNavigation data={data} notice={feedbackNode} current={selected?.id} workspace={workspace} busy={busy}
+        onCreate={create} onSelect={open} onRepair={repair} onBack={() => cancel(true)} />
+      {workspace && <div className="suite-workspace" tabIndex={-1} ref={detail}>
+        {!editor || (!draft && !fields) ? feedbackNode || <p role="status">正在读取 Suite…</p> :
           <form aria-label={draft ? 'Suite 编辑' : 'Suite 概览'} onSubmit={save}>
             <fieldset disabled={busy}>
               <header className="suite-heading work-actions">
@@ -210,6 +202,14 @@ export function SuitesPanel({ active }: { active: boolean }) {
                     <code>{editor.id}</code>
                   </>}
                 </div>
+                {!identity && fields?.harness === 'pi' && <label className="suite-mode">
+                  Codemode only
+                  <input type="checkbox" role="switch" checked={fields.codemode === 'only'} onChange={event => {
+                    if (!draft) setFeedback(null)
+                    setDraft({ ...editor, fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })
+                  }} />
+                </label>}
+                {selected && fields && <NierButton variant="quiet" aria-haspopup="dialog" onClick={() => setGuide(true)}>配置说明</NierButton>}
                 {draft ? <>
                   {dirty && !identity && <span className="suite-dirty">未保存</span>}
                   <NierButton onClick={() => cancel(false)}>取消编辑</NierButton>
@@ -220,7 +220,7 @@ export function SuitesPanel({ active }: { active: boolean }) {
                     const { warnings } = await checkSuite(editor.id)
                     setFeedback({ kind: 'check', warnings })
                   })}>检查配置</NierButton>
-                  <NierButton variant="primary" onClick={() => { setMobileDetail(true); setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>
+                  <NierButton variant="primary" onClick={() => { setFeedback(null); setDraft(editor) }}>编辑 Suite</NierButton>
                 </>}
               </header>
               {feedbackNode}
@@ -231,7 +231,8 @@ export function SuitesPanel({ active }: { active: boolean }) {
                 expanded={expanded} onExpand={setExpanded} />}
             </fieldset>
           </form>}
-      </div>
+        {guide && selected && <SuiteGuide id={selected.id} onClose={() => setGuide(false)} />}
+      </div>}
     </>}
   </section>
 }

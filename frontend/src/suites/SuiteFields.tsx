@@ -50,12 +50,8 @@ export function RepairFields(props: EditProps) {
 }
 
 const pathLabels = { skills: 'skill 路径', extensions: 'extension 路径', prompts: 'Prompt templates' }
-export function ResourceEditor({ editor, onChange, kind }: EditProps & { kind: keyof typeof pathLabels | 'codemode' }) {
+export function ResourceEditor({ editor, onChange, kind }: EditProps & { kind: keyof typeof pathLabels }) {
   const fields = editor.fields!
-  if (kind === 'codemode') return <label className="suite-choice">
-    <input type="checkbox" checked={fields.codemode === 'only'} onChange={event => onChange({ ...editor,
-      fields: { ...fields, codemode: event.target.checked ? 'only' : 'on' } })} />Codemode only
-  </label>
   return <>
     <p id="suite-path-note">每行一个路径。相对路径基于当前 Suite 目录，也可使用本机配置变量。
       {kind === 'skills' && <>可填目录或 SKILL.md；Pi 递归查找，OMP 只检查当前目录和直接子目录。留空不加载 skill。

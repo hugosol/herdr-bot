@@ -51,6 +51,7 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
     let list = get(&server, "/api/suites").await;
     let valid = json!([{"id":"Good_1","name":"Tools","harness":"omp","skills":[],"extensions":[]}]);
     assert_eq!(list["suites"], valid);
+    assert_eq!(list["nativeNames"], json!({"Good_1":{"mcp":["private"]}}));
     let errors = list["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 3, "{list}");
     for (id, file) in [("broken", "suite.json"), ("bad-native", "dap.json"), ("invalid-utf8", "mcp.json")] {
@@ -60,6 +61,7 @@ async fn malformed_packages_are_isolated_and_raw_text_can_be_repaired_without_mi
     let tasks = get(&server, "/api/tasks").await;
     assert_eq!(tasks["options"]["suites"], valid);
     assert!(tasks["options"].get("mcp").is_none());
+    assert!(tasks["options"].get("nativeNames").is_none());
     for key in ["mcp", "lsp", "dap", "extensions"] {
         assert!(list.get(key).is_none(), "{list}");
     }
@@ -129,6 +131,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     }});
     let list = api(&server, "POST", "/api/suites", Some(payload.clone()), 200).await;
     assert_eq!(list, get(&server, "/api/suites").await);
+    assert_eq!(list["nativeNames"], json!({"tools":{"mcp":["tool"],"lsp":["rust"],"dap":["rust"]}}));
     assert_eq!(list["suites"], json!([{"id":"tools","name":"调试","harness":"omp","skills":[],"extensions":[]}]));
     assert_eq!(list["errors"], json!([]));
     api(&server, "POST", "/api/suites", Some(payload), 409).await;
@@ -145,12 +148,14 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
         assert_eq!(fs::read_to_string(package.join(file)).unwrap(), text);
     }
     let update = json!({"id":"tools", "files":{"lsp.json":{"text":"", "hash":raw["files"]["lsp.json"]["hash"]}}});
-    api(&server, "PUT", path, Some(update), 200).await;
+    let removed = api(&server, "PUT", path, Some(update), 200).await;
+    assert_eq!(removed["nativeNames"], json!({"tools":{"mcp":["tool"],"dap":["rust"]}}));
     assert!(!package.join("lsp.json").exists());
     assert!(get(&server, path).await["files"].get("lsp.json").is_none());
     let edited = "{ \"servers\": {}, \"extra\": \"新配置\" }\n";
     let add = json!({"id":"tools", "files":{"lsp.json":{"text":edited,"hash":null}}});
-    api(&server, "PUT", path, Some(add), 200).await;
+    let empty = api(&server, "PUT", path, Some(add), 200).await;
+    assert_eq!(empty["nativeNames"], removed["nativeNames"]);
     assert_eq!(fs::read_to_string(package.join("lsp.json")).unwrap(), edited);
     assert_eq!(fs::read_to_string(package.join("suite.json")).unwrap(), suite);
     assert_eq!(fs::read_to_string(package.join("mcp.json")).unwrap(), mcp);
@@ -174,6 +179,7 @@ async fn package_edits_preserve_raw_native_bytes_and_delete_only_managed_files()
     assert_eq!(deleted["suites"], json!([]));
     assert_eq!(deleted["errors"], json!([]));
     assert_eq!(deleted["fixedExtensions"], list["fixedExtensions"]);
+    assert!(deleted.get("nativeNames").is_none());
     api(&server, "GET", path, None, 404).await;
     for file in ["suite.json", "mcp.json", "lsp.json", "dap.json", "tasks.json", "setup.toml", "setup.md"] {
         assert!(!package.join(file).exists());

@@ -314,10 +314,11 @@ test('P33 previews 20 external references once, cancels without writes and remov
   await remove.click()
   await confirm.click()
   await expect(page.getByText('Suite 已删除。')).toBeVisible()
+  const list = page.getByRole('region', { name: 'Suite 列表', exact: true })
+  await expect(list.getByRole('button', { name: '共享工具 · shared-pi', exact: true })).toBeVisible()
   await expect(suite).toHaveCount(0)
-  // Desktop automatically opens the next package after a successful deletion.
-  const operations = requests.filter(request => !/^GET \/api\/suites\/(broken|shared-pi)(\/setup)?$/.test(request))
-  expect(operations).toEqual([preview, preview, 'DELETE /api/suites/shared-omp'])
+  await expect(remove).toHaveCount(0)
+  expect(requests).toEqual([preview, preview, 'DELETE /api/suites/shared-omp'])
   expect(fs.readdirSync(directory)).toEqual(['entry.ts'])
   for (const file of [storageFile, configPath, localConfigPath, sibling, corrupt, path.join(directory, 'entry.ts')]) {
     expect(fs.readFileSync(file)).toEqual(before[file])
@@ -369,6 +370,7 @@ test('P18 malformed suite.json isolates one package and raw repair restores the 
 
   await page.getByTestId('tab-suite').click()
   await expect(page.getByRole('button', { name: '共享工具 · shared-pi', exact: true })).toBeVisible()
+  await page.locator('summary').filter({ hasText: '配置错误' }).click()
   await page.getByRole('button', { name: '修复 shared-omp', exact: true }).click()
   const editor = page.getByLabel('suite.json', { exact: true })
   await expect(editor).toHaveValue(broken)
