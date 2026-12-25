@@ -14,9 +14,6 @@ impl CommandAction for Delete { const ACTION: &'static str = "删除 Trigger"; }
 pub(crate) struct Reload;
 impl CommandAction for Reload { const ACTION: &'static str = "重新加载 Trigger"; }
 
-pub(crate) struct ValidateAction;
-impl CommandAction for ValidateAction { const ACTION: &'static str = "验证 Trigger 动作"; }
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Empty {}
@@ -35,11 +32,6 @@ pub(crate) async fn delete(State(state): State<AppState>, input: CommandJson<doc
 
 pub(crate) async fn reload(State(state): State<AppState>, _: CommandJson<Empty, Reload>) -> Response {
     respond(document::update(state, Update::Reload).await, StatusCode::BAD_REQUEST)
-}
-
-pub(crate) async fn validate_action(State(state): State<AppState>, input: CommandJson<document::ValidateAction, ValidateAction>) -> Response {
-    let result = document::validate_action(&state, input.value).await.map(|()| serde_json::json!({"valid":true}));
-    respond(result, StatusCode::BAD_REQUEST)
 }
 
 fn respond(result: Result<impl Serialize, Error>, invalid_file_status: StatusCode) -> Response {

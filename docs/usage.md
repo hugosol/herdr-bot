@@ -66,7 +66,7 @@ module = 'C:/owned/native/durable-workflow.mjs'
 
 - **chief bot**：创建 `harness=pi-durable`、类型为 chief 的 Task，选择模型与思考级别，不选择 Suite 或初始 Skill。在弹窗中选中该 Task，在请求中指定 Map 的 JSON 文件名，例如 `deliver.json`。已有当前 chief 时，按钮直接打开对应会话。重启后端后，可新建 chief 或从 Console 历史明确 Resume 原 chief。
 - **scheduler**：选择 `harness=pi-durable`、类型为 manager 的 Task。点击 **确认发起** 后创建独立根 Map，不经过 chief。manager Task 不从普通 Agent 发起窗口直接启动。
-- **Trigger**：用[启动规则](../meta-data/docs/usage.md#后端启动-trigger)调用绑定 pi-durable 普通 Task 或 chief Task 的 Bot。每次后端启动时新建对话，不恢复上次的 Agent。要启动管理者，改用 [Map 型 Bot](../meta-data/docs/usage.md#trigger-发起-map-run)。
+- **Trigger**：用[启动规则](../meta-data/docs/usage.md#后端启动-trigger)调用 Bot，按规则保存的 pi-durable 普通 Task 或 chief Task 发起新对话，不恢复上次的 Agent。要启动管理者，改用 [Map 型 Bot](../meta-data/docs/usage.md#trigger-发起-map-run)。要[向当前 chief 发送消息](../meta-data/docs/usage.md#trigger-消息动作)，请选择定时或单次触发。
 
 后端、页面、pi-durable、Pi-Babel 原生模块和节点报告扩展必须使用同一份交接协议。
 
@@ -193,7 +193,7 @@ features.suite.dap.codelldb = "/*unset*/"
 
 首次打开和普通刷新默认进入 **Task**。要查看普通会话，请选择第二组的 **Agent**。打开 `#agent/history/<编码后的 Agent ID>` 深链时直接进入对应的 Agent 历史（`agent-history`）；带 HTML 阅读位置的链接仍恢复文件和阅读位置。scheduler 发起、角色 Task 前提与文件交接见[Map Run 运行说明](../meta-data/docs/workflow-runtime.md)。
 
-发起 Agent、新增或编辑 Task、编辑 Trigger 发起配置时，按 Escape 不会关闭弹窗或丢弃输入。要退出，请点击“关闭”或“取消”。
+发起 Agent、新增或编辑 Task 时，按 Escape 不会关闭弹窗或丢弃输入。要退出，请点击“关闭”或“取消”。[Trigger](../meta-data/docs/usage.md#新增和编辑规则) 在同一页面编辑触发条件与动作，点击 **保存规则** 一起提交。
 
 `bot` 是共享 Bot 管理功能的独立入口。Task 列表右侧与 Scheduler 的 Map 明细标题下方显示关联 Bot：唯一关联时点击即切换到 Bot 入口并打开明细；无关联时显示不可点击的“无关联 Bot”，多个关联时显示不可点击的“关联冲突”，不任意选择，也不新增保存限制。Map 此处只查找执行目标为该 Map 的封装 Bot，不列出其节点使用的 Bot。
 

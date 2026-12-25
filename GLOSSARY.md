@@ -21,7 +21,7 @@ _Avoid_: 配置诊断, Task 选项目录错误, Agent 发起失败
 _Avoid_: 分组主题, Agent 主题, Task 类型
 
 **Task 默认 Dock**:
-Task 为用户从 task 入口发起 Agent 提供的初始工作位置选择，不是强制执行位置，也不是其他发起入口的后备位置。
+从 task 入口发起 Agent 或在 Trigger 中选择 Task 型 Bot 时，Task 提供的可修改的初始工作位置。Trigger 执行时只使用规则保存的 Dock，不随 Task 默认 Dock 变化，也不以它作为后备位置。
 _Avoid_: 固定工作目录, 全局默认 Dock, 动态 Dock
 
 **Suite（场景工具集）**:
@@ -65,11 +65,11 @@ Agent 在某次 Run 中承担普通工作 node 的执行身份，由该次 workf
 _Avoid_: node 类型 Task, 节点专用 Task
 
 **Trigger（自动触发）**:
-由一个触发条件和一个动作组成的自动化规则。每次触发只调用一次 Bot 或向指定 Agent 发送一次消息，失败即结束本次执行，不影响其他规则或下次触发。
+由一个触发条件和一个动作组成的自动化规则：服务启动时只能调用 Bot，定时或单次触发时可以调用 Bot 或向触发时的当前 chief 发送消息。每次触发只尝试一次，失败不影响其他规则或下次触发。
 _Avoid_: task launch config, Task 预设, Bot 实现
 
 **Trigger 发起配置快照**:
-Trigger 为调用 Bot 保存的、经用户确认的发起参数；默认值用于表单预填，保存后的参数不随目标默认值变化。每次触发都发起新的执行，按所绑定 Task 的当前类型确定用途，不恢复历史会话，也不复制所引用的 Task、Map、Suite、脚本或文件内容。
+用户为单条 Trigger 确认的 Bot 执行目标（Task、Map 或脚本）及完整发起参数。调用时关联的 Bot 必须存在，但执行以快照为准，不随 Bot 改绑、目标默认值或规则其他设置变化；快照不包含目标资源的内容，也不用于恢复历史会话。
 _Avoid_: 发起镜像, 会话恢复, 完整环境快照
 
 **task launch config（发起配置）**:

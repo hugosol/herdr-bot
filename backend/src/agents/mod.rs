@@ -34,8 +34,6 @@ pub(crate) struct AgentPreviewRequest {
 
 pub(crate) fn default_send_initial_message() -> bool { true }
 
-pub(crate) mod placement_migration;
-
 /// 发起 Agent 的请求：沿用预览的名称和短编号；input 可为空。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -232,30 +230,26 @@ pub(crate) struct BotAgent {
 }
 
 impl BotAgent {
-    async fn prepare(self, state: &AppState, snapshot: Option<&AgentLaunchSnapshot>, agent_no: String) -> Result<PreparedLaunch, AgentPreparationError> {
+    async fn prepare(self, state: &AppState, snapshot: &AgentLaunchSnapshot, agent_no: String) -> Result<PreparedLaunch, AgentPreparationError> {
         let input = LaunchAgentRequest {
-            send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
+            send_initial_message: snapshot.send_initial_message,
             dock: self.dock, task_id: String::new(), agent_no,
             input: Some(self.input), retro: None, expected_name: None,
-            harness: snapshot.map(|selection| selection.harness),
-            suite: snapshot.map(|selection| selection.suite.clone()),
-            model: snapshot.map(|selection| selection.model.clone()),
-            thinking: snapshot.map(|selection| selection.thinking.clone()),
-            skill: snapshot.map(|selection| selection.skill.clone()),
-            skill_args: None,
-            prompt: snapshot.map(|selection| selection.prompt.clone()),
-            quick_title: None,
+            harness: Some(snapshot.harness), suite: Some(snapshot.suite.clone()),
+            model: Some(snapshot.model.clone()), thinking: Some(snapshot.thinking.clone()),
+            skill: Some(snapshot.skill.clone()), skill_args: None,
+            prompt: Some(snapshot.prompt.clone()), quick_title: None,
         };
         prepare_launch(state, input, LaunchSource::Bot { task: self.task, files: self.files }).await
     }
 
-    pub(crate) async fn validate(self, state: &AppState, snapshot: Option<&AgentLaunchSnapshot>) -> Result<(), AgentPreparationError> {
+    pub(crate) async fn validate(self, state: &AppState, snapshot: &AgentLaunchSnapshot) -> Result<(), AgentPreparationError> {
         let prepared = self.prepare(state, snapshot, "000000".into()).await?;
         state.tasks.validate_environment(&prepared.task).map_err(task_preparation_error)?;
         Ok(())
     }
 
-    pub(crate) async fn launch(self, state: AppState, snapshot: Option<&AgentLaunchSnapshot>) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
+    pub(crate) async fn launch(self, state: AppState, snapshot: &AgentLaunchSnapshot) -> Result<AcceptedAgentLaunch, AgentPreparationError> {
         let prepared = self.prepare(&state, snapshot, new_agent_no()).await?;
         accept_launch(state, prepared).await
     }

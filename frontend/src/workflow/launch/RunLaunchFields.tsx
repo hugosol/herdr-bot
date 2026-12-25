@@ -54,12 +54,10 @@ export function LaunchEnvironment({ input, onChange, tasks, docks, loading, busy
   </>
 }
 
-export function RunLaunchFields({ declarations, requirements, prefix, ...environment }: EnvironmentProps & {
+export function RunLaunchFields({ declarations, requirements, prefix, input, onChange, busy }: Pick<EnvironmentProps, 'input' | 'onChange' | 'busy'> & {
   declarations: MapFileInput[]; requirements: string; prefix: string
 }) {
-  const { input, onChange, busy } = environment
   return <>
-    <LaunchEnvironment {...environment} />
     <MapTextFields inputs={declarations.filter(declaration => declaration.mode === 'text')} values={input.parameters} onChange={parameters => onChange({ parameters })} disabled={busy} prefix={prefix} />
     <label>本次要求<textarea value={input.userInput} disabled={busy} onChange={event => onChange({ userInput: event.target.value })} placeholder="可空，支持 Markdown；不改写 node 输入或 Task 固定指示。" /></label>
     {requirements.trim() && <MapInputRequirements content={requirements} />}

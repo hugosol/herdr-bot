@@ -33,9 +33,9 @@ Suite 决定有哪些工具可用，Task 记住你习惯怎么用它们。
 
 [Map 变量](./meta-data/docs/scheduler.md#map-公开输入与输出规则)引用文件。不同节点可用各自的名称接收同一份文件。原地修改时只需传入文件。要保留原稿，就另存一份并报告新成果。
 
-用 [Trigger](./meta-data/docs/usage.md#trigger-页面) 在服务启动时、指定时刻或按 cron 周期调用 Bot，也可以给会话发消息。[启动规则](./meta-data/docs/usage.md#后端启动-trigger)可以通过绑定 pi-durable 普通 Task 或 chief Task 的 Bot，在 Console 中新建对话。取消勾选**发送初始指示**，会话就会等你发送第一条消息。
+用 [Trigger](./meta-data/docs/usage.md#trigger-页面) 在服务启动时、指定时刻或按 Cron 周期调用 Bot。单次和定时触发也可以[向当前 chief 发送消息](./meta-data/docs/usage.md#trigger-消息动作)，启动时只能调用 Bot。
 
-仓库自带的[示例规则](./meta-data/triggers.json)默认关闭。其中的启动规则会让 Pi 把当月 GitHub Trending 榜单和本地仓库做对比，只列出还没拉取的项目，不自动克隆。
+例如，用 pi-durable Task [创建启动规则](./meta-data/docs/usage.md#启动时发起普通对话)，选择 **仅启动**，就能在 Console 中新建对话，等你发送第一条消息。以后即使 Bot 改绑，规则仍按保存的目标和参数执行。
 
 ## 为什么用 Web？
 

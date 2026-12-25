@@ -116,16 +116,32 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## Trigger 页面
 
-在主界面第二组打开 **Trigger**。列表按服务启动、定时触发、单次触发、配置无效分组，组内保持文件顺序，包括停用项。未命名的规则显示规则 ID。卡片上的开关直接保存启停状态；保存失败时保留原状态并显示原因。无效规则没有开关。
+在主界面第二组打开 **Trigger**。每条规则只有一个触发条件和一个动作。服务启动时只能调用 Bot；定时或单次触发时也可以[向当前 chief 发送消息](#trigger-消息动作)。新安装没有预设规则。
 
-常见 Cron 显示为中文周期，复杂表达式保留原文。列表按配置中的时间显示，不转换为浏览器本地时间，也不显示时区。单次触发的「已过期」只表示指定时刻已过，不代表执行过。点击卡片查看完整触发条件、时区、动作和目标。调用 Bot 时，详情还显示 Bot 名称、目标类型与名称、初始指示和 Dock。文件输入在**编辑发起配置**中查看。无法解析的配置或目标引用会显示错误。列表内容不代表规则已生效或动作已成功。
+列表按服务启动、定时触发、单次触发、配置无效分组，包括停用项。未命名的规则显示规则 ID。点击规则查看条件和动作，复制规则 ID，或直接切换启停状态。开关立即保存，失败时保留原状态。单次触发的「已过期」只表示指定时刻已过，不代表执行过。
 
-1. 点击**新增 Trigger**，或选中已有规则并点击**编辑规则**。按需填写**规则名称**，例如“启动 Chief”。新规则的 ID 自动生成，改名不会改变 ID。规则默认停用，条件为**启动时**，动作为**调用 Bot**，不预选 Bot。
-2. 选择条件和一个动作。调用 Bot 时，点击**编辑发起配置**，按 Task、Map 或脚本筛选 Bot，再填写对应参数。选择**发送消息**时，指定当前 chief 或完整的 Agent ID，填写消息正文。
-3. 要在启动时新建对话并等待用户输入，选用 Task 型 Bot，取消勾选**发送初始指示**。点击**确认发起配置**只更新草稿。
-4. 启用规则，点击**保存规则**。后端校验并写入文件，更新运行中的规则。保存不会立即执行动作。成功后页面显示规则详情。
+详情优先用自然语言说明周期并显示时区，无法翻译时显示 Cron 原文。调用 Bot 时，先核对 **Bot 名称、类型和实际执行目标**，再展开 **详细发起配置** 查看参数和文件绑定。长文本可以展开、复制。详情不显示执行结果，执行情况见[后端日志和会话](#查看执行结果)。无效规则只标记「配置无效」，不展示原因或原始 JSON，可删除后重建。
 
-新动作按目标默认值预填，编辑时回填保存值。取消编辑或返回列表会丢弃草稿。校验失败不写文件，页面保留草稿。其他页面或外部程序修改了配置时，后端拒绝覆盖，需刷新后重新编辑。
+### 新增和编辑规则
+
+1. 点击 **新增 Trigger** 或打开已有规则并点击 **编辑规则**。按需填写名称，例如“启动 Chief”。新规则自动生成 ID，默认停用；改名不改变 ID。
+2. 选择触发条件。启动时无需填写时间。定时触发可用自然语言选项设置周期，如每天 09:00，也可以手动输入[五字段 Cron 表达式](#trigger-定时规则)。新建时预填浏览器时区，请核对。单次触发用日期和时间选择器指定时刻。
+3. 选择动作。发消息只填正文。调用 Bot 时先选类型，再从分组列表选择 Bot，在同一表单填写下列配置。
+4. 核对启停状态，点击 **保存规则**。后端一次校验并保存整条规则，更新调度但不立即执行。无需单独确认发起配置。校验失败时保留草稿并提示错误。若其他页面或外部程序已修改文件，需刷新后重新编辑。取消编辑会丢弃草稿。
+
+| Bot 类型 | 常用配置 | 高级配置 |
+| --- | --- | --- |
+| [Task](#启动时发起普通对话) | 核对目标和 Harness，选择 Dock、**启动并发送** 或 **仅启动**，填写初始输入 | Harness、模型、思考级别、固定指示；Pi 和 OMP 还可选 Suite 和初始 Skill |
+| [Map](#trigger-发起-map-run) | 本次要求、公开文件和文本输入 | 管理者 Task、管理者 Dock |
+| [脚本](#trigger-调用脚本) | 核对脚本路径，选择 Dock，填写输入和文件绑定 | 无 |
+
+**更换 Bot 不必先重置。** 直接换选 Bot 会按新目标重新预填，切换类型会清空原选择和配置。要为同一个 Bot 重新取默认值，点击 **重置动作**，再选择该 Bot。原有输入和文件绑定也会被清除，保存前请重新核对。
+
+### 规则保存的内容
+
+调用 Bot 的规则保留 Bot ID，并把实际执行目标和发起参数（包括输入）一起保存为发起配置快照。再次编辑时回填保存值。改名、修改触发时间或切换启停不会更新快照。关联的 Bot 必须存在，[仍被引用的 Bot 不能删除](scheduler.md#安全删除与并发)，停用规则也不解除引用。
+
+例如，规则原来用 Bot 调用 Task A。即使后来把该 Bot 改绑到 Task B 或改为脚本，规则仍调用 A，使用原先保存的 Dock、模型和输入。要改用新目标，重置动作、重选 Bot 并保存。快照只固定引用和发起参数，不复制 Task、Map、Suite、脚本、Dock 目录或文件的内容。执行时仍要读取对应资源；资源缺失时不会改用 Bot 的新目标或默认 Dock。
 
 要删除规则，打开详情，点击**删除规则**。核对名称和 ID 后确认。删除成功后，后端不再调度该规则，已经发起的执行会继续。若其余规则未通过校验，后端不会删除规则。
 
@@ -133,9 +149,11 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 
 ## 后端启动 Trigger
 
-后端每次成功初始化时执行一次已启用的 `startup` 规则，不需要浏览器。每条规则只调用一次 Bot 或发送一次消息。失败或结果未知时，本次执行结束，不重试、不改用其他动作，也不阻止其他规则或下一次触发。重启后，启动规则再次发起新的执行，不恢复旧 Agent。若不希望下次启动时执行，先停用并保存规则。
+后端每次正常初始化时，对每条已启用的 `startup` 规则调用一次 Bot，不需要浏览器。重启后重新发起，不恢复旧 Agent。若不希望下次启动时执行，先停用规则。所有触发条件都只尝试一次；失败或结果未知时不重试、不改用其他动作，也不阻止其他规则或下一次触发。
 
 在服务 TOML 所在目录的 `meta-data/triggers.json` 中保存 JSON 数组。文件不存在时没有规则。每条规则必须包含 `id`、`enabled`、`condition` 和 `action`。可选字段 `name` 是显示名称，类型为字符串。不接受其他字段。`id` 必须唯一，只用 ASCII 字母、数字、`.`、`_` 或 `-`。非法规则不执行，后端在标准错误中报告原因。旧规则的处理见[升级并保留数据](../../docs/GETTING-STARTED.md#升级并保留数据)。
+
+`call_bot` 动作只含 `type`、`bot_id` 和 `snapshot`。`bot_id` 填 Bot ID，不填 Task ID。每份 `snapshot` 必须包含类型 `type`、已登记的工作位置 `dock_id`、字符串 `input`、文件列表 `file_inputs`，以及该类型的专有字段。无输入时分别写 `""` 和 `[]`。每个文件使用唯一的 `id`（字符规则与规则 ID 相同）、`dock_id` 和相对路径 `path`。不能省略快照让后端按当前 Bot 或 Task 补全。
 
 ### 启动时发起普通对话
 
@@ -165,15 +183,19 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 		"action": {
 			"type": "call_bot",
 			"bot_id": "review-worker",
-			"dock_id": "review-worktree",
-			"input": "根据 brief 完成启动检查。",
-			"file_inputs": [{ "id": "brief", "dock_id": "review-worktree", "path": "docs/brief.md" }],
-			"task_launch": {
-				"harness": "pi-durable",
-				"model": "gpt-6-luna",
-				"thinking": "high",
-				"prompt": "只读检查，不修改文件。",
-				"sendInitialMessage": false
+			"snapshot": {
+				"type": "task",
+				"task_id": "pi-durable-test",
+				"dock_id": "review-worktree",
+				"input": "根据 brief 完成启动检查。",
+				"file_inputs": [{ "id": "brief", "dock_id": "review-worktree", "path": "docs/brief.md" }],
+				"launch": {
+					"harness": "pi-durable",
+					"model": "gpt-6-luna",
+					"thinking": "high",
+					"prompt": "只读检查，不修改文件。",
+					"sendInitialMessage": false
+				}
 			}
 		}
 	}
@@ -183,19 +205,17 @@ Worker 意外退出、通信中断或请求超时后，当前操作不会自动�
 - **仅启动**。示例中的 `sendInitialMessage: false` 让会话加载环境、登记历史并等待输入。不提交固定指示、本次输入或初始 Skill，不读取消息材料，也不发送空消息。保存的指示和文件绑定仍可在编辑时使用。
 - **启动并发送**。省略 `sendInitialMessage` 时默认发送。有初始指示时，后端将固定指示、本次输入原文与文件地址合并为一次提交。Pi 和 OMP 还可使用初始 Skill。没有初始指示时会话等待输入。恢复时不重放。
 
-`bot_id` 填 Bot ID，不填 Task ID。Task 型 Bot 必须指定已登记的 `dock_id`，不使用 Task 默认 Dock。`input` 可填空字符串，无文件时 `file_inputs` 填 `[]`。每个文件的 ID 在动作内唯一，字符规则与规则 ID 相同。发送时按各文件的 Dock 和相对路径校验文件，只附地址，不把文件内容拼入正文。
+发送时按各文件的 Dock 和相对路径校验文件，只附地址，不把文件内容拼入正文。
 
 ### 启动时发起 chief 对话
 
-将 Bot 的 `task_id` 设为 pi-durable chief Task 的 ID，例如 `durable-chief-bot`。使用上例相同的动作格式。服务还需要[原生 workflow 模块](../../docs/usage.md#console-中的-chief-与-map-编排)。仅启动的 chief 也占用[当前 chief](#当前-chief-的后端权威)身份。已有当前 chief，或 chief 正在发起或恢复时，后端拒绝本次发起，不替换现有 chief，也不向它发送本次输入。
+将 Bot 的 `task_id` 设为 pi-durable chief Task 的 ID，例如 `durable-chief-bot`，再在 Trigger 中选择该 Bot。手写时也要把上例的 `snapshot.task_id` 设为这个 ID，并填写对应的 `launch`。服务还需要[原生 workflow 模块](../../docs/usage.md#console-中的-chief-与-map-编排)。仅启动的 chief 也占用[当前 chief](#当前-chief-的后端权威)身份。已有当前 chief，或 chief 正在发起或恢复时，后端拒绝本次发起，不替换现有 chief，也不向它转发本次输入。
 
 ### Task 类型与发起配置快照
 
-触发时按 Bot 当前绑定的 Task 及其 `taskType` 确定用途。pi-durable 支持普通（`normal`）和需求分流者（`chief`）两种 Task。Pi 和 OMP 只支持普通 Task。流程管理者（`manager`）只通过 [Map 型 Bot](#trigger-发起-map-run)发起，不能作为 Task 型 Bot 直接启动。
+`task` 快照必填 `task_id` 和 `launch`。后端按快照指向的 Task 的 `taskType` 判断用途。pi-durable 支持普通（`normal`）和需求分流者（`chief`）两种 Task。Pi 和 OMP 只支持普通 Task。流程管理者（`manager`）只通过 [Map 型 Bot](#trigger-发起-map-run)发起。
 
-普通和 chief 的 pi-durable 发起配置快照格式相同。`task_launch` 保存 `harness`、`model`、`thinking`、`prompt` 和仅启动时的 `sendInitialMessage: false`，不保存角色、Suite、初始 Skill 或 Herdr Workspace。Dock、本次输入和文件绑定保存在动作中。快照参数与手动发起、Rerun 含义相同，不随 Task 默认值改变，也不改写 Task。Task、Map、Suite、脚本和文件内容仍使用当前资源。
-
-手工维护的 Task 调用未指定 `task_launch` 时，使用当前 Task 设置。仅修改启停或条件不补写快照。确认发起配置并保存规则后，才保存本次选定的设置。
+`launch` 包含 `harness`、`model`、`thinking`、`prompt` 和可选布尔值 `sendInitialMessage`。Pi 和 OMP 另填 `suite` 和 `skill`，不选时填 `null`。pi-durable 不填这两项。角色和 Herdr 展示位置不写入 `launch`。这些选项不改写来源 Task。
 
 ### 查看执行结果
 
@@ -205,17 +225,21 @@ Pi 和 OMP 的 `launch` 是发起 ID，用 `GET /api/agents/{launchId}` 查看�
 
 ## Trigger 发起 Map Run
 
-Map 型 Bot 用 `map_file` 引用目标 Map。`call_bot` 的 `manager_task_id` 指定 pi-durable 管理者 Task，`dock_id` 指定管理者实际工作位置。以下动作对应 [scheduler 示例](scheduler.md#定义职责与唯一格式)。假设 `review-flow` 引用该 Map：
+`map` 快照必须用 `map_file` 指定 Map 文件名、`manager_task_id` 指定 pi-durable 管理者 Task、`dock_id` 指定管理者工作位置。假设 `review-flow` 绑定的 `review.json` 使用 [scheduler 示例](scheduler.md#定义职责与唯一格式)中的公开输入，动作如下：
 
 ```json
 {
   "type": "call_bot",
   "bot_id": "review-flow",
-  "manager_task_id": "review-manager",
-  "dock_id": "default/review",
-  "input": "只检查第二章。",
-  "file_inputs": [{"id":"brief", "dock_id":"review-materials", "path":"brief.md"}],
-  "parameters": {"priorities":"核对表格中的金额"}
+  "snapshot": {
+    "type": "map",
+    "map_file": "review.json",
+    "manager_task_id": "review-manager",
+    "dock_id": "default/review",
+    "input": "只检查第二章。",
+    "file_inputs": [{"id":"brief", "dock_id":"review-materials", "path":"brief.md"}],
+    "parameters": {"priorities":"核对表格中的金额"}
+  }
 }
 ```
 
@@ -225,9 +249,29 @@ Map 型 Bot 用 `map_file` 引用目标 Map。`call_bot` 的 `manager_task_id` �
 
 旧 `/api/workflow/runs*` 管理者详情已退役；当前 Map 由 pi-durable 原生流程执行，发起结果从 `/api/agents/console/{id}` 读取。日志中的发起成功不代表业务已经完成；启动或投递结果未知时不能当作未发生。
 
+## Trigger 调用脚本
+
+`script` 快照的 `script` 必填，使用相对于脚本目录的 `.ts` 路径，不写绝对路径。例如，准备好只检查工作目录、无需输入的 `meta-data/scripts/check-worktree.ts` 和对应 Bot 后，使用以下动作：
+
+```json
+{
+  "type": "call_bot",
+  "bot_id": "check-worktree",
+  "snapshot": {
+    "type": "script",
+    "script": "check-worktree.ts",
+    "dock_id": "review-worktree",
+    "input": "",
+    "file_inputs": []
+  }
+}
+```
+
+触发时用 Bun 运行该路径下的当前脚本。只使用可信代码，详见[动态 TypeScript 脚本](#动态-typescript-脚本)。
+
 ## Trigger 定时规则
 
-在上述规则的 `condition` 中填写以下任一形式；`action`、`enabled` 等字段与启动型相同：
+把 `condition` 换成以下任一形式。动作可以是上述任一种 Bot 调用，也可以是[消息动作](#trigger-消息动作)：
 
 ```json
 { "type": "once", "at": "2030-06-03T09:30:00+08:00" }
@@ -243,11 +287,20 @@ Map 型 Bot 用 `map_file` 引用目标 Map。`call_bot` 的 `manager_task_id` �
 
 ## Trigger 消息动作
 
-要发送消息，把规则的 `action` 写成 `{"type":"send_message","target":{"type":"agent","agent_id":"<完整 Agent ID>"},"input":"原文"}`。固定目标使用精确 Agent ID，不按名称或最近会话选择。也可以写 `"target":{"type":"current_chief"}`，在本次动作执行时使用后端认可的当前 chief。
+只有定时和单次触发能发送消息。动作只含 `type` 和 `input`，不填 `target`。例如，每个工作日早上提醒当前 chief：
 
-当前 chief 的消息提交到 pi-durable 输入接口，不查找 Herdr 终端。固定 Agent ID 指向活动 pi-durable chief 时也使用该输入接口；其他 Agent 通过 connect-argo 投递，手动接入也可接收。优先选择该 Agent 的业务接入；没有业务接入时，必须只有一个普通接入。选中的会话离线或不可投递时，不会改送其他会话或转交终端。不 Resume、不切换宿主焦点，不自动重发。`input` 是完整消息，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表对方已读或业务完成，发送结果不确定不表示未投递。
+```json
+{
+  "id": "weekday-reminder",
+  "enabled": true,
+  "condition": { "type": "cron", "expression": "0 9 * * MON-FRI", "time_zone": "Asia/Shanghai" },
+  "action": { "type": "send_message", "input": "请列出今天需要我确认的事项。" }
+}
+```
 
-后端重启后清空当前 chief 身份。新建或明确恢复 chief 前，发往 `current_chief` 的消息无法投递。发送消息不会创建 chief，也不会在 chief 就绪后补发。若要在启动时新建对话，使用[调用 Bot](#启动时发起-chief-对话)。
+接收者是**触发时的当前 chief**，不是保存规则时的会话。后端通过 pi-durable 提交 `input` 原文，保留首尾空白与换行，不拼接 Task 指示。确认接纳不代表已读或业务完成，结果不确定也不表示未投递。
+
+后端重启会清空当前 chief 身份。若触发时还没有当前 chief，发送失败，不创建或恢复会话，不转发给其他 Agent，也不在 chief 就绪后补发。若要在启动时新建对话，使用[调用 Bot](#启动时发起-chief-对话)。
 
 ## 动态 TypeScript 脚本
 
@@ -274,7 +327,7 @@ Bot 绑定 `"script":"export-result.ts"`。Map 声明 `document` 和 `inspection
 
 context 提供 runId、executionId、Dock（节点工作目录）、input（节点的 `input_message`）、inputs（已按本地名解析的文件地址，文本输入也是文件）、outputRule（本地成果名组成的 `{id}` 数组）、outputDirectory（本次 Run/execution 的材料目录）和 serviceUrl（当前 Pi-Argonauts 的 HTTP origin，无末尾斜杠）。serviceUrl 来自已绑定 listener 的实际地址和端口；IPv4／IPv6 通配监听分别使用 127.0.0.1／[::1]，具体绑定地址保持不变。它不是新增配置项，不读取提示词词典或请求 Host，也不从执行 Dock 寻找配置。`register-dock.ts` 使用此地址登记和读回 Dock，并在结果材料中记录同一 service_url。输入绑定冻结不等于文件内容冻结。每次派发新建 Bun 进程，入口源码按接受时读取的内容执行；相对 import 仍从脚本原目录解析，依赖文件不作历史快照。修改用于之后的派发，不提供恢复旧脚本进程。
 
-Trigger 的 `call_bot` 也可以通过 `bot_id` 引用脚本型 Bot，不能在动作内填写脚本路径。动作的 `dock_id` 决定 Bun 的工作目录和 `context.dock`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Agent、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端分别记录启动和后续结果。失败不回滚已产生的效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
+[Trigger 调用脚本](#trigger-调用脚本)时，快照的 `dock_id` 决定 Bun 的工作目录和 `context.dock`；`context.input` 保留动作原文，`context.inputs` 是本动作命名文件的绝对地址。没有 Agent、Run 或 node：`runId` 为 `null`，`executionId` 标识本次脚本调用，`outputRule` 为空，`outputDirectory` 为工作目录下的 `.trigger/<executionId>`（使用 `host('material', ...)` 时才创建）。脚本可以直接写入实际成果，但无需返回 node 的 `outputs`。后端分别记录启动和后续结果。失败不回滚已产生的效果。Windows 后端退出时，本次脚本及其所属进程不会继续运行；没有终态记录表示结果未知，不表示未执行。
 
 `context.proxy` 是本机配置 `core.server.proxy` 的 URL 字符串，未配置或保留 `/*unset*/` 时为 `null`。显式配置无效时，脚本和 pi-durable 都会报告代理配置错误，不会改为直连。例如在 `[core.server]` 中设置 `proxy = "http://127.0.0.1:10808"`，重启后生效。启用 pi-durable 时只用 HTTP 代理。脚本支持 HTTP CONNECT（`http://`）和 SOCKS5（`socks5://`、`socks5h://`），地址须带 DNS 主机名或 IPv4 地址及端口，不接受 IPv6、认证信息、查询、片段或非根路径。克隆脚本对两种 SOCKS5 URL 都使用代理端 DNS 解析，不采用本地解析。该配置供后端和脚本显式使用，不设置全局代理环境变量，也不自动代理 `serviceUrl` 请求。
 
@@ -563,9 +616,9 @@ Suite 不复制、重定向或刷新 `auth.json`，也不迁移模型、设置�
 
 Task 编辑第一步的 **默认 Dock** 可选择当前已登记的 Dock，也可清空为“未配置”。配置保存为可选的 `defaultDock`，值是 `hugosol/pi-argonauts` 这样的 Dock ID，不是目录路径；省略或 `null` 表示未配置。
 
-仅从 task 入口的卡片或列表选择 Task 发起 Agent 时，弹窗初始化会预选已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
+从 task 入口的卡片或列表发起 Agent，或在 [Trigger](#新增和编辑规则) 中选择 Task 型 Bot 时，会预填已登记的默认 Dock。未配置或 ID 不在当前登记列表中时，静默保持未选择，不清除 Task 中的配置。编辑 Task 的其他字段也会保留失效 ID，只有用户显式更换或清空才修改它。
 
-默认值只应用一次。弹窗打开后可更换或清空 Dock，切换 Task 不再次覆盖选择。dock 入口、chief、Retro、会话恢复与 workflow 不使用该默认值，后端不会据此补全发起请求的 Dock。
+在手动发起弹窗中，默认值只应用一次。打开后可更换或清空 Dock，切换 Task 不再次覆盖选择。Trigger 执行时只用规则保存的 Dock，不读取 Task 默认 Dock。dock 入口、chief、Retro、会话恢复与 workflow 不使用该默认值，后端不会据此补全发起请求的 Dock。
 
 ### Task 单 Suite 选择与删除影响
 
@@ -720,7 +773,7 @@ Dock 行与 Task 行的“发起 Agent”打开同一个弹窗，Dock 与 Task �
 
 排查发起耗时可在后端标准错误中按 `launchId` 查找 `event` 为 `agent_launch` 的 JSON 行。`ms` 中的各项是从本次发起开始算起的毫秒数，不能相加。`prepare`、`hostLaunch`、`nativeIdentity`、`registration`、`admission` 和 `inputReady` 分别记录准备完成、宿主返回、原生身份确认、登记、接入确认和输入就绪。`submissionStart` 到 `submission` 是提交耗时，`total` 是本次发起总耗时，不含模型作答。未观察到或跳过的事件为 `null`。可按 Harness、Suite、发起模式和结果分别比较。
 
-发起结果中的 `harnessStartOutcome` 只表示 Harness 进程的启动结果。Agent 接入和初始指示投递分别显示。Trigger 详情会显示本次服务运行期间，该规则最近一次执行结束时的 Pi 或 OMP 发起结果。重新打开 trigger 入口可更新结果，不会再次触发。Resume 在所选历史记录旁显示启动和接入情况，不重发初始指示。
+发起结果中的 `harnessStartOutcome` 只表示 Harness 进程的启动结果。Agent 接入和初始指示投递分别显示。Trigger 的发起情况见[查看执行结果](#查看执行结果)。Resume 在所选历史记录旁显示启动和接入情况，不重发初始指示。
 
 丢失启动回执时，若已独立确认受管接入，仍可照常投递，不会重新启动。原本支持的定位或关闭因此不可用时，当前会话会提示受影响的操作；宿主本身不提供这些操作不算故障。
 
@@ -843,7 +896,7 @@ connect-argo 在登记时读取原生名称，之后每 10 秒随心跳检查变
 
 未设置该项时，Herdr App 和 TUI 使用当前实现的 `config.workspace_name` 查找已登记的 Dock。例如，配置为 `bot-playground` 时先查同名 ID，未登记才查 `default/bot-playground`。配置名含 `/` 时只查完整 ID。后端使用该 Dock 在恢复时绑定的本机目录，不读取 Space 或 Workspace 的目录。找不到绑定或绑定目录不可用时，不启动 agent。
 
-恢复时重新按本次工作目录选择展示位置，不找回历史 Workspace、Space、Tab 或 Pane。升级时服务自动从 Trigger 动作的发起快照中移除展示位置，保留 Dock、输入、Suite、分组和备忘等业务信息；部署默认容器配置不变。替换文件失败时，解除文件占用并重启即可重新迁移。
+恢复时重新按本次工作目录选择展示位置，不找回历史 Workspace、Space、Tab 或 Pane。
 
 恢复成功前须核实实际工作目录与选定目录一致，并核实原生身份。Pi 必须精确匹配；OMP 还可打开同目录下通过 `continuationOf` 无歧义追溯至所选记录的续接副本（含两端最多 64 个身份，不允许循环）。普通 fork 不适用。续接时按实际身份和文件登记，获得新凭据，保留原 Agent 及所选记录，不合并其他分组。页面显示目录降级原因和实际目录。Resume 不执行代码 checkout，不用临时目录改写原始工作目录或 Dock 归属，也不直接改写原生聊天文件。
 

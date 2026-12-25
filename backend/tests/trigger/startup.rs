@@ -15,6 +15,13 @@ pub(super) struct Backend {
 }
 
 impl Backend {
+    pub(super) async fn save(&self, definition: &Value, index: Option<usize>) -> HttpResponse {
+        let current = ok(get_over_tcp(self.addr, "/api/triggers").await);
+        let mut body = json!({"revision":current["revision"],"definition":definition});
+        if let Some(index) = index { body["index"] = json!(index); }
+        post_json_over_tcp(self.addr, "/api/triggers/save", &body.to_string()).await
+    }
+
     #[cfg(windows)]
     pub(super) fn stop(&mut self) -> std::process::ExitStatus {
         self.child.kill().expect("request exit of owned backend");
@@ -105,7 +112,7 @@ metadata_file = '{}'
         backend
     }
 
-    pub(super) async fn configure_bots(&self, worker_options: Value) -> (Value, Value) {
+    pub(super) async fn configure_bots(&self, worker_options: Value) -> (TaskBot, TaskBot) {
         let backend = self.start().await;
         for name in ["selected", "task-default", "disabled"] {
             ok(post_json_over_tcp(backend.addr, "/api/docks", &json!({"id":name,"path":self.path().join(name)}).to_string()).await);
@@ -127,7 +134,12 @@ metadata_file = '{}'
             fs::write(bots.join(format!("{bot}.json")), json!({
                 "id":bot,"name":bot,"when":"","description":"","input_rule":"","output_rule":"","task_id":task["id"]
             }).to_string()).unwrap();
-            tasks.push(task["id"].clone());
+            tasks.push(TaskBot {
+                bot_id: bot,
+                task_id: task["id"].clone(),
+                launch: json!({"harness":harness,"model":input["model"],"thinking":input["thinking"],
+                    "suite":input["suite"],"skill":input["skill"],"prompt":input["prompt"],"sendInitialMessage":true}),
+            });
         }
         (tasks.remove(0), tasks.remove(0))
     }
@@ -146,26 +158,36 @@ pub(super) fn ok(response: HttpResponse) -> Value {
     serde_json::from_str(&response.body).unwrap()
 }
 
-fn rule(id: &str, enabled: bool, bot: &str, dock: &str, input: &str) -> Value {
-    json!({"id":id,"enabled":enabled,"condition":{"type":"startup"},
-        "action":{"type":"call_bot","bot_id":bot,"dock_id":dock,"input":input,"file_inputs":[]}})
+pub(super) struct TaskBot {
+    bot_id: &'static str,
+    pub(super) task_id: Value,
+    launch: Value,
+}
+
+impl TaskBot {
+    pub(super) fn rule(&self, id: &str, enabled: bool, dock: &str, input: &str) -> Value {
+        json!({"id":id,"enabled":enabled,"condition":{"type":"startup"},
+            "action":{"type":"call_bot","bot_id":self.bot_id,"snapshot":{
+                "type":"task","task_id":self.task_id,"launch":self.launch,
+                "dock_id":dock,"input":input,"file_inputs":[]}}})
+    }
 }
 
 // P1/P2/P4/P5/P11/P12/P19. A launch from page activity or before initialization,
-// rereading definitions without restart, an ignored Bot binding, or falling
+// rereading definitions without restart, an ignored snapshot, or falling
 // back to the Task's dock would change the external launch/submission records.
 #[tokio::test]
 async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     let fixture = Fixture::new();
-    let (first_task, next_task) = fixture.configure_bots(json!({})).await;
-    let disabled = rule("disabled-control", false, "other-worker", "disabled", "MUST NOT SEND");
+    let (first, next) = fixture.configure_bots(json!({})).await;
+    let disabled = next.rule("disabled-control", false, "disabled", "MUST NOT SEND");
     fixture.definitions(json!([disabled]));
     let disabled_run = fixture.start().await;
     assert_eq!(ok(get_over_tcp(disabled_run.addr, "/api/agents/history").await)["total"], 0);
     assert!(!wait_until(Duration::from_millis(350), || !fixture.host.calls().is_empty()).await);
     drop(disabled_run);
 
-    fixture.definitions(json!([rule("boot-work", true, "worker", "selected", FIRST), disabled]));
+    fixture.definitions(json!([first.rule("boot-work", true, "selected", FIRST), disabled]));
     let before = fs::read(fixture.path().join("meta-data/triggers.json")).unwrap();
     let bad_migration = fixture.path().join(".data/.definition-layout-v1-bots");
     fs::remove_file(&bad_migration).unwrap();
@@ -188,7 +210,7 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     let backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await, "{:?}", fixture.host.calls());
     assert_eq!(fs::read(fixture.path().join("meta-data/triggers.json")).unwrap(), before);
-    fixture.definitions(json!([rule("boot-work", true, "other-worker", "selected", NEXT), disabled]));
+    fixture.definitions(json!([next.rule("boot-work", true, "selected", NEXT), disabled]));
     for _ in 0..3 {
         let page = get_over_tcp(backend.addr, "/").await;
         assert_eq!(page.status, 200);
@@ -196,17 +218,18 @@ async fn startup_uses_one_snapshot_per_backend_run_without_a_browser() {
     }
     // A quiet observation window across real repeated page requests.
     assert!(!wait_until(Duration::from_millis(350), || fixture.host.tabs().len() != 1).await);
-    let first = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
-    assert_eq!(first["total"], 1);
-    assert_eq!(first["sessions"][0]["records"][0]["sourceTaskId"], first_task);
+    let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
+    assert_eq!(history["total"], 1);
+    assert_eq!(history["sessions"][0]["records"][0]["sourceTaskId"], first.task_id);
+    let first_agent = &history["sessions"][0]["agentId"];
     drop(backend);
 
     let backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 2).await, "{:?}", fixture.host.calls());
     let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
     assert_eq!(history["total"], 2);
-    let next = history["sessions"].as_array().unwrap().iter().find(|row| row["records"][0]["sourceTaskId"] == next_task).unwrap();
-    assert_ne!(next["agentId"], first["sessions"][0]["agentId"]);
+    let next = history["sessions"].as_array().unwrap().iter().find(|row| row["records"][0]["sourceTaskId"] == next.task_id).unwrap();
+    assert_ne!(&next["agentId"], first_agent);
     assert_eq!(next["records"][0]["harness"], "pi");
     assert_eq!(next["records"][0]["cwd"], json!(fixture.path().join("selected")));
     let tabs = fixture.host.tabs();
@@ -233,7 +256,7 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     }));
     let extension = package.join("startup-owned.ts");
     fs::write(&extension, "// owned environment fixture").unwrap();
-    let (source_task, _) = fixture.configure_bots(json!({
+    let (worker_bot, _) = fixture.configure_bots(json!({
         "suite":"startup-omp","model":"gpt-6.1-sol","thinking":"high","skill":"teach"
     })).await;
     let worker = meta.join("bots/worker.json");
@@ -242,8 +265,8 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     fs::write(worker, bot.to_string()).unwrap();
     let file = fixture.path().join("task-default").join("brief.txt");
     fs::write(&file, b"independent material bytes\r\n").unwrap();
-    let mut configured = rule("boot-material", true, "worker", "selected", FIRST);
-    configured["action"]["file_inputs"] = json!([{"id":"brief","dock_id":"task-default","path":"brief.txt"}]);
+    let mut configured = worker_bot.rule("boot-material", true, "selected", FIRST);
+    configured["action"]["snapshot"]["file_inputs"] = json!([{"id":"brief","dock_id":"task-default","path":"brief.txt"}]);
     fixture.definitions(json!([configured]));
     let backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || fixture.submitted().len() == 1).await, "{}\n{:?}",
@@ -270,7 +293,7 @@ async fn startup_preserves_named_files_input_and_task_environment() {
     let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
     assert_eq!(history["total"], 1);
     let native = &history["sessions"][0]["records"][0];
-    assert_eq!(native["sourceTaskId"], source_task);
+    assert_eq!(native["sourceTaskId"], worker_bot.task_id);
     assert_eq!(native["launchOptions"]["dockId"], "selected");
     assert_eq!(native["launchOptions"]["suite"], "startup-omp");
     assert_eq!(native["launchOptions"]["input"], FIRST);
@@ -281,9 +304,9 @@ async fn startup_preserves_named_files_input_and_task_environment() {
 #[tokio::test]
 async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects() {
     let fixture = Fixture::new();
-    let (task, _) = fixture.configure_bots(json!({})).await;
-    let positive = rule("valid-control", true, "worker", "selected", "ONLY THIS INPUT");
-    let invalid = |id| rule(id, true, "worker", "disabled", "MUST NOT SEND");
+    let (worker, _) = fixture.configure_bots(json!({})).await;
+    let positive = worker.rule("valid-control", true, "selected", "ONLY THIS INPUT");
+    let invalid = |id| worker.rule(id, true, "disabled", "MUST NOT SEND");
     let mut empty_legacy = invalid("empty-legacy");
     empty_legacy["fallbacks"] = json!([]);
     let mut populated_legacy = invalid("populated-legacy");
@@ -291,16 +314,20 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
         "on":{"domain":"agent","error":"HarnessStartRejected"},"action":positive["action"]
     }]);
     let mut no_input = invalid("no-input");
-    no_input["action"].as_object_mut().unwrap().remove("input");
+    no_input["action"]["snapshot"].as_object_mut().unwrap().remove("input");
     let mut no_dock = invalid("no-dock");
-    no_dock["action"].as_object_mut().unwrap().remove("dock_id");
-    let unknown_dock = rule("unknown-dock", true, "worker", "not-registered", "MUST NOT SEND");
+    no_dock["action"]["snapshot"].as_object_mut().unwrap().remove("dock_id");
+    let mut missing_snapshot = invalid("missing-snapshot");
+    missing_snapshot["action"].as_object_mut().unwrap().remove("snapshot");
+    let mut missing_bot = invalid("missing-bot");
+    missing_bot["action"]["bot_id"] = json!("absent");
+    let unknown_dock = worker.rule("unknown-dock", true, "not-registered", "MUST NOT SEND");
     let mut outside = invalid("outside-file");
     fs::write(fixture.path().join("selected/brief.txt"), "real file outside the requested dock").unwrap();
-    outside["action"]["file_inputs"] = json!([{"id":"brief","dock_id":"disabled","path":"../selected/brief.txt"}]);
+    outside["action"]["snapshot"]["file_inputs"] = json!([{"id":"brief","dock_id":"disabled","path":"../selected/brief.txt"}]);
     let mut bypasses = Vec::new();
     for (id, field, target) in [
-        ("direct-task", "task_id", task),
+        ("direct-task", "task_id", worker.task_id.clone()),
         ("direct-map", "map_file", json!("map.json")),
         ("direct-script", "script", json!("worker.ts")),
     ] {
@@ -312,7 +339,7 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     }
     let mut rules = vec![positive, no_input, no_dock, unknown_dock, outside, invalid("duplicate"), invalid("duplicate")];
     rules.extend(bypasses);
-    rules.extend([empty_legacy, populated_legacy]);
+    rules.extend([empty_legacy, populated_legacy, missing_snapshot, missing_bot]);
     fixture.definitions(json!(rules));
     let path = fixture.path().join("meta-data/triggers.json");
     let before = fs::read(&path).unwrap();
@@ -321,7 +348,7 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
     assert!(wait_until(DEADLINE, || {
         let diagnostic = log();
         diagnostic.contains("outcome=agent-launch-confirmed") && diagnostic.contains("rule=unknown-dock condition=startup ")
-            && diagnostic.contains("rule=no-dock condition=startup ")
+            && diagnostic.contains("rule=missing-bot condition=startup ")
     }).await, "{}", log());
     let diagnostics = log();
     assert_eq!(fs::read(path).unwrap(), before);
@@ -329,7 +356,9 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
         ("empty-legacy", "definition-invalid"),
         ("populated-legacy", "definition-invalid"),
         ("no-input", "definition-invalid"),
-        ("no-dock", "outcome=dock-id-required"),
+        ("no-dock", "definition-invalid"),
+        ("missing-snapshot", "definition-invalid"),
+        ("missing-bot", "outcome=bot-not-found"),
         ("direct-task", "definition-invalid"),
         ("direct-map", "definition-invalid"),
         ("direct-script", "definition-invalid"),
@@ -352,54 +381,48 @@ async fn startup_rejects_partial_rules_and_unsafe_bindings_without_host_effects(
 }
 
 #[tokio::test]
-async fn absent_chief_rejects_the_message_without_launching_an_agent() {
+async fn startup_rejects_chief_messages_before_dispatch() {
     let fixture = Fixture::new();
     fixture.definitions(json!([{
-        "id":"missing-chief", "enabled":true, "condition":{"type":"startup"},
-        "action":{"type":"send_message","target":{"type":"current_chief"},"input":"MUST NOT SEND"},
+        "id":"startup-message", "enabled":true, "condition":{"type":"startup"},
+        "action":{"type":"send_message","input":"MUST NOT SEND"},
     }]));
     let backend = fixture.start().await;
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
-    assert!(wait_until(DEADLINE, || log().contains("outcome=chief-absent")).await, "{}", log());
+    let list = ok(get_over_tcp(backend.addr, "/api/triggers").await);
+    assert_eq!(list["items"][0]["error"], "startup-message-not-allowed");
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/chief").await).get("current"), Some(&Value::Null));
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/agents/history").await)["total"], 0);
     assert!(fixture.host.calls().is_empty());
     let diagnostics = log();
-    assert!(diagnostics.contains(r#"rule=missing-chief condition=startup recipient="current_chief" outcome=chief-absent"#), "{diagnostics}");
+    assert!(diagnostics.contains("rule=startup-message "), "{diagnostics}");
+    assert!(!diagnostics.contains("outcome=chief-absent"));
     assert!(!diagnostics.contains("MUST NOT SEND"));
 }
 
 #[tokio::test]
-async fn ah19_migrates_task_placement_before_dispatch() {
+async fn ah19_rejects_retired_placement_and_launches_the_saved_task_after_bot_rebinding() {
     let fixture = Fixture::new();
-    fixture.configure_bots(json!({})).await;
-    let mut main = rule("first", false, "worker", "selected", "do not send");
-    main["action"]["task_launch"] = json!({"harness":"omp","model":"default","thinking":"default","skill":null,
-        "suite":null,"prompt":"fixed","sendInitialMessage":false});
+    let (worker, other) = fixture.configure_bots(json!({})).await;
+    let mut retired = worker.rule("first", true, "selected", "do not send");
+    retired["action"]["snapshot"]["launch"]["workspaceTarget"] = json!("default");
     let file = fixture.path().join("disabled").join("brief.txt");
     fs::write(&file, b"named material\r\n").unwrap();
-    let mut second = rule("second", true, "other-worker", "disabled", "  literal ${input}\r\n\t  ");
-    second["action"]["file_inputs"] = json!([{"id":"brief","dock_id":"disabled","path":"brief.txt"}]);
-    second["action"]["task_launch"] = json!({"harness":"pi","model":"default","thinking":"default","skill":null,
-        "suite":null,"prompt":"Saved Pi prompt"});
-    let expected = json!([main, second]);
-    let mut old = expected.clone();
-    old[0]["action"]["task_launch"]["workspaceTarget"] = json!("default");
-    old[1]["action"]["task_launch"]["workspaceTarget"] = json!("current");
-    fixture.definitions(old);
+    let mut second = other.rule("second", true, "disabled", "  literal ${input}\r\n\t  ");
+    second["action"]["snapshot"]["file_inputs"] = json!([{"id":"brief","dock_id":"disabled","path":"brief.txt"}]);
+    second["action"]["snapshot"]["launch"]["prompt"] = json!("Saved Pi prompt");
+    fixture.definitions(json!([retired, second]));
+    let bot = fixture.path().join("meta-data/bots/other-worker.json");
+    let mut rebound: Value = serde_json::from_slice(&fs::read(&bot).unwrap()).unwrap();
+    rebound["task_id"] = worker.task_id;
+    fs::write(bot, rebound.to_string()).unwrap();
     let path = fixture.path().join("meta-data/triggers.json");
     let bytes = fs::read(&path).unwrap();
-    let blocked = crate::common::FileWriteBlock::new(&path);
-    let backend = fixture.start().await;
-    assert_eq!(get_over_tcp(backend.addr, "/api/triggers").await.status, 200);
-    assert_eq!(fs::read(&path).unwrap(), bytes);
-    drop(backend);
-    drop(blocked);
     let backend = fixture.start_with_behavior(json!({"consume_named_files":true})).await;
     let rules = ok(get_over_tcp(backend.addr, "/api/triggers").await);
-    let migrated = fs::read(&path).unwrap();
-    assert_eq!(serde_json::from_slice::<Value>(&migrated).unwrap(), expected);
-    for i in 0..2 { assert_eq!(rules["items"][i]["definition"], expected[i]); }
+    assert_eq!(rules["items"][0]["error"], "definition-invalid");
+    assert_eq!(rules["items"][1]["definition"], second);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
     let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();
     assert!(wait_until(DEADLINE, || log().contains("outcome=agent-launch-confirmed")).await, "{}", log());
     let started = read_json_lines(&fixture.host.path().join("started.jsonl"));
@@ -411,10 +434,8 @@ async fn ah19_migrates_task_placement_before_dispatch() {
         "Saved Pi prompt\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  literal ${{input}}\r\n\t  ", file.display())})]);
     assert_eq!(read_json_lines(&fixture.host.path().join("consumed.jsonl")),
         [json!({"target":started[0]["name"],"files":{"brief":"named material\r\n"}})]);
-    drop(backend);
-    let _restarted = fixture.start().await;
-    assert_eq!(get_over_tcp(_restarted.addr, "/api/triggers").await.status, 200);
-    assert_eq!(fs::read(&path).unwrap(), migrated);
+    let history = ok(get_over_tcp(backend.addr, "/api/agents/history").await);
+    assert_eq!(history["sessions"][0]["records"][0]["sourceTaskId"], other.task_id);
 }
 
 #[tokio::test]
@@ -428,8 +449,8 @@ async fn uncertain_or_started_agent_reports_one_failed_launch_without_retry() {
         (json!({"prompt_fault":"disconnect"}), "started", "unknown", 1),
     ] {
         let fixture = Fixture::new();
-        fixture.configure_bots(json!({})).await;
-        fixture.definitions(json!([rule("uncertain", true, "worker", "selected", FIRST)]));
+        let (worker, _) = fixture.configure_bots(json!({})).await;
+        fixture.definitions(json!([worker.rule("uncertain", true, "selected", FIRST)]));
         let backend = fixture.start_with_behavior(behavior.clone()).await;
         let started = || read_json_lines(&fixture.host.path().join("started.jsonl"));
         if behavior["manual_launch_events"] == true {
@@ -453,10 +474,6 @@ async fn uncertain_or_started_agent_reports_one_failed_launch_without_retry() {
         assert_eq!(view["stage"], "failed", "{behavior}");
         assert_eq!(view["harnessStartOutcome"], launch, "{behavior}");
         assert_eq!(view["inputOutcome"], input, "{behavior}");
-        // AH21 S2: a Trigger user has only the rule ID, not a private log.
-        // Its public result must expose the very same launch, including uncertain effects.
-        let triggers = ok(get_over_tcp(backend.addr, "/api/triggers").await);
-        assert_eq!(triggers["items"][0]["latestAgentLaunches"], json!([view]));
         if behavior["agent_start_fault"] == "refusal-text" || behavior["timeout_agent_start"] == true {
             assert_eq!(view["failure"]["code"], "herdr-unavailable");
             assert!(view["failure"]["message"].as_str().unwrap().contains("回执不确定"));
@@ -484,9 +501,9 @@ async fn uncertain_or_started_agent_reports_one_failed_launch_without_retry() {
 #[tokio::test]
 async fn startup_diagnostics_distinguish_agent_refusal_from_started_input_failure() {
     let fixture = Fixture::new();
-    fixture.configure_bots(json!({})).await;
+    let (worker, _) = fixture.configure_bots(json!({})).await;
     const PRIVATE_INPUT: &str = "private-input-must-not-appear-in-the-trigger-log";
-    fixture.definitions(json!([rule("action-failure", true, "worker", "selected", PRIVATE_INPUT)]));
+    fixture.definitions(json!([worker.rule("action-failure", true, "selected", PRIVATE_INPUT)]));
     for (flag, effect, started) in [("fail_agent_start", "NotStarted", 0), ("fail_prompt", "Started", 1)] {
         let backend = fixture.start_with_behavior(json!({(flag):true})).await;
         let log = || fs::read_to_string(fixture.path().join("backend.stderr")).unwrap();

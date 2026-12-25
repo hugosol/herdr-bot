@@ -75,7 +75,7 @@ async fn processes(dock: &Path) -> (Process, Process, u32) {
 fn deploy(fixture: &Fixture, input: &str) {
     bind(fixture, "gated", "gated.ts");
     source(fixture, "gated.ts", SCRIPT);
-    fixture.definitions(json!([rule("owned", action("gated", "selected", input, json!([])))]));
+    fixture.definitions(json!([rule("owned", action("gated", "gated.ts", "selected", input, json!([])))]));
 }
 
 // P27/P36: the startup diagnostic must arrive while the actual script cannot

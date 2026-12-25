@@ -24,11 +24,14 @@ pub(super) fn map_error(message: impl Into<String>) -> DirectoryError {
     DirectoryError { code: "map-read-failed", message: message.into() }
 }
 
+// A Map is a direct JSON filename, never a path or Windows stream.
+pub(crate) fn valid_map_file(name: &str) -> bool {
+    !name.contains(['/', '\\', ':', '\0'])
+        && Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+}
+
 pub(super) fn map_file_path(access: &FileAccess, directory: &Path, name: &str) -> Result<PathBuf, DirectoryError> {
-    // A filename is not a path. Reject both platform separators, Windows streams
-    // and links, using the same ancestor boundary as the directory listing.
-    if name.is_empty() || name.contains(['/', '\\', ':']) ||
-        !Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+    if !valid_map_file(name) {
         return Err(map_error("Map 读取只接受目录内的 JSON 文件名。"));
     }
     let file = prepare_directory(access, directory)?.join(name);

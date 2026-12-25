@@ -84,43 +84,53 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
         input_message: 'Do not dispatch until requested.', blocked_by: [], inputs: { source: 'document', focus: 'context' } } },
     }))
     const files = [{ id: 'brief', dock_id: 'native-trigger', path: 'brief.txt' }]
-    const chiefAction = { type: 'call_bot', bot_id: 'trigger-chief', dock_id: 'native-trigger', input: 'CHIEF-TRIGGER-INPUT', file_inputs: files,
-      task_launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'CHIEF-FIXED-INSTRUCTIONS' } }
+    const chiefAction = { type: 'call_bot', bot_id: 'trigger-chief', snapshot: {
+      type: 'task', task_id: chiefTask, dock_id: 'native-trigger', input: 'CHIEF-TRIGGER-INPUT', file_inputs: files,
+      launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'CHIEF-FIXED-INSTRUCTIONS' },
+    } }
     const triggerFile = path.join(directory, 'meta-data', 'triggers.json')
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     const triggers = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await triggers.getByRole('button', { name: '新增 Trigger', exact: true }).click()
     await triggers.getByLabel('启用规则').check()
-    await triggers.getByRole('button', { name: '编辑发起配置' }).click()
-    const dialog = page.getByRole('dialog', { name: '发起配置' })
-    await dialog.getByLabel('发起类型').selectOption('task')
-    const target = dialog.getByLabel('Bot', { exact: true })
+    await triggers.getByRole('button', { name: 'Task', exact: true }).click()
+    const target = triggers.getByLabel('Bot', { exact: true })
+    const advanced = triggers.locator('summary').filter({ hasText: '高级配置' })
+    const prompt = triggers.getByLabel('Task 固定指示')
     await target.selectOption('trigger-chief')
-    await expect(dialog.getByLabel('Task prompt')).toHaveValue('CHIEF-TASK-DEFAULT')
+    await advanced.click()
+    await expect(prompt).toHaveValue('CHIEF-TASK-DEFAULT')
+    page.once('dialog', dialog => dialog.accept())
     await target.selectOption('trigger-agent')
-    await dialog.getByLabel('Dock', { exact: true }).selectOption('native-trigger')
-    await dialog.getByLabel('Task prompt').fill('AGENT-SAVED-PROMPT')
-    await dialog.getByLabel('初始 input（可为空）').fill('AGENT-UNSENT-INPUT')
-    await dialog.getByRole('checkbox', { name: '发送初始指示', exact: true }).uncheck()
-    await expect(dialog.getByLabel('Task prompt')).toHaveCount(0)
-    await expect(dialog.getByLabel('初始 input（可为空）')).toHaveCount(0)
-    await dialog.getByRole('button', { name: '确认发起配置' }).click()
-    await expect(dialog).toBeHidden()
+    if (!await prompt.isVisible()) await advanced.click()
+    await expect(prompt).toHaveValue('AGENT-FIXED-INSTRUCTIONS')
+    await triggers.getByLabel('Dock', { exact: true }).selectOption('native-trigger')
+    await prompt.fill('AGENT-SAVED-PROMPT')
+    await triggers.getByLabel('初始输入').fill('AGENT-UNSENT-INPUT')
+    await triggers.getByRole('button', { name: '仅启动', exact: true }).click()
+    await expect(prompt).toBeHidden()
+    await expect(triggers.getByLabel('初始输入')).toBeHidden()
     await triggers.getByRole('button', { name: '保存规则' }).click()
     await expect(triggers.getByText('规则已保存并生效。')).toBeVisible()
-    await expect(triggers.getByText('仅启动', { exact: true })).toBeVisible()
+    await expect(triggers.getByText('仅启动，不发送初始指示', { exact: true })).toBeVisible()
     const saved = JSON.parse(fs.readFileSync(triggerFile, 'utf8'))
     expect(saved).toEqual([{ id: expect.any(String), enabled: true, condition: { type: 'startup' }, action: {
-      type: 'call_bot', bot_id: 'trigger-agent', dock_id: 'native-trigger', input: 'AGENT-UNSENT-INPUT', file_inputs: [],
-      task_launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'AGENT-SAVED-PROMPT', sendInitialMessage: false },
+      type: 'call_bot', bot_id: 'trigger-agent', snapshot: {
+        type: 'task', task_id: agentTask, dock_id: 'native-trigger', input: 'AGENT-UNSENT-INPUT', file_inputs: [],
+        launch: { harness: 'pi-durable', model: 'native-model', thinking: 'off', prompt: 'AGENT-SAVED-PROMPT', sendInitialMessage: false },
+      },
     } }])
     await page.goto('about:blank')
+    // A subsequent Bot rebind must not send the frozen Agent launch to the new worker.
+    bot('trigger-agent', { task_id: workerTask })
     fs.writeFileSync(triggerFile, JSON.stringify([
       ...saved,
       { id: 'native-chief', enabled: true, condition: { type: 'startup' }, action: chiefAction },
       { id: 'native-manager', enabled: true, condition: { type: 'startup' }, action: {
-        type: 'call_bot', bot_id: 'trigger-map', manager_task_id: managerTask, dock_id: 'native-trigger',
-        input: 'MAP-TRIGGER-INPUT', file_inputs: files, parameters: { notes: ' 中文\n原文 ' },
+        type: 'call_bot', bot_id: 'trigger-map', snapshot: {
+          type: 'map', map_file: 'trigger-native.json', manager_task_id: managerTask, dock_id: 'native-trigger',
+          input: 'MAP-TRIGGER-INPUT', file_inputs: files, parameters: { notes: ' 中文\n原文 ' },
+        },
       } },
     ]))
     await server.restart()
@@ -158,7 +168,6 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       return transcript.messages.filter((message: { role: string }) => message.role === 'user').map((message: { text: string }) => message.text) as string[]
     }
     const message = '  CURRENT-CHIEF-TRIGGER\r\n\tkeep whitespace  '
-    const fixed = 'EXPLICIT-CHIEF-TRIGGER'
     async function currentChief() {
       const response = await page.request.get(server.baseURL + '/api/chief')
       expect(response.ok(), await response.text()).toBe(true)
@@ -169,20 +178,17 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
     const at = new Date(Date.now() + 1500).toISOString()
     fs.writeFileSync(triggerFile, JSON.stringify([
       { id: 'message-current', enabled: true, condition: { type: 'once', at }, action: {
-        type: 'send_message', target: { type: 'current_chief' }, input: message,
-      } },
-      { id: 'message-fixed', enabled: true, condition: { type: 'once', at }, action: {
-        type: 'send_message', target: { type: 'agent', agent_id: chief.agentId }, input: fixed,
+        type: 'send_message', input: message,
       } },
       { id: 'chief-occupied', enabled: true, condition: { type: 'once', at }, action: {
-        ...chiefAction, input: 'MUST-NOT-START-ANOTHER-CHIEF',
+        ...chiefAction, snapshot: { ...chiefAction.snapshot, input: 'MUST-NOT-START-ANOTHER-CHIEF' },
       } },
     ]))
     const reloaded = await page.request.post(server.baseURL + '/api/triggers/reload', { data: {} })
     expect(reloaded.ok(), await reloaded.text()).toBe(true)
     await expect.poll(() => server.diagnostics()).toMatch(/rule=chief-occupied .*launch_effect=NotStarted .*reason=chief-already-exists/)
     await expect.poll(async () => (await messages(chief)).sort()).toEqual([
-      `CHIEF-FIXED-INSTRUCTIONS\n\n[Named file inputs]\nbrief: ${brief}\n[/Named file inputs]\n\nCHIEF-TRIGGER-INPUT`, message, fixed,
+      `CHIEF-FIXED-INSTRUCTIONS\n\n[Named file inputs]\nbrief: ${brief}\n[/Named file inputs]\n\nCHIEF-TRIGGER-INPUT`, message,
     ].sort())
     expect(await currentChief()).toMatchObject({ claimId: claim.claimId, target: { agentId: chief.agentId } })
     expect(await messages(silent)).toEqual([])
@@ -195,15 +201,18 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       await page.getByRole('tab', { name, exact: true }).click()
       const panel = page.getByRole('tabpanel', { name, exact: true })
       const body = panel.getByRole('list', { name: '对话正文', exact: true })
-      await expect(body).toContainText(name === chief.name ? fixed : 'MAP-TRIGGER-INPUT')
+      await expect(body).toContainText(name === chief.name ? 'CURRENT-CHIEF-TRIGGER' : 'MAP-TRIGGER-INPUT')
       await expect(body).toContainText('TRIGGER-NATIVE-RECEIVED')
       await expect(panel.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
     }
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
     await expect(triggers.getByRole('switch', { name: 'chief-occupied', exact: true })).toBeChecked()
     await triggers.getByRole('button', { name: 'chief-occupied', exact: true }).click()
-    await expect(triggers.getByRole('region', { name: '动作', exact: true })).toContainText('调用 Bot')
-    await expect(triggers.getByLabel('初始输入')).toHaveText('MUST-NOT-START-ANOTHER-CHIEF')
+    await expect(triggers.getByRole('switch', { name: '停用规则' })).toBeChecked()
+    await expect(triggers).toContainText('调用 Bot')
+    await expect(triggers.getByText('MUST-NOT-START-ANOTHER-CHIEF', { exact: true })).toBeVisible()
+    await triggers.getByText('详细发起配置', { exact: true }).click()
+    await expect(triggers.getByText('CHIEF-FIXED-INSTRUCTIONS', { exact: true })).toBeVisible()
     await expect(triggers.getByRole('heading', { name: '有序降级' })).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('native-trigger-chief-occupied.png'), fullPage: true })
   } finally {

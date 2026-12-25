@@ -26,8 +26,9 @@ fn source(fixture: &Fixture, script: &str, source: &str) {
     fs::write(fixture.path().join(format!("meta-data/scripts/{script}")), source).unwrap();
 }
 
-fn action(bot: &str, dock: &str, input: &str, files: Value) -> Value {
-    json!({"type":"call_bot","bot_id":bot,"dock_id":dock,"input":input,"file_inputs":files})
+fn action(bot: &str, script: &str, dock: &str, input: &str, files: Value) -> Value {
+    json!({"type":"call_bot","bot_id":bot,"snapshot":{
+        "type":"script","script":script,"dock_id":dock,"input":input,"file_inputs":files}})
 }
 
 fn rule(id: &str, action: Value) -> Value {
@@ -48,13 +49,13 @@ async fn invalid_optional_proxy_rejects_script_before_any_direct_connection() {
     source(&fixture, "probe.ts", "export default () => ({status:'success'})");
     let path = fixture.path().join("pi-argonauts.toml");
     let main = fs::read_to_string(&path).unwrap();
-    let request = json!({"action":action("probe", "selected", "probe", json!([]))}).to_string();
+    let request = rule("proxy", action("probe", "probe.ts", "selected", "probe", json!([])));
     for proxy in ["http://user:private@127.0.0.1:8080", "${features.missing}", "/*unset*/"] {
         fs::write(&path, format!("core.server.proxy = '{proxy}'\n{main}")).unwrap();
         let backend = fixture.start().await;
-        let response = post_json_over_tcp(backend.addr, "/api/triggers/validate-action", &request).await;
+        let response = backend.save(&request, None).await;
         if proxy == "/*unset*/" {
-            assert_eq!(ok(response), json!({"valid":true}));
+            assert_eq!(ok(response)["items"][0]["definition"], request);
         } else {
             assert_eq!(response.status, 400, "{}", response.body);
             assert!(response.body.contains("core.server.proxy") && !response.body.contains("private"));
@@ -67,13 +68,17 @@ async fn live_edit_script_validation_reads_bound_source_without_running_it() {
     let fixture = fixture().await;
     bind(&fixture, "probe", "probe.ts");
     let backend = fixture.start().await;
-    let url = "/api/triggers/validate-action";
-    let body = json!({"action":action("probe", "selected", "NOT EXECUTED", json!([]))}).to_string();
-    let response = post_json_over_tcp(backend.addr, url, &body).await;
+    source(&fixture, "probe.js", "export default () => ({status:'success'})");
+    let wrong_extension = rule("probe", action("probe", "probe.js", "selected", "NOT EXECUTED", json!([])));
+    let response = backend.save(&wrong_extension, None).await;
+    assert_eq!(response.status, 400, "{}", response.body);
+    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "script-binding-rejected");
+    let candidate = rule("probe", action("probe", "probe.ts", "selected", "NOT EXECUTED", json!([])));
+    let response = backend.save(&candidate, None).await;
     assert_eq!(response.status, 400, "{}", response.body);
     assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap()["code"], "script-binding-rejected");
     source(&fixture, "probe.ts", "export default async () => { await Bun.write('script-effect.txt', 'executed'); return {status:'success'}; }");
-    assert_eq!(ok(post_json_over_tcp(backend.addr, url, &body).await), json!({"valid":true}));
+    assert_eq!(ok(backend.save(&candidate, None).await)["items"][0]["definition"], candidate);
     let dock = fixture.path().join("selected");
     assert!(!wait_until(std::time::Duration::from_millis(350), || dock.join(".trigger").exists() || dock.join("script-effect.txt").exists()).await);
 }
@@ -81,11 +86,11 @@ async fn live_edit_script_validation_reads_bound_source_without_running_it() {
 // P11/P14/P19: a fake Agent, wrong cwd, or omitted/normalized input cannot
 // reproduce these bytes written by the user-bound script into its actual cwd.
 #[tokio::test]
-async fn startup_runs_the_bound_typescript_with_its_own_input_and_no_agent_or_run() {
+async fn startup_runs_the_saved_script_with_live_source_after_bot_rebinding() {
     let fixture = fixture().await;
     bind(&fixture, "export", "write-report.ts");
     fs::create_dir(fixture.path().join("meta-data/scripts/lib")).unwrap();
-    source(&fixture, "lib/prefix.ts", "export const prefix = 'BOUND-BUN';");
+    source(&fixture, "lib/prefix.ts", "export const prefix = 'OLD-SOURCE';");
     source(&fixture, "write-report.ts", r#"
 import { prefix } from './lib/prefix.ts';
 import { realpathSync } from 'node:fs';
@@ -98,14 +103,21 @@ export default async function(context) {
     return {status:'success'};
 }"#);
     fs::write(fixture.path().join("task-default/material.txt"), b"owned-by-other-dock\r\n").unwrap();
-    fixture.definitions(json!([rule("export", action("export", "selected", "  原文\r\n\tinput  ", json!([
+    let candidate = rule("export", action("export", "write-report.ts", "selected", "  原文\r\n\tinput  ", json!([
         {"id":"note","dock_id":"task-default","path":"material.txt"}
-    ])))]));
+    ])));
+    let editor = fixture.start().await;
+    assert_eq!(ok(editor.save(&candidate, None).await)["items"][0]["definition"], candidate);
+    drop(editor);
+    source(&fixture, "lib/prefix.ts", "export const prefix = 'BOUND-BUN';");
+    source(&fixture, "other.ts", "export default async () => { await Bun.write('wrong.txt','rebound'); return {status:'success'}; }");
+    bind(&fixture, "export", "other.ts");
     let backend = fixture.start().await;
     let report = fixture.path().join("selected/report.txt");
     let expected = "BOUND-BUN\n  原文\r\n\tinput  \nnote:owned-by-other-dock\r\n".as_bytes();
     assert!(wait_until(DEADLINE, || fs::read(&report).is_ok_and(|bytes| bytes == expected)).await, "{}", log(&fixture));
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-succeeded")).await, "{}", log(&fixture));
+    assert!(!fixture.path().join("selected/wrong.txt").exists());
     assert_eq!(ok(get_over_tcp(backend.addr, "/api/agents/history").await)["total"], 0);
     let mut feed = crate::common::sse::SseConnection::open(backend.addr, "/api/sessions/events", &[]).await;
     assert_eq!(feed.status, 200);
@@ -114,29 +126,28 @@ export default async function(context) {
 }
 
 #[tokio::test]
-async fn direct_paths_and_escaped_bindings_cannot_run_scripts() {
+async fn extra_action_paths_and_escaping_snapshot_paths_cannot_run_scripts() {
     let fixture = fixture().await;
     bind(&fixture, "writer", "writer.ts");
-    bind(&fixture, "escaped", "../outside.ts");
     let writer = "export default async () => { await Bun.write('effect.txt', 'real Bun'); return {status:'success'}; }";
     source(&fixture, "writer.ts", writer);
     fs::write(fixture.path().join("meta-data/outside.ts"), writer).unwrap();
-    let mut direct = action("writer", "selected", "", json!([]));
+    let mut direct = action("writer", "writer.ts", "selected", "", json!([]));
     direct["script"] = json!("writer.ts");
     fixture.definitions(json!([
         rule("direct-path", direct),
-        rule("bad-binding-path", action("escaped", "selected", "", json!([]))),
-        rule("control", action("writer", "disabled", "", json!([]))),
+        rule("bad-binding-path", action("writer", "../outside.ts", "selected", "", json!([]))),
+        rule("control", action("writer", "writer.ts", "disabled", "", json!([]))),
     ]));
     let _backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || {
         let diagnostic = log(&fixture);
-        diagnostic.contains("outcome=script-succeeded") && diagnostic.contains("outcome=bot-invalid")
+        diagnostic.contains("outcome=script-succeeded") && diagnostic.contains("script-binding-rejected")
     }).await, "{}", log(&fixture));
     assert_eq!(fs::read(fixture.path().join("disabled/effect.txt")).unwrap(), b"real Bun");
     let diagnostic = log(&fixture);
     assert!(diagnostic.contains("rule=direct-path definition-invalid"), "{diagnostic}");
-    assert!(diagnostic.contains("rule=bad-binding-path condition=startup bot_id=\"escaped\" outcome=bot-invalid"), "{diagnostic}");
+    assert!(diagnostic.lines().any(|line| line.contains("rule=bad-binding-path ") && line.contains("script-binding-rejected")), "{diagnostic}");
     assert!(!fixture.path().join("selected/effect.txt").exists());
     assert!(fixture.host.calls().is_empty());
 }
@@ -164,7 +175,7 @@ process.stdout.write = function (frame, ...args) {
     }
     return write(frame, ...args);
 };"#).unwrap();
-    fixture.definitions(json!([rule("lost", action("primary", "selected", "", json!([])))]));
+    fixture.definitions(json!([rule("lost", action("primary", "primary.ts", "selected", "", json!([])))]));
     let _backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-start-unknown")).await, "{}", log(&fixture));
     assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), b"real script ran before a nonzero exit");
@@ -179,7 +190,7 @@ async fn rejected_binding_does_not_run_a_script_with_the_same_basename() {
     let fixture = fixture().await;
     bind(&fixture, "missing", "missing/main.ts");
     source(&fixture, "main.ts", "export default async () => { await Bun.write('report.txt', 'unexpected'); return {status:'success'}; }");
-    fixture.definitions(json!([rule("prestart", action("missing", "selected", "private input", json!([])))]));
+    fixture.definitions(json!([rule("prestart", action("missing", "missing/main.ts", "selected", "private input", json!([])))]));
     let _backend = fixture.start().await;
     assert!(wait_until(DEADLINE, || log(&fixture).contains("outcome=script-binding-rejected")).await, "{}", log(&fixture));
     let diagnostic = log(&fixture);

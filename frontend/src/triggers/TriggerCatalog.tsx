@@ -11,7 +11,7 @@ const groups = [
 ] as const
 
 // Keep the wall time as configured. Only expiry compares absolute instants.
-function OnceTime({ at }: { at: string }) {
+export function OnceTime({ at }: { at: string }) {
   const deadline = Date.parse(at)
   const [now, setNow] = useState(Date.now)
   const expired = deadline <= now

@@ -24,11 +24,11 @@
 | --- | --- |
 | Map | 必填字符串 `title`、`description`，数组 `variables` 和对象 `nodes`。节点 ID 是 `nodes` 的键。可选 `inputs`、`outputs` 定义公开接口。`default_manager_task_id` 和 `default_dock` 提供发起默认选择。 |
 | node | 必填字符串 `title`、`bot_id`、`input_message`，执行位置 `dock` 和字符串数组 `blocked_by`。可选 `inputs` 和 `outputs` 使用节点自己的名称。`auto_approved` 默认 true，`auto_close`、`end_node` 默认 false。Map 型节点用 `manager_task_id` 指定 pi-durable 管理者 Task。 |
-| Bot | 必需 `id`、`name`、`when`、`description`、`input_rule`、`output_rule` 字符串；可选 `task_id`（normal Task）、`map_file`（目录内确切 Map JSON 文件名）或 `script`（scripts 目录内的相对 .ts 路径），三者互斥，也可都未绑定。跨 Map 共享，只保存目标引用，不复制定义。 |
+| Bot | 必需 `id`、`name`、`when`、`description`、`input_rule`、`output_rule` 字符串；可选 `task_id`（Map 节点用普通 Task，[Trigger](usage.md#启动时发起-chief-对话) 也可用 pi-durable chief Task）、`map_file`（目录内确切 Map JSON 文件名）或 `script`（scripts 目录内的相对 .ts 路径），三者互斥，也可都未绑定。跨 Map 共享，只保存目标引用，不复制定义。 |
 | Task | 发起 Agent 的可复用预设，持有 `harness`、task launch config 与 env config；不嵌入 Map、node 或 Bot。 |
 | Agent | 实际对话与原生会话身份，不写进静态定义。执行身份、报告、状态和历史不属于 Map 或 Bot。 |
 
-Bot 的四个摘要字段不作为执行指令注入目标 Agent；目标引用仍用于解析实际实现。编写或联合调整 Bot、Task、Map/node 与关联文档时，按[提示词信息归属与 DRY](prompt-information-ownership.md)归位信息并核对执行侧实际可达性。
+Bot 的四个摘要字段不作为执行指令注入目标 Agent。Map 节点按 Bot 绑定解析目标。[Trigger](usage.md#规则保存的内容) 则保存选定的目标和参数，Bot 改绑不更新已有规则。编写或联合调整 Bot、Task、Map/node 与关联文档时，按[提示词信息归属与 DRY](prompt-information-ownership.md)归位信息并核对执行侧实际可达性。
 
 Task、Bot、Map 可用顶层 `group` 分组。Map 中省略该字段表示未分组。名称区分大小写，非空且不能带首尾空白。分组不影响引用与运行。见[定义分组](usage.md#taskbot-与-map-分组)。
 
@@ -223,7 +223,7 @@ node 冲突版本以整个 Map 为单位，即使另一页面只改 B，旧 A �
 
 ## 安全删除与并发
 
-删除 node 先完整检查所属 Map；有其他 node 依赖它时列出标题与 ID，不能强制、级联或清除依赖。Bot 删除先检查整个配置 Map 目录的全部 Map，存在引用则列出文件与 node。损坏／不可读 Map 或目录错误也是阻塞，不能当成零引用。只有完整检查且无引用才最终确认；取消不提交删除。确认后再次检查身份、原始版本、结构和引用，外部变化则拒绝。成功只删除目标，清除其详情并更新当前列表／图；最后一项删除后显示空态。
+删除 node 先完整检查所属 Map；有其他 node 依赖它时列出标题与 ID，不能强制、级联或清除依赖。删除 Bot 前检查全部 Map 和 Trigger。仍有 node 或规则引用该 Bot 时不能删除。停用规则或改绑 Bot 都不解除引用；请先修改或删除相关规则。损坏／不可读 Map 或目录错误也是阻塞，不能当成零引用。只有完整检查且无引用才最终确认；取消不提交删除。确认后再次检查身份、原始版本、结构和引用，外部变化则拒绝。成功只删除目标，清除其详情并更新当前列表／图；最后一项删除后显示空态。
 
 同一应用实例协调 Bot 和 node 写入、删除，持锁到最终检查与提交。Bot 删除先提交后，仍可保存引用该缺失 Bot 的 node；这不是允许删除已被引用的 Bot。外部编辑器不参与协调，**避免在页面提交期间编辑相关定义**；不承诺与任意外部写入跨文件原子提交。文件写到一半可报错，写完后显式刷新。不提供撤销、引用迁移或快照。
 

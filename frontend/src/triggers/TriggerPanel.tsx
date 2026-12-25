@@ -1,25 +1,25 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
-import { LaunchStages } from '../agents/LaunchStages'
 import { NierTitleText } from '../app/NierTitleText'
-import { deleteTrigger, loadTriggerDocument, reloadTriggers, saveTrigger, type TriggerDocument } from '../controllers/triggerController'
+import { deleteTrigger, loadTriggerDocument, reloadTriggers, saveTrigger, TriggerRejection, type TriggerDocument } from '../controllers/triggerController'
+import { ActionEditor } from './ActionEditor'
+import { ConditionEditor } from './ConditionEditor'
 import { TriggerCatalog } from './TriggerCatalog'
-import { TriggerLaunchDialog } from './TriggerLaunchDialog'
-import { botKind } from '../controllers/botController'
-import { actionLabels, CONDITION_NAMES, conditionDetails, readAction, readTrigger, readTriggerMetadata, taskName, type SendMessage, type Trigger, type TriggerAction, type TriggerCondition, type TriggerMetadata } from './triggerModel'
+import { RuleId, TriggerDetails } from './TriggerDetails'
+import { emptyAction, readTrigger, readTriggerMetadata, type DraftAction, type Trigger, type TriggerCondition, type TriggerMetadata } from './triggerModel'
 import './triggers.css'
+import './triggerDetail.css'
 
-const STATUS = { enabled: '已启用', disabled: '已停用', invalid: '无效' } as const
 const SUCCESS = { save: '规则已保存并生效。', delete: '规则已删除。', reload: '规则已重新加载。' }
 type DocumentAction = keyof typeof SUCCESS | { toggle: Trigger }
-const EMPTY_BOT: TriggerAction = { kind: 'bot', files: [] }
-
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'ready'; revision: string; triggers: Trigger[] }
-type DraftAction = { type: 'call_bot'; configuration: unknown } | SendMessage
-type Draft = { kind: 'create' | 'edit'; revision: string; trigger: Trigger; name: string; enabled: boolean; condition: TriggerCondition; action: DraftAction }
+type Draft = {
+  source: Trigger | null; revision: string; id: string; index: number; name: string; enabled: boolean
+  condition: TriggerCondition; action: DraftAction; dirty: boolean
+}
 
 function ready({ revision, items }: TriggerDocument): LoadState {
   return { kind: 'ready', revision, triggers: items.map(readTrigger) }
@@ -30,11 +30,11 @@ export function TriggerPanel({ active }: { active: boolean }) {
   const [metadata, setMetadata] = useState<TriggerMetadata | null>(null)
   const [selection, setSelection] = useState<Pick<Trigger, 'index' | 'id'> | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [launchOpen, setLaunchOpen] = useState(false)
   const [busy, setBusy] = useState<DocumentAction | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'success'; text: string; index?: number } | null>(null)
   const documentRequest = useRef(0)
   const heading = useRef<HTMLHeadingElement>(null)
+  const form = useRef<HTMLFormElement>(null)
   const previousButtonId = useRef<string | null>(null)
   const id = useId()
 
@@ -50,29 +50,63 @@ export function TriggerPanel({ active }: { active: boolean }) {
     return () => abort.abort()
   }, [active])
 
-  const selected = draft?.trigger ?? (selection && state.kind === 'ready'
-    ? state.triggers.find(trigger => trigger.index === selection.index && trigger.id === selection.id)
-    : undefined)
-
-  // Only details and drafts need the target catalog.
-  const editableBots = !!draft || !!(selected?.definition && selected.action)
+  const selected = draft ? draft.source : selection && state.kind === 'ready'
+    ? state.triggers.find(trigger => trigger.index === selection.index && trigger.id === selection.id) : null
+  const editing = !!draft
+  const needBots = draft ? draft.action.type === 'call_bot' : !selected?.invalid && selected?.action?.type === 'call_bot'
   useEffect(() => {
-    if (!active || !selected) return
+    if (!active || !needBots) return
     const abort = new AbortController()
-    void readTriggerMetadata(selected, editableBots, abort.signal).then(value => {
+    const snapshot = selected?.action?.type === 'call_bot' ? selected.action.snapshot : null
+    void readTriggerMetadata(snapshot, editing, abort.signal).then(value => {
       if (!abort.signal.aborted) setMetadata(value)
     })
     return () => { abort.abort(); setMetadata(null) }
-  }, [active, selected, editableBots])
+  }, [active, selected, editing, needBots])
 
   useLayoutEffect(() => {
-    if (selection) heading.current?.focus()
+    if (selection || editing) heading.current?.focus()
     else if (previousButtonId.current) document.getElementById(previousButtonId.current)?.focus()
-  }, [selection])
+  }, [selection, editing])
 
-  const botConfiguration = draft?.action.type === 'call_bot' ? draft.action.configuration : undefined
-  const currentAction = draft?.action.type === 'call_bot' ? readAction(botConfiguration) ?? EMPTY_BOT : selected?.action
-  const [conditionName, conditionFields] = conditionDetails(selected?.condition ?? null)
+  useEffect(() => {
+    if (!draft?.dirty) return
+    function protect(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = true }
+    window.addEventListener('beforeunload', protect)
+    return () => window.removeEventListener('beforeunload', protect)
+  }, [draft?.dirty])
+
+  function begin(source: Trigger | null) {
+    if (state.kind !== 'ready') return
+    if (!source) previousButtonId.current = `${id}-create`
+    setFeedback(null)
+    setDraft({ source, revision: state.revision, index: source?.index ?? state.triggers.length,
+      id: source?.id ?? `trigger-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`,
+      name: source?.name ?? '', enabled: source?.status === 'enabled', condition: source?.condition ?? { type: 'startup' },
+      action: source?.action ?? emptyAction, dirty: false })
+  }
+
+  function leave(toList: boolean) {
+    if (draft?.dirty && !window.confirm('放弃未保存的修改？')) return
+    setFeedback(null)
+    if (toList || !draft?.source) setSelection(null)
+    setDraft(null)
+  }
+
+  function change(patch: Partial<Pick<Draft, 'name' | 'enabled' | 'condition' | 'action'>>) {
+    setFeedback(null)
+    setDraft(value => value && { ...value, ...patch, dirty: true })
+  }
+
+  function changeCondition(condition: TriggerCondition) {
+    if (!draft) return
+    const previous = draft.condition
+    const clearMessage = condition.type === 'startup' && draft.action.type === 'send_message'
+    const losesTime = previous.type !== condition.type && (previous.type === 'cron' ? previous.expression : previous.type === 'once' && previous.at)
+    if ((losesTime || clearMessage) && !window.confirm(clearMessage
+      ? '服务启动时只能调用 Bot。切换将清除当前时间和消息，确认继续？' : '切换触发条件将清除当前时间设置，确认继续？')) return
+    change(clearMessage ? { condition, action: emptyAction } : { condition })
+  }
 
   async function updateDocument(action: DocumentAction) {
     if (busy) return
@@ -85,12 +119,19 @@ export function TriggerPanel({ active }: { active: boolean }) {
         if (!definition || state.kind !== 'ready') return
         document = await saveTrigger({ revision: state.revision, index, definition: { ...definition, enabled: status !== 'enabled' } })
       } else if (action === 'save') {
-        if (!draft || !selected?.definition) return
-        document = await saveTrigger({ revision: draft.revision, index: draft.kind === 'edit' ? selected.index : undefined, definition: {
-          id: selected.id, name: draft.name.trim() || undefined, enabled: draft.enabled, condition: draft.condition,
-          action: draft.action.type === 'call_bot' ? draft.action.configuration : draft.action,
+        if (!draft) return
+        let saved = draft.action
+        if (saved.type === 'call_bot') {
+          if (!saved.snapshot) return
+          const snapshot = saved.snapshot
+          if (snapshot.type === 'map' && snapshot.file_inputs.some(file => !file.path)) {
+            saved = { ...saved, snapshot: { ...snapshot, file_inputs: snapshot.file_inputs.filter(file => file.path) } }
+          }
+        }
+        document = await saveTrigger({ revision: draft.revision, index: draft.source?.index, definition: {
+          id: draft.id, name: draft.name.trim() || undefined, enabled: draft.enabled, condition: draft.condition, action: saved,
         } })
-        setSelection({ index: selected.index, id: selected.id })
+        setSelection({ index: draft.index, id: draft.id })
         setDraft(null)
       } else if (action === 'delete') {
         if (!selected || draft || state.kind !== 'ready') return
@@ -105,58 +146,126 @@ export function TriggerPanel({ active }: { active: boolean }) {
       setState(ready(document))
       if (typeof action === 'string') setFeedback({ kind: 'success', text: SUCCESS[action] })
     } catch (error) {
-      setFeedback({ kind: 'error', index: typeof action === 'object' ? action.toggle.index : undefined,
-        text: error instanceof Error ? error.message : '未取得 Trigger 操作结果。' })
+      const text = error instanceof Error ? error.message : '未取得 Trigger 操作结果。'
+      setFeedback({ kind: 'error', index: typeof action === 'object' ? action.toggle.index : undefined, text })
+      if (action === 'save') {
+        const advanced = form.current?.querySelector('details.trigger-disclosure')
+        const code = error instanceof TriggerRejection ? error.code : ''
+        const field = /^task-(model|thinking|skill|suite|harness)-/.exec(code)?.[1]
+        if (advanced instanceof HTMLDetailsElement && (field || /manager|管理者|模型|model|thinking|思考|skill|suite|harness|宿主/i.test(code || text))) {
+          advanced.open = true
+          requestAnimationFrame(() => (advanced.querySelector<HTMLElement>(field ? `#trigger-${field}` : 'summary') ?? advanced.querySelector('summary'))?.focus())
+        }
+      }
     } finally { setBusy(null) }
   }
 
-  function createTrigger() {
-    if (state.kind !== 'ready' || busy || draft) return
-    const definition = { id: `trigger-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`, enabled: false,
-      condition: { type: 'startup' } as const, action: null }
-    const trigger = readTrigger({ index: state.triggers.length, definition, error: null })
-    previousButtonId.current = `${id}-create`
-    setFeedback(null)
-    setSelection({ index: trigger.index, id: trigger.id })
-    setDraft({ kind: 'create', revision: state.revision, trigger, name: '', enabled: false,
-      condition: definition.condition, action: { type: 'call_bot', configuration: null } })
+  const back = <NierButton className="trigger-back" variant="quiet" disabled={!!busy} onClick={() => leave(true)}>← 返回 Trigger 列表</NierButton>
+  const notice = feedback && (feedback.index === undefined || feedback.index === selected?.index) &&
+    (feedback.kind === 'error' ? <p className="dock-error" role="alert">{feedback.text}</p> : <p className="trigger-notice" data-success role="status">{feedback.text}</p>)
+  const catalogError = metadata && metadata.errors.length > 0 && <div className="trigger-metadata-error" role="alert">
+    <p>部分目标名称不可用。Trigger 配置仍可查看。</p>
+    <ul>{metadata.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>
+  </div>
+
+  if (draft) {
+    const bot = draft.action.type === 'call_bot' ? draft.action : null
+    const snapshot = bot?.snapshot
+    const missing = snapshot && (!snapshot.dock_id || snapshot.type === 'map' && !snapshot.manager_task_id)
+    return <div className="triggers nier-form">{back}
+      <form className="nier-sheet trigger-detail" ref={form} aria-labelledby={`${id}-detail`} onSubmit={event => {
+        event.preventDefault()
+        if (missing) {
+          const manager = form.current?.querySelector<HTMLDetailsElement>('.trigger-run-fields details.trigger-disclosure')
+          if (manager) manager.open = true
+          const controls = form.current?.querySelectorAll<HTMLSelectElement>('#trigger-dock, .trigger-run-fields details select')
+          if (controls) Array.from(controls).find(control => !control.value)?.focus()
+          setFeedback({ kind: 'error', text: manager ? '请选择管理者 Task 和管理者 Dock。' : '请选择 Dock。' })
+          return
+        }
+        void updateDocument('save')
+      }}>
+        <div className="trigger-detail-heading">
+          <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{draft.source ? '编辑 Trigger' : '新增 Trigger'}</h2>
+          {draft.dirty && <span className="trigger-draft-status">未保存</span>}
+          <RuleId id={draft.id} showText />
+        </div>
+        <fieldset className="trigger-form-body" disabled={!!busy}>
+          <div className="trigger-fields-row trigger-basic">
+            <label className="trigger-editor-field">规则名称<input className="dock-form__input" value={draft.name} placeholder="留空时显示规则 ID"
+              onChange={event => change({ name: event.target.value })} /></label>
+            <label className="trigger-enabled"><input type="checkbox" checked={draft.enabled} onChange={event => change({ enabled: event.target.checked })} />启用规则</label>
+          </div>
+          <section className="trigger-section" aria-label="触发条件">
+            <h3>触发条件</h3>
+            <ConditionEditor value={draft.condition} onChange={changeCondition} />
+          </section>
+          {catalogError}
+          <ActionEditor action={draft.action} metadata={metadata} startup={draft.condition.type === 'startup'} busy={!!busy} onChange={action => change({ action })} />
+        </fieldset>
+        <div className="trigger-actions trigger-save-actions">
+          {notice}
+          <p>保存后生效，不会立即执行动作。</p>
+          <NierButton disabled={!!busy} onClick={() => leave(false)}>取消编辑</NierButton>
+          <NierButton type="submit" variant="primary" disabled={!!busy || !!bot && (!snapshot || !metadata)}>
+            {busy === 'save' ? '正在保存……' : '保存规则'}
+          </NierButton>
+        </div>
+      </form>
+    </div>
   }
 
-  function cancelEdit() {
-    if (draft?.kind === 'create') setSelection(null)
-    setDraft(null)
-    setLaunchOpen(false)
-    setFeedback(null)
+  if (selected) {
+    const enabled = selected.status === 'enabled'
+    return <div className="triggers nier-form">{back}
+      <section className="nier-sheet trigger-detail" aria-labelledby={`${id}-detail`}>
+        <div className="trigger-detail-heading">
+          <div className="trigger-identity">
+            <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{selected.title}</h2>
+            {selected.id && <RuleId id={selected.id} showText={!!selected.name} />}
+          </div>
+          {!selected.invalid && <div className="trigger-toggle" data-enabled={enabled}>
+            {enabled ? '已启用' : '已停用'}
+            <button type="button" role="switch" className="trigger-switch" aria-label={enabled ? '停用规则' : '启用规则'} aria-checked={enabled}
+              aria-busy={typeof busy === 'object' && !!busy} disabled={!!busy} onClick={() => void updateDocument({ toggle: selected })} />
+          </div>}
+          <div className="trigger-actions">
+            {!selected.invalid && <NierButton variant="primary" disabled={!!busy} onClick={() => begin(selected)}>编辑规则</NierButton>}
+            <NierButton variant="danger" disabled={!!busy} onClick={() => {
+              const target = selected.name ? `${selected.name}（${selected.id ?? `配置项 ${selected.index + 1}`}）` : selected.title
+              if (window.confirm(`确认删除规则 ${target}？此操作无法撤销。`)) void updateDocument('delete')
+            }}>{busy === 'delete' ? '正在删除……' : '删除规则'}</NierButton>
+          </div>
+        </div>
+        {notice}{catalogError}
+        <TriggerDetails trigger={selected} metadata={metadata} />
+      </section>
+    </div>
   }
 
   return <div className="triggers nier-form">
     <header className="nier-toolbar trigger-toolbar">
       <div className="trigger-title">
         <h1><NierTitleText>Trigger</NierTitleText></h1>
-        {!selected && state.kind === 'ready' && <span>{state.triggers.length}</span>}
+        {state.kind === 'ready' && <span>{state.triggers.length}</span>}
       </div>
       <div className="nier-toolbar-actions">
-        <NierButton variant="quiet" title="修改配置文件后，请重新加载规则。" disabled={busy !== null || draft !== null} onClick={() => void updateDocument('reload')}>
+        <NierButton variant="quiet" title="修改配置文件后，请重新加载规则。" disabled={!!busy} onClick={() => void updateDocument('reload')}>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
           {busy === 'reload' ? '正在加载规则……' : '重新加载规则'}
         </NierButton>
-        <NierButton id={`${id}-create`} variant={selected ? 'secondary' : 'primary'} disabled={state.kind !== 'ready' || busy !== null || draft !== null} onClick={createTrigger}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
-          新增 Trigger
+        <NierButton id={`${id}-create`} variant="primary" disabled={state.kind !== 'ready' || !!busy} onClick={() => begin(null)}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>新增 Trigger
         </NierButton>
       </div>
     </header>
-    {feedback && feedback.index === undefined && !draft && <p data-success={feedback.kind === 'success' || undefined} className={feedback.kind === 'error' ? 'dock-error' : 'trigger-notice'} role={feedback.kind === 'error' ? 'alert' : 'status'}>{feedback.text}</p>}
+    {notice}
     {state.kind === 'loading' && <p className="trigger-notice" role="status">正在读取 Trigger 配置……</p>}
     {state.kind === 'error' && <p className="dock-error" role="alert">{state.message}</p>}
-    {selected && metadata && metadata.errors.length > 0 && <div className="trigger-metadata-error" role="alert">
-      <p>部分目标名称不可用。Trigger 配置仍可查看。</p>
-      <ul>{metadata.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>
-    </div>}
-    {!selected && state.kind === 'ready' && (state.triggers.length === 0 ? <div className="nier-sheet nier-empty">
+    {state.kind === 'ready' && (state.triggers.length === 0 ? <div className="nier-sheet nier-empty">
       <h2>没有配置 Trigger。</h2>
-      <p>设置触发时间，自动调用 Bot 或向 Agent 发送消息。</p>
-    </div> : <TriggerCatalog id={id} triggers={state.triggers} busy={busy !== null}
+      <p>设置触发时间，自动调用 Bot 或向当前 chief 发送消息。</p>
+    </div> : <TriggerCatalog id={id} triggers={state.triggers} busy={!!busy}
       toggling={busy && typeof busy === 'object' ? busy.toggle.index : undefined}
       error={feedback?.index !== undefined ? feedback : null}
       onOpen={trigger => {
@@ -165,170 +274,5 @@ export function TriggerPanel({ active }: { active: boolean }) {
         setSelection({ index: trigger.index, id: trigger.id })
       }}
       onToggle={toggle => void updateDocument({ toggle })} />)}
-    {selected && <section className="nier-sheet trigger-detail" aria-labelledby={`${id}-detail`}>
-      <NierButton variant="quiet" disabled={busy !== null} onClick={() => { cancelEdit(); setSelection(null) }}>← 返回 Trigger 列表</NierButton>
-      <div className="trigger-detail-heading" data-creating={draft?.kind === 'create' || undefined}>
-        <div className="trigger-identity">
-          <h2 id={`${id}-detail`} tabIndex={-1} ref={heading}>{selected.title}</h2>
-          {selected.name && selected.id && <p>ID：<code>{selected.id}</code></p>}
-        </div>
-        {draft ? <span className="trigger-draft-status">未保存</span> : <TriggerStatus status={selected.status} />}
-        {!draft && state.kind === 'ready' && <div className="trigger-actions">
-          {selected.definition && selected.condition && <NierButton variant="primary" disabled={busy !== null} onClick={() => {
-            if (!selected.definition || !selected.condition) return
-            setFeedback(null)
-            const action: DraftAction = selected.action?.kind === 'message' && selected.action.target
-              ? { type: 'send_message', target: selected.action.target, input: selected.action.input ?? '' }
-              : { type: 'call_bot', configuration: selected.definition.action }
-            setDraft({ kind: 'edit', revision: state.revision, trigger: selected, name: selected.name, enabled: selected.status === 'enabled', condition: selected.condition, action })
-          }}>编辑规则</NierButton>}
-          <NierButton variant="danger" disabled={busy !== null} onClick={() => {
-            const target = selected.name ? `${selected.name}（${selected.id ?? `配置项 ${selected.index + 1}`}）` : selected.title
-            if (window.confirm(`确认删除规则 ${target}？此操作无法撤销。`)) void updateDocument('delete')
-          }}>{busy === 'delete' ? '正在删除……' : '删除规则'}</NierButton>
-        </div>}
-      </div>
-      {draft && <label className="trigger-name">规则名称<input className="dock-form__input" value={draft.name} placeholder="留空时显示规则 ID"
-        disabled={busy !== null} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label>}
-      {selected.invalid && <p className="dock-error" role="alert">配置无效：{selected.invalid.message}</p>}
-      {!draft && selected.latestAgentLaunches && <section className="trigger-section" aria-labelledby={id + '-results'}>
-        <h3 id={id + '-results'}>最近一次触发的 Agent 发起结果</h3>
-        {selected.latestAgentLaunches.map(launch => <div key={launch.launchId}>
-          <h4>{launch.name}</h4>
-          <dl className="agent-result"><LaunchStages launch={launch} /></dl>
-          {launch.failure && <p className="dock-error">{launch.failure.message}</p>}
-        </div>)}
-      </section>}
-      <div className="trigger-detail-grid">
-      <section className="trigger-section trigger-condition-section" aria-labelledby={`${id}-condition`}>
-        <h3 id={`${id}-condition`}>触发条件</h3>
-        {draft ? <fieldset className="trigger-condition-editor" disabled={busy !== null}>
-          <label><input type="checkbox" checked={draft.enabled} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} /> 启用规则</label>
-          <ConditionControls value={draft.condition} onChange={condition => setDraft({ ...draft, condition })} />
-        </fieldset> : <>
-          <p>{conditionName}</p>
-          {conditionFields.length > 0 && <dl className="trigger-fields">
-            {conditionFields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-          </dl>}
-        </>}
-      </section>
-      <section className="trigger-section" aria-labelledby={`${id}-action`}>
-        <h3 id={`${id}-action`}>动作</h3>
-        {draft && <fieldset className="trigger-condition-editor" disabled={busy !== null}>
-          <label>动作类型<select className="dock-form__input dock-form__select" value={draft.action.type} onChange={event => {
-            setLaunchOpen(false)
-            setDraft({ ...draft, action: event.target.value === 'call_bot' ? { type: 'call_bot', configuration: null }
-              : { type: 'send_message', target: { type: 'current_chief' }, input: '' } })
-          }}>
-            <option value="call_bot">调用 Bot</option>
-            <option value="send_message">发送消息</option>
-          </select></label>
-          {draft.action.type === 'send_message' && <MessageControls action={draft.action} onChange={action => setDraft({ ...draft, action })} />}
-        </fieldset>}
-        {draft?.action.type === 'call_bot' && !botConfiguration
-          ? <p className="trigger-prompt">选择 Bot 并配置发起参数后，即可保存规则。</p>
-          : draft?.action.type !== 'send_message' && <ActionDetails action={currentAction ?? null} metadata={metadata} />}
-        {draft?.action.type === 'call_bot' && <div className="trigger-actions">
-          <NierButton variant={botConfiguration ? 'secondary' : 'primary'} disabled={!metadata || busy !== null} onClick={() => setLaunchOpen(true)}>编辑发起配置</NierButton>
-          {!metadata && <p role="status">正在读取 Bot 与发起选项……</p>}
-        </div>}
-      </section>
-      </div>
-      {selected.invalid && <section className="trigger-section">
-        <h3 id={`${id}-raw`}>原始定义</h3>
-        <pre aria-labelledby={`${id}-raw`}>{JSON.stringify(selected.invalid.raw, null, 2)}</pre>
-      </section>}
-      {draft && <div className="trigger-actions trigger-save-actions">
-        {feedback?.kind === 'error' && <p className="dock-error" role="alert">{feedback.text}</p>}
-        <p>保存后生效，不会立即执行动作。</p>
-        <NierButton disabled={busy !== null} onClick={cancelEdit}>取消编辑</NierButton>
-        <NierButton variant="primary" disabled={busy !== null || (draft.action.type === 'call_bot' ? !botConfiguration
-          : draft.action.target.type === 'agent' && !draft.action.target.agent_id.trim())} onClick={() => void updateDocument('save')}>
-          {busy === 'save' ? '正在保存……' : '保存规则'}
-        </NierButton>
-      </div>}
-    </section>}
-    {active && launchOpen && draft && metadata && currentAction?.kind === 'bot' && <TriggerLaunchDialog action={currentAction} metadata={metadata}
-      onClose={() => setLaunchOpen(false)} onConfirm={configuration => { setDraft({ ...draft, action: { type: 'call_bot', configuration } }); setLaunchOpen(false) }} />}
-  </div>
-}
-
-function ConditionControls({ value, onChange }: { value: TriggerCondition; onChange: (condition: TriggerCondition) => void }) {
-  return <>
-    <label>条件类型<select className="dock-form__input dock-form__select" value={value.type} onChange={event => {
-      switch (event.target.value) {
-        case 'startup': onChange({ type: 'startup' }); break
-        case 'once': onChange({ type: 'once', at: '' }); break
-        case 'cron': onChange({ type: 'cron', expression: '', time_zone: 'UTC' }); break
-      }
-    }}>
-      {Object.entries(CONDITION_NAMES).map(([type, name]) => <option key={type} value={type}>{name}</option>)}
-    </select></label>
-    {value.type === 'once' && <label>时间（RFC3339）<input className="dock-form__input" placeholder="2099-01-01T09:00:00+08:00" value={value.at}
-      onChange={event => onChange({ ...value, at: event.target.value })} /></label>}
-    {value.type === 'cron' && <>
-      <label>Cron 表达式<input className="dock-form__input" placeholder="0 9 * * 1" value={value.expression}
-        onChange={event => onChange({ ...value, expression: event.target.value })} /></label>
-      <label>IANA 时区<input className="dock-form__input" placeholder="Asia/Shanghai" value={value.time_zone}
-        onChange={event => onChange({ ...value, time_zone: event.target.value })} /></label>
-    </>}
-  </>
-}
-
-function MessageControls({ action, onChange }: { action: SendMessage; onChange: (action: SendMessage) => void }) {
-  return <>
-    <label>消息目标<select className="dock-form__input dock-form__select" value={action.target.type} onChange={event => {
-      onChange({ ...action, target: event.target.value === 'agent' ? { type: 'agent', agent_id: '' } : { type: 'current_chief' } })
-    }}>
-      <option value="current_chief">当前 chief</option>
-      <option value="agent">指定 Agent</option>
-    </select></label>
-    {action.target.type === 'agent' && <label>Agent ID<input className="dock-form__input" value={action.target.agent_id}
-      onChange={event => onChange({ ...action, target: { type: 'agent', agent_id: event.target.value } })} /></label>}
-    <label>消息正文<textarea className="dock-form__input trigger-message-input" rows={8} value={action.input}
-      onChange={event => onChange({ ...action, input: event.target.value })} /></label>
-  </>
-}
-
-function TriggerStatus({ status }: { status: Trigger['status'] }) {
-  return <span className="trigger-status" data-status={status}>{STATUS[status]}</span>
-}
-
-function ActionKind({ action }: { action: TriggerAction | null }) {
-  if (!action) return null
-  return <span className="trigger-action-kind" data-kind={action.kind}>{action.kind === 'bot' ? '调用 Bot' : '发送消息'}</span>
-}
-
-function ActionDetails({ action, metadata }: { action: TriggerAction | null; metadata: TriggerMetadata | null }) {
-  const id = useId()
-  const [label, target] = actionLabels(action, metadata)
-  if (!action) return <p>{label}</p>
-  const bot = action.kind === 'bot' && action.botId ? metadata?.bots.get(action.botId) : undefined
-  const map = botKind(bot) === 'map' || (action.kind === 'bot' && action.managerId !== undefined)
-  const launch = action.kind === 'bot' ? action.launch : undefined
-  return <div className="trigger-action">
-    <p><ActionKind action={action} /><span>{label}</span>{target && <span>{target}</span>}</p>
-    {action.kind === 'bot' && <dl className="trigger-fields">
-      <div><dt>{map ? '管理者 Dock' : 'Dock'}</dt><dd>{action.dock ?? '未指定'}</dd></div>
-      {map &&
-        <div><dt>管理者 Task</dt><dd>{action.managerId === undefined ? '未指定' : taskName(action.managerId, metadata)}</dd></div>
-      }
-      {launch && <>
-        <div><dt>harness</dt><dd>{launch.harness}</dd></div>
-        {launch.harness !== 'pi-durable' && <div><dt>Suite</dt><dd>{launch.suite ?? '不选 Suite'}</dd></div>}
-        <div><dt>model</dt><dd>{launch.model}</dd></div>
-        <div><dt>thinking</dt><dd>{launch.thinking}</dd></div>
-        {launch.harness !== 'pi-durable' &&
-          <div><dt>初始 Skill</dt><dd>{launch.skill ?? '无'}</dd></div>
-        }
-        {launch.sendInitialMessage === false && <div><dt>初始指示</dt><dd>仅启动</dd></div>}
-      </>}
-      {map && action.files.map(file => <div key={file.id}><dt>文件输入 {file.id}</dt><dd>Dock：{file.dock_id} · <code>{file.path}</code></dd></div>)}
-      {action.parameters && Object.entries(action.parameters).map(([id, text]) =>
-        <div key={id}><dt>文本输入 {id}</dt><dd>{text === '' ? '（空文本）' : <pre>{text}</pre>}</dd></div>)}
-    </dl>}
-    {launch && <><p id={`${id}-prompt`}>Task prompt</p><pre aria-labelledby={`${id}-prompt`}>{launch.prompt}</pre></>}
-    <p id={`${id}-input`}>{action.kind === 'bot' ? map ? '本次要求' : '初始输入' : '消息正文'}</p>
-    {action.input === undefined ? <p>未指定</p> : <pre className="trigger-input-text" aria-labelledby={`${id}-input`}>{action.input}</pre>}
   </div>
 }

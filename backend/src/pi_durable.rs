@@ -31,7 +31,7 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME: u64 = 4 * 1024 * 1024;
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_WINDOW: usize = 100;
-const MAX_INPUT: usize = 64 * 1024;
+pub(crate) const MAX_INPUT: usize = 64 * 1024;
 const DATABASE: &str = "conversation.sqlite";
 
 pub(crate) mod history;
@@ -93,10 +93,6 @@ impl Runtime {
 
     pub(crate) fn is_chief(&self, id: &str) -> bool {
         self.get(id).is_some_and(|agent| agent.purpose == Some(Purpose::Chief) && agent.ready())
-    }
-
-    pub(crate) fn trigger_message_supported(&self, id: &str) -> Option<bool> {
-        self.agents.lock().unwrap().get(id).map(|agent| agent.purpose == Some(Purpose::Chief))
     }
 }
 
@@ -280,7 +276,7 @@ impl LaunchRequest {
     }
 }
 
-pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snapshot: Option<&BotLaunchSnapshot>) -> Result<PreparedLaunch, agents::AgentPreparationError> {
+pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snapshot: &BotLaunchSnapshot) -> Result<PreparedLaunch, agents::AgentPreparationError> {
     let agents::BotAgent { task, dock, input, files } = agent;
     let purpose = match task.task_type {
         TaskType::Normal => None,
@@ -290,10 +286,10 @@ pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snaps
     let request = LaunchRequest::Task(TaskRequest {
         task_id: String::new(), dock_id: Some(dock), agent_no: None, expected_name: None,
         quick_title: None,
-        model: snapshot.map(|selection| selection.model.clone()),
-        thinking: snapshot.map(|selection| selection.thinking.clone()),
-        prompt: snapshot.map(|selection| selection.prompt.clone()),
-        input: Some(input), send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
+        model: Some(snapshot.model.clone()),
+        thinking: Some(snapshot.thinking.clone()),
+        prompt: Some(snapshot.prompt.clone()),
+        input: Some(input), send_initial_message: snapshot.send_initial_message,
         purpose,
     });
     Ok(request.prepare(state, Some(task), &files).await?)
@@ -1027,32 +1023,27 @@ impl Drop for FocusPending<'_> {
     fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
 }
 
-pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim_id: Option<&str>, text: &str) -> Option<Result<(), agents::messaging::MessageError>> {
+pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim_id: &str, text: &str) -> Result<(), agents::messaging::MessageError> {
     use agents::messaging::MessageError;
-    let agent = state.pi_durable.get(agent_id)?;
-    Some(async {
-        if agent.purpose != Some(Purpose::Chief) { return Err(MessageError::DurableUnsupported); }
-        if text.trim().is_empty() || text.len() > MAX_INPUT {
-            return Err(MessageError::NativeRejected("invalid-console-input"));
-        }
-        let request_id = crate::agent_host::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
-        if let Some(claim_id) = claim_id {
-            let _membership = state.chief.membership.lock().await;
-            state.chief.authorize(agent_id, |current| {
-                if current.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
-                Ok(())
-            }).map_err(|error| match error {
-                crate::chief::Error::NotCurrent => MessageError::ChiefChanged,
-                error => MessageError::ChiefLookup(error),
-            })?;
-        }
-        let (_, result) = agent.dispatch_input(&request_id, text, None).await;
-        match result {
-            InputResult::Admitted { .. } => Ok(()),
-            InputResult::Failed { code: "console-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("console-input-unconfirmed")),
-            InputResult::Failed { code, .. } => Err(MessageError::NativeRejected(code)),
-        }
-    }.await)
+    let agent = state.pi_durable.get(agent_id).filter(|agent| agent.purpose == Some(Purpose::Chief))
+        .ok_or(MessageError::ChiefOffline)?;
+    let request_id = crate::agent_host::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
+    {
+        let _membership = state.chief.membership.lock().await;
+        state.chief.authorize(agent_id, |current| {
+            if current.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
+            Ok(())
+        }).map_err(|error| match error {
+            crate::chief::Error::NotCurrent => MessageError::ChiefChanged,
+            error => MessageError::ChiefLookup(error),
+        })?;
+    }
+    let (_, result) = agent.dispatch_input(&request_id, text, None).await;
+    match result {
+        InputResult::Admitted { .. } => Ok(()),
+        InputResult::Failed { code: "console-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("console-input-unconfirmed")),
+        InputResult::Failed { code, .. } => Err(MessageError::NativeRejected(code)),
+    }
 }
 
 async fn submit_input(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(input): Json<Input>) -> Response {

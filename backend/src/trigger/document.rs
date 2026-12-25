@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{AppState, files::{FileStore, PublishMode}};
 
-use super::{Action, ActionError, DefinitionError, IdentifiedDefinition, Rule};
+use super::{ActionError, DefinitionError, IdentifiedDefinition, Rule};
 
 pub(crate) enum Error {
     Read(io::Error),
@@ -34,8 +34,6 @@ struct DefinitionItem {
     index: usize,
     definition: Value,
     error: Option<&'static str>,
-    #[serde(rename = "latestAgentLaunches", skip_serializing_if = "Vec::is_empty")]
-    launches: Vec<crate::agents::AgentLaunch>,
 }
 
 #[derive(Deserialize)]
@@ -57,12 +55,6 @@ pub(crate) enum Update {
     Save(Save),
     Delete(Delete),
     Reload,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ValidateAction {
-    action: Box<RawValue>,
 }
 
 fn read_bytes(result: io::Result<Vec<u8>>) -> Result<Option<Vec<u8>>, Error> {
@@ -111,45 +103,14 @@ fn parse_entries(raw: &[&RawValue], revision: String, mut rules: Option<&mut Vec
             },
             None => Some("identity-invalid"),
         };
-        items.push(DefinitionItem { index, definition, error, launches: Vec::new() });
+        items.push(DefinitionItem { index, definition, error });
     }
     Ok(DefinitionList { revision, items })
 }
 
-fn migrate_action(action: &mut Value) -> bool {
-    if action["type"] != "call_bot" { return false; }
-    let mut changed = crate::agents::placement_migration::remove_placement(action);
-    if let Some(snapshot) = action.get_mut("task_launch") {
-        changed |= crate::agents::placement_migration::remove_placement(snapshot);
-    }
-    changed
-}
-
-fn startup_bytes(path: &Path) -> Result<Option<Vec<u8>>, Error> {
-    FileStore::default().with(&[path.to_path_buf()], |access| {
-        let Some(bytes) = read_bytes(access.read(path))? else { return Ok(None); };
-        // Never round-trip unrelated (possibly invalid) definitions through Value:
-        // normal validation must still see duplicate fields and original inputs.
-        let mut replacements = BTreeMap::new();
-        let mut raw = entries(Some(&bytes))?;
-        for (index, entry) in raw.iter().enumerate() {
-            let mut definition: Value = serde_json::from_str(entry.get()).map_err(Error::File)?;
-            let changed = definition.get_mut("action").is_some_and(migrate_action);
-            if changed && crate::agents::placement_migration::check_keys(entry).is_ok() {
-                replacements.insert(index, serde_json::value::to_raw_value(&definition).map_err(Error::File)?);
-            }
-        }
-        if replacements.is_empty() { return Ok(Some(bytes)); }
-        for (&index, replacement) in &replacements { raw[index] = replacement; }
-        let output = serde_json::to_vec_pretty(&raw).map_err(Error::File)?;
-        access.replace(path, &output).map_err(Error::Write)?;
-        Ok(Some(output))
-    }).map_err(Error::Read)?
-}
-
 pub(super) fn load_startup(path: &Path) -> Vec<(String, Rule)> {
     let result = (|| {
-        let bytes = startup_bytes(path)?;
+        let bytes = read_bytes(FileStore::default().read(path))?;
         let mut rules = BTreeMap::new();
         for (index, raw) in entries(bytes.as_deref())?.into_iter().enumerate() {
             let Some(IdentifiedDefinition { id, rule }) = IdentifiedDefinition::parse(raw) else {
@@ -181,63 +142,42 @@ pub(super) fn load_startup(path: &Path) -> Vec<(String, Rule)> {
         Ok(rules) => return rules,
         Err(Error::Read(error)) => eprintln!("[trigger] definitions-read-failed: {error}"),
         Err(Error::File(error)) => eprintln!("[trigger] definitions-invalid line={} column={}", error.line(), error.column()),
-        Err(Error::Write(error)) => eprintln!("[trigger] placement migration failed: {error}"),
-        Err(_) => unreachable!("startup only reads or migrates definitions"),
+        Err(_) => unreachable!("startup only reads definitions"),
     }
     Vec::new()
 }
 
 pub(crate) async fn list(state: &AppState) -> Result<DefinitionList, Error> {
     let path = state.triggers.path.clone();
-    let list = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let bytes = read_bytes(FileStore::default().read(path))?;
         let bytes = bytes.as_deref();
         parse_entries(&entries(bytes)?, revision(bytes), None)
-    }).await.map_err(|error| Error::Read(io::Error::other(error)))??;
-    Ok(with_launches(state, list).await)
-}
-
-async fn with_launches(state: &AppState, mut list: DefinitionList) -> DefinitionList {
-    for item in &mut list.items {
-        if item.error.is_some() { continue; }
-        let Some(id) = item.definition["id"].as_str() else { continue; };
-        let launch = state.triggers.latest_agent_launches.lock().await.get(id).cloned();
-        if let Some(launch) = launch && let Some(view) = state.agent_launches.get(&launch).await {
-            item.launches.push(view);
-        }
-    }
-    list
-}
-
-pub(crate) async fn validate_action(state: &AppState, input: ValidateAction) -> Result<(), Error> {
-    let action: Action = serde_json::from_str(input.action.get())
-        .map_err(|error| Error::invalid("definition-invalid", format!("Trigger 动作格式无效：{error}")))?;
-    action.validate().map_err(|code| Error::invalid(code, format!("Trigger 动作无效：{code}")))?;
-    action.validate_launch(state, false).await.map_err(Error::Invalid)
+    }).await.map_err(|error| Error::Read(io::Error::other(error)))?
 }
 
 impl Update {
-    fn apply<'a>(&'a self, raw: &mut Vec<&'a RawValue>) -> Result<Option<usize>, Error> {
+    fn apply<'a>(&'a self, raw: &mut Vec<&'a RawValue>) -> Result<(), Error> {
         let invalid_index = || Error::invalid("trigger-index-invalid", "找不到此 Trigger 规则。");
         match self {
             Self::Save(Save { index: Some(index), definition, .. }) => {
                 let before = raw.get_mut(*index).ok_or_else(invalid_index)?;
-                let changed = check_edit(before, definition)?;
+                let Some(original) = IdentifiedDefinition::parse(before).filter(|entry| entry.rule.is_ok()) else {
+                    return Err(Error::invalid("trigger-edit-read-only", format!("不能编辑第 {} 条无效的 Trigger 规则。", index + 1)));
+                };
+                if IdentifiedDefinition::id(definition).is_some_and(|id| id != original.id) {
+                    return Err(Error::invalid("trigger-edit-read-only", format!("Trigger {} 的规则 ID 不能修改。", original.id)));
+                }
                 *before = definition;
-                Ok(changed.then_some(*index))
             }
-            Self::Save(Save { index: None, definition, .. }) => {
-                let index = raw.len();
-                raw.push(definition);
-                Ok(Some(index))
-            }
+            Self::Save(Save { index: None, definition, .. }) => raw.push(definition),
             Self::Delete(input) => {
                 if input.index >= raw.len() { return Err(invalid_index()); }
                 raw.remove(input.index);
-                Ok(None)
             }
-            Self::Reload => Ok(None),
+            Self::Reload => {}
         }
+        Ok(())
     }
 }
 
@@ -257,14 +197,17 @@ pub(crate) async fn update(state: AppState, update: Update) -> Result<Definition
         };
         if expected.is_some_and(|revision| revision != &current) { return Err(Error::Conflict); }
         let mut raw = entries(bytes)?;
-        let edited_action = update.apply(&mut raw)?;
+        update.apply(&mut raw)?;
         let mut rules = Vec::with_capacity(raw.len());
         let mut list = parse_entries(&raw, current, Some(&mut rules))?;
-        if let Some((index, code)) = list.items.iter().find_map(|item| item.error.map(|code| (item.index, code))) {
-            return Err(Error::invalid(code, format!("Trigger 第 {} 条规则无效：{code}", index + 1)));
+        for item in &list.items {
+            if let Some(code) = item.error {
+                let id = item.definition["id"].as_str().filter(|id| super::valid_id(id)).unwrap_or_default();
+                return Err(Error::invalid(code, format!("Trigger 第 {} 条规则 {id} 无效：{code}", item.index + 1)));
+            }
         }
-        for (rule_index, (id, rule)) in rules.iter().enumerate() {
-            rule.action.validate_launch(&state, edited_action == Some(rule_index)).await.map_err(|mut error| {
+        for (id, rule) in &rules {
+            rule.action.validate_launch(&state).await.map_err(|mut error| {
                 error.message = format!("Trigger {id} 的动作无效：{}", error.message);
                 Error::Invalid(error)
             })?;
@@ -283,20 +226,6 @@ pub(crate) async fn update(state: AppState, update: Update) -> Result<Definition
             check(read_bytes(FileStore::default().read(path))?.as_deref())?;
         }
         state.triggers.replace(rules).await?;
-        Ok(with_launches(&state, list).await)
+        Ok(list)
     }).await.map_err(|_| Error::Unavailable)?
-}
-
-fn check_edit(before: &RawValue, after: &RawValue) -> Result<bool, Error> {
-    if !IdentifiedDefinition::parse(before).is_some_and(|definition| definition.rule.is_ok()) {
-        return Err(Error::invalid("trigger-edit-read-only", "不能编辑无效的 Trigger 规则。"));
-    }
-    let before: Value = serde_json::from_str(before.get()).map_err(Error::File)?;
-    let after: Value = serde_json::from_str(after.get()).map_err(Error::File)?;
-    let original_action = &before["action"];
-    let updated_action = &after["action"];
-    if before["id"] != after["id"] {
-        return Err(Error::invalid("trigger-edit-read-only", "规则 ID 不能修改。"));
-    }
-    Ok(original_action != updated_action)
 }

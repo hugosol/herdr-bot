@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { startServer } from '../../support/support'
 import { dockRowFor } from '../../support/ui'
 import { currentSnapshot, readLaunch } from '../history/dockHistoryLaunch'
@@ -40,37 +40,43 @@ for (const entry of ['manual', 'trigger']) {
         server.setHerdrBehavior({ ...behavior, native_session: { agent: 'omp', source: 'herdr:omp', kind: 'id', value: sessionId },
           ...(entry === 'trigger' && { tab_create_gate: { wait_for_file: gate, timeout_ms: 8000 } }) })
         if (scenario === 'unavailable') fs.unlinkSync(path.join(server.cwd, 'herdr', 'input_port.txt'))
-        let triggerResult!: { launchId: string; stage: string }
         if (entry === 'trigger') {
           const meta = path.join(server.cwd, 'meta-data')
           fs.mkdirSync(path.join(meta, 'bots'), { recursive: true })
           fs.writeFileSync(path.join(meta, 'bots', 'worker.json'), JSON.stringify({ id: 'worker', name: 'Worker',
             when: '', description: '', input_rule: '', output_rule: '', task_id: taskId }))
           fs.writeFileSync(path.join(meta, 'triggers.json'), JSON.stringify([{ id: 'review', enabled: true,
-            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', dock_id: 'work', input: text, file_inputs: [] } }]))
+            condition: { type: 'startup' }, action: { type: 'call_bot', bot_id: 'worker', snapshot: {
+              type: 'task', task_id: taskId, dock_id: 'work', input: text, file_inputs: [],
+              launch: { harness: 'omp', model: 'default', thinking: 'default', suite: null, skill: null, prompt: '' },
+            } } }]))
           await server.restart()
           fs.writeFileSync(gate, '')
-          await expect.poll(async () => {
-            const doc = await (await page.request.get(server.baseURL + '/api/triggers')).json()
-            triggerResult = doc.items[0].latestAgentLaunches?.[0]
-            return triggerResult?.stage
-          }, { timeout: 45_000 }).toBe(input ? 'failed' : 'succeeded')
+
         }
         await page.setViewportSize({ width: 1280, height: 1200 })
         const stream = page.waitForResponse(r => r.url() === server.baseURL + '/api/sessions/events')
         await page.goto(server.baseURL)
         expect((await stream).headers()['content-type']).toContain('text/event-stream')
-        let surface: Locator
+        const surface = page.getByTestId('agent-launch-dialog')
         let launchId: string
         if (entry === 'trigger') {
+          // Trigger definitions do not carry launch results. Correlate the diagnostic with the public Agent API.
+          const launch = /rule=review .*domain=agent .*launch=(\S+)/
+          await expect.poll(() => server.diagnostics(), { timeout: 45_000 }).toMatch(launch)
+          launchId = server.diagnostics().match(launch)![1]
           await page.getByRole('tab', { name: 'trigger', exact: true }).click()
           await page.getByRole('button', { name: 'review', exact: true }).click()
-          surface = page.getByRole('region', { name: '最近一次触发的 Agent 发起结果' })
-          launchId = triggerResult.launchId
+          const rule = page.getByRole('tabpanel', { name: 'trigger', exact: true })
+          await expect(rule.getByRole('heading', { name: 'review', exact: true })).toBeVisible()
+          await expect(rule).toContainText('Worker')
+          await expect(rule).not.toContainText(/Agent 发起结果|harness 已启动|业务已完成|模型已处理/)
+          const doc = await (await page.request.get(server.baseURL + '/api/triggers')).json()
+          const [definition] = JSON.parse(fs.readFileSync(path.join(server.cwd, 'meta-data', 'triggers.json'), 'utf8'))
+          expect(doc.items).toEqual([{ index: 0, definition, error: null }])
         } else {
           await page.getByTestId('tab-files').click()
           await dockRowFor(page, 'work').getByTestId('dock-launch-agent').click()
-          surface = page.getByTestId('agent-launch-dialog')
           await surface.getByTestId('agent-input').fill(text)
           const accepted = page.waitForResponse(r => r.status() === 202 && r.url() === base + '/api/agents')
           await surface.getByTestId('agent-launch-submit').click()
@@ -85,22 +91,23 @@ for (const entry of ['manual', 'trigger']) {
           }
         }
         const result = await readLaunch(server, launchId)
-        if (entry === 'trigger') expect(triggerResult).toEqual(result)
         expect(result).toMatchObject({ stage: input ? 'failed' : 'succeeded', harnessStartOutcome: start,
           inputSubmitted: scenario === 'invoked', taskId })
         expect(result.inputOutcome).toBe(input)
-        await expect(surface).toContainText(({ not_started: 'harness 未启动', unknown: 'harness 启动未确认', started: 'harness 已启动' })[start])
-        await expect(surface).toContainText(admission)
-        await expect(surface).toContainText(label)
-        await expect(surface).not.toContainText(/业务已完成|模型已处理/)
         const admitted = admission === 'Agent 已接入'
-        if (input && admitted) {
-          await expect(surface).toContainText('不会自动重发')
-          await expect(surface).not.toContainText('发起失败')
-          if (input === 'unknown') await expect(surface).not.toContainText('未提交')
-          else await expect(surface).not.toContainText('可能已发送')
+        if (entry === 'manual') {
+          await expect(surface).toContainText(({ not_started: 'harness 未启动', unknown: 'harness 启动未确认', started: 'harness 已启动' })[start])
+          await expect(surface).toContainText(admission)
+          await expect(surface).toContainText(label)
+          await expect(surface).not.toContainText(/业务已完成|模型已处理/)
+          if (input && admitted) {
+            await expect(surface).toContainText('不会自动重发')
+            await expect(surface).not.toContainText('发起失败')
+            if (input === 'unknown') await expect(surface).not.toContainText('未提交')
+            else await expect(surface).not.toContainText('可能已发送')
+          }
+          if (scenario === 'timeout') await expect(surface).toContainText('检查终端')
         }
-        if (scenario === 'timeout') await expect(surface).toContainText('检查终端')
         await page.screenshot({ path: info.outputPath('launch.png'), fullPage: true })
         if (entry === 'manual') await surface.getByTestId('agent-launch-close').click()
         await page.getByRole('tab', { name: 'agent', exact: true }).click()
@@ -138,7 +145,7 @@ for (const entry of ['manual', 'trigger']) {
         const calls = server.herdrCalls()
         expect(calls.filter(call => call.kind === 'agent_start')).toHaveLength(1)
         expect(calls.filter(call => call.kind === 'connect_input')).toHaveLength(requests)
-        fs.writeFileSync(info.outputPath('result.json'), JSON.stringify({ entry, scenario, result, triggerResult, sessions, history,
+        fs.writeFileSync(info.outputPath('result.json'), JSON.stringify({ entry, scenario, result, sessions, history,
           actions: admitted ? { rerun: '已打开并取消', retro: '可用', resume: '当前接入占用',
             delivery: scenario === 'unavailable' ? '仅上报，可在原生终端继续' : '可接收输入' }
             : { registration: '未接入，无当前卡片和新历史', reason: result.failure.message } }, null, 2))

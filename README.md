@@ -33,9 +33,9 @@ Combine TypeScript scripts and agent sessions into a workflow you can launch in 
 
 [Map variables](./meta-data/docs/scheduler.md#map-公开输入与输出规则) refer to files. Steps can use different local names for the same file. To edit it in place, pass it as an input. To keep the original, save a second file and report it as a new output.
 
-Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Bot or send a message at startup, at a specific time, or on a cron schedule. A [startup rule](./meta-data/docs/usage.md#后端启动-trigger) can start a fresh pi-durable conversation in Console with a regular Task or a chief Task. Clear **发送初始指示** to wait for your first message.
+Use [Trigger](./meta-data/docs/usage.md#trigger-页面) to call a Bot at startup, at a specific time, or on a cron schedule. One-time and recurring rules can also [message the current chief](./meta-data/docs/usage.md#trigger-消息动作). Startup rules can only call a Bot.
 
-The [example rules](./meta-data/triggers.json) are off by default. The startup example asks Pi to compare this month's GitHub Trending list with your local repositories. It lists what's missing without cloning anything.
+[Create a startup rule](./meta-data/docs/usage.md#启动时发起普通对话) with a pi-durable Task and choose **仅启动** to open a fresh conversation in Console and wait for your first message. The rule keeps the target and settings you saved, even if you later rebind the Bot.
 
 ## Why a web interface?
 

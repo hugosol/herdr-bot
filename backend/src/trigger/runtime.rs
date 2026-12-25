@@ -8,9 +8,8 @@ use crate::{AppState, time_rules::TimeSchedule};
 use super::{Action, Clock, Invocation, Rule, Timing, clock::SystemClock, document, execute};
 
 pub(crate) struct Runtime {
-    pub(super) path: PathBuf,
-    pub(super) edit: Mutex<()>,
-    pub(super) latest_agent_launches: Mutex<BTreeMap<String, String>>,
+    pub(crate) path: PathBuf,
+    pub(crate) edit: Arc<Mutex<()>>,
     sender: OnceLock<mpsc::UnboundedSender<Replacement>>,
 }
 
@@ -18,8 +17,7 @@ impl Runtime {
     pub(crate) fn new(config_directory: &Path) -> Self {
         Self {
             path: config_directory.join("meta-data").join("triggers.json"),
-            edit: Mutex::new(()),
-            latest_agent_launches: Mutex::default(),
+            edit: Arc::default(),
             sender: OnceLock::new(),
         }
     }
