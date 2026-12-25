@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
 import { registerMapWorker } from './nativeMapWorker'
 import { activate, expectDialogInsideViewport, scrollToDialogAction, selectAgentOption } from '../../support/ui'
 
@@ -30,8 +30,7 @@ test.describe('390px touch', () => {
 async function runHandoff(page: Page, info: TestInfo, mode: 'desktop' | 'recovery' | 'touch') {
   const touch = mode === 'touch'
   const recovery = mode === 'recovery'
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const module = testWorkflowModule()
   let artifact = ''
   let managerTaskId = ''
   const captured: unknown[] = []

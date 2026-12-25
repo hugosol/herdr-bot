@@ -82,9 +82,15 @@ cd "$BOT" || exit 1
 | 单个后端目标的开发反馈 | 例如 `cargo test --manifest-path backend/Cargo.toml --test dock_commit` |
 | 单个前端文件或当前改动的开发反馈 | `npm --prefix frontend test -- tests/docks/git/diff.test.ts` 或 `npm --prefix frontend test -- --changed` |
 
-运行 pi-durable 宿主、读取历史或启动原生编排的测试需要与部署相同的 `pi-durable/dist/cli.mjs`。首次在 worktree 中运行或依赖变更后，先执行 `npm --prefix pi-durable ci --engine-strict`；首次构建和每次修改宿主源码或依赖后执行 `npm --prefix pi-durable run build`。原生 workflow 模块仍需单独提供。
+运行 pi-durable 宿主、读取历史或启动原生编排的测试需要与部署相同的 `pi-durable/dist/cli.mjs`。首次在 worktree 中运行或依赖变更后，先执行 `npm --prefix pi-durable ci --engine-strict`；首次构建和每次修改宿主源码或依赖后执行 `npm --prefix pi-durable run build`。
 
 完整后端回归优先使用并行入口，一次执行即可；原生 Cargo 全量入口保留作对照和回退。定向检查和浏览器分层检查用于开发反馈，交付验收使用对应的完整入口。
+
+### Pi-Babel 原生工作流测试模块
+
+在 Pi-Argonauts 根目录运行 `bun scripts/build-test-workflow.mjs`，默认使用同级的 `pi-babel` 源码目录。若两仓不相邻，可指定已安装依赖的 Pi-Babel 源码目录，例如 `bun scripts/build-test-workflow.mjs D:/worktrees/pi-babel-dev`。
+
+浏览器原生工作流测试与 Rust 的 `real_durable_dispatch`、`real_file_variable_handoff` 只使用当前 Pi-Argonauts worktree 的 `.test-artifacts/pi-babel/durable-workflow.mjs`，不读取部署配置，也不需要设置模块路径环境变量。切换或修改 Pi-Babel 源码后，先重新构建，成功后再运行测试；不要在测试期间覆盖该文件。
 
 ### Herdr 宿主选择专项（S1／S3）
 

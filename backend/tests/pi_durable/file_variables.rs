@@ -65,14 +65,10 @@ async fn handoff_provider(fixture: &Fixture) -> TestServer {
 }
 
 #[tokio::test]
-#[ignore = "requires HERDR_TEST_NATIVE_WORKFLOW pointing to the matching pi-babel native-workflow build"]
+#[ignore = "requires bun scripts/build-test-workflow.mjs"]
 async fn real_file_variable_handoff() {
-    let workflow = env::var("HERDR_TEST_NATIVE_WORKFLOW").unwrap();
     let host = HerdrFixture::new("durable-handoff");
-    let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
-    fixture.append_local(&format!("core.agent.pi-durable.native_workflow.module = '{workflow}'"));
-    let setup = SchedulerFixture::configured(fixture, source);
+    let setup = test_workflow_fixture();
     prepare(&setup, &host, false, false);
     let mut map = setup.definition("Produce the two documents");
     map["variables"] = json!([

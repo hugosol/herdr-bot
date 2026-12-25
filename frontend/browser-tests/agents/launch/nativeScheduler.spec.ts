@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type TestInfo } from '@playwright/test'
-import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite, type E2EServer } from '../../support/support'
+import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite, type E2EServer } from '../../support/support'
 import { jsonPost } from '../../support/ui'
 import { installCreateBot, mapFile, release, stages } from '../../scheduler/bots/createBot'
 
@@ -29,8 +29,7 @@ test.use({ hasTouch: true })
 async function withNativeScheduler(harness: 'pi' | 'omp', info: TestInfo, run: (fixture: {
   server: E2EServer; requests: ProviderRequest[]; followUpInput: string; followUpReply: string
 }) => Promise<void>) {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const module = testWorkflowModule()
   const server = await startServer({ herdr: {} })
   const directory = path.dirname(server.localConfigPath)
   const requests: ProviderRequest[] = []

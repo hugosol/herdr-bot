@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
 import { expectDialogInsideViewport, selectAgentOption } from '../../support/ui'
 import { registerMapWorker } from './nativeMapWorker'
 
@@ -11,8 +11,7 @@ const agentsPath = '/api/agents/console'
 // Real browser, backend, native runtime and SQLite. Only model decisions are controlled.
 test('native chief Map approval edits parameters and sends reject feedback through the form', async ({ page }) => {
   test.setTimeout(60_000)
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate build:native-workflow bundle')
+  const module = testWorkflowModule()
   let managerTaskId = ''
   const captured: unknown[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {

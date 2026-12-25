@@ -2,15 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { fixtureAgentId, postWorkflowFixture, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
 import { selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Native orchestration and HTTP are real. Herdr records the original Pi/OMP launch boundary;
 // the authenticated fixture acts as the external node, not as a real model or Suite runtime.
 for (const harness of ['pi', 'omp'] as const) test(`native nested Map retains ${harness} Task and Suite launch and consumes its result`, async ({ page }, info) => {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const module = testWorkflowModule()
   let artifact = ''
   let managerTaskId = ''
   const requests: unknown[] = []

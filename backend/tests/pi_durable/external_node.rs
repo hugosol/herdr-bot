@@ -346,8 +346,19 @@ async fn provider(fixture: &Fixture) -> TestServer {
     provider
 }
 
+fn test_workflow_fixture() -> SchedulerFixture {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let module = root.join(".test-artifacts/pi-babel/durable-workflow.mjs");
+    assert!(module.is_file(), "Missing {}. Run bun scripts/build-test-workflow.mjs", module.display());
+    let fixture = Fixture::new();
+    let source = fixture.config_source(&node());
+    let quoted = toml::Value::String(module.to_str().unwrap().to_owned());
+    fixture.append_local(&format!("core.agent.pi-durable.native_workflow.module = {quoted}"));
+    SchedulerFixture::configured(fixture, source)
+}
+
 #[tokio::test]
-#[ignore = "requires HERDR_TEST_NATIVE_WORKFLOW pointing to the matching pi-babel native-workflow build"]
+#[ignore = "requires bun scripts/build-test-workflow.mjs"]
 async fn real_durable_dispatch() {
     for end in [false, true] {
         dispatch(end, false, json!({}), None).await;
@@ -358,12 +369,8 @@ async fn real_durable_dispatch() {
 }
 
 async fn dispatch(end: bool, skill: bool, behavior: Value, failure: Option<&str>) {
-    let workflow = env::var("HERDR_TEST_NATIVE_WORKFLOW").unwrap();
     let host = HerdrFixture::new("durable-external");
-    let fixture = Fixture::new();
-    let source = fixture.config_source(&node());
-    fixture.append_local(&format!("core.agent.pi-durable.native_workflow.module = '{workflow}'"));
-    let setup = SchedulerFixture::configured(fixture, source);
+    let setup = test_workflow_fixture();
     prepare(&setup, &host, end, skill);
     host.set_behavior(behavior);
     let _provider = provider(&setup.fixture).await;

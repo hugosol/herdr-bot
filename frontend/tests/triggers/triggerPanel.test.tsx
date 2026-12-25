@@ -184,7 +184,7 @@ describe('Trigger panel', () => {
     expect(saves[2]).toMatchObject({ revision: 'saved', index: 1, definition: { id, enabled: true } })
   })
 
-  it('shows configured states, condition summaries, Bot names, target kinds, and message destinations', async () => {
+  it('groups rules by condition, preserving order within each group and leaving targets in details', async () => {
     mockReads(() => json({ revision: 'original', items: [
       item(0, definition('startup-report', call('daily'))),
       item(1, definition('weekly-review', call('plan'), { enabled: false, condition: { type: 'cron', expression: '15 6 * * MON', time_zone: 'America/New_York' } })),
@@ -201,19 +201,32 @@ describe('Trigger panel', () => {
     const user = userEvent.setup()
     render(<TriggerPanel active />)
     expect(screen.getByRole('button', { name: '重新加载规则' })).toBeVisible()
-    await screen.findByRole('button', { name: 'startup-report', description: /Task：Write report/ })
-    expect(row('startup-report')).toHaveTextContent(/已启用.*Bot：Daily Bot.*Task：Write report.*后端启动/)
-    expect(row('weekly-review')).toHaveTextContent(/已停用.*Bot：Plan Bot.*Map：Submission flow.*15 6 \* \* MON.*America\/New_York/)
-    expect(row('audit-script')).toHaveTextContent(/Bot：Audit Bot.*Script：tools\/audit.ts.*2099-10-04T09:30:00\+08:00/)
-    expect(row('post-agent')).toHaveTextContent('Agent：agent-123')
-    expect(row('post-chief')).toHaveTextContent('当前 chief')
-    expect(row('launch-chief')).toHaveTextContent('Bot：Chief Bot')
-    expect(row('launch-chief')).toHaveTextContent('Task：Coordinate work')
-    expect(row('launch-chief')).not.toHaveTextContent('不可用')
-    expect(row('unknown-bot')).toHaveTextContent('Bot：deleted-bot（不可用）')
-    expect(row('unknown-task')).toHaveTextContent('Task：deleted-task（不可用）')
-    expect(row('unknown-map')).toHaveTextContent('Map：deleted.json（不可用）')
-    expect(row('invalid-cron')).toHaveTextContent(/无效.*Bot：Daily Bot/)
+    const catalog = await screen.findByRole('region', { name: 'Trigger 列表' })
+    const lists = within(catalog).getAllByRole('list')
+    expect(lists.map(list => within(list).getAllByRole('button').map(button => button.textContent))).toEqual([
+      ['startup-report', 'post-agent', 'post-chief', 'unknown-bot', 'unknown-task', 'unknown-map', 'launch-chief'],
+      ['weekly-review每周一 06:15'], ['audit-script2099年10月4日 09:30'], ['invalid-cron配置无效', '配置项 10配置无效'],
+    ])
+    expect(screen.getByRole('switch', { name: 'startup-report' })).toBeChecked()
+    expect(screen.getByRole('switch', { name: 'weekly-review' })).not.toBeChecked()
+    expect(within(lists[3]).queryByRole('switch')).not.toBeInTheDocument()
+    expect(catalog).not.toHaveTextContent(/Bot：|Agent：|当前 chief|America\/New_York/)
+    for (const [name, label, target] of [
+      ['startup-report', 'Bot：Daily Bot', 'Task：Write report'],
+      ['weekly-review', 'Bot：Plan Bot', 'Map：Submission flow'],
+      ['audit-script', 'Bot：Audit Bot', 'Script：tools/audit.ts'],
+      ['post-chief', '当前 chief'],
+      ['launch-chief', 'Bot：Chief Bot', 'Task：Coordinate work'],
+      ['unknown-bot', 'Bot：deleted-bot（不可用）'],
+      ['unknown-task', 'Task：deleted-task（不可用）'],
+      ['unknown-map', 'Map：deleted.json（不可用）'],
+    ]) {
+      await user.click(row(name))
+      const action = within(screen.getByRole('region', { name: '动作' }))
+      expect(await action.findByText(label)).toBeVisible()
+      if (target) expect(action.getByText(target)).toBeVisible()
+      await user.click(screen.getByRole('button', { name: /返回 Trigger 列表/ }))
+    }
     await user.click(row('post-agent'))
     const message = screen.getByRole('region', { name: '动作' })
     expect(message).toHaveTextContent('Agent：agent-123')
@@ -240,8 +253,8 @@ describe('Trigger panel', () => {
     }))] }))
     const user = userEvent.setup()
     render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'full-review' }))
     await screen.findByText('Map：Submission flow')
-    await user.click(row('full-review'))
     const detail = screen.getByRole('region', { name: 'full-review' })
     expect(within(detail).getByRole('heading', { name: 'full-review' })).toHaveFocus()
     const condition = within(detail).getByRole('region', { name: '触发条件' })
@@ -459,7 +472,7 @@ describe('Trigger panel', () => {
     })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
-    await user.click(await screen.findByRole('button', { name: '同名', description: /Audit Bot/ }))
+    await user.click((await screen.findAllByRole('button', { name: '同名' }))[1])
     expect(screen.getByText('second')).toBeVisible()
     await user.click(row('编辑规则'))
     expect(screen.queryByRole('button', { name: '删除规则' })).not.toBeInTheDocument()
@@ -472,7 +485,8 @@ describe('Trigger panel', () => {
     expect(save).toHaveBeenCalledWith({ revision: 'original', index: 1, definition: saved })
     await user.click(row('← 返回 Trigger 列表'))
     expect(row(title)).toHaveFocus()
-    expect(row('同名')).toHaveTextContent('Daily Bot')
+    await user.click(row('同名'))
+    expect(await screen.findByText('Bot：Daily Bot')).toBeVisible()
   })
 
   it('keeps an invalid rule selected on delete failure and focuses the remaining row after retry', async () => {
@@ -497,6 +511,47 @@ describe('Trigger panel', () => {
     await user.click(row('删除规则'))
     expect(await screen.findByRole('button', { name: 'keep' })).toHaveFocus()
     expect(screen.queryByRole('button', { name: '故障规则' })).not.toBeInTheDocument()
+  })
+
+  it('saves only enabled at the source index, blocks pending writes and keeps the last confirmed state on conflict', async () => {
+    const user = userEvent.setup()
+    const scheduled = item(0, definition('weekly', call('daily'), { condition: { type: 'cron', expression: '0 9 * * 1', time_zone: 'UTC' } }))
+    const rule = definition('startup', call('daily', { input: '  keep this  ', task_launch: { sendInitialMessage: false } }), { name: '启动助手' })
+    const disabled = { ...rule, enabled: false }
+    let finish!: (response: Response) => void
+    const save = vi.fn((_body: unknown) => Promise.resolve(json({ message: '配置已变更' }, 409)))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+    mockReads(() => json({ revision: 'one', items: [scheduled, item(1, rule)] }), {}, { '/api/triggers/save': save })
+    render(<TriggerPanel active />)
+    const toggle = await screen.findByRole('switch', { name: '启动助手' })
+    await user.click(toggle)
+    expect(save).toHaveBeenCalledWith({ revision: 'one', index: 1, definition: disabled })
+    expect(toggle).toBeDisabled()
+    expect(screen.getByRole('switch', { name: 'weekly' })).toBeDisabled()
+    await user.click(toggle)
+    expect(save).toHaveBeenCalledTimes(1)
+    await act(async () => finish(json({ revision: 'two', items: [scheduled, item(1, disabled)] })))
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    expect(await screen.findByRole('alert')).toHaveTextContent('配置已变更')
+    expect(save).toHaveBeenLastCalledWith({ revision: 'two', index: 1, definition: rule })
+    expect(toggle).toBeEnabled()
+    expect(toggle).not.toBeChecked()
+    expect(row('启动助手')).toBeVisible()
+  })
+
+  it('shows configured wall time but expires at the actual instant without changing enabled', async () => {
+    vi.useFakeTimers({ now: Date.parse('2030-01-01T01:29:59Z') })
+    try {
+      const condition = { type: 'once', at: '2030-01-01T09:30:00+08:00' }
+      mockReads(() => json({ revision: 'one', items: [item(0, definition('reminder', call('daily'), { condition }))] }))
+      await act(async () => { render(<TriggerPanel active />) })
+      expect(row('reminder')).toHaveTextContent('2030年1月1日 09:30')
+      expect(screen.queryByText('已过期')).not.toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+      expect(row('reminder')).toHaveTextContent('已过期')
+      expect(screen.getByRole('switch', { name: 'reminder' })).toBeChecked()
+    } finally { vi.useRealTimers() }
   })
 
   it('changes the displayed document only after reload succeeds', async () => {
@@ -687,10 +742,13 @@ describe('Trigger panel', () => {
     })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
+    await user.click(await screen.findByRole('button', { name: 'map-readable' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('读取 Task 失败。')
-    expect(row('still-readable')).toHaveTextContent('Task：write（不可用）')
-    expect(row('map-readable')).toHaveTextContent('Map：Submission flow')
+    expect(screen.getByText('Map：Submission flow')).toBeVisible()
+    await user.click(row('← 返回 Trigger 列表'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await user.click(row('still-readable'))
+    expect(await screen.findByText('Task：write（不可用）')).toBeVisible()
     expect(screen.getByLabelText('初始输入').textContent).toBe('copy this')
     expect(screen.getByLabelText('原始定义').textContent).toContain('"bot_id": "daily"')
   })
@@ -701,9 +759,9 @@ describe('Trigger panel', () => {
     })
     const user = userEvent.setup()
     render(<TriggerPanel active />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('读取 Bot 失败。')
-    expect(row('no-catalog')).toHaveTextContent('Bot：daily（不可用）')
-    await user.click(row('no-catalog'))
+    await user.click(await screen.findByRole('button', { name: 'no-catalog' }))
+    expect(await screen.findByText('读取 Bot 失败。')).toBeVisible()
+    expect(screen.getByText('Bot：daily（不可用）')).toBeVisible()
     expect(screen.getByLabelText('原始定义').textContent).toContain('"bot_id": "daily"')
   })
 })

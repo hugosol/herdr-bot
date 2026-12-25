@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type APIResponse, type Locator } from '@playwright/test'
-import { startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
+import { startLoopbackHttpServer, startServer, testWorkflowModule, type E2EServer } from '../../support/support'
 
 const modes = ['success', 'failure', 'silent', 'crash', 'terminated'] as const
 type Mode = typeof modes[number]
@@ -48,8 +48,7 @@ async function json(response: APIResponse) {
 }
 
 test('shows bounded live Script Bot output and recovers saved previews without exposing logs to the model', async ({ page }, info) => {
-  const bundle = process.env.NATIVE_WORKFLOW_MODULE
-  if (!bundle || !path.isAbsolute(bundle) || !fs.existsSync(bundle)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const bundle = testWorkflowModule()
   const requests: string[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== `Bearer ${fixtureKey}`) {

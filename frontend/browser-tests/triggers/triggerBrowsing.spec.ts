@@ -12,12 +12,17 @@ test('browses configured Trigger definitions without changing files or executing
     const botFile = path.join(server.cwd, 'meta-data', 'bots', 'review.json')
     const mapFile = path.join(server.cwd, 'meta-data', 'workflow-maps', 'review.json')
     const input = '  collect outcomes\r\n\tkeep the original notes  '
+    const action = { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' }
     const triggerBytes = JSON.stringify([
       {
         id: 'review-reminder', enabled: false, condition: { type: 'cron', expression: '15 9 * * 1', time_zone: 'Asia/Shanghai' },
         action: { type: 'call_bot', bot_id: 'review', dock_id: 'review-dock', input, file_inputs: [{ id: 'notes', dock_id: 'source-dock', path: 'docs/notes.md' }] },
       },
-      { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action: { type: 'send_message', target: { type: 'current_chief' }, input: 'diagnose only' } },
+      { id: 'invalid-reminder', enabled: false, condition: { type: 'once', at: false }, action },
+      { id: 'year-end', name: '年终复盘', enabled: true, condition: { type: 'once', at: '2099-12-28T14:30:00+08:00' }, action },
+      { id: 'startup', name: '检查待办事项', enabled: false, condition: { type: 'startup' }, action },
+      { id: 'archive', name: '归档月报', enabled: false, condition: { type: 'once', at: '2020-12-28T16:20:15-05:00' }, action },
+      { id: 'deployment-environment-availability-check', enabled: false, condition: { type: 'cron', expression: '*/7 * * * *', time_zone: 'UTC' }, action },
     ], null, 2) + '\n'
     const botBytes = JSON.stringify({ id: 'review', name: 'Review Bot', when: '', description: '', input_rule: '', output_rule: '', map_file: 'review.json' })
     const mapBytes = JSON.stringify({ title: 'Review process', description: '', variables: [{ id: 'document' }],
@@ -38,21 +43,54 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeFocused()
     const panel = page.getByRole('tabpanel', { name: 'trigger', exact: true })
     await expect(panel.getByRole('button', { name: '重新加载规则' })).toBeVisible()
-    const row = panel.getByRole('button', { name: 'review-reminder', exact: true })
-    await expect(row).toContainText('Bot：Review Bot')
-    await expect(row).toContainText('Map：Review process')
-    await expect(row).toContainText('已停用')
-    const botBadge = row.getByText('调用 Bot', { exact: true })
-    const messageBadge = panel.getByRole('button', { name: 'invalid-reminder', exact: true }).getByText('发送消息', { exact: true })
-    await expect(botBadge).toBeVisible()
-    await expect(messageBadge).toBeVisible()
-    await expect(panel.getByRole('button', { name: 'invalid-reminder', exact: true })).toContainText('无效')
+    const list = panel.getByRole('region', { name: 'Trigger 列表', exact: true })
+    const headings = list.getByRole('heading')
+    for (const [index, name] of ['服务启动', '定时触发', '单次触发', '配置无效'].entries()) {
+      await expect(headings.nth(index)).toHaveAccessibleName(name)
+    }
+    const cards = list.getByRole('listitem')
+    const titles = ['检查待办事项', 'review-reminder', 'deployment-environment-availability-check', '年终复盘', '归档月报', 'invalid-reminder']
+    await expect(cards).toHaveCount(titles.length)
+    for (const [index, title] of titles.entries()) {
+      await expect(cards.nth(index).getByRole('button', { name: title, exact: true })).toBeVisible()
+    }
+    const row = list.getByRole('button', { name: 'review-reminder', exact: true })
+    await expect(row).toContainText('每周一 09:15')
+    await expect(list.getByRole('button', { name: 'deployment-environment-availability-check' })).toContainText('*/7 * * * *')
+    await expect(list.getByRole('button', { name: '年终复盘' })).toContainText('2099年12月28日 14:30')
+    await expect(list.getByRole('button', { name: '归档月报' })).toContainText('2020年12月28日 16:20:15')
+    await expect(cards.filter({ hasText: '已过期' })).toHaveText([/归档月报/])
+    await expect(list).not.toContainText(/调用 Bot|发送消息|Review Bot|Review process|当前 chief|Asia\/Shanghai|UTC|已启用|已停用/)
+    await expect(list.getByRole('switch', { name: 'review-reminder', exact: true })).not.toBeChecked()
+    await expect(list.getByRole('switch', { name: '年终复盘', exact: true })).toBeChecked()
+    await expect(cards.last().getByRole('switch')).toHaveCount(0)
+
+    async function checkLayout(columns: 1 | 2) {
+      const [first, second] = await cards.filter({ hasText: /年终复盘|归档月报/ }).evaluateAll(items => items.map(item => {
+        const { left, right, top, bottom } = item.getBoundingClientRect()
+        return { left, right, top, bottom }
+      }))
+      if (columns === 2) {
+        expect(second.top).toBe(first.top)
+        expect(second.left).toBeGreaterThanOrEqual(first.right)
+      } else {
+        expect(second.left).toBe(first.left)
+        expect(second.top).toBeGreaterThanOrEqual(first.bottom)
+      }
+      expect(await list.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    }
+    await checkLayout(2)
     await page.screenshot({ path: testInfo.outputPath('trigger-desktop-list.png'), fullPage: true, animations: 'disabled' })
 
     await row.click()
     const detail = panel.getByRole('region', { name: 'review-reminder', exact: true })
     await expect(detail.getByRole('heading', { name: 'review-reminder' })).toBeFocused()
     await expect(detail.getByRole('region', { name: '触发条件' })).toContainText('Asia/Shanghai')
+    await expect(detail).toContainText('已停用')
+    await expect(detail.getByText('调用 Bot', { exact: true })).toBeVisible()
+    await expect(detail).toContainText('Bot：Review Bot')
+    await expect(detail).toContainText('Map：Review process')
     const initialInput = detail.getByLabel('本次要求')
     await expect(initialInput).toBeVisible()
     expect(await initialInput.textContent()).toBe(input)
@@ -68,10 +106,12 @@ test('browses configured Trigger definitions without changing files or executing
     await expect(page.getByRole('button', { name: '展开导航' })).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByRole('tab', { name: 'trigger', exact: true })).toBeInViewport()
     await expect(row).toBeVisible()
+    await checkLayout(1)
     await page.screenshot({ path: testInfo.outputPath('trigger-mobile-list.png'), fullPage: true, animations: 'disabled' })
     await panel.getByRole('button', { name: 'invalid-reminder', exact: true }).click()
     const invalid = panel.getByRole('region', { name: 'invalid-reminder', exact: true })
     await expect(invalid.getByRole('alert')).toBeVisible()
+    await expect(invalid.getByText('发送消息', { exact: true })).toBeVisible()
     await expect(invalid.getByLabel('原始定义')).toContainText('"at": false')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
     await page.screenshot({ path: testInfo.outputPath('trigger-mobile-invalid-detail.png'), fullPage: true, animations: 'disabled' })
@@ -184,7 +224,15 @@ test('creates Trigger rules from an empty list using the shared editor without d
     expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, second])
     await panel.getByRole('button', { name: /返回 Trigger 列表/ }).click()
     const renamed = panel.getByRole('button', { name: '周一审核提醒', exact: true })
+    const toggle = panel.getByRole('switch', { name: '周一审核提醒', exact: true })
+    await expect(toggle).not.toBeChecked()
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await expect(toggle).toBeEnabled()
+    const enabled = { ...edited, enabled: true }
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([enabled, second])
     await renamed.click()
+    await expect(panel.getByText('已启用', { exact: true })).toBeVisible()
     const remove = panel.getByRole('button', { name: '删除规则' })
     await expect(remove).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
@@ -198,7 +246,7 @@ test('creates Trigger rules from an empty list using the shared editor without d
     expect(confirmation).toContain(edited.name)
     expect(confirmation).toContain(id)
     await expect(remove).toBeEnabled()
-    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([edited, second])
+    expect(JSON.parse(fs.readFileSync(triggerFile, 'utf8'))).toEqual([enabled, second])
     page.once('dialog', dialog => dialog.accept())
     await remove.click()
     const remaining = panel.getByRole('button', { name: secondId, exact: true })

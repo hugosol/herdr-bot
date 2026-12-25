@@ -2,14 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
 import { selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
 for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${harness} Task without waiting and reads its later report`, async ({ page }, info) => {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const module = testWorkflowModule()
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
   const pageRequests: string[] = []
   let reportId = ''

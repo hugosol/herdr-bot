@@ -27,6 +27,14 @@ const fixtures = path.join(repoRoot, 'fixtures', 'operations')
 const herdrFixtureBinary = path.join(targetDirectory, 'debug', 'herdr-fixture.exe')
 const localConfigName = 'config.toml'
 
+export function testWorkflowModule(): string {
+  const file = path.join(repoRoot, '.test-artifacts/pi-babel/durable-workflow.mjs')
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`缺少测试工作流模块 ${file}，请在项目根目录运行 bun scripts/build-test-workflow.mjs`)
+  }
+  return file
+}
+
 export type TaskView = {
   id: string
   name: string

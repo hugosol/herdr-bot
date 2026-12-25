@@ -2,12 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startLoopbackHttpServer, startServer } from '../support/support'
+import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../support/support'
 
 // Real CLI, SQLite, native workflow and provider transport; no user credentials.
 test('pi-durable Trigger starts a silent Agent, a chief and a Map manager without replacing the occupied chief @time-contract', async ({ page }, info) => {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const module = testWorkflowModule()
   const received: string[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer owned-native-trigger') {
@@ -201,8 +200,9 @@ test('pi-durable Trigger starts a silent Agent, a chief and a Map manager withou
       await expect(panel.getByRole('button', { name: /^(显示|隐藏)工具详情$/ })).toHaveCount(0)
     }
     await page.getByRole('tab', { name: 'trigger', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'chief-occupied', exact: true })).toContainText('调用 Bot')
-    await page.getByRole('button', { name: 'chief-occupied', exact: true }).click()
+    await expect(triggers.getByRole('switch', { name: 'chief-occupied', exact: true })).toBeChecked()
+    await triggers.getByRole('button', { name: 'chief-occupied', exact: true }).click()
+    await expect(triggers.getByRole('region', { name: '动作', exact: true })).toContainText('调用 Bot')
     await expect(triggers.getByLabel('初始输入')).toHaveText('MUST-NOT-START-ANOTHER-CHIEF')
     await expect(triggers.getByRole('heading', { name: '有序降级' })).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('native-trigger-chief-occupied.png'), fullPage: true })

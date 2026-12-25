@@ -124,24 +124,19 @@ export type TriggerMetadata = {
   errors: string[]
 }
 
-export async function readTriggerMetadata(triggers: Trigger[], editableBots: boolean, signal: AbortSignal): Promise<TriggerMetadata | null> {
-  const ids = new Set<string>()
-  let needsTask = false
+export async function readTriggerMetadata({ action }: Trigger, editableBots: boolean, signal: AbortSignal): Promise<TriggerMetadata | null> {
+  const target = action?.kind === 'bot' ? action : null
+  let needsTask = !!target?.managerId
   let needsMap = false
-  for (const { action } of triggers) {
-    if (action?.kind !== 'bot') continue
-    if (action.botId) ids.add(action.botId)
-    if (action.managerId) needsTask = true
-  }
-  if (!editableBots && ids.size === 0 && !needsTask) return null
+  if (!editableBots && !target?.botId && !needsTask) return null
   const errors: string[] = []
   const bots = new Map<string, Bot>()
   const tasks = new Map<string, Task>()
   let taskOptions: TaskOptions | null = null
-  if (editableBots || ids.size > 0) {
+  if (editableBots || target?.botId) {
     try {
       for (const bot of (await listBots(signal)).bots) {
-        if (!editableBots && !ids.has(bot.id)) continue
+        if (!editableBots && bot.id !== target?.botId) continue
         bots.set(bot.id, bot)
         const kind = botKind(bot)
         if (kind === 'task' || kind === 'map') needsTask = true

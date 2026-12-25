@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentId, startLoopbackHttpServer, startServer, type E2EServer } from '../../support/support'
+import { fixtureAgentId, startLoopbackHttpServer, startServer, testWorkflowModule, type E2EServer } from '../../support/support'
 
 const map = 'github-repository-exploration.json'
 const repository = 'local/owned-native-g2'
@@ -14,8 +14,7 @@ const project = fileURLToPath(new URL('../../../../', import.meta.url))
 
 // Actual product scripts, Rust script host and dock registration. Only Git/SSH and model decisions are controlled.
 test('native scheduler hands original W1/W2 Script Bot outputs to a W3 end Agent', async ({ page }, info) => {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+  const module = testWorkflowModule()
   const request = 'Explore the cloned repository.'
   const plan = [
     ...['W1', 'W2'].flatMap(nodeId => [
