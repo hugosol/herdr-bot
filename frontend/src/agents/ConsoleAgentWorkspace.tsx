@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import Markdown from 'react-markdown'
+import { ConsoleMarkdown } from './ConsoleMarkdown'
 import { NierButton } from '../app/NierButton'
 import { useIsMobile } from '../app/viewport'
 import './console-agent.css'
@@ -12,7 +12,6 @@ import { ScriptOutput, ScriptPreviews } from './ScriptOutput'
 import { fetchConsoleTranscript, focusConsoleConversation, observeConsoleAgents, operateConsoleAgent, sendConsoleInput, type ConsoleAgent, type ConsoleSnapshot, type ConsoleTranscript } from '../controllers/agentController'
 
 type ToolSummary = NonNullable<ConsoleSnapshot['tools']>[number]
-const markdownComponents = { h1: 'h3', h2: 'h3' } as const
 
 function ToolDetail({ label, text, truncated }: { label: string; text: string; truncated?: boolean }) {
   return <section aria-label={label}>
@@ -90,7 +89,7 @@ function ConsoleTranscriptRows({ transcript, showTools }: {
     rows.push(<li key={message.entryId} className="console-message" data-role={message.role}
       aria-label={message.role === 'user' ? '用户' : '助手'}>
       {message.role === 'user' ? <p className="console-user-text">{message.text}</p>
-        : <div className="console-markdown"><Markdown skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
+        : <ConsoleMarkdown text={message.text} />}
       {message.timestamp !== undefined && messageTime(message.timestamp, today)}
     </li>)
   }
@@ -170,7 +169,7 @@ function ConversationReader({ conversationId, transcript, snapshot, active, mobi
       <ol className="console-transcript" role="list" aria-label="对话正文" ref={content}>
         {transcript && <ConsoleTranscriptRows transcript={transcript} showTools={showTools} />}
         {snapshot?.streamingText && <li className="console-message" data-role="assistant" aria-label="助手（生成中）">
-          <div className="console-markdown"><Markdown skipHtml components={markdownComponents}>{snapshot.streamingText}</Markdown></div>
+          <div className="console-streaming-text">{snapshot.streamingText}</div>
         </li>}
       </ol>
       {!transcript?.messages.length && !(showTools && transcript?.tools?.length) && !snapshot?.streamingText &&

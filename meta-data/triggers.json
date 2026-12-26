@@ -1,4 +1,4 @@
 [
-  {"id":"trigger-297717551-1992356963-3153196042-2744379388","name":"开机启动Chief","enabled":true,"condition":{"type":"startup"},"action":{"bot_id":"chief-bot","snapshot":{"dock_id":"default/bot-playground","file_inputs":[],"input":"","launch":{"harness":"pi-durable","model":"gpt-6.1-sol","prompt":"","sendInitialMessage":false,"thinking":"medium"},"task_id":"durable-chief-bot","type":"task"},"type":"call_bot"}},
-  {"id":"trigger-1061821005-4054193853-2344941140-1253852359","name":"喝水","enabled":true,"condition":{"expression":"0 * * * *","time_zone":"Asia/Shanghai","type":"cron"},"action":{"input":"提醒我喝水","type":"send_message"}}
+  {"action":{"bot_id":"chief-bot","snapshot":{"dock_id":"default/bot-playground","file_inputs":[],"input":"","launch":{"harness":"pi-durable","model":"gpt-6.1-sol","prompt":"","sendInitialMessage":false,"thinking":"medium"},"task_id":"durable-chief-bot","type":"task"},"type":"call_bot"},"condition":{"type":"startup"},"enabled":false,"id":"trigger-297717551-1992356963-3153196042-2744379388","name":"开机启动Chief"},
+  {"action":{"input":"提醒我喝水","type":"send_message"},"condition":{"expression":"0 * * * *","time_zone":"Asia/Shanghai","type":"cron"},"enabled":false,"id":"trigger-1061821005-4054193853-2344941140-1253852359","name":"喝水"}
 ]

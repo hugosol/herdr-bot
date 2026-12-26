@@ -42,6 +42,8 @@ async function holdNode(pid: number) {
 
 test('console:history_resume opens persisted history, restores the same conversation and focuses an already open Agent', async ({ page }, testInfo) => {
   const captured: string[][] = []
+  const table = '| 名称 | 状态 | 数量 | 单价 | 小计 | 日期 | 负责人 | 备注 |\n| :--- | --- | ---: | ---: | ---: | --- | --- | --- |\n| 示例 | 完成 | 2 | 20 | 40 | 12月 | Chief | 已核对 |'
+  const answer = ['Committed browser answer.', table, '```javascript\nconst total = 40\n```'].join('\n\n')
   const provider = await startLoopbackHttpServer(async (request, response) => {
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions' || request.headers.authorization !== 'Bearer ' + FIXTURE_KEY) {
       response.writeHead(400).end()
@@ -52,7 +54,7 @@ test('console:history_resume opens persisted history, restores the same conversa
     const body = JSON.parse(Buffer.concat(input).toString('utf8')) as { messages: { role: string; content: string }[] }
     captured.push(body.messages.filter(message => message.role === 'user').map(message => message.content))
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    response.end(chunk('Committed browser answer.') + chunk('', true) + 'data: [DONE]\n\n')
+    response.end(chunk(answer) + chunk('', true) + 'data: [DONE]\n\n')
   })
   const held: (() => Promise<void>)[] = []
   try {
@@ -119,6 +121,28 @@ test('console:history_resume opens persisted history, restores the same conversa
       await active.getByRole('textbox', { name: '消息' }).fill(text)
       await active.getByRole('button', { name: '发送' }).click()
       await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      const copyTable = active.getByRole('button', { name: '复制 Markdown' })
+      const copyCode = active.getByRole('button', { name: '复制代码' })
+      const grid = active.getByRole('table')
+      await expect(grid.getByRole('cell', { name: '已核对' })).toBeVisible()
+      await expect(active.locator('pre .token.keyword')).toHaveText('const')
+      await expect(copyTable).toHaveCSS('opacity', '0')
+      await grid.hover()
+      await expect(copyTable).toHaveCSS('opacity', '1')
+      await copyTable.focus()
+      await page.keyboard.press('Tab')
+      await expect(copyCode).toBeFocused()
+      await expect(copyCode).toHaveCSS('opacity', '1')
+      await page.screenshot({ path: testInfo.outputPath('markdown-desktop.png') })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await active.getByRole('textbox', { name: '消息' }).focus()
+      await page.mouse.move(0, 0)
+      await expect(copyTable).toHaveCSS('opacity', '1')
+      await expect(copyCode).toHaveCSS('opacity', '1')
+      expect(await grid.evaluate(element => element.parentElement!.scrollWidth > element.parentElement!.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.screenshot({ path: testInfo.outputPath('markdown-mobile.png') })
+      await page.setViewportSize({ width: 1280, height: 900 })
       await release()
       await held.shift()!()
       await page.getByRole('tab', { name: '历史', exact: true }).click()
@@ -162,6 +186,7 @@ test('console:history_resume opens persisted history, restores the same conversa
       await expect(active.getByText('思考强度：off', { exact: true })).toBeVisible()
       await expect(agentTab).toHaveAttribute('aria-selected', 'true')
       await expect(active.getByText('Committed browser answer.')).toBeVisible()
+      await expect(grid.getByRole('cell', { name: '已核对' })).toBeVisible()
       await active.getByRole('textbox', { name: '消息' }).fill('keep this draft')
       await page.getByRole('tab', { name: '历史', exact: true }).click()
       expect(await resume(200)).toMatchObject(restored)

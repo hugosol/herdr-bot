@@ -2704,6 +2704,65 @@ it('opens the current chief in console instead of locating or creating an extern
   expect(screen.queryByTestId('agent-launch-submit')).not.toBeInTheDocument()
 })
 
+it('shows literal Markdown until completion and copies only the outer blocks from the original reply', async () => {
+  const user = openApp()
+  await launch(user, 'Alpha')
+  const table = '| 名称 | 得分 |\n| :--- | ---: |\n| **甲** | 42 |'
+  const tasks = '- [x] 已完成\n- [ ] 继续\n  - 子项\n\n  ```js\n  let n = 2\n  ```'
+  const quote = '> 说明\n>\n> 1. 第一项\n> 2. 第二项'
+  const list = '3. 有序\n4. 列表'
+  const code = '  const x = `a`\n\n  return x  '
+  const text = ['~~已删除~~ https://example.org `行内`', table, tasks, quote, list, `~~~typescript\n${code}\n~~~`, '结尾'].join('\n\n')
+  emitSnapshot(alpha, { working: true, streamingText: text })
+  const body = screen.getByRole('list', { name: '对话正文' })
+  expect(body.textContent).toBe(text)
+  expect(within(body).queryByRole('table')).toBeNull()
+  expect(within(body).queryByRole('button')).toBeNull()
+
+  emitSnapshot(alpha, { working: false, messages: [{ entryId: 1, role: 'assistant', text }] })
+  const reply = within(body)
+  expect(reply.getByRole('columnheader', { name: '得分' })).toHaveStyle({ textAlign: 'right' })
+  expect(reply.getByRole('cell', { name: '甲' })).toBeVisible()
+  expect(reply.getByText('已删除').tagName).toBe('DEL')
+  expect(reply.getByRole('checkbox', { checked: true })).toBeDisabled()
+  const link = reply.getByRole('link', { name: 'https://example.org' })
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  const buttons = reply.getAllByRole('button', { name: '复制 Markdown' })
+  expect(buttons).toHaveLength(4)
+  for (const [i, source] of [table, tasks, quote, list].entries()) {
+    await user.click(buttons[i])
+    expect(await navigator.clipboard.readText()).toBe(source)
+    expect(buttons[i]).toHaveTextContent('已复制')
+  }
+  expect(reply.getByText('typescript')).toBeVisible()
+  await user.click(reply.getByRole('button', { name: '复制代码' }))
+  expect(await navigator.clipboard.readText()).toBe(code)
+})
+
+it('keeps footnotes within each reply and shows a failed clipboard write without changing the code', async () => {
+  const user = openApp()
+  await launch(user, 'Alpha')
+  emitSnapshot(alpha, { working: false, messages: [
+    { entryId: 1, role: 'assistant', text: '说明[^1]\n\n[^1]: 第一条' },
+    { entryId: 2, role: 'assistant', text: '解释[^1]\n\n[^1]: 第二条\n\n```unknown\n<tag>\n```' },
+  ] })
+  const body = screen.getByRole('list', { name: '对话正文' })
+  for (const [i, note] of ['第一条', '第二条'].entries()) {
+    const ref = within(body).getAllByRole('link', { name: '1' })[i]
+    expect(ref).not.toHaveAttribute('target')
+    expect(document.getElementById(ref.getAttribute('href')!.slice(1))).toHaveTextContent(note)
+  }
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'))
+  try {
+    await user.click(within(body).getByRole('button', { name: '复制代码' }))
+    expect(within(body).getByText('复制失败')).toBeVisible()
+    expect(body.querySelector('pre')).toHaveTextContent('<tag>')
+  } finally {
+    write.mockRestore()
+  }
+})
+
 it('renders assistant Markdown safely while preserving literal user text and visible collapsed tool errors', async () => {
   const user = openApp()
   await launch(user, 'Alpha')
@@ -2714,8 +2773,8 @@ it('renders assistant Markdown safely while preserving literal user text and vis
   expect(screen.getByText('**Keep these markers**')).toBeVisible()
   expect(screen.getByRole('heading', { name: 'Findings', level: 3 })).toBeVisible()
   expect(screen.getByText('Read carefully').tagName).toBe('STRONG')
-  expect(screen.getByText('const answer = 42').closest('pre')).not.toBeNull()
   const body = screen.getByRole('list', { name: '对话正文' })
+  expect(body.querySelector('pre')).toHaveTextContent('const answer = 42')
   expect(body.querySelector('script')).toBeNull()
   expect(body.querySelector('a')?.getAttribute('href')).not.toContain('javascript:')
   expect(screen.queryByText('missing.txt')).not.toBeInTheDocument()
