@@ -474,7 +474,7 @@ async fn missing_database_starts_empty_without_importing_or_restoring_history() 
         assert_eq!(common::history_snapshot(&data), json!({"version":1,"agents":[],"sessions":[]}));
         let db = rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
         drop(db);
         common::AgentCredentials::register(panel.addr, "new-native", json!({"harness":"pi", "cwd":root.path()})).await;
         panel.finish();
@@ -534,12 +534,10 @@ fn startup_rejects_damaged_or_incompatible_database_without_replacing_it() {
     common::seed_history(&data, json!({
         "agents":[{"agentId":"preserve","firstRecordedAt":123}], "sessions":[]
     }));
-    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 2).unwrap();
-    rejected();
-    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 3).unwrap();
-    rejected();
-    rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", 5).unwrap();
-    rejected();
+    for version in [2, 3, 4, 6] {
+        rusqlite::Connection::open(&database).unwrap().pragma_update(None, "user_version", version).unwrap();
+        rejected();
+    }
 }
 
 // P47. Real files occupy directory/write targets. These errors must be observable at

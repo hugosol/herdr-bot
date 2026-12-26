@@ -56,12 +56,13 @@ async fn committed(server: &TestServer, id: &str, request_id: &str) -> Value {
     }).await.expect("provider response committed")
 }
 
-#[tokio::test]
-async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_agent_id() {
+fn id(n: u32) -> String { format!("{n:032x}") }
+
+async fn paged_history() -> (Fixture, Config, TestServer) {
     let fixture = Fixture::new();
     let source = fixture.config_source(&node());
-    let server = TestServer::start(&Config::load(&source).unwrap()).await;
-    let id = |n: u32| format!("{n:032x}");
+    let config = Config::load(&source).unwrap();
+    let server = TestServer::start(&config).await;
     {
         // Insert the tied rows backwards. The two newest names each lack one literal wildcard.
         let mut db = fixture.history_db(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE);
@@ -88,8 +89,86 @@ async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_age
         }
         tx.commit().unwrap();
     }
-    let ids = |page: &Value| page["agents"].as_array().unwrap().iter()
-        .map(|agent| agent["agentId"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    (fixture, config, server)
+}
+
+fn ids(page: &Value) -> Vec<&str> {
+    page["agents"].as_array().unwrap().iter().map(|agent| agent["agentId"].as_str().unwrap()).collect()
+}
+
+async fn save_memo(server: &TestServer, agent_id: &str, memo: &str) {
+    let input = json!({"agentId":agent_id, "memo":memo});
+    let response = super::super::common::request_json_over_tcp(
+        server.addr(), "PUT", &format!("{HISTORY}/memo"), Some(&input.to_string()),
+    ).await;
+    assert_eq!(body(response, 200), input);
+}
+
+#[tokio::test]
+async fn history_memo_search_matches_literal_text_across_pages_and_purposes() {
+    let (fixture, _, server) = paged_history().await;
+    // These three rows only appear on the second page before filtering.
+    for n in [49, 50, 51] {
+        save_memo(&server, &id(n), "Pinned 100%_ done").await;
+    }
+    save_memo(&server, &id(1), "Pinned 100x_ done").await;
+    save_memo(&server, &id(2), "Pinned 100%x done").await;
+    let search = format!("{HISTORY}?q=%20iNnEd%20100%25_%09&page=2");
+    let matches = body(get_over_tcp(server.addr(), &search).await, 200);
+    assert_eq!(matches["total"], 3);
+    assert_eq!(matches["page"], 1);
+    assert_eq!(matches["totalPages"], 1);
+    assert_eq!(ids(&matches), [id(49), id(50), id(51)]);
+    for (purpose, n) in [("normal", 49), ("manager", 50), ("chief", 51)] {
+        let page = body(get_over_tcp(server.addr(), &format!("{search}&purpose={purpose}")).await, 200);
+        assert_eq!(page["total"], 1);
+        assert_eq!(ids(&page), [id(n)]);
+        assert_eq!(page["agents"][0]["memo"], "Pinned 100%_ done");
+    }
+    let combined = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q=100%25x")).await, 200);
+    assert_eq!(ids(&combined), [id(0), id(2)]);
+    drop(server);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn history_memo_persists_overwrites_and_clears_without_touching_agent_history() {
+    let (fixture, config, server) = paged_history().await;
+    super::super::common::seed_history(&config.data_directory, json!({
+        "version":1, "agents":[
+            {"agentId":id(0), "memo":"ordinary", "firstRecordedAt":1},
+            {"agentId":id(99), "firstRecordedAt":2}
+        ], "sessions":[]
+    }));
+    let ordinary = body(get_over_tcp(server.addr(), "/api/agents/history").await, 200);
+    let mut expected = body(get_over_tcp(server.addr(), HISTORY).await, 200);
+    assert!(expected["agents"].as_array().unwrap().iter().all(|row| row.get("memo").is_none()));
+    assert_eq!(expected["agents"][0]["agentId"], id(0));
+    save_memo(&server, &id(0), "old note").await;
+    let text = "  第一行\nsecond line\r\n  ";
+    save_memo(&server, &id(0), text).await;
+    drop(server);
+    let server = TestServer::start(&config).await;
+    expected["agents"][0]["memo"] = json!(text);
+    assert_eq!(body(get_over_tcp(server.addr(), HISTORY).await, 200), expected);
+    let missing = super::super::common::request_json_over_tcp(
+        server.addr(), "PUT", &format!("{HISTORY}/memo"),
+        Some(&json!({"agentId":id(99), "memo":"must not create"}).to_string()),
+    ).await;
+    assert_eq!(missing.status, 404, "{}", missing.body);
+    save_memo(&server, &id(0), "").await;
+    expected["agents"][0]["memo"] = json!("");
+    assert_eq!(body(get_over_tcp(server.addr(), HISTORY).await, 200), expected);
+    let cleared = body(get_over_tcp(server.addr(), &format!("{HISTORY}?q=second")).await, 200);
+    assert_eq!(cleared["total"], 0);
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/agents/history").await, 200), ordinary);
+    drop(server);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn history_filters_literal_names_before_paging_and_breaks_time_ties_by_agent_id() {
+    let (fixture, _, server) = paged_history().await;
     let all = body(get_over_tcp(server.addr(), HISTORY).await, 200);
     assert_eq!(all["total"], 54);
     assert_eq!(ids(&all), [0, 53, 52].into_iter().chain(1..=47).map(id).collect::<Vec<_>>());
@@ -166,11 +245,14 @@ async fn reads_committed_sqlite_without_a_writer_after_release_and_restart() {
     fs::rename(&bundle, &source_cli).unwrap();
     let missing = body(get_over_tcp(server.addr(), &format!("{HISTORY}/{id}")).await, 502);
     assert_eq!(missing["code"], "cli-not-found");
+    save_memo(&server, id, "list only").await;
     fs::rename(&source_cli, &bundle).unwrap();
     for backend in [server, TestServer::start(&config).await] {
         let list = body(get_over_tcp(backend.addr(), HISTORY).await, 200);
         assert_eq!(list["agents"][0]["agentId"], id);
+        assert_eq!(list["agents"][0]["memo"], "list only");
         let history = body(get_over_tcp(backend.addr(), &format!("{HISTORY}/{id}")).await, 200);
+        assert!(history.get("memo").is_none());
         assert_eq!(history["agentId"], id);
         assert_eq!(history["conversationId"], agent["conversationId"]);
         assert_eq!(history["status"], "released");

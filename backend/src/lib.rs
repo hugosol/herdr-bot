@@ -418,7 +418,7 @@ pub fn try_prepared_app(
             "/api/sessions/events",
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
-        // 历史与备忘沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
+        // 历史与备注沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。

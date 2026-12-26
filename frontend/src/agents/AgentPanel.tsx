@@ -2,45 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { SessionsPanel } from '../sessions/SessionsPanel'
+import { HistoryMemo } from './HistoryMemo'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
 import { ResumeAgent } from './ResumeAgent'
 import { AgentLaunchDialog } from './AgentLaunchDialog'
 import type { SessionFeed } from '../sessions/sessionFeed'
 import { useSessionFeedSnapshot } from '../sessions/useSessionFeed'
-import { fetchAgentHistory, saveAgentMemo, type HistoryAgent, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/agentController'
+import { fetchAgentHistory, type HistoryAgent, type HistoryPage, type NativeRecordSelector, type NativeSessionRecord } from '../controllers/agentController'
 
 type HistoryState = { kind: 'loading' } | ({ kind: 'loaded'; editing: HistoryAgent[]; refreshFailed?: boolean } & HistoryPage) | { kind: 'error' }
-
-function MemoEditor({ agentId, title, initialMemo, onClose }: {
-  agentId: string; title: string; initialMemo?: string; onClose: (savedMemo?: string) => void
-}) {
-  const [draft, setDraft] = useState(initialMemo ?? '')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState(false)
-
-  async function save() {
-    if (pending) return
-    setPending(true)
-    setError(false)
-    try {
-      onClose(await saveAgentMemo(agentId, draft))
-    } catch {
-      setError(true)
-    } finally { setPending(false) }
-  }
-
-  return <>
-    <label>
-      <span>备忘内容</span>
-      <textarea aria-label={`${title}的备忘`} value={draft} disabled={pending} onChange={(event) => setDraft(event.target.value)} rows={4} />
-    </label>
-    <div className="history-memo__controls">
-      <NierButton variant="primary" disabled={pending} onClick={() => void save()}>{pending ? '保存中…' : '保存'}</NierButton>
-      <NierButton disabled={pending} onClick={() => onClose()}>取消</NierButton>
-    </div>
-    {error && <p role="alert">保存备忘失败，草稿已保留。请重试。</p>}
-  </>
-}
 
 function RecordedAt({ at }: { at: number }) {
   const time = new Date(at)
@@ -127,7 +97,7 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
     {state.kind === 'loaded' && state.refreshFailed && <p role="alert">刷新 Agent 历史失败，当前显示的是上次读取的结果。</p>}
     {agentId === undefined && <HistoryToolbar
       search={{
-        label: '搜索历史', placeholder: '名称或备忘', value: query, onChange: setQuery,
+        label: '搜索历史', placeholder: '名称或备注', value: query, onChange: setQuery,
         onCompositionStart: () => setComposing(true),
         onCompositionEnd: value => { setQuery(value); setComposing(false) },
       }}
@@ -136,7 +106,7 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
     {state.kind === 'loaded' && sessions.length === 0 && <p role="status">{agentId !== undefined ? '此 Agent 没有历史记录。'
       : selection.q ? '没有匹配的历史。请更换关键词。' : '尚无 Agent 历史。已登记的会话会收录在这里。'}</p>}
     {rows.length > 0 ? <table className="history-table history-table--agent" aria-label="Agent 历史目录">
-      <thead><tr><th scope="col">名称</th><th scope="col">harness 类型</th><th scope="col">首次收录时间</th><th scope="col">备忘</th><th scope="col">原生会话记录</th></tr></thead>
+      <thead><tr><th scope="col">名称</th><th scope="col">harness 类型</th><th scope="col">首次收录时间</th><th scope="col">备注</th><th scope="col">原生会话记录</th></tr></thead>
       <tbody>{rows.map((agent, index) => {
         const { agentId, title: name, memo } = agent
         const editor = editing.find(edit => edit.agentId === agentId)
@@ -147,15 +117,11 @@ function HistoryPanel({ feed, agentId }: { feed: SessionFeed; agentId?: string }
           <td className="history-name" data-label="名称"><strong>{name}</strong></td>
           <td data-label="harness 类型"><span className="history-harness">{harnessLabel}</span></td>
           <td data-label="首次收录时间"><RecordedAt at={agent.firstRecordedAt} /></td>
-          <td data-label="备忘">{agentId === undefined ? '—' : <div className="history-memo">
-            {editor ? <MemoEditor agentId={agentId} title={name} initialMemo={memo} onClose={saved => closeEditor(editor, saved)} /> : <>
-              {memo !== undefined && <p className="history-memo__text">{memo}</p>}
-              <NierButton variant="quiet" onClick={() => setState(previous => previous.kind === 'loaded'
-                ? { ...previous, editing: [...previous.editing, agent] } : previous)}>{memo === undefined ? '新增备忘' : '编辑备忘'}</NierButton>
-            </>}
-          </div>}</td>
+          <td data-label="备注">{agentId === undefined ? '—' : <HistoryMemo directory="agent" agentId={agentId} title={name} memo={memo}
+            onEdit={() => setState(previous => previous.kind === 'loaded' ? { ...previous, editing: [...previous.editing, agent] } : previous)}
+            onClose={editor && (saved => closeEditor(editor, saved))} />}</td>
           <td className="history-native" data-label="原生会话记录"><div>
-            {index >= sessions.length ? '此 Agent 已不在当前页，仍可完成备忘编辑。'
+            {index >= sessions.length ? '此 Agent 已不在当前页，仍可完成备注编辑。'
               : agent.records.length === 0 ? '尚无原生会话记录' : <ul className="history-records" aria-label="原生会话记录">{agent.records.map((record) => {
               const { sessionId, harness, displayName, cwd, firstRecordedAt, sessionFile, sourceTaskId, launchOptions } = record
               const sameSession = registered.find(current => current.harness === harness && current.sessionId === sessionId)

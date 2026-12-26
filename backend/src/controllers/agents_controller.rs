@@ -22,7 +22,10 @@ pub(crate) async fn get_history(State(state): State<AppState>, Query(query): Que
     match agents::history::get_history(&state, query).await { Ok(value) => Json(value).into_response(), Err(error) => HttpError(error).into_response() }
 }
 pub(crate) async fn put_memo(State(state): State<AppState>, Json(input): Json<agents::history::MemoRequest>) -> Response {
-    match agents::history::put_memo(&state, input).await { Ok(saved) => Json(saved).into_response(), Err(error) => HttpError(error).into_response() }
+    match agents::history::put_memo(&state, agents::history::MemoTarget::Agent, input).await {
+        Ok(saved) => Json(saved).into_response(),
+        Err(error) => HttpError(error).into_response(),
+    }
 }
 pub(crate) async fn post_resume(State(state): State<AppState>, Json(input): Json<agents::history::RecordSelector>) -> Response {
     match agents::resume::post_resume(state, input).await { Ok(value) => Json(value).into_response(), Err(error) => HttpError(error).into_response() }

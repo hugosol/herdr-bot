@@ -42,7 +42,7 @@ cd "$BOT" || exit 1
 - 在 `backend/` 运行 `cargo test --locked --test session_history session_identity_fork_groups`，使用临时数据库和公开 HTTP 接口核对身份、归属与重启后的历史。不得操作真实数据或生产写入进程。
 - 后端定向验证覆盖接入签发、不可变 token、离线业务拒绝、有效心跳恢复、清除后旧请求拒绝、会话切换记录、Resume 占用与显式记录选择。角色授权仍独立验证，token 有效不能替代 claim 或 execution 归属。
 - 原生专项须实际驱动主会话回退、编辑后重发，观察原生 ID 改变而 Agent ID 和接入保持；仅手发 `session` HTTP 不证明事件桥接有效。subagent 不得进入主 Agent 记录。
-- 页面专项核对每条原生记录的 Resume/Retro 选择、在线与离线保留的阻止反馈、备忘和 Run/chief 链接。必须观察实际所选记录，不能只检查标签。
+- 页面专项核对每条原生记录的 Resume/Retro 选择、在线与离线保留的阻止反馈、备注和 Run/chief 链接。必须观察实际所选记录，不能只检查标签。
 - 发起与 Resume 的默认环境降级仍须加载 connect-argo。启动 argv 只证明装配参数，须另取登记成功和原生恢复证据。token 不进入截图、SSE、日志、模型请求或持久历史。
 - 手动 off/on 创建新 Agent；历史 Resume 沿用原 Agent 且获得新凭据。后端重启后旧 token 失效，不承诺恢复旧运行状态。迟到注销不能删除新登记。
 - 关机相关验证继续使用安全关机壳，不授权实际关机。正式迁移与部署不由自动验收授权。

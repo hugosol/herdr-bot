@@ -165,7 +165,8 @@ it('console:history_resume reads released history and focuses the right run with
   expect(row.getByText(alpha.model)).toBeVisible()
   expect(row.getByText('· high')).toBeVisible()
   expect(row.queryByText('已释放')).toBeNull()
-  expect(row.getByRole('button')).toHaveAccessibleName('Resume Alpha')
+  expect(row.getByRole('button', { name: 'Resume Alpha' })).toBeVisible()
+  expect(row.getByRole('button', { name: '新增备注' })).toBeVisible()
   expect(screen.queryByRole('textbox', { name: '消息' })).not.toBeInTheDocument()
   const resume = () => section.getByRole('button', { name: 'Resume Alpha' })
   await user.click(resume())
@@ -191,6 +192,127 @@ it('console:history_resume reads released history and focuses the right run with
   expect(await screen.findByRole('tab', { name: 'Alpha', selected: true })).toBeVisible()
   expect(screen.getAllByRole('tab', { name: 'Alpha' })).toHaveLength(1)
   expect(screen.getByRole('textbox', { name: '消息' })).toHaveValue('Retain this draft')
+})
+
+it('saves multiline Console remarks in place and keeps the draft until the right Agent confirms', async () => {
+  const receipt = Promise.withResolvers<Response>()
+  const writes: unknown[] = []
+  let reads = 0
+  const user = openApp((url, init) => {
+    if (url === firstPage) {
+      reads++
+      return historyPage([{ ...alpha, dockId: 'dock', status: 'released' }])
+    }
+    if (url === base + '/history/memo' && init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body))
+      writes.push(body)
+      return writes.length === 1 ? receipt.promise : Response.json(body)
+    }
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  const row = within(await log.findByRole('listitem'))
+  await user.click(row.getByRole('button', { name: '新增备注' }))
+  const editor = row.getByRole('textbox', { name: 'Alpha的备注' })
+  const memo = '  第一行\n第二行  '
+  fireEvent.change(editor, { target: { value: memo } })
+  await user.click(row.getByRole('button', { name: '保存' }))
+  expect(editor).toBeDisabled()
+  expect(row.getByRole('button', { name: '取消' })).toBeDisabled()
+  await act(async () => receipt.resolve(Response.json({ agentId: 'beta', memo })))
+  expect(await row.findByRole('alert')).toHaveTextContent('保存备注失败，草稿已保留')
+  expect(editor).toHaveValue(memo)
+  await user.click(row.getByRole('button', { name: '保存' }))
+  expect((await row.findByText('第一行 第二行')).textContent).toBe(memo)
+  await user.click(row.getByRole('button', { name: '编辑备注' }))
+  expect(row.getByRole('textbox')).toHaveValue(memo)
+  await user.clear(row.getByRole('textbox'))
+  await user.click(row.getByRole('button', { name: '取消' }))
+  expect(row.getByText('第一行 第二行')).toBeVisible()
+  await user.click(row.getByRole('button', { name: '编辑备注' }))
+  await user.clear(row.getByRole('textbox'))
+  await user.click(row.getByRole('button', { name: '保存' }))
+  expect(await row.findByRole('button', { name: '编辑备注' })).toBeVisible()
+  expect(row.queryByText('第一行 第二行')).toBeNull()
+  expect(writes).toEqual([{ agentId: 'alpha', memo }, { agentId: 'alpha', memo }, { agentId: 'alpha', memo: '' }])
+  expect(reads).toBe(1)
+})
+
+it('rechecks the filtered search on save, keeping displaced drafts through late responses and refresh failures', async () => {
+  const chief = { ...alpha, purpose: 'chief', dockId: 'dock', memo: 'old A' }
+  const second = { ...beta, purpose: 'chief', dockId: 'dock', memo: 'old B' }
+  const stale = Promise.withResolvers<Response>()
+  const responses = [historyPage([chief, second]), stale.promise, Response.error(), historyPage([]), historyPage([{ ...second, memo: 'old 保留草稿' }])]
+  const user = openApp((url, init) => {
+    if (url === firstPage || url === firstPage + '&purpose=chief') return historyPage([])
+    if (url === firstPage + '&q=old&purpose=chief') return responses.shift()
+    if (url === base + '/history/memo') return Response.json(JSON.parse(String(init?.body)))
+  })
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  await user.click(log.getByRole('button', { name: 'Chief' }))
+  fireEvent.change(log.getByPlaceholderText('搜索会话名称或备注'), { target: { value: 'old' } })
+  const [first, other] = (await log.findAllByRole('listitem')).map(node => within(node))
+  await user.click(other.getByRole('button', { name: '编辑备注' }))
+  fireEvent.change(other.getByRole('textbox'), { target: { value: '保留草稿' } })
+  async function saveFirst(memo: string) {
+    await user.click(first.getByRole('button', { name: '编辑备注' }))
+    fireEvent.change(first.getByRole('textbox'), { target: { value: memo } })
+    await user.click(first.getByRole('button', { name: '保存' }))
+  }
+  await saveFirst('old revision')
+  expect(await first.findByText('old revision')).toBeVisible()
+  await saveFirst('old next')
+  expect(await log.findByRole('alert')).toHaveTextContent('刷新 Console 历史失败')
+  expect(first.getByText('old next')).toBeVisible()
+  expect(other.getByRole('textbox')).toHaveValue('保留草稿')
+  await saveFirst('done')
+  expect(await log.findByText(/此会话已不在当前页/)).toBeVisible()
+  await act(async () => stale.resolve(historyPage([chief, second])))
+  expect(log.queryByText('Alpha')).toBeNull()
+  expect(log.queryByRole('button', { name: 'Resume Beta' })).toBeNull()
+  const editor = log.getByRole('textbox', { name: 'Beta的备注' })
+  expect(editor).toHaveValue('保留草稿')
+  fireEvent.change(editor, { target: { value: 'old 保留草稿' } })
+  await user.click(log.getByRole('button', { name: '保存' }))
+  expect(await log.findByText('old 保留草稿')).toBeVisible()
+  expect(log.getByRole('button', { name: 'Resume Beta' })).toBeEnabled()
+  expect(log.queryByRole('alert')).toBeNull()
+})
+
+it('drops Console memo drafts when navigating even when the same Agent appears again', async () => {
+  const manager = { ...alpha, purpose: 'manager', dockId: 'dock', memo: 'persisted' }
+  const user = openApp(url => {
+    if (url === firstPage || url === firstPage + '&purpose=manager') return historyPage([manager])
+    if (url === firstPage + '&q=Alpha&purpose=manager') return historyPage([manager], 1, 51)
+    if (url === base + '/history?page=2&q=Alpha&purpose=manager') return historyPage([manager], 2, 51)
+  })
+  const history = () => user.click(screen.getByRole('tab', { name: '历史' }))
+  await history()
+  const log = within(screen.getByRole('region', { name: 'Console 历史' }))
+  async function edit() {
+    await user.click(await log.findByRole('button', { name: '编辑备注' }))
+    expect(log.getByRole('textbox')).toHaveValue('persisted')
+    fireEvent.change(log.getByRole('textbox'), { target: { value: 'draft' } })
+  }
+  await edit()
+  await user.click(log.getByRole('button', { name: 'Map' }))
+  await edit()
+  fireEvent.change(log.getByRole('searchbox'), { target: { value: 'Alpha' } })
+  await edit()
+  const bottom = within(log.getByRole('navigation', { name: '历史分页（底部）' }))
+  await user.click(bottom.getByRole('button', { name: '下一页' }))
+  await edit()
+  await user.click(screen.getByRole('tab', { name: '对话' }))
+  await history()
+  expect(await log.findByText('persisted')).toBeVisible()
+  expect(log.queryByRole('textbox')).toBeNull()
+})
+
+it('rejects a Console directory with a non-text memo', async () => {
+  const user = openApp(url => url === firstPage ? historyPage([{ ...alpha, dockId: 'dock', memo: 42 }]) : undefined)
+  await user.click(screen.getByRole('tab', { name: '历史' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('无法读取 Console 历史目录。')
 })
 
 it('reports a history read failure when the recording time is outside the Date range', async () => {
@@ -336,7 +458,7 @@ it('combines purpose with name search without fetching transcripts or resuming o
   await user.type(search, ' ALPHA ')
   await vi.waitFor(() => expect(calls).toContain(firstPage + '&q=ALPHA&purpose=chief'))
   await user.click(log.getByRole('button', { name: 'Map' }))
-  expect(await log.findByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
+  expect(await log.findByText('没有匹配的历史。试试其他名称、备注或用途。')).toBeVisible()
   await user.click(log.getByRole('button', { name: '全部' }))
   expect(await log.findByText('Alpha')).toBeVisible()
   expect(log.queryByText('Beta')).toBeNull()

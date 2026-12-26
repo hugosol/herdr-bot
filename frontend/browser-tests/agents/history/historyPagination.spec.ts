@@ -187,7 +187,7 @@ for (const width of [1280, 390]) {
       await expect.poll(fullyWrapped).toBe(true)
       await search.hover()
       await expect.poll(fullyWrapped).toBe(false)
-      await rows.nth(1).getByRole('button').focus()
+      await rows.nth(1).getByRole('button', { name: '新增备注' }).focus()
       await page.keyboard.press('Shift+Tab')
       await expect(resume).toBeFocused()
     }
@@ -243,7 +243,7 @@ for (const width of [1280, 390]) {
     expect(reads.at(-1)?.searchParams.has('purpose')).toBe(false)
     for (const excluded of [records[100].dockId, records[100].agentId]) {
       await search.fill(excluded)
-      await expect(history.getByText('没有匹配的历史。试试其他名称或用途。')).toBeVisible()
+      await expect(history.getByText('没有匹配的历史。试试其他名称、备注或用途。')).toBeVisible()
       await expect(history.getByRole('navigation')).toHaveCount(0)
       await expect(rows).toHaveCount(0)
       await history.getByRole('button', { name: '清空搜索' }).click()

@@ -1,5 +1,5 @@
 /**
- * Agent controller：拥有发起、历史、备忘与恢复请求；页面保留状态、竞态和展示。
+ * Agent controller：拥有发起、历史、备注与恢复请求；页面保留状态、竞态和展示。
  * 页面与接口同源，请求地址直接使用相对路径。
  *
  * 后端预览提供 Task 命名规则与真实上下文，页面本地预览本次规则编辑，发起时由后端再次校验名称。
@@ -538,6 +538,7 @@ type ConsoleHistoryMetadata = {
 }
 
 export type ConsoleHistoryItem = ConsoleHistoryMetadata & {
+  memo?: string
   firstRecordedAt: number
   purpose?: 'chief' | 'manager'
   model: string
@@ -584,6 +585,7 @@ export function fetchConsoleHistory({ page, q, purpose }: ConsoleHistoryQuery, s
       body.agents.every(agent => isHistoryItem(agent) && 'dockId' in agent && isString(agent.dockId) &&
         'model' in agent && isString(agent.model) && 'thinking' in agent && isString(agent.thinking) &&
         (!('purpose' in agent) || agent.purpose === 'chief' || agent.purpose === 'manager') &&
+        (!('memo' in agent) || isString(agent.memo)) &&
         'firstRecordedAt' in agent && typeof agent.firstRecordedAt === 'number' &&
         Number.isSafeInteger(agent.firstRecordedAt) && Math.abs(agent.firstRecordedAt) <= 8.64e15)
   })
@@ -808,8 +810,11 @@ export async function fetchAgentHistory(selection: { page: number; q: string } |
   return await response.json() as HistoryPage
 }
 
-export async function saveAgentMemo(agentId: string, memo: string): Promise<string> {
-  const response = await fetch('/api/agents/history/memo', jsonInit('PUT', { agentId, memo }))
+export type HistoryDirectory = 'agent' | 'console'
+
+export async function saveAgentMemo(directory: HistoryDirectory, agentId: string, memo: string): Promise<string> {
+  const history = directory === 'console' ? consoleHistoryUrl : '/api/agents/history'
+  const response = await fetch(history + '/memo', jsonInit('PUT', { agentId, memo }))
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || !('agentId' in body) || body.agentId !== agentId || !('memo' in body) || typeof body.memo !== 'string') {

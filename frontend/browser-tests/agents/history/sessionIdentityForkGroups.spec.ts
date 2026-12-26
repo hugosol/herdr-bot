@@ -34,7 +34,7 @@ test('heartbeat renames and clears a fork in current and open history without re
   const records = row.getByRole('listitem').locator('strong')
   await expect(title).toHaveText('Current name')
   await expect(records).toHaveCount(2)
-  await row.getByRole('button', { name: '新增备忘' }).click()
+  await row.getByRole('button', { name: '新增备注' }).click()
   await row.getByRole('textbox').fill('Unsent memo')
   await rename(root, 'Older renamed')
   await expect(records.filter({ hasText: 'Older renamed' })).toBeVisible()
@@ -114,10 +114,10 @@ test('session-identity-fork-groups: P12 P13 P14 P47 groups, separate ungrouped r
     const standalone = table.getByRole('row').filter({ has: page.getByText(name, { exact: true }) })
     await expect(standalone.getByRole('listitem')).toHaveCount(1)
     await expect(standalone.locator('[data-label="名称"]')).toHaveText(name)
-    await expect(standalone.getByRole('button', { name: '新增备忘' })).toHaveCount(0)
+    await expect(standalone.getByRole('button', { name: '新增备注' })).toHaveCount(0)
   }
 
-  await row.getByRole('button', { name: '新增备忘' }).click()
+  await row.getByRole('button', { name: '新增备注' }).click()
   const memo = 'Shared for both branches\n第二行'
   await row.getByRole('textbox').fill(memo)
   await row.getByRole('button', { name: '保存', exact: true }).click()
@@ -159,7 +159,7 @@ test('the saved Agent title survives different native names and memo edits', asy
     expect.objectContaining({ sessionId: 'native-a', harness: 'omp', sourceTaskId: 'first-task', cwd: 'C:/branch/a' }),
     expect.objectContaining({ sessionId: 'native-b', harness: 'pi', cwd: 'C:/branch/b' }),
   ]))
-  await row.getByRole('button', { name: '新增备忘' }).click()
+  await row.getByRole('button', { name: '新增备注' }).click()
   await row.getByRole('textbox').fill('Memo after recovery')
   await row.getByRole('button', { name: '保存', exact: true }).click()
   await expect(row.locator('.history-memo__text')).toHaveText('Memo after recovery')

@@ -391,16 +391,21 @@ pub(crate) struct MemoRequest {
     pub(crate) memo: String,
 }
 
-pub(crate) async fn put_memo(state: &AppState, request: MemoRequest) -> Result<MemoRequest, super::Error> {
+pub(crate) enum MemoTarget { Agent, Console }
+
+pub(crate) async fn put_memo(state: &AppState, target: MemoTarget, request: MemoRequest) -> Result<MemoRequest, super::Error> {
+    let update = match target {
+        MemoTarget::Agent => "UPDATE agents SET memo=? WHERE agent_id=?",
+        MemoTarget::Console => "UPDATE inner_agents SET memo=? WHERE agent_id=?",
+    };
     state
         .history
         .db
         .call(move |db| {
-            let updated =
-                db.execute("UPDATE agents SET memo=? WHERE agent_id=?", params![request.memo, request.agent_id])?;
+            let updated = db.execute(update, params![request.memo, request.agent_id])?;
             Ok::<_, rusqlite::Error>((updated != 0).then_some(request))
         })
         .await
-        .map_err(|error| super::Error::Internal("history-save-failed", format!("保存备忘失败：{error}")))?
+        .map_err(|error| super::Error::Internal("history-save-failed", format!("保存备注失败：{error}")))?
         .ok_or_else(|| super::Error::NotFound("unknown-agent", "找不到所选历史 Agent。".into()))
 }
