@@ -65,6 +65,8 @@ pub(crate) struct Facts {
     map: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     business_inputs: Option<BusinessInputs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto_complete: Option<bool>,
 }
 struct Prepared {
     facts: Facts,
@@ -82,6 +84,10 @@ pub(crate) struct Record {
     agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) approval_source: Option<crate::runs::ApprovalSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) auto_close: Option<crate::runs::completion::CloseOutcome>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -98,9 +104,19 @@ struct NativeTaskProvenance {
     task_id: String,
     invocation_digest: String,
     output_rule: Vec<OutputRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auto_complete: Option<bool>,
 }
 
 impl Record {
+    // Absence identifies historical delegations that confirmed individual report sends.
+    pub(crate) fn auto_complete(&self) -> Option<bool> {
+        match &self.facts {
+            Provenance::Ordinary(facts) => facts.auto_complete,
+            Provenance::NativeTask(facts) => facts.auto_complete,
+        }
+    }
+
     pub(crate) fn source_task_id(&self) -> &str {
         match &self.facts {
             Provenance::Ordinary(facts) => &facts.task.id,
@@ -299,6 +315,14 @@ impl Delegations {
                 Ok(result)
             })?
     }
+    pub(crate) fn update_delivery(&self, id: &str, update: impl FnOnce(&mut Record)) -> io::Result<()> {
+        self.access(true, |records| {
+            let record = records.iter_mut().find(|record| record.id == id)
+                .ok_or_else(|| io::Error::other("delegation missing"))?;
+            update(record);
+            Ok(())
+        })
+    }
     fn insert(&self, record: Record) -> io::Result<()> {
         self.access(true, |records| {
             records.push(record);
@@ -493,7 +517,7 @@ async fn task_preset(state: &AppState, task_id: &str) -> Result<(Task, ResolvedP
     }
     state.tasks.validate_suite(&task).map_err(Error::Task)?;
     let mut preset = state.tasks.catalog().and_then(|catalog| catalog.resolve_for_scope(&task,
-        ExtensionScope::from(ExecutionRole::Standalone).with_chief_report())).map_err(Error::Task)?;
+        ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery())).map_err(Error::Task)?;
     crate::agent_host::native_status::select_host(&state.agent_host, &mut preset.env);
     preset.env.check_entrypoints().map_err(|error| rejected("extension-entrypoint-invalid", error))?;
     Ok((task, preset))
@@ -543,6 +567,7 @@ async fn prepare(state: &AppState, request: DispatchRequest, target: Target, id:
             prompt,
             map: None,
             business_inputs: Some(business_inputs),
+            auto_complete: Some(false),
         },
         preset,
     })
@@ -646,7 +671,7 @@ async fn commit_owned(state: AppState, input: CommitRequest) -> Result<Outcome, 
             if claim.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
             Ok(state.delegations.insert(Record {
                 id: input.preview_id.clone(), claim_id: Some(claim_id.clone()), facts: Provenance::Ordinary(fresh.facts.clone()), launch: view.clone(), agent_id: None,
-                run_id: None,
+                run_id: None, approval_source: None, auto_close: None,
             }))
         }).map_err(Error::Chief)?.map_err(Error::Storage)?;
     }
@@ -835,15 +860,16 @@ pub(crate) async fn launch_native_task(
         return Ok(record.launch);
     }
     let review = review.ok_or_else(|| rejected("console-parameter-invalid", "必须先确认本次 Task 委派的发起选项。"))?;
-    let (prepared, prompt, output_rule) = review::approved_task(&state, agent_id, &args, &id, review).await?;
+    let (prepared, prompt, output_rule, auto_complete) = review::approved_task(&state, agent_id, &args, &id, review).await?;
     let view = AgentLaunch::starting(id.clone(), prepared.name, prepared.dock, prepared.task.id.clone())
         .observed(prepared.started_at, true);
     {
         let _membership = state.chief.membership.lock().await;
         authorize()?;
         state.delegations.insert(Record { id, claim_id: Some(authority.to_owned()), launch: view.clone(), agent_id: None, run_id: None,
+            approval_source: None, auto_close: None,
             facts: Provenance::NativeTask(NativeTaskProvenance { chief_agent_id: agent_id.to_owned(),
-                task_id: prepared.task.id.clone(), invocation_digest, output_rule }),
+                task_id: prepared.task.id.clone(), invocation_digest, output_rule, auto_complete: Some(auto_complete) }),
         }).map_err(Error::Storage)?;
     }
     Ok(start_task_job(state, prepared.task, prepared.preset, prepared.selection, prompt, view).await)

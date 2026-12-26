@@ -1,0 +1,45 @@
+.toast {
+  position: fixed;
+  z-index: 20;
+  inset-inline: 0;
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  margin-inline: auto;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(36rem, 100% - 32px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 2px 16px;
+  background: var(--nier-raised);
+  color: var(--nier-info);
+  border: var(--nier-panel-edge);
+  border-inline-start: 5px solid currentColor;
+  box-shadow: 0 4px 14px rgb(63 61 54 / 20%);
+  font-size: .95rem;
+  line-height: 1.5;
+}
+.toast[data-kind='success'] { color: var(--nier-positive); }
+.toast[data-kind='error'] { color: var(--nier-negative); }
+.toast > span { padding-block: 8px; overflow-wrap: anywhere; max-height: 40dvh; overflow: auto; }
+.toast > button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--nier-muted);
+  cursor: pointer;
+}
+.toast > button:is(:hover, :focus-visible) { background: var(--nier-ink); color: var(--nier-raised); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation-name: toast-lifetime; }
+  .toast:is(:hover, :focus-within) { opacity: 1 !important; transform: none !important; }
+  @keyframes toast-lifetime {
+    0%, 100% { opacity: 0; transform: translateY(5px); }
+    5%, 95% { opacity: 1; transform: translateY(0); }
+  }
+}

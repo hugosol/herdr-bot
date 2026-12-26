@@ -101,8 +101,10 @@ test('console:tools displays compact real tool calls with expandable parameters 
       await dialog.getByTestId('agent-launch-submit').click()
       const launch = await receipt
       expect(launch.status(), await launch.text()).toBe(201)
-      held.push(await holdProcess((await launch.json()).pid))
-      const panel = page.getByRole('tabpanel', { name: 'Owned tools' })
+      const { pid, name } = await launch.json()
+      held.push(await holdProcess(pid))
+      expect(name).toMatch(/^Agent · [0-9a-f]{6}$/)
+      const panel = page.getByRole('tabpanel', { name, exact: true })
       await panel.getByRole('textbox', { name: '消息' }).fill('Run the fixed file operations.')
       await panel.getByRole('button', { name: '发送' }).click()
       const transcript = panel.getByRole('list', { name: '对话正文' })

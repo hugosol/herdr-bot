@@ -18,6 +18,8 @@ struct HistoryRow {
     #[serde(flatten)]
     item: HistoryItem,
     first_recorded_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memo: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -155,9 +157,10 @@ struct Page<T> {
     total_pages: usize,
 }
 
-fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(StoredAgent, i64)>> {
+fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(StoredAgent, i64, Option<String>)>> {
     // SQLite IS matches the NULL stored for ordinary Agents, distinct from omitting the filter.
-    const MATCHING: &str = "FROM inner_agents WHERE (?1 OR purpose IS ?2) AND (?3='' OR instr(lower(name), ?3))";
+    const MATCHING: &str = "FROM inner_agents WHERE (?1 OR purpose IS ?2)
+        AND (?3='' OR instr(lower(name), ?3) OR instr(lower(memo), ?3))";
     let (all_purposes, purpose) = match query.purpose {
         None => (true, None),
         Some(TaskType::Normal) => (false, None),
@@ -175,11 +178,11 @@ fn read_page(db: &mut Connection, query: HistoryQuery) -> anyhow::Result<Page<(S
     let page = query.page.unwrap_or(1).clamp(1, pages);
     let mut agents = Vec::with_capacity(total.min(PAGE_SIZE));
     if total > 0 {
-        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at {MATCHING}
+        let mut stmt = tx.prepare_cached(&format!("SELECT {COLUMNS}, first_recorded_at, memo {MATCHING}
             ORDER BY first_recorded_at DESC, agent_id LIMIT ?4 OFFSET ?5"))?;
         let mut rows = stmt.query(params![all_purposes, purpose, search, PAGE_SIZE, (page - 1) * PAGE_SIZE])?;
         while let Some(row) = rows.next()? {
-            agents.push((from_row(row)?, row.get("first_recorded_at")?));
+            agents.push((from_row(row)?, row.get("first_recorded_at")?, row.get("memo")?));
         }
     }
     tx.commit()?;
@@ -196,14 +199,21 @@ pub(super) async fn list(State(state): State<AppState>, Query(query): Query<Hist
         return (StatusCode::BAD_GATEWAY, Json(FailureCode::StorageCorrupt.failure())).into_response();
     };
     match tokio::task::spawn_blocking(move || {
-        let agents = page.agents.into_iter().map(|(metadata, first_recorded_at)| {
+        let agents = page.agents.into_iter().map(|(metadata, first_recorded_at, memo)| {
             let status = status(&runtime, &root.join(&metadata.agent_id), &metadata.agent_id);
-            HistoryRow { item: HistoryItem { metadata, status }, first_recorded_at }
+            HistoryRow { item: HistoryItem { metadata, status }, first_recorded_at, memo }
         }).collect();
         Page::<HistoryRow> { agents, page: page.page, page_size: page.page_size, total: page.total, total_pages: page.total_pages }
     }).await {
         Ok(page) => Json(page).into_response(),
         Err(_) => (StatusCode::BAD_GATEWAY, Json(FailureCode::ObservationFailed.failure())).into_response(),
+    }
+}
+
+pub(super) async fn put_memo(State(state): State<AppState>, Json(input): Json<agents::history::MemoRequest>) -> Response {
+    match agents::history::put_memo(&state, agents::history::MemoTarget::Console, input).await {
+        Ok(saved) => Json(saved).into_response(),
+        Err(error) => HttpError(error).into_response(),
     }
 }
 

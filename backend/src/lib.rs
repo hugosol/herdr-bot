@@ -418,7 +418,7 @@ pub fn try_prepared_app(
             "/api/sessions/events",
             get(controllers::sessions_controller::sse_observation).post(controllers::sessions_controller::post_session_event),
         )
-        // 历史与备忘沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
+        // 历史与备注沿用浏览器局域网读写边界；不使用扩展上报的本机来源限制。
         .route("/api/agents/history", get(controllers::agents_controller::get_history))
         .route("/api/agents/history/memo", axum::routing::put(controllers::agents_controller::put_memo))
         // Dock 登记列表：同一条路径读取与登记，取消登记是另一条明确命令。
@@ -434,8 +434,8 @@ pub fn try_prepared_app(
         .route("/api/config/mode", get(|| async { controllers::config_controller::mode("normal") }))
         .route("/api/triggers", get(controllers::trigger_controller::list))
         .route("/api/triggers/save", post(controllers::trigger_controller::save))
+        .route("/api/triggers/delete", post(controllers::trigger_controller::delete))
         .route("/api/triggers/reload", post(controllers::trigger_controller::reload))
-        .route("/api/triggers/validate-action", post(controllers::trigger_controller::validate_action))
         .route("/api/scheduler/maps", get(controllers::scheduler_controller::list_maps))
         .route("/api/scheduler/maps/{name}", get(controllers::scheduler_controller::get_map))
         .route("/api/scheduler/maps/{name}/group", axum::routing::patch(controllers::scheduler_controller::set_map_group))
@@ -491,6 +491,9 @@ pub fn try_prepared_app(
         .route("/api/chief/delegations", get(controllers::chief_delegation_controller::list).post(controllers::chief_delegation_controller::commit))
         .route("/api/chief/delegations/{id}", get(controllers::chief_delegation_controller::get))
         .route("/api/chief/topology", get(controllers::chief_topology_controller::topology))
+        .route("/api/chief/delivery/context", post(controllers::chief_reports_controller::delivery_context))
+        .route("/api/chief/delivery/approve", post(controllers::chief_reports_controller::approve_delivery))
+        .route("/api/chief/delivery/report", post(controllers::chief_reports_controller::deliver))
         .route("/api/chief/reports", get(controllers::chief_reports_controller::list).post(controllers::chief_reports_controller::submit))
         .route("/api/chief/reports/{id}", get(controllers::chief_reports_controller::get))
         .route("/api/chief/reports/{id}/receipt", get(controllers::chief_reports_controller::receipt))

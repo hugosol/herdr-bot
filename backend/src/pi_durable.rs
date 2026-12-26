@@ -31,7 +31,7 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FRAME: u64 = 4 * 1024 * 1024;
 const INPUT_TIMEOUT: Duration = Duration::from_secs(5);
 const MESSAGE_WINDOW: usize = 100;
-const MAX_INPUT: usize = 64 * 1024;
+pub(crate) const MAX_INPUT: usize = 64 * 1024;
 const DATABASE: &str = "conversation.sqlite";
 
 pub(crate) mod history;
@@ -93,10 +93,6 @@ impl Runtime {
 
     pub(crate) fn is_chief(&self, id: &str) -> bool {
         self.get(id).is_some_and(|agent| agent.purpose == Some(Purpose::Chief) && agent.ready())
-    }
-
-    pub(crate) fn trigger_message_supported(&self, id: &str) -> Option<bool> {
-        self.agents.lock().unwrap().get(id).map(|agent| agent.purpose == Some(Purpose::Chief))
     }
 }
 
@@ -187,7 +183,7 @@ struct TaskLaunchOptions {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ChiefLaunchSnapshot {
+pub(crate) struct BotLaunchSnapshot {
     #[serde(rename = "harness")]
     _harness: DurableHarness,
     model: String,
@@ -280,23 +276,28 @@ impl LaunchRequest {
     }
 }
 
-pub(crate) async fn prepare_chief_bot(state: &AppState, agent: agents::BotAgent, snapshot: Option<&ChiefLaunchSnapshot>) -> Result<PreparedLaunch, agents::AgentPreparationError> {
+pub(crate) async fn prepare_bot(state: &AppState, agent: agents::BotAgent, snapshot: &BotLaunchSnapshot) -> Result<PreparedLaunch, agents::AgentPreparationError> {
     let agents::BotAgent { task, dock, input, files } = agent;
+    let purpose = match task.task_type {
+        TaskType::Normal => None,
+        TaskType::Chief => Some(Purpose::Chief),
+        TaskType::Manager => Some(Purpose::Manager),
+    };
     let request = LaunchRequest::Task(TaskRequest {
         task_id: String::new(), dock_id: Some(dock), agent_no: None, expected_name: None,
         quick_title: None,
-        model: snapshot.map(|selection| selection.model.clone()),
-        thinking: snapshot.map(|selection| selection.thinking.clone()),
-        prompt: snapshot.map(|selection| selection.prompt.clone()),
-        input: Some(input), send_initial_message: snapshot.is_none_or(|selection| selection.send_initial_message),
-        purpose: Some(Purpose::Chief),
+        model: Some(snapshot.model.clone()),
+        thinking: Some(snapshot.thinking.clone()),
+        prompt: Some(snapshot.prompt.clone()),
+        input: Some(input), send_initial_message: snapshot.send_initial_message,
+        purpose,
     });
     Ok(request.prepare(state, Some(task), &files).await?)
 }
 
-pub(crate) fn validate_chief_runtime(state: &AppState) -> Result<(), agents::AgentPreparationError> {
+pub(crate) fn validate_bot_runtime(state: &AppState, launch: &PreparedLaunch) -> Result<(), agents::AgentPreparationError> {
     let runtime = &state.pi_durable;
-    launch_config(runtime, Some(Purpose::Chief)).map_err(|error| {
+    launch_config(runtime, launch.purpose).map_err(|error| {
         let (code, message) = error.diagnostic();
         agents::Error::Invalid(code, message)
     })?;
@@ -630,6 +631,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/agents/console", get(active_agents).post(launch))
         .route("/api/agents/console/history", get(history::list))
+        .route("/api/agents/console/history/memo", axum::routing::put(history::put_memo))
         .route("/api/agents/console/history/{id}", get(history::read))
         .route("/api/agents/console/{id}", get(read_agent))
         .route("/api/agents/console/{id}/resume", post(resume))
@@ -699,16 +701,16 @@ async fn start_prepared(state: &AppState, prepared: PreparedLaunch) -> Result<wa
     Ok(startup(runtime, agent, config, initial_input, None).await)
 }
 
-pub(crate) async fn launch_chief_bot(state: &AppState, prepared: PreparedLaunch) -> Result<String, ChiefBotFailure> {
+pub(crate) async fn launch_bot(state: &AppState, prepared: PreparedLaunch) -> Result<String, BotLaunchFailure> {
     use agents::HarnessStartOutcome::{NotStarted, Started, Unknown};
     let observer = start_prepared(state, prepared).await.map_err(|error| {
-        let (reason, fallback) = match error {
-            StartError::Chief(crate::chief::Error::Occupied) => ("chief-already-exists", Some(agents::AgentLaunchFallback::ChiefAlreadyExists)),
-            StartError::Chief(_) => ("chief-authority-failed", None),
-            StartError::Identity => ("console-identity-failed", None),
-            StartError::Configuration(error) => (error.diagnostic().0, None),
+        let reason = match error {
+            StartError::Chief(crate::chief::Error::Occupied) => "chief-already-exists",
+            StartError::Chief(_) => "chief-authority-failed",
+            StartError::Identity => "console-identity-failed",
+            StartError::Configuration(error) => error.diagnostic().0,
         };
-        ChiefBotFailure { agent_id: None, effect: NotStarted, reason, fallback }
+        BotLaunchFailure { agent_id: None, effect: NotStarted, reason }
     })?;
     let view = observer.borrow();
     let (effect, reason) = if let Some(InputResult::Failed { code, .. }) = view.initial_input_failure.as_ref() {
@@ -723,14 +725,13 @@ pub(crate) async fn launch_chief_bot(state: &AppState, prepared: PreparedLaunch)
     } else {
         (Unknown, "durable-startup-unconfirmed")
     };
-    Err(ChiefBotFailure { agent_id: Some(view.agent_id.clone()), effect, reason, fallback: None })
+    Err(BotLaunchFailure { agent_id: Some(view.agent_id.clone()), effect, reason })
 }
 
-pub(crate) struct ChiefBotFailure {
+pub(crate) struct BotLaunchFailure {
     pub(crate) agent_id: Option<String>,
     pub(crate) effect: agents::HarnessStartOutcome,
     pub(crate) reason: &'static str,
-    pub(crate) fallback: Option<agents::AgentLaunchFallback>,
 }
 
 async fn resume(State(state): State<AppState>, AgentPath(id): AgentPath<String>) -> Response {
@@ -1023,32 +1024,27 @@ impl Drop for FocusPending<'_> {
     fn drop(&mut self) { self.entries.lock().unwrap().remove(&self.id); }
 }
 
-pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim_id: Option<&str>, text: &str) -> Option<Result<(), agents::messaging::MessageError>> {
+pub(crate) async fn send_trigger_message(state: &AppState, agent_id: &str, claim_id: &str, text: &str) -> Result<(), agents::messaging::MessageError> {
     use agents::messaging::MessageError;
-    let agent = state.pi_durable.get(agent_id)?;
-    Some(async {
-        if agent.purpose != Some(Purpose::Chief) { return Err(MessageError::DurableUnsupported); }
-        if text.trim().is_empty() || text.len() > MAX_INPUT {
-            return Err(MessageError::NativeRejected("invalid-console-input"));
-        }
-        let request_id = crate::agent_host::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
-        if let Some(claim_id) = claim_id {
-            let _membership = state.chief.membership.lock().await;
-            state.chief.authorize(agent_id, |current| {
-                if current.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
-                Ok(())
-            }).map_err(|error| match error {
-                crate::chief::Error::NotCurrent => MessageError::ChiefChanged,
-                error => MessageError::ChiefLookup(error),
-            })?;
-        }
-        let (_, result) = agent.dispatch_input(&request_id, text, None).await;
-        match result {
-            InputResult::Admitted { .. } => Ok(()),
-            InputResult::Failed { code: "console-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("console-input-unconfirmed")),
-            InputResult::Failed { code, .. } => Err(MessageError::NativeRejected(code)),
-        }
-    }.await)
+    let agent = state.pi_durable.get(agent_id).filter(|agent| agent.purpose == Some(Purpose::Chief))
+        .ok_or(MessageError::ChiefOffline)?;
+    let request_id = crate::agent_host::secure_id().map_err(|_| MessageError::NativeRejected("console-identity-failed"))?;
+    {
+        let _membership = state.chief.membership.lock().await;
+        state.chief.authorize(agent_id, |current| {
+            if current.claim_id != claim_id { return Err(crate::chief::Error::NotCurrent); }
+            Ok(())
+        }).map_err(|error| match error {
+            crate::chief::Error::NotCurrent => MessageError::ChiefChanged,
+            error => MessageError::ChiefLookup(error),
+        })?;
+    }
+    let (_, result) = agent.dispatch_input(&request_id, text, None).await;
+    match result {
+        InputResult::Admitted { .. } => Ok(()),
+        InputResult::Failed { code: "console-input-unconfirmed", .. } => Err(MessageError::NativeUncertain("console-input-unconfirmed")),
+        InputResult::Failed { code, .. } => Err(MessageError::NativeRejected(code)),
+    }
 }
 
 async fn submit_input(State(state): State<AppState>, AgentPath(id): AgentPath<String>, Json(input): Json<Input>) -> Response {

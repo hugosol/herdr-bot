@@ -302,6 +302,30 @@ it('组合搜索、Harness 和可见性后可用键盘清除空结果，且不�
   expect(within(hidden).queryByTestId('task-launch-agent')).not.toBeInTheDocument()
 })
 
+it('改名和分组失败在原位提示，删除失败则在列表外提示并保留原 Task', async () => {
+  const user = userEvent.setup()
+  mockTaskFetch((_, method) => method === 'GET'
+    ? jsonResponse(200, { tasks: [TASK], options: OPTIONS })
+    : jsonResponse(500, { code: 'tasks-write-failed', message: '磁盘不可写' }))
+  render(<TasksPanel active editRequest={null} onEditRequestHandled={() => {}} />)
+  await user.click(await screen.findByRole('button', { name: '切换到列表视图' }))
+  const row = within(await screen.findByTestId('task-item'))
+  await user.click(row.getByRole('button', { name: '修改Task 名称' }))
+  await user.keyboard('改名{Enter}')
+  expect(await row.findByRole('alert')).toHaveTextContent('磁盘不可写')
+  expect(screen.queryByTestId('task-feedback')).toBeNull()
+  await user.click(row.getByRole('button', { name: /group：审查/ }))
+  const group = within(screen.getByRole('dialog'))
+  await user.type(group.getByLabelText('新组名'), '开发{Enter}')
+  expect(await group.findByRole('alert')).toHaveTextContent('磁盘不可写')
+  expect(screen.queryByTestId('task-feedback')).toBeNull()
+  await user.click(group.getByRole('button', { name: '取消' }))
+  await user.click(row.getByTestId('task-delete'))
+  await user.click(screen.getByTestId('task-delete-confirm'))
+  expect(await screen.findByTestId('task-feedback')).toHaveTextContent('磁盘不可写')
+  expect(row.getByRole('heading')).toHaveTextContent(TASK.name)
+})
+
 it('编辑中的新组名只提交一次，等待回执时禁用操作，不推进 Task 步骤或覆盖草稿', async () => {
   const user = userEvent.setup()
   const { promise: pending, resolve: resolveGroup } = Promise.withResolvers<Response>()
@@ -324,6 +348,7 @@ it('编辑中的新组名只提交一次，等待回执时禁用操作，不推�
   await act(async () => resolveGroup(jsonResponse(200, { tasks: [{ ...TASK, group: '开发' }], options: OPTIONS })))
   expect(screen.queryByLabelText('新组名')).not.toBeInTheDocument()
   expect(editor.getByRole('button', { name: /审查（开发）/ })).toBeEnabled()
+  expect(editor.getByTestId('task-feedback')).toHaveTextContent('已将「审查」移至「开发」')
   expect(editor.getByTestId('task-name')).toHaveValue('审查草稿')
   expect(editor.getByTestId('task-step')).toHaveTextContent('1 / 3')
 })
@@ -553,8 +578,13 @@ describe('Task tab：读取与展示', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, { tasks: [literal], options: OPTIONS })
       }
+      if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+        return jsonResponse(200, {
+          docks: REGISTERED_DOCKS.map(({ path }) => ({ path, repository: false, conflict: false })),
+        })
+      }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    })
+    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
 
     render(<App />)
 
@@ -589,6 +619,7 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByTestId('server-back'))
     await user.click(screen.getByTestId('tab-files'))
     expect(screen.getByTestId('panel-files')).toBeVisible()
+    expect(await screen.findByTestId('dock-list')).toBeVisible()
     await openTasks(user)
     expect(await screen.findByRole('button', { name: '切换到卡片视图' })).toBeEnabled()
     expect(await screen.findByText('查看配置与提示词')).toBeVisible()
@@ -800,7 +831,7 @@ describe('Task tab：读取与展示', () => {
     expect(row).toHaveTextContent('审查')
     expect(row).toHaveTextContent('deepseek-flash')
     expect(row).toHaveTextContent('/code-review')
-    expect(screen.getByTestId('task-feedback')).toHaveAttribute('data-kind', 'success')
+    expect(screen.getByTestId('task-feedback')).toHaveTextContent('已创建 Task：审查')
   })
 
   it('编辑 Task，只有后端确认后才更新列表', async () => {
@@ -870,6 +901,7 @@ describe('Task tab：读取与展示', () => {
     thinking: 'medium',
     skill: 'code-review', prompt: '第一行\n第二行', suite: null, defaultDock: null })
     expect(screen.getAllByTestId('task-item')[0]).toHaveTextContent('新名字')
+    expect(screen.getByTestId('task-feedback')).toHaveTextContent('已保存 Task：新名字')
   })
 
   it('保存失败不表示已保存，列表保持此前读取到的值', async () => {

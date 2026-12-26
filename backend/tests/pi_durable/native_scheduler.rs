@@ -865,6 +865,23 @@ async fn native_script_host_stop_replays_startup_without_inventing_an_outcome() 
     setup.fixture.close().await;
 }
 
+async fn save_trigger(addr: std::net::SocketAddr, definition: &Value, index: Option<usize>) -> HttpResponse {
+    let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);
+    let mut request = json!({"revision":doc["revision"], "definition":definition});
+    if let Some(index) = index { request["index"] = json!(index); }
+    post_json_over_tcp(addr, "/api/triggers/save", &request.to_string()).await
+}
+
+fn map_trigger(map_file: &str, dock: &Path, condition: Value) -> Value {
+    json!({"id":"durable-trigger", "enabled":true, "condition":condition, "action":{
+        "type":"call_bot", "bot_id":"trigger", "snapshot":{
+            "type":"map", "map_file":map_file, "manager_task_id":"manager", "dock_id":"runtime-dock",
+            "input":"Trigger input", "file_inputs":[],
+            "parameters":{"github_url":"https://github.com/example/repo", "parent_directory":dock}
+        }
+    }})
+}
+
 #[tokio::test]
 async fn trigger_validation_accepts_durable_map_parameters() {
     let setup = SchedulerFixture::new();
@@ -875,27 +892,29 @@ async fn trigger_validation_accepts_durable_map_parameters() {
     fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "trigger.json"}).to_string()).unwrap();
     let server = setup.start().await;
-    let action = json!({"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "dock_id": "runtime-dock",
-        "input": "Trigger input", "file_inputs": [],
-        "parameters": {"github_url": "https://github.com/example/repo", "parent_directory": dock}});
-    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
-    assert_eq!(response.status, 200, "{}", response.body);
-    assert_eq!(serde_json::from_str::<Value>(&response.body).unwrap(), json!({"valid": true}));
-    let mut partial = action.clone();
-    partial["parameters"].as_object_mut().unwrap().remove("parent_directory");
-    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": partial}).to_string()).await;
-    assert_eq!(body(response, 200), json!({"valid":true}));
-    let mut legacy = action.clone();
-    legacy["parameters"] = json!({"clone_request":action["parameters"]});
-    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": legacy}).to_string()).await;
-    assert_eq!(body(response, 400)["code"], "definition-invalid");
+    let rule = map_trigger("trigger.json", &dock, json!({"type":"once", "at":"2099-02-01T00:00:00Z"}));
+    let saved = body(save_trigger(server.addr(), &rule, None).await, 200);
+    assert_eq!(saved["items"][0]["definition"], rule);
+    let mut partial = rule.clone();
+    partial["action"]["snapshot"]["parameters"].as_object_mut().unwrap().remove("parent_directory");
+    let saved = body(save_trigger(server.addr(), &partial, Some(0)).await, 200);
+    assert_eq!(saved["items"][0]["definition"], partial);
+    let mut legacy = rule.clone();
+    legacy["action"]["snapshot"]["parameters"] = json!({"clone_request":rule["action"]["snapshot"]["parameters"]});
+    assert_eq!(body(save_trigger(server.addr(), &legacy, Some(0)).await, 400)["code"], "definition-invalid");
+    for field in ["manager_task_id", "dock_id", "map_file"] {
+        let mut incomplete = rule.clone();
+        incomplete["action"]["snapshot"].as_object_mut().unwrap().remove(field);
+        let rejected = body(save_trigger(server.addr(), &incomplete, Some(0)).await, 400);
+        assert_eq!(rejected["code"], "definition-invalid", "{field}: {rejected}");
+    }
+    assert_eq!(body(get_over_tcp(server.addr(), "/api/triggers").await, 200), saved);
     assert!(!dock.join(".manager-dock/.workflow").exists());
 
     drop(server);
     setup.fixture.remove_native_workflow();
     let server = Backend::start(&setup.fixture, &setup.source).await;
-    let response = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action": action}).to_string()).await;
-    let rejected = body(response, 400);
+    let rejected = body(save_trigger(server.addr(), &rule, Some(0)).await, 400);
     assert_eq!(rejected["code"], "durable-workflow-not-configured");
     assert!(rejected["message"].as_str().unwrap().contains("core.agent.pi-durable.native_workflow.module"));
     assert_eq!(body(get_over_tcp(server.addr(), CREATE).await, 200)["agents"], json!([]));
@@ -911,16 +930,16 @@ async fn durable_trigger_starts_a_manager_map() {
     fs::write(&setup.map, setup.repository_map("Trigger map").to_string()).unwrap();
     fs::write(bot_dir.join("trigger.json"), json!({"id": "trigger", "name": "Trigger", "when": "", "description": "",
         "input_rule": "", "output_rule": "", "map_file": "scheduler.json"}).to_string()).unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let at = chrono::DateTime::<chrono::Utc>::from_timestamp((now + 4) as i64, 0).unwrap().to_rfc3339();
-    fs::write(setup.fixture.path("meta-data/triggers.json"), json!([{
-        "id": "durable-trigger", "enabled": true, "condition": {"type": "once", "at": at},
-        "action": {"type": "call_bot", "bot_id": "trigger", "manager_task_id": "manager", "dock_id": "runtime-dock",
-            "input": "Trigger input", "file_inputs": [],
-            "parameters": {"github_url": "https://github.com/example/repo", "parent_directory": dock}},
-        "fallbacks": []
-    }]).to_string()).unwrap();
-    let server = setup.start().await;
+    let editor = setup.start().await;
+    let at = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now() + Duration::from_secs(4)).to_rfc3339();
+    let rule = map_trigger("scheduler.json", &dock, json!({"type":"once", "at":at}));
+    let saved = body(save_trigger(editor.addr(), &rule, None).await, 200);
+    assert_eq!(saved["items"][0]["definition"], rule);
+    drop(editor);
+    // The Bot remains present, but now names a Task. Only the saved Map may start.
+    fs::write(bot_dir.join("trigger.json"), json!({"id":"trigger", "name":"Trigger", "when":"", "description":"",
+        "input_rule":"", "output_rule":"", "task_id":"worker"}).to_string()).unwrap();
+    let server = Backend::start(&setup.fixture, &setup.source).await;
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut manager = None;
     while std::time::Instant::now() < deadline {
@@ -958,6 +977,105 @@ async fn durable_trigger_starts_a_manager_map() {
     setup.fixture.close().await;
 }
 
+const TRIGGER_PEER: &str = r#"
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { setTimeout } from 'node:timers/promises';
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const { agentId, runId, database, conversationId = 1, nativeWorkflow, nativeMap, model, thinking } = JSON.parse((await lines.next()).value);
+assert.equal(nativeMap, undefined);
+assert.equal(model, 'fixture/mechanical');
+assert.equal(thinking, 'high');
+const send = frame => process.stdout.write(JSON.stringify({ agentId, runId, ...frame }) + '\n');
+if (!existsSync(database)) writeFileSync(database, 'owned fixture conversation');
+appendFileSync('trigger-starts.jsonl', JSON.stringify({ agentId, runId, workflow: !!nativeWorkflow?.module }) + '\n');
+while (!existsSync('trigger-ready')) await setTimeout(5);
+send({ type: 'ready', conversationId, pid: process.pid });
+for await (const line of lines) {
+  const { type, commandId, requestId, text } = JSON.parse(line);
+  if (type === 'resume') continue;
+  assert.equal(type, 'input');
+  appendFileSync('trigger-input.jsonl', JSON.stringify({ agentId, runId, requestId, text }) + '\n');
+  send({ type: 'inputAccepted', commandId, submissionId: commandId });
+  send({ type: 'inputCompleted', requestId });
+}
+"#;
+
+#[tokio::test]
+async fn durable_trigger_startup_uses_current_task_role_and_saved_launch_mode() {
+    use crate::common::{read_json_lines, request_json_over_tcp, wait_until};
+
+    let setup = SchedulerFixture::with_driver(TRIGGER_PEER);
+    let fixture = &setup.fixture;
+    let mut server = setup.start().await;
+    fs::write(fixture.path("dock/trigger-ready"), "").unwrap();
+    let mut rule = json!({"id":"start-worker", "enabled":true, "condition":{"type":"startup"}, "action":{
+        "type":"call_bot", "bot_id":"worker", "snapshot":{
+            "type":"task", "task_id":"worker", "dock_id":"runtime-dock", "input":"Trigger input", "file_inputs":[],
+            "launch":{"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Saved instructions",
+                "sendInitialMessage":true}
+        }
+    }});
+    let task = |role| json!({"name":"Worker", "taskType":role, "harness":"pi-durable",
+        "model":"gpt-6.2-sol", "thinking":"low", "prompt":"Task default"}).to_string();
+    body(request_json_over_tcp(server.addr(), "PUT", "/api/tasks/worker", Some(&task("normal"))).await, 200);
+    let mut mismatch = rule.clone();
+    mismatch["action"]["snapshot"]["launch"] = json!({"harness":"omp", "suite":null, "model":"default",
+        "thinking":"default", "skill":null, "prompt":"", "sendInitialMessage":true});
+    let rejected = body(save_trigger(server.addr(), &mismatch, None).await, 400);
+    assert_eq!(rejected["code"], "task-launch-harness-mismatch");
+    assert_empty_history(server.addr()).await;
+    body(save_trigger(server.addr(), &rule, None).await, 200);
+
+    for (name, send) in [("Agent", true), ("Agent", false), ("Chief", false)] {
+        if name == "Chief" {
+            body(request_json_over_tcp(server.addr(), "PUT", "/api/tasks/worker", Some(&task("chief"))).await, 200);
+        } else if !send {
+            rule["action"]["snapshot"]["launch"]["sendInitialMessage"] = json!(false);
+            body(save_trigger(server.addr(), &rule, Some(0)).await, 200);
+        }
+        drop(server);
+        server = Backend::start(fixture, &setup.source).await;
+        let log = fixture.path(&format!("backend-{}.log", server.addr().port()));
+        let diagnostics = || fs::read_to_string(&log).unwrap_or_default();
+        assert!(wait_until(WAIT, || diagnostics().contains("outcome=agent-launch-confirmed")).await, "{}", diagnostics());
+        let list = body(get_over_tcp(server.addr(), CREATE).await, 200);
+        let [agent] = list["agents"].as_array().unwrap().as_slice() else { panic!("{list}") };
+        let id = agent["agentId"].as_str().unwrap();
+        let view = body(get_over_tcp(server.addr(), &format!("{CREATE}/{id}")).await, 200);
+        let process = OwnedNode::open(&view);
+        assert_numbered_name(&view["name"], name);
+        assert_eq!(view["sourceTaskId"], "worker");
+        assert_eq!(view["launchOptions"]["prompt"], "Saved instructions");
+        assert_eq!(view["launchOptions"]["sendInitialMessage"], send);
+        assert_eq!(view["launchOptions"]["input"], if send { json!("Trigger input") } else { Value::Null });
+        let starts = read_json_lines(&fixture.path("dock/trigger-starts.jsonl"));
+        let start = starts.last().unwrap();
+        assert_eq!(start["agentId"], id);
+        assert_eq!(start["workflow"], name == "Chief");
+        let claim = body(get_over_tcp(server.addr(), "/api/chief").await, 200);
+        if name == "Chief" {
+            assert_eq!(view["purpose"], "chief");
+            assert_eq!(claim["current"]["target"]["agentId"], id);
+        } else {
+            assert!(view["purpose"].is_null());
+            assert!(claim["current"].is_null());
+        }
+        body(post_json_over_tcp(server.addr(), &format!("{CREATE}/{id}/release"), &json!({"runId":view["runId"]}).to_string()).await, 200);
+        process.assert_exited().await;
+        let inputs = read_json_lines(&fixture.path("dock/trigger-input.jsonl"));
+        assert_eq!(inputs.len(), 1, "{inputs:?}");
+        assert_eq!(inputs[0]["agentId"], starts[0]["agentId"]);
+        assert_eq!(inputs[0]["text"], "Saved instructions\n\nTrigger input");
+    }
+    body(request_json_over_tcp(server.addr(), "PUT", "/api/tasks/worker", Some(&task("manager"))).await, 200);
+    let validation = save_trigger(server.addr(), &rule, Some(0)).await;
+    assert_eq!(body(validation, 400)["code"], "console-manager-map-required");
+    drop(server);
+    setup.fixture.close().await;
+}
+
 #[tokio::test]
 async fn durable_trigger_launches_and_messages_one_native_chief() {
     use chrono::{DateTime, Utc};
@@ -973,33 +1091,7 @@ async fn durable_trigger_launches_and_messages_one_native_chief() {
         }
     }
 
-    const PEER: &str = r#"
-import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
-import { setTimeout } from 'node:timers/promises';
-const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-const { agentId, runId, database, conversationId = 1, nativeWorkflow, nativeMap, model, thinking } = JSON.parse((await lines.next()).value);
-assert.ok(nativeWorkflow.module);
-assert.equal(nativeMap, undefined);
-assert.equal(model, 'fixture/mechanical');
-assert.equal(thinking, 'high');
-const send = frame => process.stdout.write(JSON.stringify({ agentId, runId, ...frame }) + '\n');
-if (!existsSync(database)) writeFileSync(database, 'owned fixture conversation');
-appendFileSync('chief-starts.jsonl', JSON.stringify({ agentId, runId }) + '\n');
-while (!existsSync('chief-ready')) await setTimeout(5);
-send({ type: 'ready', conversationId, pid: process.pid });
-for await (const line of lines) {
-  const { type, commandId, requestId, text } = JSON.parse(line);
-  if (type === 'resume') continue;
-  assert.equal(type, 'input');
-  appendFileSync('chief-input.jsonl', JSON.stringify({ agentId, runId, requestId, text }) + '\n');
-  send({ type: 'inputAccepted', commandId, submissionId: commandId });
-  send({ type: 'inputCompleted', requestId });
-}
-"#;
-
-    let setup = SchedulerFixture::with_driver(PEER);
+    let setup = SchedulerFixture::with_driver(TRIGGER_PEER);
     let fixture = &setup.fixture;
     let config = Config::load(&setup.source).unwrap();
     let sessions = Arc::new(pi_argonauts::sessions::SessionsState::with_policy(config.sessions.policy()));
@@ -1015,21 +1107,23 @@ for await (const line of lines) {
     let manual = json!({"taskId":task["id"], "dockId":"runtime-dock", "purpose":"chief"}).to_string();
     let brief = fixture.path("dock").join("brief.txt");
     fs::write(&brief, "real named material").unwrap();
-    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "dock_id":"runtime-dock", "input":text,
+    let call = |text| json!({"type":"call_bot", "bot_id":"chief", "snapshot":{
+        "type":"task", "task_id":task["id"], "dock_id":"runtime-dock", "input":text,
         "file_inputs":[{"id":"brief", "dock_id":"runtime-dock", "path":"brief.txt"}],
-        "task_launch":{"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions"}});
-    let current = |text| json!({"type":"send_message", "target":{"type":"current_chief"}, "input":text});
-    let fallback = |error, action| json!({"on":{"domain":"agent", "error":error}, "action":action});
+        "launch":{"harness":"pi-durable", "model":"gpt-6.2-sol", "thinking":"high", "prompt":"Scheduled instructions",
+            "sendInitialMessage":true}}});
+    let current = |text| json!({"type":"send_message", "input":text});
     let origin: DateTime<Utc> = "2099-02-01T00:00:00Z".parse().unwrap();
     let wall = |second| origin + chrono::Duration::seconds(second);
-    let rule = |id, second, action, fallbacks| json!({
-        "id":id,"enabled":true,"condition":{"type":"once","at":wall(second).to_rfc3339()},"action":action,"fallbacks":fallbacks,
+    let rule = |id, second, action| json!({
+        "id":id,"enabled":true,"condition":{"type":"once","at":wall(second).to_rfc3339()},"action":action,
     });
-    let from_absent = rule("absent", 1, current("must not be replayed"), json!([fallback("ChiefAbsent", call("  first input\nkeep whitespace  "))]));
-    let occupied = rule("occupied", 2, call("must not launch another chief"), json!([fallback("ChiefAlreadyExists", current("occupied fallback input"))]));
-    let mut fixed = rule("fixed", 3, current("send once to the explicit Agent"), json!([]));
-    let replacement = rule("replacement", 6, current("  only the replacement chief  "), json!([]));
-    fs::write(fixture.path("meta-data/triggers.json"), json!([from_absent, occupied, fixed, replacement]).to_string()).unwrap();
+    let startup = json!({"id":"chief", "enabled":true, "condition":{"type":"startup"},
+        "action":call("  first input\nkeep whitespace  ")});
+    let occupied = rule("occupied", 2, call("must not launch another chief"));
+    let message = rule("message", 3, current("send once to the current chief"));
+    let replacement = rule("replacement", 6, current("  only the replacement chief  "));
+    fs::write(fixture.path("meta-data/triggers.json"), json!([startup, occupied, message, replacement]).to_string()).unwrap();
     let (ticks, samples) = mpsc::unbounded_channel();
     // The trigger task owns AppState for the lifetime of its runtime. End
     // that runtime explicitly before waiting for the shared Worker to exit.
@@ -1056,15 +1150,15 @@ for await (const line of lines) {
     };
     let claim = || async { body(get_over_tcp(addr, "/api/chief").await, 200)["current"].clone() };
 
-    tick(1);
-    let starts = wait_records("dock/chief-starts.jsonl", 1).await;
+    let starts = wait_records("dock/trigger-starts.jsonl", 1).await;
+    assert_eq!(starts[0]["workflow"], true);
     let id = starts[0]["agentId"].as_str().unwrap();
     let run_id = &starts[0]["runId"];
     let url = format!("{CREATE}/{id}");
     assert_eq!(claim().await["phase"], "starting");
     body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
-    fs::write(fixture.path("dock/chief-ready"), "").unwrap();
-    let initial = wait_records("dock/chief-input.jsonl", 1).await;
+    fs::write(fixture.path("dock/trigger-ready"), "").unwrap();
+    let initial = wait_records("dock/trigger-input.jsonl", 1).await;
     assert_eq!(initial[0]["text"], format!("Scheduled instructions\n\n[Named file inputs]\nbrief: {}\n[/Named file inputs]\n\n  first input\nkeep whitespace  ", brief.display()));
     let active = body(get_over_tcp(addr, &url).await, 200);
     let process = OwnedNode::open(&active);
@@ -1073,33 +1167,37 @@ for await (const line of lines) {
     assert_numbered_name(&active["name"], "Chief");
     assert_eq!(claim().await["target"]["agentId"], id);
 
-    let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);
+    // Even naming the active chief by ID is invalid. A rejected edit must leave
+    // the original schedule armed, without converting it into a fixed delivery.
+    let mut fixed = message.clone();
     fixed["action"]["target"] = json!({"type":"agent", "agent_id":id});
-    body(post_json_over_tcp(addr, "/api/triggers/save", &json!({"revision":doc["revision"],"index":2,"definition":fixed}).to_string()).await, 200);
+    assert_eq!(body(save_trigger(addr, &fixed, Some(2)).await, 400)["code"], "definition-invalid");
+    let doc = body(get_over_tcp(addr, "/api/triggers").await, 200);
+    assert_eq!(doc["items"][2]["definition"], message);
+    let original_claim = claim().await;
     tick(2);
-    assert_eq!(wait_records("dock/chief-input.jsonl", 2).await[1]["text"], "occupied fallback input");
     tick(3);
-    let records = wait_records("dock/chief-input.jsonl", 3).await;
+    let records = wait_records("dock/trigger-input.jsonl", 2).await;
     assert_eq!(records.iter().map(|input| input["text"].as_str().unwrap()).collect::<Vec<_>>(), [
-        initial[0]["text"].as_str().unwrap(), "occupied fallback input", "send once to the explicit Agent",
+        initial[0]["text"].as_str().unwrap(), "send once to the current chief",
     ]);
     assert!(records.iter().all(|input| input["agentId"] == id && input["runId"] == *run_id));
     assert_ne!(records[0]["requestId"], records[1]["requestId"]);
-    assert_ne!(records[1]["requestId"], records[2]["requestId"]);
+    assert_eq!(claim().await["claimId"], original_claim["claimId"]);
     assert_eq!(body(get_over_tcp(addr, CREATE).await, 200)["agents"].as_array().unwrap().len(), 1);
 
     body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":run_id}).to_string()).await, 200);
     process.assert_exited().await;
     assert!(claim().await.is_null());
-    fs::remove_file(fixture.path("dock/chief-ready")).unwrap();
+    fs::remove_file(fixture.path("dock/trigger-ready")).unwrap();
     let resume_url = format!("{url}/resume");
     let restore = tokio::spawn(async move { post_json_over_tcp(addr, &resume_url, "{}").await });
-    let starts = wait_records("dock/chief-starts.jsonl", 2).await;
+    let starts = wait_records("dock/trigger-starts.jsonl", 2).await;
     assert_eq!(starts[1]["agentId"], id);
     assert_ne!(starts[1]["runId"], *run_id);
     assert_eq!(claim().await["phase"], "resuming");
     body(post_json_over_tcp(addr, CREATE, &manual).await, 409);
-    fs::write(fixture.path("dock/chief-ready"), "").unwrap();
+    fs::write(fixture.path("dock/trigger-ready"), "").unwrap();
     let resumed = body(timeout(WAIT, restore).await.unwrap().unwrap(), 201);
     let previous = OwnedNode::open(&resumed);
     assert_eq!(resumed["agentId"], id);
@@ -1108,53 +1206,56 @@ for await (const line of lines) {
     // P43 / S2: release authority only. The original recipient must still
     // be able to observe a message misrouted through a stale chief claim.
     body(post_json_over_tcp(addr, "/api/chief/release", &json!({"claimId":old_claim["claimId"]}).to_string()).await, 200);
-    assert_eq!(wait_records("dock/chief-input.jsonl", 3).await, records);
-    assert_eq!(wait_records("dock/chief-starts.jsonl", 2).await, starts);
+    assert_eq!(wait_records("dock/trigger-input.jsonl", 2).await, records);
+    assert_eq!(wait_records("dock/trigger-starts.jsonl", 2).await, starts);
 
     let mut silent: Value = serde_json::from_str(&manual).unwrap();
     silent["sendInitialMessage"] = json!(false);
     silent["input"] = json!("unsent chief draft");
-    // While the new chief holds the reservation, an incorrect ChiefAbsent
-    // match would deliver to the old (still writable) durable Agent. Send a
-    // positive control to that same fixed target before opening the gate.
-    let direct = |text| json!({"type":"send_message", "target":{"type":"agent", "agent_id":id}, "input":text});
-    let pending = rule("pending", 4, current("do not queue while starting"),
-        json!([fallback("ChiefAbsent", direct("false absence"))]));
-    let control = rule("control", 5, direct("still the fixed recipient"), json!([]));
+    let pending = rule("pending", 4, current("do not queue while starting"));
+    // Observe a separate due action before admitting the new chief. This
+    // distinguishes a dropped message from a clock that never advanced.
+    let scripts = fixture.path("meta-data/scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(scripts.join("control.ts"), r#"export default async ({input}) => {
+        await Bun.write('control.json', JSON.stringify(input));
+        return {status:'success'};
+    }"#).unwrap();
+    fs::write(config.scheduler.bot_directory.join("control.json"), json!({"id":"control", "name":"Control", "when":"",
+        "description":"", "input_rule":"", "output_rule":"", "script":"control.ts"}).to_string()).unwrap();
+    let control = rule("control", 5, json!({"type":"call_bot", "bot_id":"control", "snapshot":{
+        "type":"script", "script":"control.ts", "dock_id":"runtime-dock", "input":"still starting", "file_inputs":[]}}));
     fs::write(fixture.path("meta-data/triggers.json"), json!([pending, control, replacement]).to_string()).unwrap();
     body(post_json_over_tcp(addr, "/api/triggers/reload", "{}").await, 200);
-    fs::remove_file(fixture.path("dock/chief-ready")).unwrap();
+    fs::remove_file(fixture.path("dock/trigger-ready")).unwrap();
     let launch = tokio::spawn(async move { post_json_over_tcp(addr, CREATE, &silent.to_string()).await });
-    let starts = wait_records("dock/chief-starts.jsonl", 3).await;
+    let starts = wait_records("dock/trigger-starts.jsonl", 3).await;
     assert_eq!(claim().await["phase"], "starting");
     tick(4);
     tick(5);
-    let before_ready = wait_records("dock/chief-input.jsonl", 4).await;
-    assert_eq!(&before_ready[..3], records.as_slice());
-    assert_eq!(before_ready[3]["text"], "still the fixed recipient");
-    assert_eq!(before_ready[3]["agentId"], id);
-    assert_eq!(before_ready[3]["runId"], resumed["runId"]);
-    fs::write(fixture.path("dock/chief-ready"), "").unwrap();
+    assert_eq!(script_evidence(&setup, "control.json").await, "still starting");
+    assert_eq!(wait_records("dock/trigger-input.jsonl", 2).await, records);
+    fs::write(fixture.path("dock/trigger-ready"), "").unwrap();
     let chief = body(timeout(WAIT, launch).await.unwrap().unwrap(), 201);
     let process = OwnedNode::open(&chief);
     assert_ne!(chief["agentId"], id);
     assert_eq!(claim().await["target"]["agentId"], chief["agentId"]);
     assert_eq!(body(get_over_tcp(addr, &url).await, 200)["status"], "ready");
-    assert_eq!(wait_records("dock/chief-input.jsonl", 4).await, before_ready);
+    assert_eq!(wait_records("dock/trigger-input.jsonl", 2).await, records);
     tick(6);
-    let received = wait_records("dock/chief-input.jsonl", 5).await;
-    assert_eq!(&received[..4], before_ready.as_slice());
-    assert_eq!(received[4]["agentId"], chief["agentId"]);
-    assert_eq!(received[4]["runId"], chief["runId"]);
-    assert_eq!(received[4]["text"], "  only the replacement chief  ");
+    let received = wait_records("dock/trigger-input.jsonl", 3).await;
+    assert_eq!(&received[..2], records.as_slice());
+    assert_eq!(received[2]["agentId"], chief["agentId"]);
+    assert_eq!(received[2]["runId"], chief["runId"]);
+    assert_eq!(received[2]["text"], "  only the replacement chief  ");
     body(post_json_over_tcp(addr, &format!("{url}/release"), &json!({"runId":resumed["runId"]}).to_string()).await, 200);
     previous.assert_exited().await;
     assert_eq!(claim().await["target"]["agentId"], chief["agentId"]);
     let release = format!("{CREATE}/{}/release", chief["agentId"].as_str().unwrap());
     body(post_json_over_tcp(addr, &release, &json!({"runId":chief["runId"]}).to_string()).await, 200);
     process.assert_exited().await;
-    assert_eq!(wait_records("dock/chief-input.jsonl", 5).await.len(), 5);
-    assert_eq!(wait_records("dock/chief-starts.jsonl", 3).await, starts);
+    assert_eq!(wait_records("dock/trigger-input.jsonl", 3).await, received);
+    assert_eq!(wait_records("dock/trigger-starts.jsonl", 3).await, starts);
     drop(stop);
     scheduler.await.unwrap();
     drop(server);

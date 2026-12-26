@@ -257,9 +257,9 @@ test('review results show adopted Map inputs and Task options without exposing p
     delegation: { mapFile: 'build.json', managerTaskId: 'chosen', userInput: '', materials: [{ path: 'proposal.txt' }] } });
   assert.deepEqual(map.adopted, { mapFile: 'build.json', managerTaskId: 'chosen', userInput: '', files, parameters: { topic: '' } });
   const task = reviewedDelegationPlan({ kind: 'task', delegation: { taskId: 'worker', model: 'provider/new', suite: null,
-    skill: 'inspect', skillArgs: 'edited', files, outputRule: [{ id: 'edited' }], expectedTask: { prompt: 'Private Task prompt' } } });
+    skill: 'inspect', skillArgs: 'edited', autoComplete: true, files, outputRule: [{ id: 'edited' }], expectedTask: { prompt: 'Private Task prompt' } } });
   assert.deepEqual(task.adopted, { taskId: 'worker', model: 'provider/new', suite: null, skill: 'inspect', skillArgs: 'edited',
-    files, outputRule: [{ id: 'edited' }] });
+    autoComplete: true, files, outputRule: [{ id: 'edited' }] });
 });
 
 test('chief Manager names follow the approved invocation, not its Task, siblings or a changed Map target', async () => {

@@ -71,16 +71,47 @@ test('P3: relocated server preserves success, failure, pending and authoritative
   fs.writeFileSync(server.configPath, originalConfig.replace(/(\[operations.stop\]\nscript = ')[^']+'/, `$1${failureScript}'`))
   await server.restart()
   const recordRoot = path.join(path.dirname(server.configPath), 'operations')
-  const records = () => fs.existsSync(path.join(recordRoot, 'calls.tsv'))
-    ? fs.readFileSync(path.join(recordRoot, 'calls.tsv'), 'utf8').trim().split('\n').map(line => line.trim().split('\t').slice(3, 5))
+  const calls = path.join(recordRoot, 'calls.tsv')
+  const entries = () => fs.existsSync(calls)
+    ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => line.trim().split('\t'))
     : []
+  const records = () => entries().map(fields => fields.slice(3, 5))
   await page.goto(server.baseURL)
   await page.getByTestId('server-button').click()
   await expect(page.getByTestId('server-page')).toContainText('不表示后台程序已经启动、已经就绪或已经彻底停止')
-  await page.getByTestId('start-button').click()
-  await expect(page.getByTestId('operation-result')).toHaveAttribute('data-outcome', 'completed')
-  await expect(page.getByTestId('operation-result')).toHaveText('启动脚本调用已结束：脚本执行完成（退出码 0）。')
-  expect(records()).toEqual([['success', 'invoke']])
+  const endpoint = `${server.baseURL}/api/operations/start`
+  const network: { requestMs?: number; status?: number; responseMs?: number; finishedMs?: number; failure?: string } = {}
+  const clickedAt = Date.now()
+  page.on('request', request => {
+    if (request.url() === endpoint) network.requestMs = Date.now() - clickedAt
+  })
+  page.on('response', response => {
+    if (response.url() === endpoint) {
+      network.status = response.status()
+      network.responseMs = Date.now() - clickedAt
+    }
+  })
+  page.on('requestfinished', request => {
+    if (request.url() === endpoint) network.finishedMs = Date.now() - clickedAt
+  })
+  page.on('requestfailed', request => {
+    if (request.url() === endpoint) network.failure = request.failure()?.errorText
+  })
+  try {
+    await page.getByTestId('start-button').click()
+    await expect(page.getByTestId('operation-result')).toHaveAttribute('data-outcome', 'completed')
+    await expect(page.getByTestId('operation-result')).toHaveText('启动脚本调用已结束：脚本执行完成（退出码 0）。')
+    expect(records()).toEqual([['success', 'invoke']])
+  } finally {
+    const elapsedMs = Date.now() - clickedAt
+    const file = info.outputPath('start-operation-timing.json')
+    fs.writeFileSync(file, JSON.stringify({
+      clickedAt, elapsedMs, network,
+      fixture: entries().map(([, , at, script, stage]) => ({ at, script, stage })),
+      exit: server.diagnostics().split('\n').filter(line => line.includes('调用已结束')),
+    }, null, 2))
+    await info.attach('start-operation-timing', { path: file, contentType: 'application/json' })
+  }
   await page.getByTestId('server-back').click()
   await page.getByTestId('tab-scheduler').click()
   await page.getByTestId('server-button').click()

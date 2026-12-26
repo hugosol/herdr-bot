@@ -2,14 +2,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, writeSuite } from '../../support/support'
+import { fixtureAgentConnection, fixtureAgentId, postAsAgent, startLoopbackHttpServer, startServer, testWorkflowModule, writeSuite } from '../../support/support'
 import { selectAgentOption } from '../../support/ui'
 import { historySnapshot } from '../../support/history'
 
 // Controlled Herdr proves launch and report protocol, not installed Pi/OMP or Suite execution.
-for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${harness} Task without waiting and reads its later report`, async ({ page }, info) => {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate bundle')
+const dispatches = [['pi', 'manual'], ['omp', 'manual'], ['pi', 'auto'], ['omp', 'auto']] as const
+for (const [harness, source] of dispatches) test(`native chief delegates ${harness} Task without waiting and reads its later report (${source})`, async ({ page }, info) => {
+  const autoComplete = source === 'auto'
+  const module = testWorkflowModule()
   const requests: { messages: { role: string; content: string | { text?: string }[]; tool_calls?: unknown[] }[] }[] = []
   const pageRequests: string[] = []
   let reportId = ''
@@ -89,6 +90,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     const chiefTask = (await chiefReply.json()).tasks.find((item: { name: string }) => item.name === 'Direct Task chief')
     await selectAgentOption(page.getByTestId('task'), chiefTask.id)
     await selectAgentOption(page.getByTestId('agent-dock'), args.dockId)
+    await expect(page.getByRole('button', { name: '派发并自动完成' })).toHaveCount(0)
     await page.getByTestId('agent-input').fill('TASK-DELEGATE-REFUSE')
     const launchResponse = page.waitForResponse(response => response.url() === server.baseURL + '/api/agents/console' && response.request().method() === 'POST')
     await page.getByTestId('agent-launch-submit').click()
@@ -121,17 +123,39 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     expect(pending.delegation).toMatchObject({ kind: 'task', botId: args.botId, userInput: args.input })
     const edited = await page.request.put(server.baseURL + '/api/tasks/' + leaf.id, { data: { ...taskInput, prompt: 'TASK-LOADED-AT-EXECUTION' } })
     expect(edited.ok(), await edited.text()).toBe(true)
-    await page.screenshot({ path: info.outputPath('native-chief-task-approval.png'), fullPage: true })
     const confirm = dialog.getByRole('button', { name: '确认发起', exact: true })
-    await confirm.click()
-    await expect(dialog.getByText(/变化|已变更|已更新/).first()).toBeVisible()
+    const automatic = dialog.getByRole('button', { name: '派发并自动完成', exact: true })
+    const policy = dialog.getByText(/交付时自动批准成果.*全部在线受管实例/)
+    const viewport = page.viewportSize()
+    if (autoComplete && viewport) await page.setViewportSize({ width: 390, height: 680 })
+    await expect(policy).toBeInViewport()
+    await expect(confirm).toBeInViewport()
+    await expect(automatic).toBeInViewport()
+    await page.screenshot({ path: info.outputPath('native-chief-task-approval.png'), fullPage: true })
+    if (autoComplete && viewport) await page.setViewportSize(viewport)
+    await automatic.click()
+    await expect(dialog.getByText(/Task 已变化/)).toBeVisible()
     await expect(requirement).toHaveValue('TASK-REVIEWED-INPUT')
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(0)
-    const sent = page.waitForRequest('**/api/workflow/launches/*/commit')
-    await confirm.click()
+    const commit = '**/api/workflow/launches/*/commit'
+    if (autoComplete) await page.route(commit, async route => {
+      expect((await route.fetch()).ok()).toBe(true)
+      await route.abort('connectionreset')
+    }, { times: 1 })
+    const sent = page.waitForRequest(commit)
+    if (autoComplete) await automatic.click()
+    else await dialog.getByLabel('交付名称 1').press('Enter')
     const decision = await sent
     expect(decision.postDataJSON()).toMatchObject({ confirmationId: pending.confirmationId, approved: true,
-      selection: { kind: 'task', taskId: leaf.id, userInput: 'TASK-REVIEWED-INPUT' } })
+      selection: { kind: 'task', taskId: leaf.id, userInput: 'TASK-REVIEWED-INPUT',
+        fileInputs: [{ id: 'brief', path: outside }], outputRule: [{ id: 'edited-result' }] } })
+    if (autoComplete) {
+      expect(decision.postDataJSON().selection.autoComplete).toBe(true)
+      const lookup = page.getByRole('button', { name: '核实委派结果' })
+      await lookup.click()
+      await expect(lookup).toHaveCount(0)
+      expect(pageRequests.filter(request => request === 'POST ' + decision.url())).toHaveLength(1)
+    } else expect(decision.postDataJSON().selection).not.toHaveProperty('autoComplete')
     const duplicate = await page.request.post(decision.url(), { data: decision.postDataJSON() })
     expect(duplicate.ok(), await duplicate.text()).toBe(true)
     await expect.poll(() => server.herdrCalls().filter(call => call.kind === 'agent_start').length).toBe(1)
@@ -170,14 +194,29 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     fs.writeFileSync(artifact, 'Controlled direct Task report\n')
     const body = { background: args.input, execution: 'Original Task at chief-task-dock', result: 'success', summary: 'TASK-REPORT-CONTENT',
       deliverables: [artifact], pendingDecisions: [], outputs: [{ id: 'edited-result', path: artifact }] }
-    const oldRules = await postAsAgent(server, '/api/chief/reports', fixtureAgentConnection(server, { agentId: workerId }), {
-      body: { ...body, outputs: [{ id: 'result', path: artifact }] },
+    const worker = fixtureAgentConnection(server, { agentId: workerId })
+    const context = await postAsAgent(server, '/api/chief/delivery/context', worker, {})
+    expect(context.ok, await context.clone().text()).toBe(true)
+    const policyAtDelivery = await context.json()
+    expect(policyAtDelivery).toMatchObject({ executionId: expect.any(String), autoApproved: autoComplete,
+      autoClose: autoComplete, approved: false, approvalSource: null, completed: false })
+    const { executionId } = policyAtDelivery
+    const approval = await postAsAgent(server, '/api/chief/delivery/approve', worker, { executionId, source })
+    expect(approval.ok, await approval.clone().text()).toBe(true)
+    expect(await approval.json()).toMatchObject({ executionId, approved: true, approvalSource: source })
+    const oldRules = await postAsAgent(server, '/api/chief/delivery/report', worker, {
+      executionId, body: { ...body, outputs: [{ id: 'result', path: artifact }] },
     })
     expect(oldRules.ok).toBe(false)
     expect((await oldRules.json()).code).toBe('undeclared-output')
-    const saved = await postAsAgent(server, '/api/chief/reports', fixtureAgentConnection(server, { agentId: workerId }), { body })
+    const closedTabs = () => server.herdrCalls().filter(call => call.kind === 'tab_close').map(call => call.target)
+    expect(closedTabs()).toEqual([])
+    const saved = await postAsAgent(server, '/api/chief/delivery/report', worker, { executionId, body })
     expect(saved.ok, await saved.clone().text()).toBe(true)
     const submitted = await saved.json()
+    expect(submitted).toMatchObject({ saved: true, completed: true })
+    const expectedClosed = autoComplete ? [server.herdrTabs()[0].tab_id] : []
+    await expect.poll(closedTabs).toEqual(expectedClosed)
     reportId = submitted.report.id
     await expect(page.getByText('已读取后续 Task 报告。', { exact: true })).toBeVisible()
     const receiptResponse = await page.request.get(server.baseURL + '/api/chief/reports/' + reportId + '/receipt')
@@ -193,6 +232,7 @@ for (const harness of ['pi', 'omp'] as const) test(`native chief delegates ${har
     expect(JSON.stringify(requests)).toContain('TASK-REPORT-CONTENT')
     expect(JSON.stringify(requests)).toContain('TASK-REVIEWED-INPUT')
     expect(JSON.stringify(requests)).toContain('outside-dock.txt')
+    expect(closedTabs()).toEqual(expectedClosed)
     expect(server.herdrCalls().filter(call => call.kind === 'agent_start')).toHaveLength(1)
     expect(pageRequests.filter(request => request.includes(workerId))).toEqual([])
     expect(pageRequests.filter(request => request.startsWith('POST ') && request.endsWith('/input'))).toEqual([

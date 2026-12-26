@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { NierButton } from '../app/NierButton'
 import { HistoryPagination, HistoryToolbar } from './HistoryToolbar'
-import { fetchConsoleHistory, resumeConsoleAgent, type ConsoleAgent, type AgentResult,
+import { HistoryMemo } from './HistoryMemo'
+import { fetchConsoleHistory, resumeConsoleAgent, type ConsoleAgent,
   type ConsoleHistoryItem, type ConsoleHistoryPage, type ConsoleHistoryQuery } from '../controllers/agentController'
 import './console-history.css'
+
+type HistoryState =
+  | (ConsoleHistoryPage & { kind: 'loaded'; editing: ConsoleHistoryItem[]; refresh?: ConsoleHistoryQuery | 'failed' })
+  | { kind: 'error'; message: string }
 
 const PURPOSE = { chief: 'Chief', manager: 'Map', normal: 'Chat' } as const
 const filters = [undefined, 'chief', 'manager', 'normal'] as const
@@ -14,12 +19,15 @@ const STATUS = {
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
-function groupByDay(agents: ConsoleHistoryItem[]) {
+function groupByDay({ agents, editing }: ConsoleHistoryPage & { editing: ConsoleHistoryItem[] }) {
+  // Keep draft rows under their original day so a search refresh never remounts their editors.
+  const displaced = editing.filter(editor => !agents.some(item => item.agentId === editor.agentId))
+  const rows = displaced.length ? agents.concat(displaced).sort((a, b) => b.firstRecordedAt - a.firstRecordedAt) : agents
   const today = new Date()
   const yesterday = new Date(today)
   yesterday.setDate(today.getDate() - 1)
   const groups: { day: string; label: string; date: string; rows: { item: ConsoleHistoryItem; at: Date }[] }[] = []
-  for (const item of agents) {
+  for (const item of rows) {
     const at = new Date(item.firstRecordedAt)
     const day = at.toDateString()
     let group = groups.at(-1)
@@ -39,11 +47,12 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
   const [query, setQuery] = useState('')
   const [composing, setComposing] = useState(false)
   const [selection, setSelection] = useState<ConsoleHistoryQuery>({ page: 1, q: '' })
-  const [result, setResult] = useState<AgentResult<ConsoleHistoryPage>>()
+  const [result, setResult] = useState<HistoryState>()
   const [operations, setOperations] = useState<Record<string, { pending?: boolean; error?: string }>>({})
   const keyword = query.trim()
   const waiting = composing || keyword !== selection.q
-  const list = result?.kind === 'ok' ? result.value : undefined
+  const list = result?.kind === 'loaded' ? result : undefined
+  const request = result ? list?.refresh : selection
   const filtered = selection.q || selection.purpose
   const pagination = list && list.totalPages > 1 && !waiting ? {
     panel, page: list.page, totalPages: list.totalPages, total: list.total,
@@ -67,13 +76,32 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
       setResult(undefined)
       return
     }
-    if (waiting || result) return
+    if (waiting || !request || request === 'failed') return
     const controller = new AbortController()
-    void fetchConsoleHistory(selection, controller.signal).then(response => {
-      if (!controller.signal.aborted) setResult(response)
+    void fetchConsoleHistory(request, controller.signal).then(response => {
+      if (controller.signal.aborted) return
+      setResult(previous => {
+        if (previous?.kind === 'loaded' && previous.refresh !== request) return previous
+        if (response.kind === 'ok') {
+          return { ...response.value, kind: 'loaded', editing: previous?.kind === 'loaded' ? previous.editing : [] }
+        }
+        if (previous?.kind === 'loaded') return { ...previous, refresh: 'failed' }
+        return { kind: 'error', message: response.kind === 'rejected' ? response.message : '无法读取 Console 历史目录。' }
+      })
     })
     return () => controller.abort()
-  }, [active, waiting, selection, result])
+  }, [active, waiting, request])
+
+  function closeEditor(editor: ConsoleHistoryItem, savedMemo?: string) {
+    setResult(previous => {
+      if (previous?.kind !== 'loaded' || !previous.editing.includes(editor)) return previous
+      const editing = previous.editing.filter(item => item !== editor)
+      if (savedMemo === undefined) return { ...previous, editing }
+      const agents = previous.agents.map(item => item.agentId === editor.agentId ? { ...item, memo: savedMemo } : item)
+      // Each save supersedes the previous search, even for the same keyword and page.
+      return { ...previous, agents, editing, refresh: selection.q ? { ...selection } : undefined }
+    })
+  }
 
   async function resume(item: ConsoleHistoryItem) {
     setOperations(current => ({ ...current, [item.agentId]: { pending: true } }))
@@ -87,7 +115,7 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
     {active && <>
       <HistoryToolbar
         search={{
-          label: '查找历史', placeholder: '搜索会话名称', value: query, onChange: setQuery,
+          label: '查找历史', placeholder: '搜索会话名称或备注', value: query, onChange: setQuery,
           onCompositionStart: () => setComposing(true),
           onCompositionEnd: value => { setQuery(value); setComposing(false) },
         }}
@@ -102,15 +130,18 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
         </div>
       </HistoryToolbar>
       {!result && <p role="status">正在读取历史目录…</p>}
-      {result && result.kind !== 'ok' && <p role="alert">{result.kind === 'rejected' ? result.message : '无法读取 Console 历史目录。'}</p>}
+      {result?.kind === 'error' && <p role="alert">{result.message}</p>}
       {list && <>
-        {!list.agents.length && <p role="status">{filtered ? '没有匹配的历史。试试其他名称或用途。' : '暂无 Console 历史。'}</p>}
-        {groupByDay(list.agents).map(group => <div className="console-history-day" key={group.day}>
+        {list.refresh === 'failed' && <p role="alert">刷新 Console 历史失败，当前显示的是上次读取的结果。</p>}
+        {!list.agents.length && <p role="status">{filtered ? '没有匹配的历史。试试其他名称、备注或用途。' : '暂无 Console 历史。'}</p>}
+        {groupByDay(list).map(group => <div className="console-history-day" key={group.day}>
           <h3>{group.label ? <>{group.label}<small>{group.date}</small></> : group.date}</h3>
           <ul aria-label="历史 Agent">
             {group.rows.map(({ item, at }) => {
               const purpose = item.purpose ?? 'normal'
               const operation = operations[item.agentId]
+              const editor = list.editing.find(edit => edit.agentId === item.agentId)
+              const displaced = editor && !list.agents.includes(item)
               return <li className="console-history-row" key={item.agentId}>
                 <time dateTime={at.toISOString()}>{clock.format(at)}</time>
                 <span className="console-history-purpose" data-purpose={purpose}>{PURPOSE[purpose]}</span>
@@ -124,11 +155,16 @@ export function ConsoleAgentHistory({ active, onResume }: { active: boolean; onR
                   <span title={item.model}>{item.model}</span>
                   <span>· {item.thinking}</span>
                 </div>
-                <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
-                  disabled={operation?.pending} onClick={() => void resume(item)}>
-                  {operation?.pending ? '恢复中…' : 'Resume'}
-                </NierButton>
-                {operation?.error && <p role="alert">{operation.error}</p>}
+                <HistoryMemo directory="console" agentId={item.agentId} title={item.name} memo={item.memo}
+                  onEdit={() => setResult(previous => previous?.kind === 'loaded' ? { ...previous, editing: [...previous.editing, item] } : previous)}
+                  onClose={editor && (saved => closeEditor(editor, saved))} />
+                {displaced ? <p className="console-history-displaced">此会话已不在当前页，仍可完成备注编辑。</p> : <>
+                  <NierButton className="history-resume" aria-label={`Resume ${item.name}`}
+                    disabled={operation?.pending} onClick={() => void resume(item)}>
+                    {operation?.pending ? '恢复中…' : 'Resume'}
+                  </NierButton>
+                  {operation?.error && <p role="alert">{operation.error}</p>}
+                </>}
               </li>
             })}
           </ul>

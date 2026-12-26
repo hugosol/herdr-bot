@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import App from '../../src/app/App'
+import type { DockRegistration } from '../../src/controllers/dockController'
 import { emptyTaskCatalog } from '../support/taskCatalog'
 
 /** 一个只提供客户端真正用到的成员的 JSON 答复。 */
@@ -30,6 +31,7 @@ function mockDockFetch(
   reply: (url: string, method: string, body: string | null) => Promise<Response> | Response,
 ) {
   const calls: RecordedCall[] = []
+  let docks: DockRegistration[] = []
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
@@ -37,7 +39,14 @@ function mockDockFetch(
     if (catalog) return catalog
     const body = typeof init?.body === 'string' ? init.body : null
     calls.push({ url, method, body })
-    return reply(url, method, body)
+    if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+      return jsonResponse(200, { docks: docks.map(({ path }) => ({ path, repository: false, conflict: false })) })
+    }
+    const response = await reply(url, method, body)
+    if (!response.ok) return response
+    const list = await response.json()
+    docks = list.docks
+    return jsonResponse(response.status, list)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { calls, fetchMock }
@@ -220,7 +229,7 @@ describe('文件列表：Dock 登记', () => {
       '已创建：E:\\Developer\\bot-playground\\new-project',
     )
     expect(screen.queryByTestId('create-dialog')).toBeNull()
-    expect(screen.getByText('new-project')).toBeVisible()
+    expect(await screen.findByText('new-project')).toBeVisible()
 
     const post = calls.find(
       (call) => call.url === '/api/docks/create' && call.method === 'POST',
@@ -305,7 +314,7 @@ describe('文件列表：Dock 登记', () => {
     expect(feedback).toHaveAttribute('data-kind', 'success')
     expect(feedback).toHaveTextContent('已登记')
     expect(
-      screen.getByRole('button', { name: '浏览 E:\\work\\new-project' }),
+      await screen.findByRole('button', { name: '浏览 E:\\work\\new-project' }),
     ).toBeVisible()
 
     const post = calls.find((call) => call.url === '/api/docks' && call.method === 'POST')
@@ -440,7 +449,7 @@ describe('文件列表：Dock 登记', () => {
       screen.queryByRole('button', { name: '浏览 C:\\work\\alpha' }),
     ).toBeNull()
     expect(
-      screen.getByRole('button', { name: '浏览 D:\\projects\\beta' }),
+      await screen.findByRole('button', { name: '浏览 D:\\projects\\beta' }),
     ).toBeVisible()
 
     const remove = calls.find((call) => call.url === '/api/docks' && call.method === 'DELETE')

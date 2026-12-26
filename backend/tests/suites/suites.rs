@@ -461,7 +461,9 @@ async fn cwd_skills_are_unbound_during_checks_and_do_not_define_a_machine_root()
     fs::write(package.join("mcp.json"), json!({"mcpServers":{"tool":{"cwd":entry,"args":[entry]}}}).to_string()).unwrap();
     let roots = root.path().join("roots.toml");
     fs::write(&roots, format!("[core.roots]\nproject = '{entry}'\n")).unwrap();
-    assert!(pi_argonauts::paths::Roots::load(&roots).is_err());
+    let roots = pi_argonauts::paths::Roots::load(&roots).unwrap();
+    let error = roots.resolve(std::path::Path::new("${core.roots.project}"), root.path()).unwrap_err();
+    assert!(error.to_string().contains("core.roots.project → cwd"), "{error}");
     let server = TestServer::start(&config).await;
     let result = api(&server, "POST", "/api/suites/checked/check", None, 200).await;
     let warnings = result["warnings"].as_array().unwrap();

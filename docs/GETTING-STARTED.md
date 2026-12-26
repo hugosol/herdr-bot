@@ -162,6 +162,9 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
 1. 停止服务和其他写入进程。备份安装目录及另行配置的定义目录和运行数据目录。按[自定义终端宿主](#自定义终端宿主)将对内置宿主的修改另存到独立文件。
 2. 将升级包解压到安装目录，覆盖同名产品文件。升级包不含 `config.toml`、`meta-data/` 和 `.data/`。保留本机设置，不要用备份覆盖新版 `pi-argonauts.toml`。
 3. 核对 `core.roots.data` 指向原来的运行数据目录。若目录内没有 `pi-argonauts.db`，服务会新建空库。使用 chief 或 Map 时，同步更新配套的 Pi-Babel 和 `durable-workflow.mjs`。
+
+   已有 `pi-argonauts.db` 必须是结构版本 5。版本不匹配时服务会拒绝启动。不要删除原库来绕过检查。
+
 4. 升级到 `connect-argo` 时，同步更新 Pi-Babel。升级包不改写本机的 `meta-data/task-options.toml`。核对 Pi 和 OMP 的固定扩展，保留其他自定义选项：
 
    | 宿主 | 固定扩展 ID | 标签 | 入口 |
@@ -170,4 +173,5 @@ implementations.my-host.entry = '${core.roots.project}/agent-host/my-host.mts'
    | OMP | `omp-connect-argo` | `connect-argo` | `${core.agent.toolkit}/entrypoints/omp-auto/connect-argo.ts` |
 
    若单独配置了 `tasks.metadata_file`，请更新它指向的文件。新版面板和扩展使用同一套输入认证标识，不能与旧版混用。重启已加载扩展的 Pi 和 OMP 进程。
-5. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。
+5. 升级前若使用旧版 Trigger，请把旧 `meta-data/triggers.json` 另存到备份目录，原处改用空数组 `[]`。新版只接受[当前规则格式](../meta-data/docs/usage.md#后端启动-trigger)，没有迁移工具，不自动转换旧动作，也不会把旧消息转给当前 chief。启动后从 [Trigger 页面](../meta-data/docs/usage.md#新增和编辑规则)逐条重建并核对目标和输入，再按需启用。启动规则只能调用 Bot；保存后到下次正常启动才执行。
+6. 启动 `pi-argonauts.exe`，核对 **Config**、Task、Dock 和 Agent 历史。需要回退时先停服，另存升级后新增的数据，再从备份恢复程序、配置、定义和运行数据。

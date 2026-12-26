@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -78,7 +79,7 @@ function standardHandler(fixture: Fixture) {
   }
 }
 
-function mockFetch(handler: (url: URL) => Response | undefined): URL[] {
+function mockFetch(handler: (url: URL) => Response | Promise<Response> | undefined): URL[] {
   const calls: URL[] = []
   vi.stubGlobal(
     'fetch',
@@ -135,6 +136,136 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('Dock 列表分批加载', () => {
+  const registrations = Array.from({ length: 17 }, (_, index) => ({
+    id: `test/dock-${17 - index}`,
+    path: index === 0 ? DOCK : `D:\\work\\folder-${17 - index}`,
+  }))
+  const summaries = registrations.map(({ path }, index) => ({
+    path, repository: true, conflict: false, pendingCount: index + 1,
+  }))
+
+  function mockBatches(total: number, ...responses: (Response | Promise<Response>)[]) {
+    const calls = mockFetch(url => {
+      if (url.pathname === '/api/docks') return jsonResponse(200, { docks: registrations.slice(0, total) })
+      if (url.pathname === '/api/docks/overview') return responses.shift()
+    })
+    return () => calls.filter(url => url.pathname === '/api/docks/overview').map(url => url.search)
+  }
+
+  function visibleIds() {
+    return screen.queryAllByTestId('dock-item').map(row => row.dataset.dockId)
+  }
+
+  function badges() {
+    return screen.getAllByTestId('dock-badge').map(badge => badge.textContent)
+  }
+
+  it('按登记顺序逐批显示完整行，单项失败不阻塞后续批次，全部就绪前只能浏览、发起和搜索', async () => {
+    const user = userEvent.setup()
+    const first = Promise.withResolvers<Response>()
+    const last = Promise.withResolvers<Response>()
+    const offsets = mockBatches(9, first.promise, last.promise)
+    render(<App />)
+    await user.click(screen.getByTestId('tab-files'))
+    await waitFor(() => expect(offsets()).toEqual(['?offset=0']))
+    expect(screen.queryByTestId('dock-list')).toBeNull()
+    expect(visibleIds()).toEqual([])
+    expect(screen.queryByTestId('dock-empty')).toBeNull()
+
+    await act(async () => first.resolve(jsonResponse(200, {
+      docks: [
+        ...summaries.slice(0, 7),
+        { path: registrations[7].path, repository: true, conflict: false, error: '读取索引超时' },
+      ],
+    })))
+    expect(offsets()).toEqual(['?offset=0', '?offset=8'])
+    expect(visibleIds()).toEqual(registrations.slice(0, 8).map(dock => dock.id))
+    expect(badges()).toEqual(['1', '2', '3', '4', '5', '6', '7', '状态不可用'])
+    expect(screen.getByLabelText('待提交状态不可用：读取索引超时')).toBeVisible()
+    const heading = screen.getByRole('heading', { name: /已登记的目录/ })
+    expect(heading).toHaveTextContent('已加载 8 / 9')
+    expect(screen.getByRole('button', { name: `浏览 ${DOCK}` })).toBeEnabled()
+    expect(screen.getByRole('button', { name: `从 ${DOCK} 发起 Agent` })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '排序 test/dock-17' })).toBeDisabled()
+
+    const search = screen.getByRole('searchbox', { name: '查找 Dock' })
+    await user.type(search, 'dock-10')
+    expect(visibleIds()).toEqual(['test/dock-10'])
+    await user.clear(search)
+    await user.type(search, 'folder-9')
+    expect(visibleIds()).toEqual([])
+    await act(async () => last.resolve(jsonResponse(200, { docks: [summaries[8]] })))
+    expect(visibleIds()).toEqual(['test/dock-9'])
+    expect(badges()).toEqual(['9'])
+    await user.clear(search)
+    expect(visibleIds()).toEqual(registrations.slice(0, 9).map(dock => dock.id))
+    expect(heading).not.toHaveTextContent('已加载')
+    expect(screen.getByRole('button', { name: '排序 test/dock-17' })).toBeEnabled()
+    expect(offsets()).toEqual(['?offset=0', '?offset=8'])
+  })
+
+  it('下一批从实际返回条数继续，拒绝把登记顺序已变化的批次拼到现有行后', async () => {
+    const user = userEvent.setup()
+    const offsets = mockBatches(4,
+      jsonResponse(200, { docks: summaries.slice(0, 2) }),
+      jsonResponse(200, { docks: [summaries[3], summaries[2]] }),
+    )
+    render(<App />)
+    await user.click(screen.getByTestId('tab-files'))
+    expect(await screen.findByTestId('dock-overview-error')).toBeVisible()
+    expect(offsets()).toEqual(['?offset=0', '?offset=2'])
+    expect(visibleIds()).toEqual(['test/dock-17', 'test/dock-16'])
+    expect(badges()).toEqual(['1', '2'])
+  })
+
+  it('中间批次失败后保留完整行并停止，不提供重试或开放排序', async () => {
+    const user = userEvent.setup()
+    const offsets = mockBatches(17,
+      jsonResponse(200, { docks: summaries.slice(0, 8) }),
+      jsonResponse(500, { code: 'git-command-failed', message: '第二批读取失败' }),
+    )
+    render(<App />)
+    await user.click(screen.getByTestId('tab-files'))
+    expect(await screen.findByTestId('dock-overview-error')).toHaveTextContent('第二批读取失败')
+    expect(visibleIds()).toEqual(registrations.slice(0, 8).map(dock => dock.id))
+    expect(badges()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8'])
+    expect(screen.getByRole('button', { name: '排序 test/dock-17' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /重试/ })).toBeNull()
+    expect(offsets()).toEqual(['?offset=0', '?offset=8'])
+  })
+
+  it('多次监听通知只在当前批次全部结束后刷新一次，刷新逐批更新并保留未更新行', async () => {
+    const user = userEvent.setup()
+    const last = Promise.withResolvers<Response>()
+    const refreshFirst = Promise.withResolvers<Response>()
+    const refreshLast = Promise.withResolvers<Response>()
+    const offsets = mockBatches(9,
+      jsonResponse(200, { docks: summaries.slice(0, 8) }), last.promise,
+      refreshFirst.promise, refreshLast.promise,
+    )
+    render(<App dockWatchFeed={watchFeed()} />)
+    await user.click(screen.getByTestId('tab-files'))
+    await waitFor(() => expect(offsets()).toEqual(['?offset=0', '?offset=8']))
+    const source = FakeDockEventSource.instances.at(-1)!
+    emit(source, 'snapshot', liveSnapshot())
+    for (const generation of [1, 2, 3]) {
+      emit(source, 'refresh', { dock: DOCK, at: generation * 100, generation })
+    }
+    expect(offsets()).toEqual(['?offset=0', '?offset=8'])
+
+    await act(async () => last.resolve(jsonResponse(200, { docks: [summaries[8]] })))
+    expect(offsets()).toEqual(['?offset=0', '?offset=8', '?offset=0'])
+    expect(badges()).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+    const updated = summaries.map(summary => ({ ...summary, pendingCount: summary.pendingCount + 10 }))
+    await act(async () => refreshFirst.resolve(jsonResponse(200, { docks: updated.slice(0, 8) })))
+    expect(badges()).toEqual(['11', '12', '13', '14', '15', '16', '17', '18', '9'])
+    await act(async () => refreshLast.resolve(jsonResponse(200, { docks: [updated[8]] })))
+    expect(badges()).toEqual(['11', '12', '13', '14', '15', '16', '17', '18', '19'])
+    expect(offsets()).toEqual(['?offset=0', '?offset=8', '?offset=0', '?offset=8'])
+  })
 })
 
 describe('Dock 自动刷新与监听健康', () => {

@@ -572,26 +572,46 @@ fn post_session_event(
     event: &impl serde::Serialize,
     credentials: Option<(&str, &str)>,
 ) -> Option<SessionEventResponse> {
+    let body = serde_json::to_vec(event).expect("serialize fixture session event");
+    let started = Instant::now();
+    send_session_event(peer, &body, credentials).inspect_err(|error| {
+        // Extract only the event kind on failure. Envelopes and replies can contain credentials.
+        #[derive(serde::Deserialize)]
+        struct EventKind<'a> { kind: &'a str }
+        let event: EventKind = serde_json::from_slice(&body).expect("fixture event kind");
+        record("session-event-errors.jsonl", json!({
+            "at": now_ms(), "pid": process::id(), "event": event.kind,
+            "elapsedMs": started.elapsed().as_millis(), "error": format!("{error:#}"),
+        }));
+    }).ok()
+}
+
+fn send_session_event(
+    peer: std::net::SocketAddr,
+    body: &[u8],
+    credentials: Option<(&str, &str)>,
+) -> anyhow::Result<SessionEventResponse> {
+    use anyhow::Context;
     use std::io::Read;
 
-    let body = serde_json::to_vec(event).expect("serialize fixture session event");
-    let mut stream = std::net::TcpStream::connect_timeout(&peer, Duration::from_secs(2)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(4))).ok()?;
-    stream.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
+    let mut stream = std::net::TcpStream::connect_timeout(&peer, Duration::from_secs(2)).context("connect")?;
+    stream.set_read_timeout(Some(Duration::from_secs(4))).context("set read timeout")?;
+    stream.set_write_timeout(Some(Duration::from_secs(2))).context("set write timeout")?;
     // HTTP/1.0 with a closed connection keeps the response body unchunked.
-    write!(stream, "POST /api/sessions/events HTTP/1.0\r\nHost: {peer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len()).ok()?;
+    write!(stream, "POST /api/sessions/events HTTP/1.0\r\nHost: {peer}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len()).context("write headers")?;
     if let Some((agent_id, token)) = credentials {
-        write!(stream, "x-argo-agent-id: {agent_id}\r\nauthorization: Bearer {token}\r\n").ok()?;
+        write!(stream, "x-argo-agent-id: {agent_id}\r\nauthorization: Bearer {token}\r\n").context("write authentication")?;
     }
-    stream.write_all(b"\r\n").ok()?;
-    stream.write_all(&body).ok()?;
+    stream.write_all(b"\r\n").context("finish headers")?;
+    stream.write_all(body).context("write body")?;
     let mut response = Vec::new();
-    stream.read_to_end(&mut response).ok()?;
-    let end = response.windows(4).position(|bytes| bytes == b"\r\n\r\n")?;
-    let head = std::str::from_utf8(&response[..end]).ok()?;
-    let status: u16 = head.split_ascii_whitespace().nth(1)?.parse().ok()?;
-    if !(200..300).contains(&status) { return None; }
-    serde_json::from_slice(&response[end + 4..]).ok()
+    stream.read_to_end(&mut response).context("read response")?;
+    let end = response.windows(4).position(|bytes| bytes == b"\r\n\r\n").context("incomplete HTTP response")?;
+    let head = std::str::from_utf8(&response[..end]).context("decode headers")?;
+    let status: u16 = head.split_ascii_whitespace().nth(1).context("missing HTTP status")?.parse().context("invalid HTTP status")?;
+    anyhow::ensure!((200..300).contains(&status), "HTTP {status}");
+    serde_json::from_slice(&response[end + 4..])
+        .map_err(|error| anyhow::anyhow!("decode response: {:?}", error.classify()))
 }
 
 fn owner_path(launch_id: &str) -> Option<PathBuf> {

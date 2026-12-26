@@ -43,9 +43,10 @@ CREATE TABLE inner_agents (
     source_task_id TEXT,
     launch_options TEXT,
     instructions TEXT,
-    first_recorded_at INTEGER NOT NULL
+    first_recorded_at INTEGER NOT NULL,
+    memo TEXT
 ) STRICT;
 
 CREATE INDEX inner_agents_by_time ON inner_agents(first_recorded_at DESC, agent_id);
 
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

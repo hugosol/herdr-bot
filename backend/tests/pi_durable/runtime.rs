@@ -577,7 +577,7 @@ mod launch {
     }
 
     #[tokio::test]
-    async fn rejects_durable_through_chief_and_trigger() {
+    async fn rejects_durable_through_herdr_launch() {
         // S1/S2 / P49: configured targets reach each public entry, not an
         // earlier missing-target rejection. Any fallback into Herdr is observable.
         let fixture = Fixture::new();
@@ -624,13 +624,6 @@ mod launch {
         assert_eq!(serde_json::from_str::<Value>(&chief.body).unwrap()["code"], "task-role-retired");
         let claim = get_over_tcp(server.addr(), "/api/chief").await;
         assert_eq!(serde_json::from_str::<Value>(&claim.body).unwrap(), json!({"current":null}));
-        let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
-            "type":"call_bot", "bot_id":"worker", "dock_id":"selected", "input":"Do not run", "file_inputs":[],
-            "task_launch":{"harness":"omp", "suite":null, "model":"default", "thinking":"default", "skill":null,
-                "prompt":""}
-        }}).to_string()).await;
-        assert_eq!(trigger.status, 400, "{}", trigger.body);
-        assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
         assert!(host.calls().is_empty(), "{:?}", host.calls());
         assert!(host.tabs().is_empty());
         assert!(!fixture.durable_root().exists());
@@ -730,12 +723,6 @@ mod launch {
         let history = get_over_tcp(server.addr(), "/api/agents/history").await;
         assert_eq!(history.status, 200, "{}", history.body);
         for (id, _) in &owned { assert!(!history.body.contains(id)); }
-        // A Trigger must not acquire durable access by naming an active Agent.
-        let trigger = post_json_over_tcp(server.addr(), "/api/triggers/validate-action", &json!({"action":{
-            "type":"send_message", "target":{"type":"agent", "agent_id":owned[0].0}, "input":"not authorized here"
-        }}).to_string()).await;
-        assert_eq!(trigger.status, 400, "{}", trigger.body);
-        assert_eq!(serde_json::from_str::<Value>(&trigger.body).unwrap()["code"], "durable-execution-unsupported");
         // A catalog-valid model that the native runtime cannot open must not
         // produce an initialized Agent or actually send the proposed prompt.
         let failed = timeout(WAIT, post_json_over_tcp(server.addr(), CREATE, &json!({

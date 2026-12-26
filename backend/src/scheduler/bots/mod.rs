@@ -183,22 +183,32 @@ pub struct BotDelete {
     id: String,
     revision: DefinitionRevision,
 }
+
+async fn with_bot_delete<T: Send + 'static>(
+    state: crate::AppState,
+    operation: impl FnOnce(&FileAccess, &crate::AppState) -> Result<T, DirectoryError> + Send + 'static,
+) -> Result<T, DirectoryError> {
+    // Trigger saves validate Bots before publication. Take their edit lock first,
+    // and keep it in the blocking job even if the HTTP request is dropped.
+    let edit = state.triggers.edit.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _edit = edit;
+        let paths = [state.bot_directory.clone(), state.map_directory.clone(), state.triggers.path.clone()];
+        with_definitions(&paths, "bot-delete-failed", |access| operation(access, &state))
+    }).await.map_err(|error| edit_error("bot-delete-failed", error.to_string()))?
+}
+
 pub(crate) async fn check_bot_delete(state: crate::AppState, identity: BotIdentity) -> Result<serde_json::Value, DirectoryError> {
-    match tokio::task::spawn_blocking(move || with_definitions(&[state.bot_directory.clone(), state.map_directory.clone()], "bot-delete-failed", |access| {
+    with_bot_delete(state, move |access, state| {
         let revision = bot_target(access, &state.bot_directory, &identity.id)?
             .ok_or_else(|| edit_error("bot-conflict", "Bot 已移除；请重新加载。"))?;
-        check_bot_references(access, &state.map_directory, &identity.id)?;
-        Ok::<_, DirectoryError>(serde_json::json!({ "id": identity.id, "revision": revision }))
-    })).await {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(error),
-        Err(error) => Err(edit_error("bot-delete-failed", error.to_string())),
-    }
+        check_bot_references(access, &state.map_directory, &state.triggers.path, &identity.id)?;
+        Ok(serde_json::json!({ "id": identity.id, "revision": revision }))
+    }).await
 }
 
 pub(crate) async fn delete_bot(state: crate::AppState, target: BotDelete) -> Result<BotCatalog, DirectoryError> {
-    match tokio::task::spawn_blocking(move || with_definitions(&[state.bot_directory.clone(), state.map_directory.clone()], "bot-delete-failed", |access| {
-        // Both directory scopes protect references against node/bot saves and deletions.
+    with_bot_delete(state, move |access, state| {
         // Never carry the pre-confirmation reference result into this request.
         let root = prepare_directory(access, &state.bot_directory).map_err(bot_directory_error)?;
         let check_target = || -> Result<(), DirectoryError> {
@@ -208,16 +218,12 @@ pub(crate) async fn delete_bot(state: crate::AppState, target: BotDelete) -> Res
             Ok(())
         };
         check_target()?;
-        check_bot_references(access, &state.map_directory, &target.id)?;
+        check_bot_references(access, &state.map_directory, &state.triggers.path, &target.id)?;
         check_target()?;
         access.remove_file(root.join(&target.revision.file))
             .map_err(|error| edit_error("bot-delete-failed", format!("Bot {} 删除失败：{error}", target.revision.file)))?;
         read_bots(access, &root)
-    })).await {
-        Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(error),
-        Err(error) => Err(edit_error("bot-delete-failed", error.to_string())),
-    }
+    }).await
 }
 
 pub(crate) fn new_bot() -> serde_json::Value {

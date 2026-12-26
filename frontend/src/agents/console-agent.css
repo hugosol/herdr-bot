@@ -184,6 +184,25 @@
 .console-markdown blockquote p { margin: 0; }
 .console-markdown a { color: var(--nier-info); text-underline-offset: 3px; }
 .console-markdown img { max-width: 100%; height: auto; }
+.console-streaming-text { white-space: pre-wrap; }
+.console-markdown :is(li, blockquote) > :last-child { margin-bottom: 0; }
+.console-markdown .task-list-item { list-style: none; }
+.console-markdown .task-list-item > input, .console-markdown .task-list-item > p > input { margin: 0 6px 0 -21px; accent-color: var(--nier-info); }
+.console-markdown .footnotes { margin-top: 20px; border-top: 1px solid var(--nier-line); font-size: 14px; }
+.console-block { margin: 12px 0 16px; }
+.console-block > :is(blockquote, ul, ol, pre) { margin: 0; }
+.console-block-bar { display: flex; align-items: center; gap: 8px; color: var(--nier-muted); font-size: 13px; }
+.console-block[data-kind="pre"] .console-block-bar { background: var(--nier-surface); padding: 4px 6px 4px 16px; border-bottom: 1px solid var(--nier-line); font-family: var(--nier-code-font); }
+.console-block[data-kind="pre"] pre { box-sizing: border-box; }
+#panel-console .console-block-copy { flex: none; width: auto; margin: 0 0 0 auto; padding: 4px 8px; min-height: 30px; font-size: 13px; color: var(--nier-info); }
+@media (hover: hover) and (pointer: fine) {
+  :where([data-viewport="desktop"]) .console-block:not(:hover, :focus-within) > .console-block-bar .console-block-copy { opacity: 0; }
+}
+:where([data-viewport="mobile"]) #panel-console .console-block-copy { min-height: 44px; }
+.console-table-scroll { overflow-x: auto; }
+.console-markdown table { width: 100%; border-collapse: collapse; font-size: 15px; text-align: left; }
+.console-markdown :is(th, td) { border: 1px solid var(--nier-line); min-width: 6ch; padding: 8px 12px; vertical-align: top; }
+.console-markdown th { background: var(--nier-surface); font-weight: 600; text-align: inherit; }
 .console-tool { font-size: 13px; border-left: 2px solid var(--nier-control); color: var(--nier-muted); }
 .console-tool[data-error="true"] { border-color: var(--nier-negative); }
 .console-tool + .console-tool { margin-top: -16px; }

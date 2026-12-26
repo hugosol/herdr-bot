@@ -3,4 +3,5 @@
 mod common;
 mod startup;
 mod read_api;
+mod bot_deletion;
 mod script_bot;

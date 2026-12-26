@@ -35,6 +35,7 @@ function language(name: string, extensions: string[], load: () => Promise<{ defa
       ),
     }
   }, () => ({ default: PlainCode })))
+  languages.set(name, Highlight)
   for (const extension of extensions) languages.set(extension, Highlight)
 }
 
@@ -64,9 +65,12 @@ const MAX_HIGHLIGHT_CHARS = 64 * 1024
 const MAX_HIGHLIGHT_LINES = 2000
 const MAX_LINE_CHARS = 2048
 
-function sourceLanguage(path: string, content: string, numbers?: number[]) {
-  const extension = /\.([^.\\/]+)$/.exec(path)?.[1].toLowerCase()
-  const Highlight = extension && content.length <= MAX_HIGHLIGHT_CHARS && languages.get(extension)
+function fileExtension(path: string) {
+  return /\.([^.\\/]+)$/.exec(path)?.[1]
+}
+
+function sourceLanguage(language: string | undefined, content: string, numbers?: number[]) {
+  const Highlight = language && content.length <= MAX_HIGHLIGHT_CHARS && languages.get(language.toLowerCase())
   if (!numbers && !Highlight) return
   let lines = 1
   let start = 0
@@ -83,11 +87,17 @@ function sourceLanguage(path: string, content: string, numbers?: number[]) {
   if (lines <= MAX_HIGHLIGHT_LINES && longest <= MAX_LINE_CHARS) return Highlight
 }
 
+export function HighlightedCode({ language, content }: { language: string; content: string }) {
+  const Highlight = sourceLanguage(language, content)
+  const plain = <PlainCode content={content} />
+  return Highlight ? <Suspense fallback={plain}><Highlight content={content} /></Suspense> : plain
+}
+
 type CodeFile = { path: string; content: string }
 
 /** 按完整源文件分词，以便折叠后的代码仍具有正确的多行注释等语境。 */
 export function HighlightedLines({ path, content, children }: CodeFile & { children: RenderLines }) {
-  const Highlight = content && sourceLanguage(path, content)
+  const Highlight = content && sourceLanguage(fileExtension(path), content)
   if (!Highlight) return children(undefined)
   return (
     <Suspense key={path} fallback={<PlainCode content={content} renderLines={children} />}>
@@ -98,7 +108,7 @@ export function HighlightedLines({ path, content, children }: CodeFile & { child
 
 export const CodePreview = memo(function CodePreview({ path, content }: CodeFile) {
   const numbers = [1]
-  const Highlight = sourceLanguage(path, content, numbers)
+  const Highlight = sourceLanguage(fileExtension(path), content, numbers)
 
   // 行号独占一个不可选的文本节点，避免分割原文或给大文件逐行创建 DOM。
   const plain = <PlainCode content={content} />

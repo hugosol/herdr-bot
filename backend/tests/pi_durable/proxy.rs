@@ -21,7 +21,7 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
     let listener = tokio::net::TcpListener::from_std(listener).unwrap();
     let addr = listener.local_addr().unwrap();
     let target = provider.addr();
-    let (seen, mut tunnels) = tokio::sync::mpsc::unbounded_channel();
+    let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
     let proxy = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
         loop {
@@ -34,10 +34,18 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
                     assert!(header.len() < 8192);
                 }
                 let first = String::from_utf8(header).unwrap();
-                assert!(first.starts_with("CONNECT owned-model.invalid:80 HTTP/1.1\r\n"), "{first}");
-                seen.send(()).unwrap();
                 let mut upstream = tokio::net::TcpStream::connect(target).await.unwrap();
-                client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.unwrap();
+                match first.split_once("\r\n").unwrap() {
+                    ("CONNECT owned-model.invalid:80 HTTP/1.1", _) => {
+                        client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.unwrap();
+                    }
+                    ("POST http://owned-model.invalid/v1/chat/completions HTTP/1.1", headers) => {
+                        upstream.write_all(b"POST /v1/chat/completions HTTP/1.1\r\n").await.unwrap();
+                        upstream.write_all(headers.as_bytes()).await.unwrap();
+                    }
+                    (request, _) => panic!("unexpected proxy request: {request}"),
+                }
+                seen.send(()).unwrap();
                 let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
             });
         }
@@ -55,7 +63,7 @@ async fn configured_proxy_reaches_model_without_resolving_target_locally() {
         "runId": agent["runId"], "requestId":"proxy-input", "text":"proxy input"
     }).to_string()).await;
     assert_eq!(response.status, 202, "{}", response.body);
-    timeout(WAIT, tunnels.recv()).await.unwrap().expect("proxy received model tunnel");
+    timeout(WAIT, requests.recv()).await.unwrap().expect("proxy received model request");
     timeout(WAIT, async {
         loop {
             let current = view(&server, id).await;

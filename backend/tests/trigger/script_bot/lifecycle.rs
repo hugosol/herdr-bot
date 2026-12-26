@@ -75,15 +75,11 @@ async fn processes(dock: &Path) -> (Process, Process, u32) {
 fn deploy(fixture: &Fixture, input: &str) {
     bind(fixture, "gated", "gated.ts");
     source(fixture, "gated.ts", SCRIPT);
-    bind(fixture, "backup", "backup.ts");
-    source(fixture, "backup.ts", "export default async () => { await Bun.write('backup.txt', 'unexpected'); return {status:'success'}; }");
-    fixture.definitions(json!([rule("owned", action("gated", "selected", input, json!([])), json!([
-        fallback("script", "BindingRejected", action("backup", "disabled", "backup", json!([])))
-    ]))]));
+    fixture.definitions(json!([rule("owned", action("gated", "gated.ts", "selected", input, json!([])))]));
 }
 
 // P27/P36: the startup diagnostic must arrive while the actual script cannot
-// return. On both business-failure paths its bytes survive and no backup starts.
+// return. On both business-failure paths its bytes survive.
 // An owned descendant intentionally inherits the protocol pipes and outlives
 // the root without process/resource cleanup, which would delay the terminal fact.
 #[tokio::test]
@@ -94,18 +90,21 @@ async fn owns_normal_and_failed_processes_after_the_launch_decision() {
         let _backend = fixture.start().await;
         let dock = fixture.path().join("selected");
         let (bun, subordinate, pid) = processes(&dock).await;
-        assert!(wait_until(DEADLINE, || log(&fixture).contains(&format!("outcome=script-started launch_effect=Started fallback_candidate=- pid={pid}"))).await, "{}", log(&fixture));
+        assert!(wait_until(DEADLINE, || log(&fixture).lines().any(|line| {
+            line.contains("outcome=script-started launch_effect=Started") && line.contains(&format!("pid={pid}"))
+        })).await, "{}", log(&fixture));
         assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), format!("unique-owned-effect:{input}").as_bytes());
         assert!(!dock.join("finished.txt").exists());
         assert!(!log(&fixture).contains(&format!("outcome={expected}")));
         fs::write(dock.join("release"), "go").unwrap();
         assert_eq!(bun.exit().await, native_code);
         subordinate.exit().await;
-        assert!(wait_until(DEADLINE, || log(&fixture).contains(&format!("outcome={expected} pid={pid} exit=Some"))).await, "{}", log(&fixture));
+        assert!(wait_until(DEADLINE, || log(&fixture).lines().any(|line| {
+            line.contains(&format!("outcome={expected} ")) && line.contains(&format!("pid={pid} exit=Some"))
+        })).await, "{}", log(&fixture));
         assert_eq!(fs::read(dock.join("finished.txt")).unwrap(), b"only when released");
         assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), format!("unique-owned-effect:{input}").as_bytes());
-        assert!(!fixture.path().join("disabled/backup.txt").exists());
-        assert!(!log(&fixture).contains("action=2"));
+        assert_eq!(log(&fixture).matches("outcome=script-started ").count(), 1);
         assert!(fixture.host.calls().is_empty());
     }
 }
@@ -125,10 +124,9 @@ async fn backend_exit_stops_its_script_tree_without_fabricating_a_business_resul
     subordinate.exit().await;
     assert_eq!(fs::read(dock.join("effect.txt")).unwrap(), b"unique-owned-effect:interrupted");
     assert!(!dock.join("finished.txt").exists());
-    assert!(!fixture.path().join("disabled/backup.txt").exists());
     let diagnostic = log(&fixture);
     assert!(diagnostic.contains("outcome=script-started"), "{diagnostic}");
-    for impossible in ["outcome=script-succeeded", "outcome=script-failed", " action=2 "] {
+    for impossible in ["outcome=script-succeeded", "outcome=script-failed"] {
         assert!(!diagnostic.contains(impossible), "{diagnostic}");
     }
     assert!(fixture.host.calls().is_empty());

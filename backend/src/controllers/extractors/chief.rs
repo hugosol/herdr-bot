@@ -15,6 +15,16 @@ impl CommandAction for SubmitReport {
     const ACTION: &'static str = "提交 chief 报告";
 }
 
+pub(crate) struct DeliveryContext;
+impl CommandAction for DeliveryContext {
+    const ACTION: &'static str = "读取委派执行上下文";
+}
+
+pub(crate) struct ApproveDelivery;
+impl CommandAction for ApproveDelivery {
+    const ACTION: &'static str = "批准委派成果";
+}
+
 pub(crate) struct ReceiveReport;
 impl CommandAction for ReceiveReport {
     const ACTION: &'static str = "可靠接收 chief 报告";

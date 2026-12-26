@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { startLoopbackHttpServer, startServer } from '../../support/support'
+import { startLoopbackHttpServer, startServer, testWorkflowModule } from '../../support/support'
 import { registerMapWorker } from './nativeMapWorker'
 import { selectAgentOption } from '../../support/ui'
 
@@ -10,8 +10,7 @@ const agentsPath = '/api/agents/console'
 
 // Only model decisions are controlled. The page, transport, SDK and SQLite are real.
 test('native candidate approval survives page and execution reopen without a second delegation', async ({ page }, info) => {
-  const module = process.env.NATIVE_WORKFLOW_MODULE
-  if (!module || !path.isAbsolute(module) || !fs.existsSync(module)) throw new Error('Set NATIVE_WORKFLOW_MODULE to the candidate build:native-workflow bundle')
+  const module = testWorkflowModule()
   let managerTaskId = ''
   const captured: unknown[] = []
   const provider = await startLoopbackHttpServer(async (request, response) => {

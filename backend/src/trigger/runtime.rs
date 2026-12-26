@@ -5,14 +5,11 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::{AppState, time_rules::TimeSchedule};
 
-use super::{ActionChain, Clock, Invocation, Rule, Timing, clock::SystemClock, document, execute};
+use super::{Action, Clock, Invocation, Rule, Timing, clock::SystemClock, document, execute};
 
 pub(crate) struct Runtime {
-    pub(super) path: PathBuf,
-    pub(super) edit: Mutex<()>,
-    // Last completed invocation per rule, including any ordered fallback launches.
-    // The creation table remains authoritative for the individual results.
-    pub(super) latest_agent_launches: Mutex<BTreeMap<String, Arc<[String]>>>,
+    pub(crate) path: PathBuf,
+    pub(crate) edit: Arc<Mutex<()>>,
     sender: OnceLock<mpsc::UnboundedSender<Replacement>>,
 }
 
@@ -20,8 +17,7 @@ impl Runtime {
     pub(crate) fn new(config_directory: &Path) -> Self {
         Self {
             path: config_directory.join("meta-data").join("triggers.json"),
-            edit: Mutex::new(()),
-            latest_agent_launches: Mutex::default(),
+            edit: Arc::default(),
             sender: OnceLock::new(),
         }
     }
@@ -60,7 +56,7 @@ struct Replacement {
 struct Scheduled {
     kind: &'static str,
     schedule: TimeSchedule,
-    definition: Arc<(String, ActionChain)>,
+    definition: Arc<(String, Action)>,
 }
 
 #[derive(Default)]
@@ -80,7 +76,7 @@ impl ScheduleSet {
             match rule.timing {
                 Timing::Startup if startup => {
                     let state = state.clone();
-                    tokio::spawn(async move { execute(state, &id, &rule.actions, Invocation::Startup).await });
+                    tokio::spawn(async move { execute(state, &id, &rule.action, Invocation::Startup).await });
                 }
                 Timing::Startup => {},
                 Timing::Scheduled { kind, rule: timing } => {
@@ -89,7 +85,7 @@ impl ScheduleSet {
                     *retired = (*retired).max(now);
                     let schedule = timing.schedule(*retired);
                     if schedule.next_deadline().is_some() {
-                        self.active.push(Scheduled { kind, schedule, definition: Arc::new((id, rule.actions)) });
+                        self.active.push(Scheduled { kind, schedule, definition: Arc::new((id, rule.action)) });
                     }
                 }
             }

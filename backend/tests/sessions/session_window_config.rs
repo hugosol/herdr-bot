@@ -551,21 +551,12 @@ impl Panel {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let text = self.log_text();
-            if let Some(line) = text
-                .lines()
-                .find(|line| line.contains("[pi-argonauts] 监听：http://"))
+            if let Some((_, address)) = text.split_once("监听：http://")
+                && let Some((host_port, _)) = address.split_once('/')
             {
-                let host_port = line
-                    .split("//")
-                    .nth(1)
-                    .and_then(|after| after.split('/').next())
-                    .expect("监听行含主机与端口");
-                return host_port
-                    .rsplit(':')
-                    .next()
-                    .expect("监听行含端口")
-                    .parse()
-                    .expect("监听端口是数字");
+                let addr: SocketAddr = host_port.parse().expect("监听地址");
+                assert!(addr.ip().is_loopback());
+                return addr.port();
             }
             assert!(
                 Instant::now() < deadline,
@@ -636,77 +627,35 @@ fn capture(mut source: Box<dyn Read + Send>, log: Arc<Mutex<Vec<u8>>>) {
     });
 }
 
-/// 启动一个真实进程并等它自己退出，返回（退出状态, 输出）。
-///
-/// 非法配置下它必须在服务可用之前就结束：超过 20 秒仍在运行即判失败并结束它，用例不会挂住。
-fn run_expecting_immediate_exit(config_path: &Path) -> (std::process::ExitStatus, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pi-argonauts"))
-        .current_dir(config_path.parent().expect("临时配置所在目录"))
-        .arg("--config")
-        .arg(config_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("启动 pi-argonauts 进程");
-    let mut stdout = child.stdout.take().expect("stdout");
-    let mut stderr = child.stderr.take().expect("stderr");
-
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let status = loop {
-        if let Some(status) = child.try_wait().expect("查询子进程状态失败") {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("非法配置必须让进程在启动阶段明确失败；它却仍在运行");
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    };
-
-    // 进程已退出，两条管道的写端都关闭了，因此这里读到的就是它启动阶段打印的全部内容。
-    let mut text = String::new();
-    stdout.read_to_string(&mut text).expect("读取启动输出");
-    stderr.read_to_string(&mut text).expect("读取启动错误输出");
-    (status, text)
-}
-
-/// 验收 P4（实际启动）：非法会话配置让真实进程明确启动失败、非零退出、没有可用实例。
-///
-/// 错误必须能定位到配置（出错的字段与配置文件路径），并且不会静默回退到缺省值。
-#[test]
-fn a_real_process_refuses_to_start_on_an_illegal_session_window() {
-    for (field, literal, why) in [
-        ("online_timeout_seconds", "0", "零不是合法的窗口时长"),
-        ("offline_retention_seconds", "\"13\"", "字符串不是整数秒"),
-        ("offline_retention_seconds", "4294967296", "超过 u32 上界"),
+#[tokio::test]
+async fn a_real_process_serves_only_config_on_an_illegal_session_window() {
+    for (field, literal) in [
+        ("online_timeout_seconds", "0"),
+        ("offline_retention_seconds", "\"13\""),
+        ("offline_retention_seconds", "4294967296"),
     ] {
         let dir = TempDir::new("session window illegal config");
+        let page = dir.path().join("backend/static");
+        std::fs::create_dir_all(&page).unwrap();
+        std::fs::write(page.join("index.html"), "owned page").unwrap();
         let config_path = write_process_config(
             &dir,
             "invalid",
             &format!("[sessions]\n{field} = {literal}\n"),
         );
-
-        let (status, output) = run_expecting_immediate_exit(&config_path);
-
-        assert!(
-            !status.success(),
-            "{field} = {literal}（{why}）必须非零退出，实际 {status}：\n{output}"
-        );
-        assert!(
-            output.contains(field),
-            "启动错误必须定位到出错的字段（{field} = {literal}）：\n{output}"
-        );
-        assert!(
-            output.contains(&config_path.display().to_string()),
-            "启动错误必须指出配置文件：\n{output}"
-        );
-        assert!(
-            !output.contains("[pi-argonauts] 主界面已启动"),
-            "非法配置下不得出现可用实例：\n{output}"
-        );
+        let panel = Panel::start(&config_path);
+        let mode = common::get_over_tcp(panel.addr(), "/api/config/mode").await;
+        assert_eq!(serde_json::from_str::<Value>(&mode.body).unwrap()["mode"], "config-only");
+        let source = common::get_over_tcp(panel.addr(), "/api/config/source").await;
+        assert_eq!(source.status, 200);
+        let data: Value = serde_json::from_str(&source.body).unwrap();
+        assert_eq!(data["files"][0]["path"], json!(config_path));
+        let key = format!("sessions.{field}");
+        assert!(data["diagnostics"].as_array().unwrap().iter().any(|item| {
+            item["kind"] == "required" && item["key"] == key
+        }), "{key} = {literal}: {}", data["diagnostics"]);
+        assert_eq!(common::get_over_tcp(panel.addr(), "/api/sessions/events").await.status, 404);
+        assert!(!dir.path().join("invalid").exists());
     }
 }
 

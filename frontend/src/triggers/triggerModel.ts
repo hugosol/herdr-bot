@@ -1,117 +1,84 @@
-import { botKind, listBots, type Bot, type BotKind } from '../controllers/botController'
+import { botKind, botTaskUse, listBots, type Bot, type BotKind } from '../controllers/botController'
 import { listMaps, type MapCatalog } from '../controllers/schedulerController'
 import { fetchTasks, type Task, type TaskOptions } from '../controllers/taskController'
 import type { TriggerItem } from '../controllers/triggerController'
 import { isMapTextInputs, type MapTextInputs } from '../controllers/workflowController'
-import type { AgentLaunchOptions } from '../agents/AgentLaunchFields'
+import { agentTaskSelection, type AgentLaunchOptions } from '../agents/AgentLaunchFields'
 import { fetchDocks, type DockRegistration } from '../controllers/dockController'
 
 export type TriggerCondition = { type: 'startup' } | { type: 'once'; at: string } | { type: 'cron'; expression: string; time_zone: string }
-export const CONDITION_NAMES = { startup: '后端启动', once: '指定时间', cron: 'Cron 定时' }
 export type TriggerFile = { id: string; dock_id: string; path: string }
-export type TaskLaunchSnapshot = (AgentLaunchOptions & { harness: 'omp' | 'pi' }) |
-  (Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & { harness: 'pi-durable' })
-export type MessageTarget = { type: 'current_chief' } | { type: 'agent'; agent_id: string }
-export type SendMessage = { type: 'send_message'; target: MessageTarget; input: string }
-export type BotAction = { kind: 'bot'; botId?: string; managerId?: string; dock?: string; input?: string; files: TriggerFile[]; launch?: TaskLaunchSnapshot; parameters?: MapTextInputs }
-export type TriggerAction = BotAction | { kind: 'message'; target?: MessageTarget; input?: string }
+export type TaskLaunchSnapshot = Pick<AgentLaunchOptions, 'model' | 'thinking' | 'prompt' | 'sendInitialMessage'> & (
+  | (Pick<AgentLaunchOptions, 'suite' | 'skill'> & { harness: 'omp' | 'pi' })
+  | { harness: 'pi-durable' }
+)
 
-export type CallBot = {
-  type: 'call_bot'; bot_id: string; dock_id: string; input: string; file_inputs: TriggerFile[];
-  manager_task_id?: string; task_launch?: TaskLaunchSnapshot; parameters?: MapTextInputs;
-}
+type Inputs = { dock_id: string; input: string; file_inputs: TriggerFile[] }
+export type TaskSnapshot = Inputs & { type: 'task'; task_id: string; launch: TaskLaunchSnapshot }
+export type MapSnapshot = Inputs & { type: 'map'; map_file: string; manager_task_id: string; parameters?: MapTextInputs }
+export type Snapshot = TaskSnapshot | MapSnapshot | (Inputs & { type: 'script'; script: string })
+export type CallBot = { type: 'call_bot'; bot_id: string; snapshot: Snapshot }
+export type TriggerAction = CallBot | { type: 'send_message'; input: string }
+export type DraftAction = TriggerAction | { type: 'call_bot'; kind: BotKind | ''; bot_id: ''; snapshot: null }
+export const emptyAction: DraftAction = { type: 'call_bot', kind: '', bot_id: '', snapshot: null }
 
 export type Trigger = {
-  latestAgentLaunches?: TriggerItem['latestAgentLaunches']
   index: number
+  id: string | undefined
+  name: string
   title: string
   status: 'enabled' | 'disabled' | 'invalid'
   condition: TriggerCondition | null
   definition: Record<string, unknown> | null
   action: TriggerAction | null
-  fallbacks: { on: string; action: TriggerAction | null }[]
-  invalid: { message: string; raw: unknown } | null
+  invalid: boolean
 }
 
-const string = (value: unknown) => typeof value === 'string' ? value : undefined
-const object = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+function object(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
-function readCondition(value: unknown): TriggerCondition | null {
-  const condition = object(value)
-  switch (condition?.type) {
-    case 'startup': return { type: 'startup' }
-    case 'once': return { type: 'once', at: string(condition.at) ?? '' }
-    case 'cron': return { type: 'cron', expression: string(condition.expression) ?? '', time_zone: string(condition.time_zone) ?? '' }
-    default: return null
+function isCondition(value: unknown): value is TriggerCondition {
+  return object(value) && (value.type === 'startup' || (value.type === 'once' && typeof value.at === 'string') ||
+    (value.type === 'cron' && typeof value.expression === 'string' && typeof value.time_zone === 'string'))
+}
+
+function isLaunch(value: unknown): value is TaskLaunchSnapshot {
+  if (!object(value)) return false
+  const { harness, suite, model, thinking, skill, prompt, sendInitialMessage } = value
+  return typeof model === 'string' && typeof thinking === 'string' && typeof prompt === 'string' &&
+    (sendInitialMessage === undefined || typeof sendInitialMessage === 'boolean') &&
+    (harness === 'pi-durable' || ((harness === 'omp' || harness === 'pi') && (suite === null || typeof suite === 'string') &&
+      (skill === null || typeof skill === 'string')))
+}
+
+function isAction(value: unknown): value is TriggerAction {
+  if (!object(value)) return false
+  if (value.type === 'send_message') return !('target' in value) && typeof value.input === 'string'
+  const s = value.snapshot
+  if (value.type !== 'call_bot' || typeof value.bot_id !== 'string' || !object(s) ||
+    typeof s.dock_id !== 'string' || typeof s.input !== 'string' || !Array.isArray(s.file_inputs) ||
+    !s.file_inputs.every(f => object(f) && typeof f.id === 'string' && typeof f.dock_id === 'string' && typeof f.path === 'string')) return false
+  switch (s.type) {
+    case 'task': return typeof s.task_id === 'string' && isLaunch(s.launch)
+    case 'script': return typeof s.script === 'string'
+    case 'map': return typeof s.map_file === 'string' && typeof s.manager_task_id === 'string' &&
+      (s.parameters === undefined || isMapTextInputs(s.parameters))
+    default: return false
   }
 }
 
-export function conditionDetails(condition: TriggerCondition | null): [name: string, fields: [string, string][]] {
-  if (condition === null) return ['条件不可用', []]
-  const name = CONDITION_NAMES[condition.type]
-  switch (condition.type) {
-    case 'startup': return [name, []]
-    case 'once': return [name, [['时间', condition.at || '不可用']]]
-    case 'cron': return [name, [['表达式', condition.expression || '不可用'], ['时区', condition.time_zone || '不可用']]]
-  }
-}
-
-function readLaunch(value: unknown): TaskLaunchSnapshot | undefined {
-  const launch = object(value)
-  if (!launch) return
-  const { harness, suite, model, thinking, skill, prompt, sendInitialMessage } = launch
-  if (typeof model !== 'string' || typeof thinking !== 'string' || typeof prompt !== 'string' ||
-    (sendInitialMessage !== undefined && typeof sendInitialMessage !== 'boolean')) return
-  const fields = { model, thinking, prompt, ...(sendInitialMessage === false && { sendInitialMessage }) }
-  if (harness === 'pi-durable') return { ...fields, harness }
-  if ((harness === 'omp' || harness === 'pi') && (suite === null || typeof suite === 'string') &&
-    (skill === null || typeof skill === 'string')) {
-    return { ...fields, harness, suite, skill }
-  }
-}
-
-export function readAction(value: unknown): TriggerAction | null {
-  const action = object(value)
-  if (action?.type === 'call_bot') {
-    if (action.parameters !== undefined && !isMapTextInputs(action.parameters)) return null
-    const files: TriggerFile[] = []
-    if (Array.isArray(action.file_inputs)) {
-      for (const raw of action.file_inputs) {
-        const file = object(raw)
-        if (typeof file?.id === 'string' && typeof file.dock_id === 'string' && typeof file.path === 'string') {
-          files.push({ id: file.id, dock_id: file.dock_id, path: file.path })
-        }
-      }
-    }
-    return { kind: 'bot', botId: string(action.bot_id), managerId: string(action.manager_task_id), dock: string(action.dock_id), input: string(action.input), files,
-      launch: readLaunch(action.task_launch), parameters: action.parameters }
-  }
-  if (action?.type === 'send_message') {
-    const raw = object(action.target)
-    const agentId = string(raw?.agent_id)
-    const target: MessageTarget | undefined = raw?.type === 'current_chief' ? { type: 'current_chief' }
-      : raw?.type === 'agent' && agentId !== undefined ? { type: 'agent', agent_id: agentId } : undefined
-    return { kind: 'message', target, input: string(action.input) }
-  }
-  return null
-}
-
-export function readTrigger({ index, definition, error, latestAgentLaunches }: TriggerItem): Trigger {
-  const raw = object(definition)
-  const id = string(raw?.id)
+export function readTrigger({ index, definition, error }: TriggerItem): Trigger {
+  const raw = object(definition) ? definition : null
+  const id = typeof raw?.id === 'string' && raw.id.trim() ? raw.id : undefined
+  const name = typeof raw?.name === 'string' ? raw.name.trim() : ''
+  const condition = isCondition(raw?.condition) ? raw.condition : null
+  const action = isAction(raw?.action) ? raw.action : null
+  const invalid = error !== null || !id || !condition || !action || (condition.type === 'startup' && action.type === 'send_message')
   return {
-    index, latestAgentLaunches,
-    title: id?.trim() ? id : `配置项 ${index + 1}`,
-    status: error !== null ? 'invalid' : raw?.enabled === true ? 'enabled' : 'disabled',
-    condition: readCondition(raw?.condition),
-    definition: error === null ? raw ?? null : null,
-    action: readAction(raw?.action),
-    fallbacks: Array.isArray(raw?.fallbacks) ? raw.fallbacks.map(value => {
-      const fallback = object(value)
-      const on = object(fallback?.on)
-      return { on: `${string(on?.domain) ?? '未知范围'} / ${string(on?.error) ?? '未知错误'}`, action: readAction(fallback?.action) }
-    }) : [],
-    invalid: error === null ? null : { message: error, raw: definition },
+    index, id, name, title: name || id || `配置项 ${index + 1}`, invalid,
+    status: invalid ? 'invalid' : raw?.enabled === true ? 'enabled' : 'disabled',
+    definition: invalid ? null : raw, condition, action,
   }
 }
 
@@ -124,87 +91,67 @@ export type TriggerMetadata = {
   errors: string[]
 }
 
-export async function readTriggerMetadata(triggers: Trigger[], editableBots: boolean, signal: AbortSignal): Promise<TriggerMetadata | null> {
-  const ids = new Set<string>()
-  let needsTask = false
-  let needsMap = false
-  function include(action: TriggerAction | null) {
-    if (action?.kind !== 'bot') return
-    if (action.botId) ids.add(action.botId)
-    if (action.managerId) needsTask = true
-  }
-  for (const { action, fallbacks } of triggers) {
-    include(action)
-    for (const fallback of fallbacks) include(fallback.action)
-  }
-  if (!editableBots && ids.size === 0 && !needsTask) return null
+export async function readTriggerMetadata(snapshot: Snapshot | null, editing: boolean, signal: AbortSignal): Promise<TriggerMetadata | null> {
   const errors: string[] = []
   const bots = new Map<string, Bot>()
   const tasks = new Map<string, Task>()
-  let taskOptions: TaskOptions | null = null
-  if (editableBots || ids.size > 0) {
-    try {
-      for (const bot of (await listBots(signal)).bots) {
-        if (!editableBots && !ids.has(bot.id)) continue
-        bots.set(bot.id, bot)
-        const kind = botKind(bot)
-        if (kind === 'task' || kind === 'map') needsTask = true
-        if (kind === 'map') needsMap = true
-      }
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : '共享 Bot 目录读取失败。')
-    }
-    if (signal.aborted) return null
+  try {
+    for (const bot of (await listBots(signal)).bots) bots.set(bot.id, bot)
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : '共享 Bot 目录读取失败。')
   }
-  const [taskResult, maps, docks] = await Promise.all([needsTask ? fetchTasks() : null, (needsMap ? listMaps(signal) : Promise.resolve(null)).catch(error => {
-    errors.push(error instanceof Error ? error.message : 'Map 目录读取失败。')
-    return null
-  }), needsMap ? fetchDocks() : null])
+  if (signal.aborted) return null
+  // A Bot can have been rebound since the snapshot was saved.
+  const kinds = new Set(editing ? Array.from(bots.values(), botKind) : [])
+  if (snapshot) kinds.add(snapshot.type)
+  const [taskResult, maps, docks] = await Promise.all([
+    kinds.has('task') || kinds.has('map') ? fetchTasks() : null,
+    kinds.has('map') ? listMaps(signal).catch(error => {
+      errors.push(error instanceof Error ? error.message : 'Map 目录读取失败。')
+      return null
+    }) : null,
+    editing ? fetchDocks() : null,
+  ])
   if (taskResult?.kind === 'ok') {
-    taskOptions = taskResult.options
     for (const task of taskResult.tasks) tasks.set(task.id, task)
-  } else if (taskResult !== null) errors.push(taskResult.kind === 'rejected' ? taskResult.message : 'Task 列表读取失败。')
-  return { bots, tasks, maps, taskOptions, docks: docks?.kind === 'ok' ? docks.docks : null, errors }
+  } else if (taskResult) errors.push(taskResult.kind === 'rejected' ? taskResult.message : 'Task 列表读取失败。')
+  if (docks && docks.kind !== 'ok') errors.push(docks.kind === 'rejected' ? docks.message : '无法读取已登记 Dock。')
+  return { bots, tasks, maps, taskOptions: taskResult?.kind === 'ok' ? taskResult.options : null,
+    docks: docks?.kind === 'ok' ? docks.docks : null, errors }
 }
 
 export function eligibleBot(bot: Bot, metadata: TriggerMetadata, kind: BotKind): boolean {
   if (botKind(bot) !== kind) return false
   switch (kind) {
-    case 'task': {
-      const task = metadata.tasks.get(bot.task_id ?? '')
-      return task?.harness === 'pi-durable' ? task.taskType === 'chief' : task?.taskType === 'normal'
-    }
+    case 'task': return botTaskUse(metadata.tasks.get(bot.task_id ?? '')) !== null
     case 'map': return metadata.maps?.files.includes(bot.map_file ?? '') ?? false
     case 'script': return true
   }
 }
 
-function unavailable(id: string, metadata: TriggerMetadata | null) {
-  return `${id}（${metadata ? '不可用' : '正在读取'}）`
+// Only a deliberate selection initializes defaults. Reading a rule never rebuilds its snapshot.
+export function selectBot(bot: Bot, metadata: TriggerMetadata): CallBot {
+  const common: Inputs = { dock_id: '', input: '', file_inputs: [] }
+  let snapshot: Snapshot
+  if (bot.task_id) {
+    const task = metadata.tasks.get(bot.task_id)!
+    const { harness, suite, skill, model, thinking } = agentTaskSelection(task)
+    const fields = { model, thinking, prompt: task.prompt }
+    snapshot = { ...common, type: 'task', task_id: task.id, dock_id: task.defaultDock ?? '',
+      launch: harness === 'pi-durable' ? { ...fields, harness } : { ...fields, harness, suite, skill } }
+  } else if (bot.map_file) {
+    snapshot = { ...common, type: 'map', map_file: bot.map_file, manager_task_id: '' }
+  } else {
+    snapshot = { ...common, type: 'script', script: bot.script! }
+  }
+  return { type: 'call_bot', bot_id: bot.id, snapshot }
 }
 
-export function taskName(id: string, metadata: TriggerMetadata | null): string {
-  return metadata?.tasks.get(id)?.name ?? unavailable(id, metadata)
+export function taskName(id: string, metadata: TriggerMetadata | null) {
+  return metadata?.tasks.get(id)?.name || (metadata ? `${id}（不可用）` : id)
 }
 
-export function messageDestination(target?: MessageTarget): string {
-  if (target?.type === 'current_chief') return '当前 chief'
-  return target?.agent_id ? `Agent：${target.agent_id}` : '消息目标不可用'
-}
-
-export function actionLabels(action: TriggerAction | null, metadata: TriggerMetadata | null): string[] {
-  if (action?.kind === 'message') return [messageDestination(action.target)]
-  if (action?.kind !== 'bot') return ['动作不可用']
-  const id = action.botId
-  const bot = id ? metadata?.bots.get(id) : undefined
-  const name = bot?.name || (id ? unavailable(id, metadata) : '未指定（不可用）')
-  let target = '目标：不可用'
-  const kind = botKind(bot)
-  if (kind === 'task' && bot?.task_id) target = `Task：${taskName(bot.task_id, metadata)}`
-  else if (kind === 'map' && bot?.map_file) {
-    const file = bot.map_file
-    target = `Map：${metadata?.maps?.files.includes(file) ? metadata.maps.titles?.[file] || file : unavailable(file, metadata)}`
-  } else if (kind === 'script') target = `Script：${bot?.script}`
-  else if (bot) target = '目标：未绑定或无效（不可用）'
-  return [`Bot：${name}`, target]
+export function mapName(file: string, metadata: TriggerMetadata | null) {
+  if (metadata && !metadata.maps?.files.includes(file)) return `${file}（不可用）`
+  return metadata?.maps?.titles?.[file] || file
 }

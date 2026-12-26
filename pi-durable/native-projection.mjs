@@ -24,7 +24,7 @@ export function nativeDelegationPlan({ delegation, ...plan }) {
 export function reviewedDelegationPlan({ delegation, ...plan }) {
   const adopted = {};
   for (const field of ['mapFile', 'managerTaskId', 'taskId', 'dockId', 'userInput', 'quickTitle', 'harness',
-    'suite', 'model', 'thinking', 'skill', 'skillArgs', 'files', 'outputRule']) {
+    'suite', 'model', 'thinking', 'skill', 'skillArgs', 'files', 'outputRule', 'autoComplete']) {
     if (Object.hasOwn(delegation, field)) adopted[field] = delegation[field];
   }
   if (plan.kind === 'map') {

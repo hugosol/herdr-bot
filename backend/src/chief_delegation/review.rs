@@ -34,6 +34,8 @@ struct TaskSelection {
     file_inputs: Vec<ResolvedFile>,
     #[serde(deserialize_with = "object_array")]
     output_rule: Vec<OutputRule>,
+    #[serde(default)]
+    auto_complete: bool,
     #[serde(flatten)]
     options: agents::DelegatedOptions,
 }
@@ -177,6 +179,7 @@ struct ReviewedTask {
     prepared: agents::PreparedLaunch,
     files: Vec<Binding>,
     outputs: Vec<OutputRule>,
+    auto_complete: bool,
     suite: Option<crate::suites::Suite>,
     digest: String,
 }
@@ -224,9 +227,9 @@ impl TaskSelection {
             (&task.id, &task.name, task.task_type, task.harness, &task.trigger, &task.env),
             &prepared.preset, &suite, &prepared.dock, &selected.dock_id,
             (selected.send_initial_message, &selected.quick_title, &selected.input, &selected.skill_args),
-            fixed, &files, &self.output_rule,
+            fixed, &files, &self.output_rule, self.auto_complete,
         ));
-        Ok(ReviewedTask { bot, prepared, files, outputs: self.output_rule, suite, digest })
+        Ok(ReviewedTask { bot, prepared, files, outputs: self.output_rule, auto_complete: self.auto_complete, suite, digest })
     }
 }
 
@@ -238,7 +241,7 @@ impl ReviewedTask {
             "dockId":selection.dock_id,"dockSource":"operator","cwd":dock,"userInput":selection.input,
             "quickTitle":selection.quick_title.as_deref().unwrap_or_default(),"harness":task.harness,"suite":task.env.suite,
             "model":task.trigger.model,"thinking":task.trigger.thinking,"skill":task.trigger.skill,"skillArgs":selection.skill_args,
-            "materials":self.files,"files":self.files,"outputRule":self.outputs
+            "materials":self.files,"files":self.files,"outputRule":self.outputs,"autoComplete":self.auto_complete
         });
         let message = serde_json::to_string_pretty(&delegation).expect("delegation serialization");
         json!({"kind":"task","title":"确认 Bot 委派启动","message":message,"delegation":delegation,"digest":self.digest})
@@ -247,12 +250,12 @@ impl ReviewedTask {
 
 pub(super) async fn approved_task(
     state: &AppState, agent_id: &str, args: &NativeArguments, id: &str, review: Value,
-) -> Result<(agents::PreparedLaunch, String, Vec<OutputRule>), Error> {
+) -> Result<(agents::PreparedLaunch, String, Vec<OutputRule>, bool), Error> {
     let Approval { original, selection, digest } = serde_json::from_value(review).map_err(invalid)?;
     let Selection::Task(selected) = selection else { return Err(stale()); };
     let reviewed = selected.prepare(state, agent_id, args, original, agents::new_agent_no()).await?;
     if reviewed.digest != digest { return Err(stale()); }
-    let ReviewedTask { mut prepared, files, outputs, suite, .. } = reviewed;
+    let ReviewedTask { mut prepared, files, outputs, suite, auto_complete, .. } = reviewed;
     let selection = &prepared.selection;
     let prompt = state.prompts.chief_delegated_task(&prepared.task.trigger.prompt, &crate::prompts::ChiefDelegationContext {
         id, bot_id: &args.bot_id, chief_agent_id: agent_id, dock_id: &selection.dock_id,
@@ -263,5 +266,5 @@ pub(super) async fn approved_task(
             suite.as_ref(), prepared.task.harness, prepared.dock.as_ref(),
         ).map_err(Error::Task)?;
     }
-    Ok((prepared, prompt, outputs))
+    Ok((prepared, prompt, outputs, auto_complete))
 }

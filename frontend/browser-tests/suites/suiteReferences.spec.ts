@@ -169,7 +169,7 @@ codelldb = '${path.join(root, 'codelldb')}'
   const dialog = page.getByTestId('agent-launch-dialog')
   await dialog.getByTestId('agent-input').fill('P1 owned input')
   await dialog.getByTestId('agent-launch-submit').click()
-  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('创建成功，初始指示已提交')
+  await expect(dialog.getByTestId('agent-launch-success')).toHaveText('发起成功，初始指示已提交')
   const calls = server.herdrCalls()
   const tabs = server.herdrTabs()
   expect(tabs).toHaveLength(1)

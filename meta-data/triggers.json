@@ -1,34 +1,4 @@
 [
-  {
-    "action": {
-      "input": "提醒我喝水",
-      "target": {
-        "type": "current_chief"
-      },
-      "type": "send_message"
-    },
-    "condition": {
-      "type": "cron",
-      "expression": "0 * * * *",
-      "time_zone": "UTC"
-    },
-    "enabled": false,
-    "fallbacks": [],
-    "id": "hourly-chief-hi"
-  },
-  {
-    "action": {
-      "bot_id": "task-18ef0d9e20740580-0",
-      "file_inputs": [],
-      "input": "抓取本月 GitHub trending，按默认本地公共仓库根目录比对，列出尚未拉取和已存在的项目。不要克隆或修改本地仓库。",
-      "type": "call_bot",
-      "dock_id": "default/bot-playground"
-    },
-    "condition": {
-      "type": "startup"
-    },
-    "enabled": false,
-    "fallbacks": [],
-    "id": "startup-github-trending"
-  }
+  {"action":{"bot_id":"chief-bot","snapshot":{"dock_id":"default/bot-playground","file_inputs":[],"input":"","launch":{"harness":"pi-durable","model":"gpt-6.1-sol","prompt":"","sendInitialMessage":false,"thinking":"medium"},"task_id":"durable-chief-bot","type":"task"},"type":"call_bot"},"condition":{"type":"startup"},"enabled":false,"id":"trigger-297717551-1992356963-3153196042-2744379388","name":"开机启动Chief"},
+  {"action":{"input":"提醒我喝水","type":"send_message"},"condition":{"expression":"0 * * * *","time_zone":"Asia/Shanghai","type":"cron"},"enabled":false,"id":"trigger-1061821005-4054193853-2344941140-1253852359","name":"喝水"}
 ]

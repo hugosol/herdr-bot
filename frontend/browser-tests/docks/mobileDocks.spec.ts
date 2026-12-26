@@ -45,6 +45,49 @@ test('登记与新建 Dock 按 Escape 保留输入，点击取消返回原入口
   }
 })
 
+test('Dock 分批显示完整条目，末批返回前首批即可使用', async ({ page }, info) => {
+  server = await startServer()
+  dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dock-batches-'))
+  const ids = Array.from({ length: 9 }, (_, index) => `project-${index + 1}`)
+  for (const id of ids) {
+    const directory = path.join(dockRoot, id)
+    fs.mkdirSync(directory)
+    if (id === ids[0]) {
+      execFileSync('git', ['init', '-q', directory])
+      fs.writeFileSync(path.join(directory, 'pending.txt'), 'pending')
+    }
+    await jsonPost(server.baseURL, '/api/docks', { id, path: directory })
+  }
+
+  const gate = Promise.withResolvers<void>()
+  await page.route(url => url.pathname === '/api/docks/overview' && url.searchParams.get('offset') === '8', async route => {
+    await gate.promise
+    await route.continue()
+  })
+  await page.goto(server.baseURL)
+  await page.getByTestId('tab-files').click()
+  const names = page.locator('.dock-item__name')
+  const handle = page.getByRole('button', { name: '排序 project-1' })
+  try {
+    await expect(page.getByText('已加载 8 / 9')).toBeVisible()
+    await expect(page.getByTestId('dock-loading')).toBeVisible()
+    await expect(names).toHaveText(ids.slice(0, 8))
+    const first = dockRowFor(page, ids[0])
+    await expect(first.getByTestId('dock-badge')).toHaveAttribute('aria-label', '1 项待提交')
+    await expect(first.getByTestId('open-dock')).toBeEnabled()
+    await expect(first.getByTestId('dock-launch-agent')).toBeEnabled()
+    await expect(handle).toBeDisabled()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expectNoHorizontalOverflow(page)
+    await page.screenshot({ path: info.outputPath('dock-batch.png'), fullPage: true })
+  } finally {
+    gate.resolve()
+  }
+  await expect(names).toHaveText(ids)
+  await expect(handle).toBeEnabled()
+  await expect(page.getByTestId('dock-loading')).toHaveCount(0)
+})
+
 test('手机宽度下同名 Dock 可区分且 Git 状态与操作不溢出', async ({ page }) => {
   server = await startServer()
   dockRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-argonauts ui docks '))

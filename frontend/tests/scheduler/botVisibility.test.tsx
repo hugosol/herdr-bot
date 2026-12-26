@@ -26,7 +26,16 @@ function setup({ rejectSave = false, staleVisible = false } = {}) {
         content = JSON.parse(JSON.parse(String(request?.body)).content)
         return json(catalogBot())
       case '/api/scheduler/maps': return json({ files: ['review.json'], titles: { 'review.json': 'Review Map' } })
-      case '/api/tasks': return json({ tasks: [], options: { harnesses: [], models: [], skills: [], suites: [], thinking: {} } })
+      case '/api/tasks': return json({
+        tasks: [
+          { id: 'worker', taskType: 'normal', harness: 'pi' },
+          { id: 'console', taskType: 'normal', harness: 'pi-durable' },
+          { id: 'chief', taskType: 'chief', harness: 'pi-durable' },
+          { id: 'retired', taskType: 'chief', harness: 'omp' },
+          { id: 'manager', taskType: 'manager', harness: 'pi-durable' },
+        ].map(task => ({ ...task, name: task.id, model: 'default', thinking: 'default', skill: null, prompt: '' })),
+        options: { harnesses: ['pi', 'pi-durable', 'omp'], models: ['default'], skills: [], suites: [], thinking: {} },
+      })
       default: throw new Error(`Unexpected request: ${url}`)
     }
   })
@@ -142,6 +151,28 @@ it('defaults new Bot drafts to open and tracks raw JSON changes without rewritin
   fireEvent.change(jsonEditor(), { target: { value: JSON.stringify(legacy) } })
   expect(visibility()).toBeChecked()
   expect(JSON.parse(jsonEditor().value)).toEqual(legacy)
+})
+
+it('binds a pi-durable chief for Trigger without exposing manager or retired chief targets', async () => {
+  const editor = setup()
+  await editor.open()
+  const select = screen.getByRole('combobox', { name: 'Task' })
+  const tasks = within(select)
+  expect(await tasks.findByRole('option', { name: 'worker · worker' })).toBeEnabled()
+  expect(tasks.getByRole('option', { name: /console.*仅 Trigger/ })).toBeEnabled()
+  expect(tasks.queryByRole('option', { name: /manager|retired/ })).not.toBeInTheDocument()
+  fireEvent.change(jsonEditor(), { target: { value: JSON.stringify({ ...legacy, task_id: 'manager' }) } })
+  expect(select).toBeInvalid()
+  await editor.user.click(button('保存 Bot'))
+  expect(editor.saved()).toEqual(legacy)
+  await editor.user.selectOptions(select, tasks.getByRole('option', { name: /chief.*仅 Trigger/ }))
+  expect(select).toBeValid()
+  expect(select).toHaveAccessibleDescription(/不能用于 Map 节点或 chief 委派/)
+  await editor.save()
+  expect(editor.saved()).toEqual({ ...legacy, task_id: 'chief' })
+  await editor.open()
+  expect(screen.getByRole('combobox', { name: 'Task' })).toHaveDisplayValue(/chief.*仅 Trigger/)
+  expect(screen.queryByText(/当前引用无效/)).not.toBeInTheDocument()
 })
 
 it('defaults legacy Bots to open and keeps a closed Bot editable when changing its target', async () => {

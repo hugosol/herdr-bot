@@ -432,7 +432,7 @@ describe('Dock 待提交角标', () => {
     expect(screen.queryByTestId('dock-detail')).toBeNull()
   })
 
-  it('概览读取失败时明确显示未知，不显示 0 项或空角标', async () => {
+  it('首批概览读取失败时显示错误，不显示未就绪的行、空列表或空角标', async () => {
     const user = userEvent.setup()
     mockFetch((url) => {
       if (url.pathname === '/api/docks') {
@@ -449,10 +449,12 @@ describe('Dock 待提交角标', () => {
 
     render(<App />)
     await user.click(screen.getByTestId('tab-files'))
-    await screen.findByTestId('dock-list')
 
     const error = await screen.findByTestId('dock-overview-error')
     expect(error).toHaveTextContent('拒绝访问')
+    expect(screen.queryByTestId('dock-list')).toBeNull()
+    expect(screen.queryByTestId('dock-empty')).toBeNull()
+    expect(screen.queryByRole('button', { name: /重试/ })).toBeNull()
     expect(screen.queryByTestId('dock-badge')).toBeNull()
   })
 })

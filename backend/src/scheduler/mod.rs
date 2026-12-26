@@ -76,7 +76,38 @@ struct DefinitionRevision { pub(super) file: String, pub(super) original: String
 fn edit_error(code: &'static str, message: impl Into<String>) -> DirectoryError {
     DirectoryError { code, message: message.into() }
 }
-fn check_bot_references(access: &FileAccess, directory: &Path, id: &str) -> Result<(), DirectoryError> {
+
+// Inspect only identities: a disabled rule or an unavailable snapshot target
+// still references the Bot. A missing document, unlike an unreadable one, is empty.
+fn collect_trigger_references(access: &FileAccess, path: &Path, id: &str, references: &mut Vec<String>) -> std::io::Result<()> {
+    #[derive(Deserialize)]
+    struct Trigger { id: String, action: JsonObject<Action> }
+    #[derive(Deserialize)]
+    struct Action {
+        #[serde(rename = "type")]
+        kind: String,
+        bot_id: Option<String>,
+    }
+
+    let bytes = match access.read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    let rules: Vec<JsonObject<Trigger>> = serde_json::from_slice(&bytes)?;
+    for JsonObject(rule) in rules {
+        let action = rule.action.0;
+        match (action.kind.as_str(), action.bot_id.as_deref()) {
+            ("call_bot", Some(bot_id)) => {
+                if bot_id == id { references.push(format!("Trigger {}", rule.id)); }
+            }
+            ("send_message", None) => {}
+            _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("Trigger {} 的动作无效", rule.id))),
+        }
+    }
+    Ok(())
+}
+
+fn check_bot_references(access: &FileAccess, directory: &Path, triggers: &Path, id: &str) -> Result<(), DirectoryError> {
     let root = if directory.is_absolute() { directory.to_owned() } else {
         std::env::current_dir().map_err(|error| edit_error("bot-reference-check-failed",
             format!("无法定位 Map 目录 {}：{error}", directory.display())))?.join(directory)
@@ -97,6 +128,9 @@ fn check_bot_references(access: &FileAccess, directory: &Path, id: &str) -> Resu
             }
             Err(error) => failures.push(format!("{}：{}", directory.join(file).display(), error.message)),
         }
+    }
+    if let Err(error) = collect_trigger_references(access, triggers, id, &mut references) {
+        failures.push(format!("{}：{error}", triggers.display()));
     }
     if !failures.is_empty() {
         return Err(edit_error("bot-reference-check-failed", format!("无法完整检查 Bot 引用，禁止删除：{}{}",
