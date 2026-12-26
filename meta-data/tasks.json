@@ -180,8 +180,8 @@
       "defaultDock": "hugosol/translate-result",
       "harness": "omp",
       "taskType": "normal",
-      "model": "gpt-6.1-sol",
-      "thinking": "medium",
+      "model": "gpt-6.3-astra",
+      "thinking": "high",
       "skill": "pdf-book-translate",
       "prompt": "读取项目E:/Developer/myhub/translate-result/the-design-of-design的索引、进度和术语表，沿用用专家 tech，先处理该章缺图疑点。",
       "suite": "codebase-exploration-omp"

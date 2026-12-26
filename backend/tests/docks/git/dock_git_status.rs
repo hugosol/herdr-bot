@@ -292,6 +292,65 @@ fn overview_entry<'a>(payload: &'a Value, path: &Path) -> &'a Value {
 }
 
 #[tokio::test]
+async fn overview_reads_only_the_requested_batch_in_registry_order() {
+    let dir = TempDir::new("dock overview batches");
+    let paths = ["z", "missing", "f", "e", "d", "c", "b", "a", "repo"]
+        .map(|name| dir.path().join(name));
+    let repo = &paths[8];
+    init_repository(repo);
+    fs::write(repo.join("tracked.txt"), "base\n").unwrap();
+    git(repo, &["add", "--all"]);
+    git(repo, &["commit", "--quiet", "-m", "initial"]);
+    fs::write(repo.join("tracked.txt"), "changed\n").unwrap();
+
+    // 用 Git 自己的 fsmonitor 回执区分按批读取与全量读取后截取响应。
+    let monitor = repo.join(".git/record-status");
+    fs::write(&monitor, "#!/bin/sh\n: > ../last-status\nprintf 'token\\0/\\0'\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&monitor, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(repo, &["config", "core.fsmonitor", ".git/record-status"]);
+    let marker = dir.path().join("last-status");
+    let server = TestServer::start(&config_with_registry(&dir.path().join("docks.json"))).await;
+    for path in &paths {
+        fs::create_dir_all(path).unwrap();
+        register(&server, path).await;
+    }
+    fs::remove_dir(&paths[1]).unwrap();
+
+    let overview = async |query: &str, expected: &[std::path::PathBuf]| {
+        let response = get_over_tcp(server.addr(), &format!("/api/docks/overview{query}")).await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let payload = body(&response);
+        let entries = payload["docks"].as_array().unwrap();
+        assert_eq!(entries.len(), expected.len(), "{payload}");
+        for (entry, path) in entries.iter().zip(expected) {
+            assert!(common::same_path(Path::new(entry["path"].as_str().unwrap()), path), "{entry}");
+        }
+        payload
+    };
+    let first = overview("?offset=0", &paths[..8]).await;
+    let missing = &first["docks"][1];
+    assert!(missing["error"].as_str().is_some_and(|error| !error.is_empty()));
+    assert!(missing.get("pendingCount").is_none());
+    assert_eq!(first["docks"][2]["repository"], false);
+    assert!(!marker.exists(), "首批不应读取末批仓库");
+
+    let last = overview("?offset=8", &paths[8..]).await;
+    assert!(marker.exists(), "末批应实际读取仓库");
+    assert_eq!(last["docks"][0]["branch"], "main");
+    assert_eq!(last["docks"][0]["pendingCount"], 1);
+    overview(&format!("?offset={}", usize::MAX), &[]).await;
+    overview("", &paths).await;
+
+    let invalid = get_over_tcp(server.addr(), "/api/docks/overview?offset=-1").await;
+    assert_eq!(invalid.status, 400);
+    assert_eq!(body(&invalid)["code"], "invalid-query");
+}
+
+#[tokio::test]
 async fn dock_badges_count_change_items_not_directories_or_diff_lines() {
     let dir = TempDir::new("dock git badges");
     let root = dir.path().join("repository");

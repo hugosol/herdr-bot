@@ -553,8 +553,13 @@ describe('Task tab：读取与展示', () => {
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, { tasks: [literal], options: OPTIONS })
       }
+      if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+        return jsonResponse(200, {
+          docks: REGISTERED_DOCKS.map(({ path }) => ({ path, repository: false, conflict: false })),
+        })
+      }
       return jsonResponse(404, { code: 'unknown-endpoint', message: '未知请求' })
-    })
+    }, () => jsonResponse(200, { docks: REGISTERED_DOCKS }))
 
     render(<App />)
 
@@ -589,6 +594,7 @@ describe('Task tab：读取与展示', () => {
     await user.click(screen.getByTestId('server-back'))
     await user.click(screen.getByTestId('tab-files'))
     expect(screen.getByTestId('panel-files')).toBeVisible()
+    expect(await screen.findByTestId('dock-list')).toBeVisible()
     await openTasks(user)
     expect(await screen.findByRole('button', { name: '切换到卡片视图' })).toBeEnabled()
     expect(await screen.findByText('查看配置与提示词')).toBeVisible()

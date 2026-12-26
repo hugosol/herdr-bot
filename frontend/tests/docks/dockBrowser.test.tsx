@@ -500,9 +500,6 @@ describe('Dock 只读文件浏览', () => {
     const user = userEvent.setup()
     let failDirectories = false
     mockFetch((url) => {
-      if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
-      }
       if (url.pathname === '/api/docks/tree') {
         return failDirectories
           ? jsonResponse(404, {
@@ -517,7 +514,7 @@ describe('Dock 只读文件浏览', () => {
           message: '路径在 Dock 中不存在或已被删除。',
         })
       }
-      return undefined
+      return standardHandler(url)
     })
 
     render(<App />)
@@ -588,9 +585,6 @@ describe('Dock 只读文件浏览', () => {
       { name: 'many', path: 'many', kind: 'directory' },
     ])
     mockFetch((url) => {
-      if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
-      }
       if (url.pathname === '/api/docks/tree') {
         return jsonResponse(
           200,
@@ -618,7 +612,7 @@ describe('Dock 只读文件浏览', () => {
           })
         }
       }
-      return undefined
+      return standardHandler(url)
     })
 
     render(<App />)
@@ -820,13 +814,10 @@ describe('Dock 只读文件浏览', () => {
   it('没有可用响应时给出未确认错误，不显示空目录', async () => {
     const user = userEvent.setup()
     mockFetch((url) => {
-      if (url.pathname === '/api/docks') {
-        return jsonResponse(200, { docks: [{ id: 'test/dock', path: DOCK }] })
-      }
       if (url.pathname === '/api/docks/tree') {
         return Promise.reject(new Error('connection reset'))
       }
-      return undefined
+      return standardHandler(url)
     })
 
     render(<App />)

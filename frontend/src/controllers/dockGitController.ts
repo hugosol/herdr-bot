@@ -468,9 +468,9 @@ export function fetchGitStatus(dock: string, refresh = false): Promise<GitResult
   )
 }
 
-/** 读取登记列表的角标概览。 */
-export function fetchDockOverview(): Promise<GitResult<DockSummary[]>> {
-  return gitRequest('/api/docks/overview', parseOverview)
+/** 从登记顺序的 offset 开始读取一批，批次大小由服务端的 Git 读取额度决定。 */
+export function fetchDockOverview(offset: number, signal: AbortSignal): Promise<GitResult<DockSummary[]>> {
+  return gitRequest(`/api/docks/overview?offset=${offset}`, parseOverview, { signal })
 }
 
 /**

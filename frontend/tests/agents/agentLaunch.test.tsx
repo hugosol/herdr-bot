@@ -79,6 +79,10 @@ it.each([
   expect(await previewAgent({ dock: 'test/alpha', taskId: TASK.id })).toEqual({ kind: 'unreachable' })
 })
 
+function dockOverview(...paths: string[]) {
+  return jsonResponse(200, { docks: paths.map(path => ({ path, repository: false, conflict: false })) })
+}
+
 async function openDialog(user: UserEvent, rowIndex = 1) {
   await user.click(screen.getByTestId('tab-files'))
   const list = await screen.findByTestId('dock-list')
@@ -93,8 +97,8 @@ function mockLaunchFailure(failed: Record<string, unknown>) {
     if (url === '/api/docks' && method === 'GET') {
       return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
     }
-    if (url === '/api/docks/overview' && method === 'GET') {
-      return jsonResponse(200, { docks: [] })
+    if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+      return dockOverview(PREVIEW.dock)
     }
     if (url === '/api/tasks' && method === 'GET') {
       return jsonResponse(200, {
@@ -797,7 +801,7 @@ it.each(['code-review', ''])('本次 Skill %s 可替换或取消，切换 Task �
   const second = { ...TASK, id: 'tpl-2', name: '另一 Task', harness: 'pi', suite: 'pi-tools', model: 'pi-model', thinking: 'minimal', skill: 'code-review' }
   const { calls } = mockFetch((url, method, body) => {
     if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
-    if (url === '/api/docks/overview') return jsonResponse(200, { docks: [] })
+    if (url === '/api/docks/overview?offset=0') return dockOverview(PREVIEW.dock)
     if (url === '/api/tasks') return jsonResponse(200, {
       tasks: [{ ...TASK, skill: savedSkill }, second],
       options: {
@@ -942,8 +946,8 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
           docks: [{ id: 'test/alpha', path: PREVIEW.dock }, { id: 'test/beta', path: beta.dock }]
         })
       }
-      if (url === '/api/docks/overview' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+      if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+        return dockOverview(PREVIEW.dock, beta.dock)
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
@@ -1001,7 +1005,7 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
     let attempts = 0
     const { calls } = mockFetch((url, method, body) => {
       if (url === '/api/docks') return jsonResponse(200, { docks: [{ id: 'test/alpha', path: PREVIEW.dock }] })
-      if (url === '/api/docks/overview') return jsonResponse(200, { docks: [] })
+      if (url === '/api/docks/overview?offset=0') return dockOverview(PREVIEW.dock)
       if (url === '/api/tasks') return jsonResponse(200, { tasks: [TASK, second], options: { harnesses: ['omp', 'pi'], models: ['default'], thinking: { omp: { default: [] }, pi: { default: [] } }, skills: [], suites: [] } })
       if (url === '/api/agents/preview') return jsonResponse(200, JSON.parse(body ?? '{}').taskId === second.id ? secondPreview : PREVIEW)
       if (url === '/api/agents' && method === 'POST') {
@@ -1061,8 +1065,8 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       }
-      if (url === '/api/docks/overview' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+      if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+        return dockOverview(PREVIEW.dock)
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
@@ -1227,8 +1231,8 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       }
-      if (url === '/api/docks/overview' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+      if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+        return dockOverview(PREVIEW.dock)
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {
@@ -1278,8 +1282,8 @@ describe('从 Dock 发起 Agent：名称预览与阶段', () => {
       if (url === '/api/docks' && method === 'GET') {
         return jsonResponse(200, { docks: [{ id: 'test/alpha', path: 'C:\\work\\alpha' }] })
       }
-      if (url === '/api/docks/overview' && method === 'GET') {
-        return jsonResponse(200, { docks: [] })
+      if (url === '/api/docks/overview?offset=0' && method === 'GET') {
+        return dockOverview(PREVIEW.dock)
       }
       if (url === '/api/tasks' && method === 'GET') {
         return jsonResponse(200, {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { AgentLaunchDialog } from '../agents/AgentLaunchDialog'
 import type { ConsoleAgent } from '../controllers/agentController'
@@ -9,14 +9,11 @@ import { GitAheadIndicator } from './git/GitAheadIndicator'
 import { DockBrowser } from './browser/DockBrowser'
 import { DockDialog, type DockAction } from './DockDialog'
 import { DockOrderHandle } from './DockOrderHandle'
-import {
-  fetchDockOverview,
-  type DockSummary,
-} from '../controllers/dockGitController'
+import type { DockSummary } from '../controllers/dockGitController'
+import { useDockCatalog } from './useDockCatalog'
 import { useDockWatch } from './useDockWatch'
 import {
   describeDockFailure,
-  fetchDocks,
   saveDockOrder,
   type DockList,
   type DockRegistration,
@@ -28,11 +25,6 @@ import {
   describeWatchProblem,
   type DockWatchFeed,
 } from './dockWatch'
-
-type Overview =
-  | { kind: 'loading'; summaries: Map<string, DockSummary> | null }
-  | { kind: 'ready'; summaries: Map<string, DockSummary> }
-  | { kind: 'failed'; summaries: null; message: string }
 
 type Feedback = {
   kind: 'success' | 'error'
@@ -52,11 +44,7 @@ export function DocksPanel({
   watchFeed?: DockWatchFeed
 }) {
   const watch = useDockWatch(watchFeed, active)
-  const [list, setList] = useState<DockList | null>(null)
-  const docks = list?.docks ?? null
-  const creation = list?.creation
-  const [listFailure, setListFailure] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+
   const [ordering, setOrdering] = useState(false)
   const [dialog, setDialog] = useState<DockAction | null>(null)
   const [query, setQuery] = useState('')
@@ -65,13 +53,23 @@ export function DocksPanel({
   const [location, setLocation] = useState<Location | null>(null)
   const locatedRow = useRef<HTMLLIElement>(null)
   const feedbackRef = useRef<HTMLParagraphElement>(null)
-  const busy = loading || ordering
+
   // 当前进入的 Dock；顶层 tab 往返期间保持，返回列表时才清除。
   const [openRegistration, setOpenDock] = useState<DockRegistration | null>(null)
   const openDock = openRegistration?.path ?? null
   const [initialReader, setInitialReader] = useState(selectedReaderLocation)
+  const { list, setList, summaries, progress, refresh } = useDockCatalog(
+    active && openDock === null, ordering || dialog !== null,
+    watch.docks.reduce((sum, entry) => sum + entry.generation, 0),
+  )
+  const docks = list?.docks ?? null
+  const creation = list?.creation
+  const listFailure = progress.kind === 'failed' && progress.source === 'list' ? progress.message : null
+  const loading = progress.kind === 'registry' || progress.kind === 'loading'
+  const busy = loading || ordering
+  const canOrder = progress.kind === 'ready' && !ordering
+  const locationReady = location && docks?.some(dock => dock.id === location.id && summaries.has(dock.path))
   const [restorePending, setRestorePending] = useState(initialReader !== null)
-  const [listAttempt, setListAttempt] = useState(0)
   const listScroll = useRef(0)
   useEffect(() => {
     window.scrollTo({ top: openDock === null ? listScroll.current : 0 })
@@ -79,67 +77,16 @@ export function DocksPanel({
 
   useEffect(() => {
     const row = locatedRow.current
-    if (!active || !location || !row) return
+    if (!active || !location || !locationReady || !row) return
     row.querySelector<HTMLButtonElement>(`.dock-item__${location.focus}`)?.focus({ preventScroll: true })
     row.scrollIntoView?.({ block: location.focus === 'open' ? 'center' : 'nearest' })
     const timeout = window.setTimeout(() => setLocation(null), 1800)
     return () => window.clearTimeout(timeout)
-  }, [active, location])
+  }, [active, location, locationReady])
 
   useEffect(() => {
     if (active && feedback?.kind === 'error') feedbackRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [active, feedback])
-
-  const [overview, setOverview] = useState<Overview>({ kind: 'loading', summaries: null })
-  const overviewSequence = useRef(0)
-
-  const loadOverview = useCallback(async () => {
-    const sequence = overviewSequence.current + 1
-    overviewSequence.current = sequence
-    setOverview(current => current.kind === 'loading' ? current : {
-      kind: 'loading', summaries: current.summaries,
-    })
-    const result = await fetchDockOverview()
-    if (overviewSequence.current !== sequence) return
-    if (result.kind === 'ok') {
-      setOverview({
-        kind: 'ready',
-        summaries: new Map(result.value.map((summary) => [summary.path, summary])),
-      })
-    } else {
-      // 读取失败时清除旧角标：不能继续把上一次的计数显示成当前事实。
-      setOverview({
-        kind: 'failed',
-        summaries: null,
-        message: result.kind === 'rejected'
-          ? result.message
-          : '无法确认待提交数量：请求没有得到可用响应。',
-      })
-    }
-  }, [])
-
-  // 写入会返回完整列表。切回入口时不要用并发读取的旧结果覆盖它。
-  const readList = useEffectEvent(() => {
-    if (ordering || dialog !== null) return
-    let cancelled = false
-    setLoading(true)
-    void fetchDocks().then((result) => {
-      if (cancelled) return
-      setLoading(false)
-      if (result.kind === 'ok') {
-        setList(result)
-        setListFailure(null)
-      } else {
-        setList(null)
-        setListFailure(describeDockFailure(result, '列表读取'))
-      }
-    })
-    void loadOverview()
-    return () => { cancelled = true }
-  })
-  useEffect(() => {
-    if (active) return readList()
-  }, [active, listAttempt])
 
   useEffect(() => {
     if (!restorePending || initialReader === null || docks === null) return
@@ -149,16 +96,6 @@ export function DocksPanel({
     setRestorePending(false)
   }, [restorePending, initialReader, docks])
 
-  // 自动更新通知到达时只重读角标概览：事件已由后端按 Dock 合并，页面不再自行节流。
-  const watchRevision = watch.docks.reduce(
-    (sum, entry) => sum + entry.generation,
-    0,
-  )
-  useEffect(() => {
-    if (!active || openDock !== null || watchRevision === 0) return
-    void loadOverview()
-  }, [active, openDock, watchRevision, loadOverview])
-
   function openDialog(action: DockAction) {
     setDialog(action)
     setFeedback(null)
@@ -167,19 +104,17 @@ export function DocksPanel({
 
   function finishDialog(current: DockList, message: string, locateId?: string) {
     setDialog(null)
-    setList(current)
-    setListFailure(null)
     setFeedback({ kind: 'success', text: message })
     if (locateId) {
       setQuery('')
       setLocation({ id: locateId, focus: 'open' })
     }
-    if (current !== list) void loadOverview()
+    if (current !== list) void refresh(current)
   }
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
   async function move(from: number, to: number) {
-    if (busy || !docks || normalizedQuery || from === to || to < 0 || to >= docks.length) return
+    if (!canOrder || !docks || normalizedQuery || from === to || to < 0 || to >= docks.length) return
     const ids = docks.map(dock => dock.id)
     const id = ids[from]
     ids.splice(from, 1)
@@ -198,12 +133,7 @@ export function DocksPanel({
     }
   }
 
-  function badgeFor(summary: DockSummary | undefined) {
-    if (summary === undefined) {
-      return overview.kind === 'loading'
-        ? <span className="dock-item__placeholder" role="img" aria-label="正在读取 Git 状态" />
-        : null
-    }
+  function badgeFor(summary: DockSummary) {
     if (summary.error !== undefined) {
       return (
         <span
@@ -258,7 +188,7 @@ export function DocksPanel({
           ? <p className="inspector-note" role="status">正在读取 Dock……</p>
           : <p className="inspector-note" role="alert">{error}</p>}
         <div className="inspector-actions">
-          <NierButton disabled={loading} onClick={() => setListAttempt(value => value + 1)}>重试</NierButton>
+          <NierButton disabled={loading} onClick={() => void refresh()}>重试</NierButton>
           <NierButton onClick={() => {
             replaceReaderLocation(null)
             setInitialReader(null)
@@ -288,16 +218,19 @@ export function DocksPanel({
           onBack={() => {
             setOpenDock(null)
             setInitialReader(null)
-            void loadOverview()
           }}
         />
       </section>
     )
   }
 
-  const visibleDocks = normalizedQuery
-    ? (docks ?? []).filter(registration => `${registration.id} ${registration.path}`.toLocaleLowerCase().includes(normalizedQuery))
-    : docks ?? []
+  const visibleDocks = []
+  for (const registration of docks ?? []) {
+    const summary = summaries.get(registration.path)
+    if (!summary) continue
+    if (normalizedQuery && !`${registration.id} ${registration.path}`.toLocaleLowerCase().includes(normalizedQuery)) continue
+    visibleDocks.push({ registration, summary })
+  }
   const parent = creation?.available ? creation.parentDirectory : undefined
 
   return (
@@ -352,20 +285,19 @@ export function DocksPanel({
 
       <div className="nier-sheet docks__catalog">
         <div className="docks__toolbar">
-          <h2 className="docks__heading">已登记的目录 <span className="docks__count">{docks === null ? '—' : `${visibleDocks.length} / ${docks.length}`}</span></h2>
+          <h2 className="docks__heading">
+            已登记的目录
+            <span className="docks__count" aria-live="polite">
+              {docks === null ? '—' : progress.kind === 'loading'
+                ? `已加载 ${progress.loaded} / ${docks.length}`
+                : `${visibleDocks.length} / ${docks.length}`}
+            </span>
+          </h2>
           <label className="docks__search">
             <span>查找 Dock</span>
             <input className="dock-form__input" type="search" value={query} disabled={ordering} onChange={event => setQuery(event.target.value)} placeholder="名称、ID 或路径" />
           </label>
         </div>
-
-        {loading && docks === null && (
-          <div className="docks__skeleton" data-testid="dock-loading" role="status" aria-label="正在读取 Dock 登记列表……">
-            <span />
-            <span />
-            <span />
-          </div>
-        )}
 
         {listFailure !== null && (
           <p className="dock-error" data-testid="dock-list-error" role="alert">
@@ -373,9 +305,9 @@ export function DocksPanel({
           </p>
         )}
 
-        {overview.kind === 'failed' && docks !== null && docks.length > 0 && (
+        {progress.kind === 'failed' && progress.source === 'overview' && (
           <p className="dock-error" data-testid="dock-overview-error" role="alert">
-            {overview.message}
+            {progress.message}
           </p>
         )}
 
@@ -384,13 +316,12 @@ export function DocksPanel({
             <p className="docks__message" data-testid="dock-empty">
               尚未登记 Dock。登记服务器上的已有目录，或新建一个工作目录。
             </p>
-          ) : (
-            <ul className="dock-list" data-testid="dock-list" aria-busy={ordering}>
+          ) : (visibleDocks.length > 0 || (normalizedQuery && progress.kind === 'ready')) && (
+            <ul className="dock-list" data-testid="dock-list" aria-busy={busy}>
               {visibleDocks.length === 0 && <li className="docks__message">没有匹配的目录。<NierButton onClick={() => setQuery('')}>清除搜索</NierButton></li>}
-              {visibleDocks.map((registration, index) => {
+              {visibleDocks.map(({ registration, summary }, index) => {
                 const { id, path } = registration
-                const summary = overview.summaries?.get(path)
-                const linked = summary?.linkedWorktree === true
+                const linked = summary.linkedWorktree === true
                 const removeLabel = linked ? '删除 Worktree' : '取消登记'
                 const highlighted = location?.id === id
                 return (
@@ -404,7 +335,7 @@ export function DocksPanel({
                     data-highlighted={highlighted || undefined}
                   >
                     {!normalizedQuery && (
-                      <DockOrderHandle id={id} index={index} disabled={!active || busy || docks.length < 2} onMove={move} />
+                      <DockOrderHandle id={id} index={index} disabled={!active || !canOrder || docks.length < 2} onMove={move} />
                     )}
                     <button
                       type="button"
@@ -412,7 +343,7 @@ export function DocksPanel({
                       aria-label={`浏览 ${path}`}
                       title={path}
                       data-testid="open-dock"
-                      disabled={busy}
+                      disabled={ordering}
                       onClick={() => { listScroll.current = window.scrollY; setOpenDock(registration) }}
                     >
                       <span className="dock-item__identity">
@@ -427,12 +358,12 @@ export function DocksPanel({
                         data-testid="dock-launch-agent"
                         aria-label={`从 ${path} 发起 Agent`}
                         title={`从 ${path} 发起 Agent`}
-                        disabled={busy}
+                        disabled={ordering}
                         onClick={() => setAgentDock(id)}
                       >
                         发起 Agent
                       </NierButton>
-                      {summary?.repository && (
+                      {summary.repository && (
                         <NierButton
                           aria-label={`创建 Worktree ${path}`}
                           title={parent ? `从 ${id} 的当前 HEAD 创建 Worktree` : '请先配置 core.roots.dock_parent'}
@@ -457,6 +388,11 @@ export function DocksPanel({
               })}
             </ul>
           ))}
+        {loading && (
+          <div className="docks__skeleton" data-testid="dock-loading" role="status" aria-label="正在加载 Dock">
+            <span />
+          </div>
+        )}
       </div>
 
       {dialog && <DockDialog action={dialog} list={list} onClose={() => setDialog(null)} onDone={finishDialog} />}

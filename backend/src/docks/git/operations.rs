@@ -20,12 +20,19 @@ pub(crate) enum Error {
     ReviewRequired,
 }
 
-pub(crate) async fn overview(state: &AppState) -> Result<Vec<git::DockSummary>, Error> {
+pub(crate) async fn overview(state: &AppState, offset: Option<usize>) -> Result<Vec<git::DockSummary>, Error> {
     let docks = state.docks.list().await.map_err(Error::Registry)?;
-    state.dock_watch.reconcile(&docks).await;
+    let (start, limit) = match offset {
+        Some(start) => (start, READ_PARALLELISM),
+        None => (0, docks.len()),
+    };
+    if start == 0 {
+        state.dock_watch.reconcile(&docks).await;
+    }
+    let batch = docks.into_iter().skip(start).take(limit);
     let timeout = state.git_timeout;
     // 慢仓库不阻止后续条目开始读取；响应仍按登记顺序返回。
-    let mut summaries = stream::iter(docks.into_iter().enumerate())
+    let mut summaries = stream::iter(batch.enumerate())
         .map(|(index, dock)| {
             let sync_state = Arc::clone(&state.sync_state);
             state.git_scheduler.read(move || {
