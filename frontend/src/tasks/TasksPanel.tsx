@@ -10,6 +10,7 @@ import { NierButton } from '../app/NierButton'
 import { NierTitleText } from '../app/NierTitleText'
 import { VisibilityFilter } from '../app/Workbench'
 import { EditableTitle } from '../app/EditableTitle'
+import { useToast } from '../app/Toast'
 import {
     createTask,
     deleteTask,
@@ -34,11 +35,6 @@ const cardFaces = [
   { id: 'front', label: '正面' },
   { id: 'back', label: '背面' },
 ] as const
-
-type Feedback = {
-  kind: 'success' | 'error'
-  text: string
-}
 
 type Dialog = { kind: 'create' } | { kind: 'edit'; id: string }
 
@@ -140,7 +136,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   const [data, setData] = useState<TaskList | null>(null)
   const [loading, setLoading] = useState(false)
   const [listFailure, setListFailure] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const { toast, setToast: setFeedback } = useToast(active, 'task-feedback')
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [draft, setDraft] = useState<TaskInput>(emptyDraft)
   const [previewFace, setPreviewFace] = useState<typeof cardFaces[number]>(cardFaces[0])
@@ -250,7 +246,6 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     setStep(1)
     setDeleteTarget(null)
     setLaunchTaskId(null)
-    setFeedback(null)
   }
 
   useEffect(() => {
@@ -301,6 +296,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   }, [active, editRequest])
 
   async function openEditor(taskId?: string) {
+    setFeedback(null)
     const request = ++editorRequest.current
     editorTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setLoading(true)
@@ -329,6 +325,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   function openEdit(task: Task) { void openEditor(task.id) }
 
   function closeDialog() {
+    setFeedback(null)
     setDialog(null)
     setFormError(null)
     setNotice(null)
@@ -361,6 +358,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
   }
 
   async function renameTask(id: string, name: string) {
+    setFeedback(null)
     setSaving(true)
     try {
       // Task 没有名称专用接口；先读取最新定义，避免覆盖列表读取后改动的其他字段。
@@ -372,6 +370,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       if (result.kind !== 'ok') throw new Error(describeFailure(result, '名称保存'))
       setData(result)
       setListFailure(null)
+      setFeedback({ kind: 'success', text: `已重命名为：${name}` })
     } finally {
       setSaving(false)
     }
@@ -404,7 +403,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
       setData(result)
       setListFailure(null)
       setDialog(null)
-      setFeedback({ kind: 'success', text: `已保存 Task：${draft.name}` })
+      setFeedback({ kind: 'success', text: `${dialog.kind === 'create' ? '已创建' : '已保存'} Task：${draft.name}` })
     } else {
       // 保存失败不改变列表，也不显示“已保存”。
       setFormError(describeFailure(result, '保存'))
@@ -426,10 +425,13 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
     ...(data && skillUnavailable(draft, data.options) ? [`Skill「${draft.skill}」不可用`] : []),
   ]
 
-  async function changeGroup(id: string, group: string | null) {
-    const result = await updateTaskGroup(id, group)
+  async function changeGroup(task: Task, group: string | null) {
+    setFeedback(null)
+    const result = await updateTaskGroup(task.id, group)
     if (result.kind !== 'ok') throw new Error(describeFailure(result, '分组保存'))
     setData(result)
+    const destination = group === null ? '未分组' : `「${group}」`
+    setFeedback({ kind: 'success', text: `已将「${task.name}」移至${destination}` })
   }
 
   const groups = useMemo(() => data?.tasks.map(task => task.group) ?? [], [data])
@@ -490,16 +492,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
 
       <TaskIssues issues={data?.issues} />
 
-      {feedback !== null && (
-        <p
-          className="dock-feedback"
-          data-testid="task-feedback"
-          data-kind={feedback.kind}
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
-        >
-          {feedback.text}
-        </p>
-      )}
+      {dialog === null && toast}
 
       {loading && data === null && (
         <p className="docks__loading" data-testid="task-loading" role="status">
@@ -531,7 +524,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               const canLaunch = bots !== null && task.taskType === 'normal' && isTaskVisible(linked)
               const launch = () => setLaunchTaskId(task.id)
               const actions = <>
-                <GroupButton name={task.name} group={task.group} names={groups} disabled={busy} onSave={group => changeGroup(task.id, group)} />
+                <GroupButton name={task.name} group={task.group} names={groups} disabled={busy} onSave={group => changeGroup(task, group)} />
                 <NierButton className="task-item__edit" data-testid="task-edit" title="编辑" aria-label="编辑"
                   disabled={busy} onClick={() => openEdit(task)}>
                   {cards ? <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -655,7 +648,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
           >
             <div className="task-dialog-heading">
               <h2 className="dock-dialog__title">{dialog.kind === 'create' ? '新增 Task' : '编辑 Task'}</h2>
-              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={groups} disabled={saving} onSave={group => changeGroup(task.id, group)} /> })()}
+              {dialog.kind === 'edit' && (() => { const task = data.tasks.find(item => item.id === dialog.id); return task && <GroupButton name={task.name} group={task.group} names={groups} disabled={saving} onSave={group => changeGroup(task, group)} /> })()}
               <p data-testid="task-step" role="status">{step} / 3 · {step === 1 ? 'Task 预设' : step === 2 ? '扩展配置' : '确认保存'}</p>
             </div>
             <ol className="task-steps" aria-label="Task 编辑步骤">
@@ -815,6 +808,7 @@ export function TasksPanel({ active, editRequest, onEditRequestHandled, detailRe
               </NierButton> : <NierButton type="submit" variant="primary" data-testid="task-next" disabled={saving}>下一步</NierButton>}
             </div>
           </form>
+          {toast}
         </dialog>
       )}
     </section>

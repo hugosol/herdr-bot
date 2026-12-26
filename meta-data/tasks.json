@@ -183,7 +183,7 @@
       "model": "gpt-6.3-astra",
       "thinking": "high",
       "skill": "pdf-book-translate",
-      "prompt": "读取项目E:/Developer/myhub/translate-result/the-design-of-design的索引、进度和术语表，沿用用专家 tech，先处理该章缺图疑点。",
+      "prompt": "读取项目E:/Developer/myhub/translate-result/the-design-of-design的索引、进度和术语表，沿用用专家 tech，先处理该章缺图疑点。\n请按进度继续翻译下一章的内容",
       "suite": "codebase-exploration-omp"
     },
     {
@@ -336,6 +336,18 @@
       "skill": "grill-with-docs",
       "prompt": "",
       "suite": "mengto-omp"
+    },
+    {
+      "id": "task-18f4b3fec2167010-0",
+      "name": "翻译a philosophy of software design",
+      "defaultDock": "hugosol/translate-result",
+      "harness": "omp",
+      "taskType": "normal",
+      "model": "gpt-6.3-astra",
+      "thinking": "high",
+      "skill": "pdf-book-translate",
+      "prompt": "读取项目E:/Developer/myhub/translate-result/a-philosophy-of-software-design的索引、进度和术语表，沿用用专家 tech。\n请按进度继续翻译下一章的内容",
+      "suite": "codebase-exploration-omp"
     }
   ]
 }
