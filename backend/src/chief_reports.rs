@@ -1,12 +1,14 @@
 //! Immutable chief reports. Delegation provenance grants sender eligibility;
 //! current chief authority chooses the recipient, independently of the report.
+pub(crate) mod delivery;
+
 use crate::{AppState, files::FileStore, report_delivery::Notification, sessions::input::Recipient};
 use crate::scheduler::{maps::{OutputRule, ResolvedFile}, object_array};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{collections::BTreeSet, io, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Content {
     pub(crate) background: String,
@@ -18,7 +20,7 @@ pub(crate) struct Content {
     #[serde(default, deserialize_with = "object_array")]
     pub(crate) outputs: Vec<ResolvedFile>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Outcome { Success, Failure, Blocked }
 
@@ -100,6 +102,10 @@ impl Reports {
             access.append_jsonl::<NotificationRecord>(file, &record).map_err(io::Error::other)
         })?
     }
+    fn notification_status(&self, id: &str) -> Option<serde_json::Value> {
+        self.last_notification(id).unwrap_or_else(|_| Some(json!({"status":"uncertain",
+            "reason":"无法读取通知结果；原报告仍已保存，不要自动重发。"})))
+    }
     fn last_notification(&self, id: &str) -> io::Result<Option<serde_json::Value>> {
         let file = &self.notifications;
         self.files.with(std::slice::from_ref(file), |access| {
@@ -108,17 +114,24 @@ impl Reports {
             Ok(records.into_iter().rev().find(|record| record.report_id == id).map(|record| record.notification))
         })?
     }
-    fn save(&self, report: &Report, replay: bool) -> io::Result<Option<Report>> {
+    fn save(&self, report: &Report, single: Option<&[OutputRule]>) -> Result<Option<Report>, Error> {
+        let failed = |error: io::Error| Error::Save(error.to_string());
         self.files.with(std::slice::from_ref(&self.file), |access| {
-            if let Some(parent) = self.file.parent() { access.create_dir_all(parent)?; }
-            if !access.try_exists(&self.file)? { access.create(&self.file, b"")?; }
-            else if replay {
-                let reports: Vec<Report> = access.read_jsonl(&self.file).map_err(io::Error::other)?;
-                if let Some(existing) = reports.into_iter().find(|saved| saved.id == report.id) { return Ok(Some(existing)); }
+            if !access.try_exists(&self.file).map_err(failed)? {
+                if let Some(parent) = self.file.parent() { access.create_dir_all(parent).map_err(failed)?; }
+                access.create(&self.file, b"").map_err(failed)?;
             }
-            access.append_jsonl::<Report>(&self.file, report).map_err(io::Error::other)?;
-            Ok(None)
-        })?
+            access.append_jsonl_checked(&self.file, report, |reports: Vec<Report>| {
+                if let Some(outputs) = single {
+                    // A replay must still work after an output has moved or disappeared.
+                    if let Some(saved) = reports.into_iter().find(|r| r.delegation_id == report.delegation_id) {
+                        return Ok(Some(saved));
+                    }
+                    check_task_outputs(outputs, &report.body)?;
+                }
+                Ok(None)
+            }, Error::Save)
+        }).map_err(failed)?
     }
 }
 
@@ -200,6 +213,7 @@ pub(crate) async fn submit(state: AppState, mut input: Submission) -> Result<ser
     drop(state.authorize_agent(&input.agent_id).await.map_err(Error::Authentication)?);
     check_content(&input.body)?;
     let delegation_id = if let Some(delegation) = state.delegations.sender(&input.agent_id).map_err(Error::Storage)? {
+        if delegation.auto_complete().is_some() { return Err(delivery::legacy_forbidden()); }
         if let Some(run_id) = &delegation.run_id {
             input.body.outputs = map_outputs(&state, run_id, delegation.output_rule(), &input).await?;
         } else {
@@ -221,14 +235,13 @@ async fn save_and_notify(state: AppState, report: Report, resend: bool) -> Resul
     tokio::spawn(async move {
         {
             let _membership = state.authorize_agent(&report.from).await.map_err(Error::Authentication)?;
-            check_sender(&state, &report, &report.from)?;
+            let delegation = check_sender(&state, &report, &report.from)?;
+            if delegation.auto_complete().is_some() { return Err(delivery::legacy_forbidden()); }
             if !resend {
-                state.chief_reports.save(&report, false).map_err(|error| Error::Save(error.to_string()))?;
+                state.chief_reports.save(&report, None)?;
             }
         }
-        let notification = notify(&state, &report).await;
-        let recorded = state.chief_reports.record_notification(&report.id, &notification).is_ok();
-        let diagnostic = notification.diagnose(&report, resend, recorded);
+        let (notification, diagnostic) = notify_and_record(&state, &report, resend).await;
         let mut result = json!({"saved":true,"report":report,"notification":notification,"diagnostic":diagnostic,
             "guidance":"报告已保存。通知不代表可靠接收、呈现、用户已读或业务验收；不要因失败或结果不确定重新提交报告，系统不会自动重投。"});
         if resend {
@@ -239,6 +252,13 @@ async fn save_and_notify(state: AppState, report: Report, resend: bool) -> Resul
         }
         Ok(result)
     }).await.map_err(|_| Error::Internal("report-result-uncertain", "无法确认报告操作结果；请先读取已保存报告，不要重新提交。".into()))?
+}
+
+async fn notify_and_record(state: &AppState, report: &Report, resend: bool) -> (Notification, serde_json::Value) {
+    let notification = notify(state, report).await;
+    let recorded = state.chief_reports.record_notification(&report.id, &notification).is_ok();
+    let diagnostic = notification.diagnose(report, resend, recorded);
+    (notification, diagnostic)
 }
 
 async fn notify(state: &AppState, report: &Report) -> Notification {
@@ -305,10 +325,10 @@ pub(crate) async fn agent_get(state: &AppState, id: &str) -> Result<serde_json::
     Ok(serde_json::to_value(report).expect("report serialization"))
 }
 
-fn check_sender(state: &AppState, report: &Report, agent_id: &str) -> Result<(), Error> {
+fn check_sender(state: &AppState, report: &Report, agent_id: &str) -> Result<crate::chief_delegation::Record, Error> {
     if report.from == agent_id {
         let delegation = state.delegations.sender(agent_id).map_err(Error::Storage)?;
-        if delegation.is_some_and(|delegation| report.delegation_id == delegation.id) { return Ok(()); }
+        if let Some(record) = delegation.filter(|d| report.delegation_id == d.id) { return Ok(record); }
     }
     Err(Error::Forbidden("chief-report-unassociated", "只有原被委派 Agent 可以核实并重发原报告。".into()))
 }
@@ -351,10 +371,7 @@ pub(crate) async fn view(state: AppState, id: String, input: Action) -> Result<s
 pub(crate) fn explicit_view(state: &AppState, id: &str) -> Result<serde_json::Value, Error> {
     let report = find(state, id)?;
     let receipt = state.chief_reports.receipt(id).map_err(Error::Storage)?;
-    let notification = match state.chief_reports.last_notification(id) {
-        Ok(notification) => notification,
-        Err(_) => Some(json!({"status":"uncertain","reason":"无法读取通知结果；原报告仍已保存，不要自动重发。"})),
-    };
+    let notification = state.chief_reports.notification_status(id);
     Ok(json!({"report":report,"notification":notification,"received":receipt.is_some(),"receipt":receipt,"process":false,
         "guidance":"这是用户明确请求查看的原报告，不是自动补投或再次接收授权；接收记录不代表已呈现、已读或验收。需理解文件成果时，按 outputs 中的实际地址读取文件，不根据 ID 猜测内容。"}))
 }
@@ -375,6 +392,7 @@ fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default
 
 #[derive(Debug)]
 pub(crate) enum Error {
+    Conflict(&'static str, String),
     Invalid(&'static str, String), Forbidden(&'static str, String), NotFound(&'static str, String), Internal(&'static str, String),
     Storage(io::Error), Chief(crate::chief::Error), Save(String), Authentication(crate::sessions::SessionEventError),
 }

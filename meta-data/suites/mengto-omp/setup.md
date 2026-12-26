@@ -5,14 +5,14 @@
 | 配置键 | 填写目标 | 示例 |
 | --- | --- | --- |
 | `features.suite.repositories.mengto` | [MengTo/Skills](https://github.com/MengTo/Skills) 仓库根目录，包含 `agent-skills` | `D:/design/Skills` |
-| `features.suite.skills.wayfinder` | [hugosol/oh-my-wayfinder](https://github.com/hugosol/oh-my-wayfinder) 仓库根目录，包含 `dependent-skills` | `E:/repos/oh-my-wayfinder` |
+| `features.suite.skills.matt_pocock` | [mattpocock/skills](https://github.com/mattpocock/skills) 仓库根目录，包含 `skills/engineering` 和 `skills/productivity` | `D:/skills/matt-pocock` |
 | `features.suite.mcp.codebase_memory_mcp` | [codebase-memory-mcp 发布包](https://github.com/DeusData/codebase-memory-mcp/releases) 中包含 `codebase-memory-mcp.exe` 的目录 | `D:/tools/codebase-memory-mcp` |
 | `features.suite.lsp.typescript_language_server` | [TypeScript Language Server](https://github.com/typescript-language-server/typescript-language-server) 的启动文件 | `D:/tools/lsp/node_modules/.bin/typescript-language-server.cmd` |
 
 ## 准备技能
 
-- 保留 MengTo 仓库的目录结构和配套资源。Suite 只引用 `agent-skills/web-design` 和 `agent-skills/ui`。仓库根目录不要填成 `agent-skills`。
-- 在 Wayfinder 的 `dependent-skills/codebase-exploration` 下保留 `grill-with-docs`、`grilling`、`domain-modeling` 和 `codebase-design`。`grill-with-docs` 会调用 `grilling` 和 `domain-modeling`。
+- 保留 MengTo 仓库的目录结构和配套资源。Suite 只引用该仓库的 `agent-skills/web-design` 和 `agent-skills/ui`。仓库根目录不要填成 `agent-skills`。
+- 保留 `features.suite.skills.matt_pocock_skills` 的引用。它会在 `matt_pocock` 后追加 `/skills`。Suite 从该目录加载 `grill-with-docs`、`improve-codebase-architecture` 及其依赖 `grilling`、`domain-modeling`、`codebase-design`。
 
 ## 准备开发工具
 

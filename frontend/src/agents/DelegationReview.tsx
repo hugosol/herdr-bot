@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { ConsoleDelegation, DelegationSelection } from '../controllers/agentController'
 import './delegation-review.css'
 
@@ -36,13 +36,22 @@ export function DelegationActions({ review, disabled }: {
   disabled?: boolean
 }) {
   const [reason, setReason] = useState<string | null>(null)
+  const task = review.delegation.kind === 'task'
+  const policyId = useId()
+  const submitDisabled = disabled || review.busy
   return <footer className="delegation-actions">
     {review.error && <p role="alert">{review.error}</p>}
     {reason === null ? <>
+      {task && <p id={policyId} className="dock-dialog__hint">
+        确认发起需人工批准成果，完成后保留实例。自动完成仅限本次，交付时自动批准成果，成功后关闭执行 Agent 的全部在线受管实例。
+      </p>}
       <OriginalDelegation original={review.delegation} />
       <button type="button" className="nier-button" data-variant="danger" disabled={review.busy}
         onClick={() => setReason('')}>拒绝委派</button>
-      <button type="submit" className="nier-button" data-variant="primary" disabled={disabled || review.busy}>确认发起</button>
+      <button type="submit" className="nier-button" data-variant="primary" disabled={submitDisabled}
+        aria-describedby={task ? policyId : undefined}>确认发起</button>
+      {task && <button type="submit" name="autoComplete" className="nier-button" disabled={submitDisabled}
+        aria-describedby={policyId}>派发并自动完成</button>}
     </> : <>
       <label>拒绝原因（可选）<textarea autoFocus className="dock-form__input" rows={2}
         value={reason} disabled={review.busy} onChange={event => setReason(event.target.value)} /></label>

@@ -10,6 +10,7 @@ footer.delegation-actions {
   padding: 12px var(--nier-panel-pad) max(12px, env(safe-area-inset-bottom));
   border-top: var(--nier-control-edge);
 }
+.delegation-actions > .dock-dialog__hint,
 .delegation-actions > label,
 .delegation-actions > [role="alert"],
 .delegation-original[open] { flex-basis: 100%; min-width: 0; }

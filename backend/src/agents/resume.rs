@@ -459,7 +459,7 @@ mod degradation {
                     _ => false,
                 }),
             };
-            let associated_scope = if report { Some(ExtensionScope::from(role.unwrap_or(ExecutionRole::Standalone)).with_chief_report()) }
+            let associated_scope = if report { Some(ExtensionScope::from(role.unwrap_or(ExecutionRole::Standalone)).with_single_delivery()) }
                 else { role.map(ExtensionScope::from) };
             let (suite, role) = if let Some(options) = selected.launch_options {
                 let suite = state.tasks.resolve_environment_suite(options.suite.as_deref(), harness)

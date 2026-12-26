@@ -1,11 +1,32 @@
 use axum::{Json, extract::{State, Path, Query}};
 use crate::{AppState, chief_reports};
 use super::{
-    extractors::{CommandJson, chief::{SubmitReport, ReceiveReport, ViewReport, ResendReport}},
+    extractors::{CommandJson, chief::{ApproveDelivery, DeliveryContext, SubmitReport, ReceiveReport, ViewReport, ResendReport}},
     responses::HttpError,
 };
 
 type ReportHttpResult = Result<Json<serde_json::Value>, HttpError<chief_reports::Error>>;
+pub(crate) async fn delivery_context(
+    State(state): State<AppState>, auth: crate::sessions::AgentAuth,
+    input: CommandJson<chief_reports::Action, DeliveryContext>,
+) -> ReportHttpResult {
+    chief_reports::delivery::context(state.for_agent(auth), input.value).await.map(Json).map_err(HttpError)
+}
+
+pub(crate) async fn approve_delivery(
+    State(state): State<AppState>, auth: crate::sessions::AgentAuth,
+    input: CommandJson<chief_reports::delivery::Approval, ApproveDelivery>,
+) -> ReportHttpResult {
+    chief_reports::delivery::approve(state.for_agent(auth), input.value).await.map(Json).map_err(HttpError)
+}
+
+pub(crate) async fn deliver(
+    State(state): State<AppState>, auth: crate::sessions::AgentAuth,
+    input: CommandJson<chief_reports::delivery::Delivery, SubmitReport>,
+) -> ReportHttpResult {
+    chief_reports::delivery::submit(state.for_agent(auth), input.value).await.map(Json).map_err(HttpError)
+}
+
 pub(crate) async fn submit(
     State(state): State<AppState>,
     auth: crate::sessions::AgentAuth,

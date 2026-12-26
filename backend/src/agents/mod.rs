@@ -356,7 +356,7 @@ async fn prepare_launch(
     let mut preset = state.tasks.catalog().and_then(|catalog| {
         if delegated {
             use tasks::catalog::{ExecutionRole, ExtensionScope};
-            catalog.resolve_for_scope(&task, ExtensionScope::from(ExecutionRole::Standalone).with_chief_report())
+            catalog.resolve_for_scope(&task, ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery())
         } else {
             catalog.resolve(&task, input.send_initial_message)
         }

@@ -308,6 +308,7 @@ export type DelegationSelection =
   | (MapLaunchInput & { kind: 'map'; mapFile: string })
   | (TaskSelection & {
       kind: 'task'
+      autoComplete?: boolean
       taskId: string
       expectedTask: Task
       dock: string

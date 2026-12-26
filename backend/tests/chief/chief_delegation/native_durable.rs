@@ -3,6 +3,9 @@ use std::path::PathBuf;
 
 const CREATE: &str = "/api/agents/console";
 const REPORTS: &str = "/api/chief/reports";
+const CONTEXT: &str = "/api/chief/delivery/context";
+const APPROVE: &str = "/api/chief/delivery/approve";
+const DELIVER: &str = "/api/chief/delivery/report";
 
 const PEER: &str = r#"
 import { appendFileSync, writeFileSync } from 'node:fs';
@@ -142,13 +145,46 @@ fn approved_launch(id: &str, original: &Value, selection: &Value, reviewed: &Val
     request
 }
 
-async fn default_launch(chief: &Chief, id: &str) -> Value {
+async fn reviewed_launch(chief: &Chief, id: &str, auto_complete: bool) -> Value {
     let plan = chief.op("proposed-task", json!({"type":"nativePrepareDelegation","args":args()})).await;
     let original = &plan["value"]["delegation"];
-    let selected = task_selection(&chief.fixture.worker, original);
+    let mut selected = task_selection(&chief.fixture.worker, original);
+    if auto_complete { selected["autoComplete"] = true.into(); }
     let reviewed = chief.op("review-task", review_request(args(), original, &selected)).await;
     approved_launch(id, original, &selected, &reviewed)
 }
+
+async fn launch_worker(chief: &Chief, id: &str, auto_complete: bool) -> (AgentCredentials, String) {
+    let start = chief.op("delegate", reviewed_launch(chief, id, auto_complete).await).await;
+    let execution = start["value"]["launchId"].as_str().expect("startup receipt ID");
+    let finished = terminal(&chief.fixture.server, execution).await;
+    let sender = chief.fixture.agent("worker-a");
+    assert_eq!(finished["stage"], "succeeded", "{finished}");
+    assert_eq!(finished["agentId"], sender.agent_id);
+    (sender, execution.to_owned())
+}
+
+async fn context(chief: &Chief, sender: &AgentCredentials) -> Value {
+    body(agent_post(chief.addr(), sender, CONTEXT, json!({})).await, 200)
+}
+
+async fn approve(chief: &Chief, sender: &AgentCredentials, execution: &str, source: &str) {
+    let request = json!({"executionId":execution,"source":source});
+    let result = body(agent_post(chief.addr(), sender, APPROVE, request).await, 200);
+    assert_eq!(result["executionId"], execution);
+    assert_eq!(result["approved"], true);
+    assert_eq!(result["approvalSource"], source);
+}
+
+fn delivery(execution: &str, summary: &str) -> Value {
+    json!({"executionId":execution,"body":{
+        "background":"User requested a private brief summary; publishing was forbidden.",
+        "execution":"Brief analyst, supplied brief 731, work-dock","result":"success","summary":summary,
+        "deliverables":["Summary of the supplied brief"],"pendingDecisions":["Does the summary meet the request?"]
+    }})
+}
+
+fn read_report(id: &str) -> Value { json!({"type":"nativeReadChiefReport","id":id}) }
 
 // S2: an accepted report belongs to its Map call, never to the visible chief.
 #[tokio::test]
@@ -273,6 +309,9 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let mut selection = task_selection(&f.worker, review);
     let reviewed = chief.op("first-review", review_request(args(), review, &selection)).await;
     let stale = approved_launch("chief:9", review, &selection, &reviewed);
+    let mut escalated = stale.clone();
+    escalated["review"]["selection"]["autoComplete"] = true.into();
+    assert_eq!(chief.op("changed-policy", escalated).await["error"]["code"], "launch-preview-stale");
     let mut task = f.worker.clone();
     let task_id = task.as_object_mut().unwrap().remove("id").unwrap();
     task["prompt"] = "Read and preserve the revised Task instruction.".into();
@@ -311,32 +350,44 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     assert_eq!(chief.op("task-selection-conflict", changed).await["error"]["code"], "delegation-identity-conflict");
     assert_eq!(fs::read_to_string(&submissions).unwrap(), submitted);
 
-    let submit = |summary: &str| {
-        let mut report = json!({"background":"User requested a private brief summary; publishing was forbidden.",
-            "execution":"Brief analyst, supplied brief 731, work-dock","result":"success",
-            "summary":"The brief was analyzed; publication remains blocked pending user decision.",
-            "deliverables":["C:/isolated-delivery/summary.txt"],"pendingDecisions":["Does the summary meet the request?"],"outputs":[]});
-        report["summary"] = summary.into();
-        json!({"body":report})
-    };
-    let outsider = f.admit("not-delegated").await;
-    assert_eq!(body(agent_post(chief.addr(), &outsider, REPORTS, submit("not eligible")).await, 403)["code"], "chief-report-unassociated");
     let sender = f.agent("worker-a");
     assert_eq!(finished["agentId"], sender.agent_id);
-    let sending = agent_post(chief.addr(), &sender, REPORTS, submit("hold receipt"));
+    let policy = context(&chief, &sender).await;
+    assert_eq!(policy["executionId"], id);
+    assert_eq!(policy["autoApproved"], false);
+    assert_eq!(policy["autoClose"], false);
+    assert_eq!(policy["approved"], false);
+    assert_eq!(policy["approvalSource"], Value::Null);
+    assert_eq!(policy["completed"], false);
+    approve(&chief, &sender, id, "manual").await;
+    let request = delivery(id, "hold receipt");
+    let sending = agent_post(chief.addr(), &sender, DELIVER, request.clone());
+    let retry = agent_post(chief.addr(), &sender, DELIVER, request);
     let inspect = async {
         let report = chief.checkpoint("report-awaiting-ack").await;
         assert_eq!(report["delegationId"], id);
         let report_id = report["id"].as_str().unwrap();
         let path = format!("{REPORTS}/{report_id}/receipt");
         assert_eq!(body(get_over_tcp(chief.addr(), &path).await, 200), json!({"received":false,"receipt":null}));
+        assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([report]));
         chief.input("valid-report-ack", "acknowledge report").await;
         report
     };
-    let (sent, delivered) = tokio::join!(sending, inspect);
-    let sent = body(sent, 200);
-    assert_eq!(sent["notification"]["status"], "submitted");
-    assert_eq!(sent["report"], delivered);
+    let (first, second, delivered) = tokio::join!(sending, retry, inspect);
+    let replies = [body(first, 200), body(second, 200)];
+    assert!(replies.iter().any(|reply| reply["notification"]["status"] == "submitted"));
+    for reply in replies {
+        assert_eq!(reply["saved"], true);
+        assert_eq!(reply["completed"], true);
+        assert_eq!(reply["report"], delivered);
+    }
+    let completed = context(&chief, &sender).await;
+    assert_eq!(completed["completed"], true);
+    assert_eq!(completed["approvalSource"], "manual");
+    assert_eq!(completed["reportId"], delivered["id"]);
+    assert_eq!(agent_post(chief.addr(), &sender, DELIVER, delivery(id, "revised")).await.status, 409);
+    assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([delivered]));
+    assert!(f.herdr.calls().iter().all(|call| call["kind"] != "tab_close"));
     let bytes = fs::read(f.config.data_directory.join("session-history.delegations.json")).unwrap();
     let ledger: Value = serde_json::from_slice(&bytes).unwrap();
     let saved_launch = &ledger["records"][0]["launch"];
@@ -350,39 +401,16 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let receipt = body(get_over_tcp(chief.addr(), &path).await, 200);
     assert_eq!(receipt["received"], true);
     assert_eq!(receipt["receipt"]["agentId"], chief.agent["agentId"]);
-    let read = |id: &str| json!({"type":"nativeReadChiefReport","id":id});
-    let read_back = chief.op("read-delivered", read(report_id)).await;
+    let read_back = chief.op("read-delivered", read_report(report_id)).await;
     assert_eq!(read_back["value"]["report"], delivered);
     assert_eq!(read_back["value"]["receipt"], receipt["receipt"]);
     assert_eq!(read_back["value"]["process"], false);
-    assert_eq!(chief.op("read-absent", read("does-not-exist")).await["error"]["code"], "chief-report-not-found");
-    let repeat = body(agent_post(chief.addr(), &sender, &format!("{REPORTS}/{report_id}/resend"), json!({})).await, 200);
-    assert_eq!(repeat["notification"]["status"], "not-attempted");
-    assert_eq!(repeat["report"], delivered);
+    assert_eq!(chief.op("read-absent", read_report("does-not-exist")).await["error"]["code"], "chief-report-not-found");
+    assert_eq!(agent_post(chief.addr(), &sender, &format!("{REPORTS}/{report_id}/resend"), json!({})).await.status, 403);
     assert_eq!(common::read_json_lines(&f.root.path().join("work/chief-deliveries.jsonl")).as_slice(), std::slice::from_ref(&delivered));
-
-    for (summary, status, sequence) in [("refuse receipt", "failed", "denied"), ("malformed receipt", "uncertain", "unknown")] {
-        let sent = body(agent_post(chief.addr(), &sender, REPORTS, submit(summary)).await, 200);
-        assert_eq!(sent["notification"]["status"], status);
-        let read_back = chief.op(sequence, read(sent["report"]["id"].as_str().unwrap())).await;
-        assert_eq!(read_back["value"]["report"], sent["report"]);
-        assert_eq!(read_back["value"]["notification"], sent["notification"]);
-        assert_eq!(read_back["value"]["received"], false);
-        assert_eq!(read_back["value"]["process"], false);
-    }
-    // A damaged notification log must not hide the report or manufacture a receipt.
-    fs::write(f.config.data_directory.join("session-history.chief-reports.notifications.jsonl"), "torn").unwrap();
-    let saved = body(agent_post(chief.addr(), &sender, REPORTS, submit("refuse receipt")).await, 200);
-    assert_eq!(saved["saved"], true);
-    assert_eq!(saved["notification"]["status"], "failed");
-    assert_eq!(saved["diagnostic"]["recorded"], false);
-    let view = chief.op("read-without-notification", read(saved["report"]["id"].as_str().unwrap())).await;
-    assert!(view["value"]["report"] == saved["report"], "saved report unavailable after notification log fault");
-    assert_eq!(view["value"]["received"], false);
-    assert_eq!(view["value"]["notification"]["status"], "uncertain");
     let current = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
     post(&f.server, "/api/chief/release", json!({"claimId":current["current"]["claimId"]})).await;
-    assert_eq!(chief.op("vacant-read", read(report_id)).await["error"]["code"], "chief-not-current");
+    assert_eq!(chief.op("vacant-read", read_report(report_id)).await["error"]["code"], "chief-not-current");
     let mut revoked = approved;
     revoked["delegationId"] = "chief:10".into();
     assert_eq!(chief.op("vacant-launch", revoked.clone()).await["error"]["code"], "chief-not-current");
@@ -398,7 +426,7 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     let calls = f.herdr.calls().len();
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     let notices = common::read_json_lines(&deliveries);
-    assert_eq!(chief.op("retired-read", read(report_id)).await["error"]["code"], "chief-not-current");
+    assert_eq!(chief.op("retired-read", read_report(report_id)).await["error"]["code"], "chief-not-current");
     revoked["delegationId"] = "chief:11".into();
     assert_eq!(chief.op("retired-launch", revoked).await["error"]["code"], "chief-not-current");
     assert_eq!(f.herdr.calls().len(), calls, "revoked chief must not start another Agent");
@@ -409,16 +437,78 @@ async fn ah19_native_chief_task_starts_once_reads_and_receives_the_original_repo
     chief.close().await;
 }
 
+#[tokio::test]
+async fn native_chief_task_requires_its_own_approval_and_successful_result() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let (sender, id) = launch_worker(&chief, "manual-check", false).await;
+    let request = delivery(&id, "brief reviewed");
+    let legacy = json!({"body":request["body"]});
+    let outsider = f.admit("not-delegated").await;
+    assert_eq!(body(agent_post(chief.addr(), &outsider, REPORTS, legacy.clone()).await, 403)["code"], "chief-report-unassociated");
+    assert_eq!(agent_post(chief.addr(), &outsider, CONTEXT, json!({})).await.status, 403);
+    assert_eq!(agent_post(chief.addr(), &sender, REPORTS, legacy).await.status, 403);
+    for approval in [json!({"executionId":id,"source":"auto"}), json!({"executionId":"another-task","source":"manual"})] {
+        assert_eq!(agent_post(chief.addr(), &sender, APPROVE, approval).await.status, 409);
+    }
+    assert_eq!(context(&chief, &sender).await["approved"], false);
+    assert_eq!(agent_post(chief.addr(), &sender, DELIVER, request.clone()).await.status, 409);
+    approve(&chief, &sender, &id, "manual").await;
+    assert_eq!(agent_post(chief.addr(), &sender, DELIVER, delivery("another-task", "wrong execution")).await.status, 409);
+    for result in ["blocked", "failure"] {
+        let mut invalid = request.clone();
+        invalid["body"]["result"] = result.into();
+        assert_eq!(agent_post(chief.addr(), &sender, DELIVER, invalid).await.status, 400);
+    }
+    assert_eq!(context(&chief, &sender).await["completed"], false);
+    assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
+    assert!(!f.root.path().join("work/chief-deliveries.jsonl").exists());
+    let record = body(get_over_tcp(chief.addr(), &format!("/api/chief/delegations/{id}")).await, 200);
+    assert_eq!(record["facts"]["autoComplete"], false);
+    assert_eq!(record["approvalSource"], "manual");
+    assert_eq!(body(agent_post(chief.addr(), &sender, DELIVER, request).await, 200)["completed"], true);
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn legacy_ordinary_task_keeps_only_its_original_report_protocol() {
+    let f = Fixture::new().await;
+    let addr = f.server.addr();
+    let sender = f.admit("legacy-worker").await;
+    let cwd = f.root.path().join("work");
+    let journal = json!([{
+        "id":"legacy-task","agentId":sender.agent_id,
+        "facts":{
+            "request":{"agentId":"old-chief","botId":"brief-bot","dockId":"work-dock","input":"review"},
+            "bot":{"id":"brief-bot"},"task":f.worker,"cwd":cwd,"name":"old worker","materials":[],"prompt":"review"
+        },
+        "launch":{"launchId":"legacy-task","agentId":sender.agent_id,"taskId":f.worker["id"],
+            "name":"old worker","dock":cwd,"stage":"succeeded","inputSubmitted":true}
+    }]);
+    fs::write(f.config.data_directory.join("session-history.delegations.json"), journal.to_string()).unwrap();
+    assert_eq!(agent_post(addr, &sender, CONTEXT, json!({})).await.status, 403);
+    let approval = json!({"executionId":"legacy-task","source":"manual"});
+    assert_eq!(agent_post(addr, &sender, APPROVE, approval).await.status, 403);
+    let mut request = delivery("legacy-task", "legacy update");
+    assert_eq!(agent_post(addr, &sender, DELIVER, request.clone()).await.status, 403);
+    request["body"]["result"] = "blocked".into();
+    let saved = body(agent_post(addr, &sender, REPORTS, json!({"body":request["body"]})).await, 200);
+    assert_eq!(saved["report"]["delegationId"], "legacy-task");
+    assert_eq!(saved["report"]["body"]["result"], "blocked");
+    assert_eq!(body(get_over_tcp(addr, REPORTS).await, 200)["reports"], json!([saved["report"]]));
+    let original = body(get_over_tcp(addr, "/api/chief/delegations/legacy-task").await, 200);
+    assert!(original["approvalSource"].is_null());
+    assert!(original["facts"]["autoComplete"].is_null());
+}
+
 // AH14 P26 / S2 + S3: an execution association survives loss of liveness,
 // but it cannot authorize a save or notification until the same sender returns.
 #[tokio::test]
 async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let start = chief.op("delegate", default_launch(&chief, "offline-check").await).await;
-    let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
-    let sender = f.agent("worker-a");
-    assert_eq!(finished["agentId"], sender.agent_id);
+    let (sender, id) = launch_worker(&chief, "offline-check", false).await;
+    approve(&chief, &sender, &id, "manual").await;
     let mut events = common::sse::SseConnection::open(chief.addr(), "/api/sessions/events", &[]).await;
     let snapshot = events.next_event("snapshot").await.json();
     assert_eq!(snapshot["sessions"][0]["online"], true);
@@ -430,17 +520,27 @@ async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
         assert_eq!(frame.json()["session"]["online"], false);
         break;
     }
-    let report = |marker: &str| json!({"body":{"background":marker,"execution":"assigned worker",
-        "result":"blocked","summary":"refuse receipt","deliverables":[],"pendingDecisions":[]}});
-    let offline = agent_post(chief.addr(), &sender, REPORTS, report("offline")).await;
+    let offline = agent_post(chief.addr(), &sender, DELIVER, delivery(&id, "offline")).await;
     assert_eq!(body(offline, 409)["code"], "agent-offline");
     assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     assert!(!deliveries.exists());
     assert_eq!(sender.event(chief.addr(), "heartbeat", None).await.status, 200);
-    let accepted = body(agent_post(chief.addr(), &sender, REPORTS, report("back online")).await, 200);
+    let mut report = delivery(&id, "malformed receipt");
+    report["body"]["background"] = "back online".into();
+    let accepted = body(agent_post(chief.addr(), &sender, DELIVER, report.clone()).await, 200);
     assert_eq!(accepted["saved"], true);
+    assert_eq!(accepted["completed"], true);
     assert_eq!(accepted["report"]["body"]["background"], "back online");
+    assert_eq!(accepted["notification"]["status"], "uncertain");
+    let report_id = accepted["report"]["id"].as_str().unwrap();
+    let read_back = chief.op("unknown", read_report(report_id)).await;
+    assert_eq!(read_back["value"]["report"], accepted["report"]);
+    assert_eq!(read_back["value"]["notification"], accepted["notification"]);
+    assert_eq!(read_back["value"]["received"], false);
+    assert_eq!(read_back["value"]["process"], false);
+    let retry = body(agent_post(chief.addr(), &sender, DELIVER, report).await, 200);
+    assert_eq!(retry["report"], accepted["report"]);
     assert_eq!(common::read_json_lines(&deliveries), vec![accepted["report"].clone()]);
     chief.close().await;
 }
@@ -450,43 +550,51 @@ async fn ah14_offline_delegate_cannot_report_until_its_heartbeat() {
 async fn chief_report_requires_current_business_credentials_and_a_successful_save() {
     let chief = Chief::start().await;
     let f = &chief.fixture;
-    let start = chief.op("delegate", default_launch(&chief, "report-check").await).await;
-    let finished = terminal(&f.server, start["value"]["launchId"].as_str().unwrap()).await;
-    let original = f.agent("worker-a");
-    assert_eq!(finished["agentId"], original.agent_id);
+    let (original, execution) = launch_worker(&chief, "report-check", false).await;
     let sibling = AgentCredentials::register(chief.addr(), "reader", json!({
         "cwd":f.root.path().join("work"),"harness":"pi",
         "forkSources":[{"kind":"fork","sessionId":"reader","parentSessionId":"worker-a"}]
     })).await;
     assert_eq!(sibling.agent_id, original.agent_id);
-    let report = json!({"body":{"background":"private-notification-7531","execution":"assigned worker",
-        "result":"blocked","summary":"refuse receipt","deliverables":[],"pendingDecisions":[]}});
+    let mut report = delivery(&execution, "refuse receipt");
+    report["body"]["background"] = "private-notification-7531".into();
     let calls = f.herdr.calls().len();
-    assert_eq!(agent_post(chief.addr(), &sibling, REPORTS, report.clone()).await.status, 401);
+    let approval = json!({"executionId":execution,"source":"manual"});
+    assert_eq!(agent_post(chief.addr(), &sibling, APPROVE, approval).await.status, 401);
+    approve(&chief, &original, &execution, "manual").await;
+    assert_eq!(agent_post(chief.addr(), &sibling, DELIVER, report.clone()).await.status, 401);
     assert_eq!(original.event(chief.addr(), "unregister", None).await.status, 200);
     let current = f.admit("worker-a").await;
     assert_eq!(current.agent_id, original.agent_id);
-    assert_eq!(agent_post(chief.addr(), &original, REPORTS, report.clone()).await.status, 401);
+    assert_eq!(agent_post(chief.addr(), &original, DELIVER, report.clone()).await.status, 401);
     assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
 
     let ledger = f.config.data_directory.join("session-history.chief-reports.jsonl");
     fs::create_dir(&ledger).unwrap();
-    let failed = body(agent_post(chief.addr(), &current, REPORTS, report.clone()).await, 500);
+    let failed = body(agent_post(chief.addr(), &current, DELIVER, report.clone()).await, 500);
     assert_eq!(failed["saved"], false);
     assert_eq!(failed["notification"]["status"], "not-attempted");
     fs::remove_dir(ledger).unwrap();
     let deliveries = f.root.path().join("work/chief-deliveries.jsonl");
     assert!(!deliveries.exists());
+    let pending = context(&chief, &current).await;
+    assert_eq!(pending["executionId"], execution);
+    assert_eq!(pending["approved"], true);
+    assert_eq!(pending["approvalSource"], "manual");
+    assert_eq!(pending["completed"], false);
+    assert!(pending["reportId"].is_null());
 
-    let saved = body(agent_post(chief.addr(), &current, REPORTS, report.clone()).await, 200);
+    let saved = body(agent_post(chief.addr(), &current, DELIVER, report).await, 200);
+    assert_eq!(saved["completed"], true);
     assert_eq!(saved["notification"]["status"], "failed");
     let id = saved["report"]["id"].as_str().unwrap();
     assert_eq!(body(get_over_tcp(chief.addr(), &format!("{REPORTS}/{id}")).await, 200), saved["report"]);
-    let claim = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
-    post(&f.server, "/api/chief/release", json!({"claimId":claim["current"]["claimId"]})).await;
-    let no_chief = body(agent_post(chief.addr(), &current, REPORTS, report).await, 200);
-    assert_eq!(no_chief["saved"], true);
-    assert_eq!(no_chief["notification"]["status"], "not-attempted");
+    let read_back = chief.op("denied", read_report(id)).await;
+    assert_eq!(read_back["value"]["report"], saved["report"]);
+    assert_eq!(read_back["value"]["notification"], saved["notification"]);
+    assert_eq!(read_back["value"]["received"], false);
+    assert_eq!(read_back["value"]["process"], false);
+    assert_eq!(agent_post(chief.addr(), &current, &format!("{REPORTS}/{id}/resend"), json!({})).await.status, 403);
     assert_eq!(common::read_json_lines(&deliveries).as_slice(), std::slice::from_ref(&saved["report"]));
     assert_eq!(f.herdr.calls().len(), calls, "notification must not use a terminal");
     let diagnostics = fs::read_dir(f.root.path()).unwrap().flatten()
@@ -495,6 +603,113 @@ async fn chief_report_requires_current_business_credentials_and_a_successful_sav
     assert!(diagnostics.contains(id));
     assert!(!diagnostics.contains("private-notification-7531"));
     assert!(!diagnostics.contains(&current.token));
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn native_chief_task_auto_closes_only_after_save_even_without_a_chief() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let (sender, id) = launch_worker(&chief, "auto-check", true).await;
+    let request = delivery(&id, "brief complete");
+    let policy = context(&chief, &sender).await;
+    assert_eq!(policy["executionId"], id);
+    assert_eq!(policy["autoApproved"], true);
+    assert_eq!(policy["autoClose"], true);
+    assert_eq!(policy["approved"], false);
+    assert_eq!(policy["approvalSource"], Value::Null);
+    assert_eq!(policy["completed"], false);
+    let wrong = json!({"executionId":id,"source":"manual"});
+    assert_eq!(agent_post(chief.addr(), &sender, APPROVE, wrong).await.status, 409);
+    assert_eq!(agent_post(chief.addr(), &sender, DELIVER, request.clone()).await.status, 409);
+    approve(&chief, &sender, &id, "auto").await;
+    let record = body(get_over_tcp(chief.addr(), &format!("/api/chief/delegations/{id}")).await, 200);
+    assert_eq!(record["facts"]["autoComplete"], true);
+    assert_eq!(record["approvalSource"], "auto");
+
+    let ledger = f.config.data_directory.join("session-history.chief-reports.jsonl");
+    fs::create_dir(&ledger).unwrap();
+    let failed = body(agent_post(chief.addr(), &sender, DELIVER, request.clone()).await, 500);
+    fs::remove_dir(ledger).unwrap();
+    assert_eq!(failed["saved"], false);
+    let pending = context(&chief, &sender).await;
+    assert_eq!(pending["approved"], true);
+    assert_eq!(pending["approvalSource"], "auto");
+    assert_eq!(pending["completed"], false);
+    assert!(f.herdr.calls().iter().all(|call| call["kind"] != "tab_close"));
+    let claim = body(get_over_tcp(chief.addr(), "/api/chief").await, 200);
+    post(&f.server, "/api/chief/release", json!({"claimId":claim["current"]["claimId"]})).await;
+    let saved = body(agent_post(chief.addr(), &sender, DELIVER, request).await, 200);
+    assert_eq!(saved["saved"], true);
+    assert_eq!(saved["completed"], true);
+    assert_eq!(saved["notification"]["status"], "not-attempted");
+    assert!(!f.root.path().join("work/chief-deliveries.jsonl").exists());
+    let report_id = saved["report"]["id"].as_str().unwrap();
+    assert_eq!(body(get_over_tcp(chief.addr(), &format!("{REPORTS}/{report_id}")).await, 200), saved["report"]);
+    let receipt = body(get_over_tcp(chief.addr(), &format!("{REPORTS}/{report_id}/receipt")).await, 200);
+    assert_eq!(receipt, json!({"received":false,"receipt":null}));
+    let closed = common::read_json_lines(&f.herdr.path().join("closed.jsonl"));
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0]["target"], f.herdr.tabs()[0]["tab_id"]);
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn native_chief_task_close_targets_all_managed_siblings_but_not_another_agent() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let (worker, id) = launch_worker(&chief, "close-siblings", true).await;
+    for (session, related) in [("work-fork", true), ("unrelated", false)] {
+        f.identity(session);
+        if related {
+            let mut settings: Value = serde_json::from_slice(&fs::read(f.herdr.path().join("behavior.json")).unwrap()).unwrap();
+            settings["fork_sources"] = json!([{"kind":"fork", "sessionId":session, "parentSessionId":"worker-a"}]);
+            f.herdr.set_behavior(settings);
+        }
+        let mut request = json!({"taskId":f.worker["id"], "dock":"work-dock"});
+        let preview = post(&f.server, "/api/agents/preview", request.clone()).await;
+        request["agentNo"] = preview["agentNo"].clone();
+        request["sendInitialMessage"] = false.into();
+        let launch = body(post_json_over_tcp(chief.addr(), "/api/agents", &request.to_string()).await, 202);
+        let ready = terminal(&f.server, launch["launchId"].as_str().unwrap()).await;
+        assert_eq!(ready["stage"], "succeeded", "{ready}");
+        assert_eq!(f.agent(session).agent_id == worker.agent_id, related);
+    }
+    let tabs = f.herdr.tabs();
+    f.herdr.set_behavior(json!({"fail_tab_close":true}));
+    approve(&chief, &worker, &id, "auto").await;
+    let saved = body(agent_post(chief.addr(), &worker, DELIVER, delivery(&id, "done")).await, 200);
+    assert_eq!(saved["completed"], true);
+    assert_eq!(saved["autoClose"]["status"], "failed");
+    let closed: Vec<_> = f.herdr.calls().into_iter().filter(|call| call["kind"] == "tab_close")
+        .map(|call| call["target"].clone()).collect();
+    assert_eq!(closed.len(), 2);
+    assert!(closed.contains(&tabs[0]["tab_id"]) && closed.contains(&tabs[1]["tab_id"]));
+    assert!(!closed.contains(&tabs[2]["tab_id"]));
+    chief.close().await;
+}
+
+#[tokio::test]
+async fn native_chief_task_notification_log_fault_keeps_the_saved_report_without_a_receipt() {
+    let chief = Chief::start().await;
+    let f = &chief.fixture;
+    let (sender, id) = launch_worker(&chief, "damaged-log", false).await;
+    approve(&chief, &sender, &id, "manual").await;
+    fs::write(f.config.data_directory.join("session-history.chief-reports.notifications.jsonl"), "torn").unwrap();
+    let request = delivery(&id, "refuse receipt");
+    let saved = body(agent_post(chief.addr(), &sender, DELIVER, request.clone()).await, 200);
+    assert_eq!(saved["saved"], true);
+    assert_eq!(saved["completed"], true);
+    assert_eq!(saved["notification"]["status"], "failed");
+    assert_eq!(saved["diagnostic"]["recorded"], false);
+    let view = chief.op("read-without-notification", read_report(saved["report"]["id"].as_str().unwrap())).await;
+    assert_eq!(view["value"]["report"], saved["report"]);
+    assert_eq!(view["value"]["received"], false);
+    assert_eq!(view["value"]["notification"]["status"], "uncertain");
+    let retry = body(agent_post(chief.addr(), &sender, DELIVER, request).await, 200);
+    assert_eq!(retry["report"], saved["report"]);
+    let notices = common::read_json_lines(&f.root.path().join("work/chief-deliveries.jsonl"));
+    assert_eq!(notices.as_slice(), std::slice::from_ref(&saved["report"]));
     chief.close().await;
 }
 
@@ -517,6 +732,7 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     selected["userInput"] = "Use only the replacement notes.".into();
     selected["fileInputs"] = json!([{"id":"notes","path":extra}]);
     selected["outputRule"] = json!([{"id":"analysis"}]);
+    selected["autoComplete"] = true.into();
     let review = |selection: &Value| review_request(args(), original, selection);
     for (id, key, value) in [
         ("duplicate-output", "outputRule", json!([{"id":"a"},{"id":"a"}])),
@@ -582,11 +798,40 @@ async fn native_chief_task_submits_only_reviewed_inputs_and_enforces_the_new_out
     assert_eq!(options["trigger"]["thinking"], selected["thinking"]);
     assert_eq!(options["input"], selected["userInput"]);
     let sender = f.agent("worker-a");
-    let mut report = json!({"body":{"background":"notes","execution":"review","result":"success",
-        "summary":"notes reviewed","deliverables":[],"pendingDecisions":[],"outputs":[]}});
-    assert_eq!(body(agent_post(chief.addr(), &sender, REPORTS, report.clone()).await, 400)["code"], "output-missing");
-    report["body"]["outputs"] = json!([{"id":"analysis","path":extra}]);
-    assert_eq!(body(agent_post(chief.addr(), &sender, REPORTS, report).await, 200)["saved"], true);
+    let id = started["value"]["launchId"].as_str().unwrap();
+    approve(&chief, &sender, id, "auto").await;
+    let mut report = delivery(id, "notes reviewed");
+    let analysis = f.root.path().join("analysis.txt");
+    for (code, outputs) in [
+        ("output-missing", json!([])),
+        ("undeclared-output", json!([{"id":"extra","path":extra}])),
+        ("output-unreadable", json!([{"id":"analysis","path":analysis}])),
+    ] {
+        report["body"]["outputs"] = outputs;
+        assert_eq!(body(agent_post(chief.addr(), &sender, DELIVER, report.clone()).await, 400)["code"], code);
+    }
+    assert_eq!(context(&chief, &sender).await["completed"], false);
+    assert_eq!(body(get_over_tcp(chief.addr(), REPORTS).await, 200)["reports"], json!([]));
+    assert!(f.herdr.calls().iter().all(|call| call["kind"] != "tab_close"));
+    fs::write(&analysis, "analysis of replacement notes").unwrap();
+    report["body"]["outputs"] = json!([{"id":"analysis","path":analysis}]);
+    f.herdr.set_behavior(json!({"fail_tab_close":true}));
+    let saved = body(agent_post(chief.addr(), &sender, DELIVER, report.clone()).await, 200);
+    assert_eq!(saved["saved"], true);
+    assert_eq!(saved["completed"], true);
+    assert_eq!(saved["report"]["body"]["outputs"], json!([{"id":"analysis","path":analysis}]));
+    assert_eq!(saved["autoClose"]["status"], "failed");
+    let completed = context(&chief, &sender).await;
+    assert_eq!(completed["completed"], true);
+    assert_eq!(completed["reportId"], saved["report"]["id"]);
+    let retry = body(agent_post(chief.addr(), &sender, DELIVER, report).await, 200);
+    assert_eq!(retry["report"], saved["report"]);
+    let calls = f.herdr.calls();
+    let mut closes = calls.iter().filter(|call| call["kind"] == "tab_close");
+    assert_eq!(closes.next().unwrap()["target"], f.herdr.tabs()[0]["tab_id"]);
+    assert!(closes.next().is_none());
+    let notices = common::read_json_lines(&f.root.path().join("work/chief-deliveries.jsonl"));
+    assert_eq!(notices.as_slice(), std::slice::from_ref(&saved["report"]));
     chief.close().await;
 }
 
@@ -598,7 +843,7 @@ async fn native_chief_task_uncertain_input_keeps_one_startup_receipt() {
     let mut behavior: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     behavior["prompt_fault"] = "disconnect".into();
     f.herdr.set_behavior(behavior);
-    let approved = default_launch(&chief, "chief:11").await;
+    let approved = reviewed_launch(&chief, "chief:11", false).await;
     let started = chief.op("uncertain-start", approved.clone()).await;
     assert_eq!(started["value"]["stage"], "starting");
     let id = started["value"]["launchId"].as_str().unwrap();

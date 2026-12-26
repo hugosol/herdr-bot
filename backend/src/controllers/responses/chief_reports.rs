@@ -7,6 +7,7 @@ impl IntoResponse for HttpError<Error> {
     fn into_response(self) -> Response {
         match self.0 {
             Error::Invalid(code, message) => rejected_owned(StatusCode::BAD_REQUEST, code, message),
+            Error::Conflict(code, message) => rejected_owned(StatusCode::CONFLICT, code, message),
             Error::Forbidden(code, message) => rejected_owned(StatusCode::FORBIDDEN, code, message),
             Error::NotFound(code, message) => rejected_owned(StatusCode::NOT_FOUND, code, message),
             Error::Internal(code, message) => rejected_owned(StatusCode::INTERNAL_SERVER_ERROR, code, message),

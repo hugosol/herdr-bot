@@ -118,6 +118,7 @@ test('native chief Map approval edits parameters and sends reject feedback throu
     await request.fill('edited')
     await page.setViewportSize({ width: 390, height: 340 })
     await expectDialogInsideViewport(approval)
+    await expect(approval.getByRole('button', { name: '派发并自动完成' })).toHaveCount(0)
     const confirm = approval.getByRole('button', { name: '确认发起', exact: true })
     await expect(confirm).toBeInViewport()
     await page.keyboard.press('Escape')

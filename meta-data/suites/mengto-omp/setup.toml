@@ -1,8 +1,11 @@
 [features.suite.repositories.mengto.config]
 features.suite.repositories.mengto = "/*unset*/"
 
-[features.suite.skills.wayfinder.config]
-features.suite.skills.wayfinder = "/*unset*/"
+[features.suite.skills.matt_pocock.config]
+features.suite.skills.matt_pocock = "/*unset*/"
+
+[features.suite.skills.matt_pocock_skills.config]
+features.suite.skills.matt_pocock_skills = "${features.suite.skills.matt_pocock}/skills"
 
 [features.codebase-memory-mcp.executable]
 type = "file"

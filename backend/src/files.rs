@@ -381,14 +381,25 @@ impl FileAccess {
     }
     /// Missing files and damaged records are never repaired or retried.
     pub fn append_jsonl<T: serde::de::DeserializeOwned>(&self, path: impl AsRef<Path>, record: &impl serde::Serialize) -> Result<(), String> {
-        let path = path.as_ref();
-        self.read_jsonl::<T>(path)?;
-        let mut bytes = serde_json::to_vec(record).map_err(|error| error.to_string())?;
+        self.append_jsonl_checked::<T, _>(path.as_ref(), record, |_| Ok(None), std::convert::identity).map(drop)
+    }
+
+    /// Inspect the validated journal under the same lease. Return an existing
+    /// record instead of appending, or reject a new record before writing.
+    pub(crate) fn append_jsonl_checked<T: serde::de::DeserializeOwned, E>(
+        &self, path: &Path, record: &impl serde::Serialize,
+        check: impl FnOnce(Vec<T>) -> Result<Option<T>, E>, failed: impl Fn(String) -> E,
+    ) -> Result<Option<T>, E> {
+        if let Some(saved) = check(self.read_jsonl::<T>(path).map_err(&failed)?)? {
+            return Ok(Some(saved));
+        }
+        let mut bytes = serde_json::to_vec(record).map_err(|error| failed(error.to_string()))?;
         bytes.push(b'\n');
         let mut file = OpenOptions::new().append(true).open(path)
-            .map_err(|error| format!("{}：{error}", path.display()))?;
+            .map_err(|error| failed(format!("{}：{error}", path.display())))?;
         file.write_all(&bytes).and_then(|_| file.sync_all())
-            .map_err(|error| format!("{}：{error}", path.display()))
+            .map_err(|error| failed(format!("{}：{error}", path.display())))?;
+        Ok(None)
     }
 }
 

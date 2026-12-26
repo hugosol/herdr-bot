@@ -117,16 +117,16 @@ harness = 'omp'
 kind = 'fixed'
 entrypoint = '${core.agent.toolkit}/entrypoints/omp/model-cost.ts'
 # Code selects node-agent by execution role. pi/omp chief and manager role entries are retired.
-# Code selects chief-report separately, only for a directly chief-delegated Task Chat.
+# These entrypoints register only approve_and_report for a directly delegated Task.
 [[extensions]]
 id = 'omp-chief-report'
-label = 'chief-report'
+label = 'approve_and_report'
 harness = 'omp'
 kind = 'fixed'
 entrypoint = '${core.agent.toolkit}/entrypoints/omp-auto/chief-report.ts'
 [[extensions]]
 id = 'pi-chief-report'
-label = 'chief-report'
+label = 'approve_and_report'
 harness = 'pi'
 kind = 'fixed'
 entrypoint = '${core.agent.toolkit}/entrypoints/pi-auto/chief-report.ts'

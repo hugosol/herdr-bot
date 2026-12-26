@@ -96,15 +96,19 @@ impl From<TaskType> for ExecutionRole {
 #[derive(Clone, Copy)]
 pub(crate) struct ExtensionScope {
     role: ExecutionRole,
-    chief_report: bool,
+    delivery: Option<DeliveryMode>,
 }
 
 impl From<ExecutionRole> for ExtensionScope {
-    fn from(role: ExecutionRole) -> Self { Self { role, chief_report: false } }
+    fn from(role: ExecutionRole) -> Self {
+        let delivery = matches!(role, ExecutionRole::Node | ExecutionRole::NestedManager)
+            .then_some(DeliveryMode::Stepped);
+        Self { role, delivery }
+    }
 }
 
 impl ExtensionScope {
-    pub(crate) fn with_chief_report(self) -> Self { Self { chief_report: true, ..self } }
+    pub(crate) fn with_single_delivery(self) -> Self { Self { delivery: Some(DeliveryMode::Single), ..self } }
 
     pub(crate) fn required_ids(self, harness: Harness) -> impl Iterator<Item = &'static str> {
         FIXED_CAPABILITIES.into_iter().filter_map(move |(capability, omp, pi)| {
@@ -119,23 +123,25 @@ impl ExtensionScope {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FixedCapability { Manager, Node, Chief, ChiefReport }
+enum DeliveryMode { Stepped, Single }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FixedCapability { Manager, Chief, Delivery(DeliveryMode) }
 
 // Manager and Chief remain mapped only so older metadata entries cannot fall
 // through as generic fixed extensions. They never apply to a scope.
 const FIXED_CAPABILITIES: [(FixedCapability, &str, &str); 4] = [
     (FixedCapability::Manager, "omp-manager-agent", "pi-manager-agent"),
-    (FixedCapability::Node, "omp-node-agent", "pi-node-agent"),
+    (FixedCapability::Delivery(DeliveryMode::Stepped), "omp-node-agent", "pi-node-agent"),
     (FixedCapability::Chief, "omp-chief-agent", "pi-chief-agent"),
-    (FixedCapability::ChiefReport, "omp-chief-report", "pi-chief-report"),
+    (FixedCapability::Delivery(DeliveryMode::Single), "omp-chief-report", "pi-chief-report"),
 ];
 
 impl FixedCapability {
     fn enabled(self, scope: ExtensionScope) -> bool {
         match self {
             Self::Manager | Self::Chief => false,
-            Self::Node => matches!(scope.role, ExecutionRole::Node | ExecutionRole::NestedManager),
-            Self::ChiefReport => scope.chief_report,
+            Self::Delivery(mode) => scope.delivery == Some(mode),
         }
     }
 }
@@ -156,7 +162,7 @@ impl Catalog {
             let roles: Vec<&str> = [
                 (ExecutionRole::Standalone.into(), "standalone"),
                 (ExecutionRole::Node.into(), "node"),
-                (ExtensionScope::from(ExecutionRole::Standalone).with_chief_report(), "chief-delegated"),
+                (ExtensionScope::from(ExecutionRole::Standalone).with_single_delivery(), "chief-delegated"),
             ].into_iter().filter_map(|(scope, name)| extension.applies_to(extension.harness, scope).then_some(name)).collect();
             if roles.is_empty() { continue; }
             options.push(FixedExtensionOption { extension, roles });

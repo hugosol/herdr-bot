@@ -349,26 +349,29 @@ context 提供 runId、executionId、Dock（节点工作目录）、input（节�
 
 ## Chief 报告保存与通知
 
-角色工具请求必须携带当前接入的 `x-argo-agent-id` 与 `Authorization: Bearer <token>`，正文的 `agentId` 与头部一致。后端先验证在线接入，再验证 chief、委派或 Run 归属；token 不替代角色权限。关闭 connect-argo、离线保留或接入失效时拒绝业务请求，页面查看历史不需要 agent token。
+chief 直接委派的 Task 使用 **approve_and_report** 一次性交付，普通节点仍用 **approve** 和 **report** 分步交接。更新时须同步部署 Pi-Babel 的 Pi、OMP 扩展和原生工作流模块。固定扩展入口仍为 `omp-chief-report` 和 `pi-chief-report`。后端按实际委派关系装配，Resume 沿用同一次执行的策略和批准事实。
 
-`omp-chief-report` 和 `pi-chief-report` 是独立固定扩展。后端只为 chief 直接委派的 Task Agent 装配对应入口；pi-durable Map 管理者使用原生模块接收报告，不再加载 `manager-chat`。普通独立 Agent 和内部节点不加载 chief-report。内部节点用 `report` 向本 Run 的 pi-durable manager 交接。
+执行者在工作成功、约定文件齐备时才交付。普通模式通过宿主原生界面批准成果，没有倒计时，不再为发送同一报告另行确认。「派发并自动完成」在交付时自动批准，不在启动时批准。用户拒绝、取消、切换会话或接入失效不会产生批准。工作失败或受阻时，执行者留在原会话等待用户介入，不提交报告。
 
-新进程 Resume 按同一 Agent 的已保存委派和执行关联装配 chief-report，不根据当前 Task 或 Suite 选择推断。Suite 固定扩展区显示“chief 直接委派的 Agent”，这不是 Task 类型，也不是可选项。首次发送和重发都要展示完整报告，等待用户单独确认，没有倒计时。拒绝、取消或接入失效时不发送。固定入口存在不等于后端授权。
+以下 POST 仅供同机工具调用，均须携带当前接入的 `x-argo-agent-id` 和 `Authorization: Bearer <token>`。请求体中的 `agentId` 必须与当前身份一致。宿主从本次上下文取得执行身份和批准方式，模型不指定这些字段或收件人。
 
-`POST /api/chief/reports` 是同机工具的报告提交入口。请求只接受 `agentId` 和 `body`；后端按真实委派记录授权独立 Agent 或直接 Map manager，不按 Task 名称、扩展是否加载或调用者提供的 Bot／Run／收件人参数授权。Map 内部节点仍用 `/api/workflow/node/report` 向自己的 manager 报告。
+| 路径 | 请求体与结果 |
+| --- | --- |
+| `/api/chief/delivery/context` | 提交 `agentId`。返回 `executionId`、`autoApproved`、`autoClose`、`approved`、`approvalSource`、`completed`，完成后还返回 `reportId`。 |
+| `/api/chief/delivery/approve` | 提交 `agentId`、`executionId` 和与冻结模式一致的 `source`（`manual` 或 `auto`）。批准只对本次执行有效。 |
+| `/api/chief/delivery/report` | 提交 `agentId`、`executionId` 和 `body`。已批准且成功报告已保存即完成。相同请求只返回既有交付，不重复通知或关闭；成功后不能改交另一份报告。 |
 
-`body` 必须包含 `background`（需求背景）、`execution`（执行对象）、`result`（`success`／`failure`／`blocked`）、`summary`（结果说明）、`deliverables`（交付物字符串数组）和 `pendingDecisions`（待用户判断事项字符串数组）。三个文字说明字段（background／execution／summary）不得为空；无交付物或待判断项时明确传空数组。后端逐字保存这些说明，自动生成不可变的 `id`、时间 `at`、真实 `delegationId` 和发送方 `from`，不接受指定报告 ID 或覆盖原报告。
+`body` 包含非空的 `background`、`execution`、`summary`，字符串数组 `deliverables`、`pendingDecisions` 和扩展填写的 `result: "success"`。文件通过 `outputs: [{id, path}]` 提交，必须覆盖本次确认的全部成果名，不接受重名、未声明成果或不可读的本机绝对文件路径。无文件时可省略。批准后报告保存失败，修正后沿用原批准。回执丢失先核实上下文；关闭失败不撤销已保存的交付。
 
-`body.outputs` 是独立的文件成果数组 `[{id, path}]`，省略提交字段等同于空数组；保存和读回始终包含数组。ID 是本次委派的逻辑标识，路径是实际可读文件的本机绝对地址。文字 `deliverables` 不会被解析为文件或补齐约定。
+Map 管理者显式 `finish` 时交齐已绑定的公开文件，由原生工作流自动批准并向 chief 返回一次结果，不调用 Task 报告入口。子 Map 交接仍由父管理者验收。
 
-- **Task 委派**：用 `outputs` 提交文件绑定。每个 ID 必须属于委派时确认的 `outputRule`，且不可重复；地址必须是合法、可读的文件。`success` 必须交齐，`failure`／`blocked` 可省略文件或仅登记有效的部分成果。
-- **Map 委派**：pi-durable 管理者在 `finish` 时按公开输出名交付所有文件，不在报告中重选地址。原生流程把结果返回给 chief。以下独立报告的通知与重发规则不能代替 Map 完成。
+### 独立 Task 的通知与查询
 
 后端先将报告保存至运行目录下的 `session-history.chief-reports.jsonl`，再尝试一次通知当前获授权的 chief。pi-durable chief 使用原生报告接收通道；需要 connect-argo 投递时只允许当前在线的业务接入，不转给同组普通会话，不使用终端输入。没有 chief、接入不可用或通知失败都不撤销报告。响应分别包含 `saved`、`report`、`notification.status`／`reason` 和诊断写入状态；通知状态为 `submitted`（已提交）、`failed`（明确拒绝）、`uncertain`（外部效果不可确认）或 `not-attempted`（未发起通知）。`submitted` 不等于可靠接收、已呈现、用户已读或业务验收。保存失败返回非成功状态、`saved:false` 和 `not-attempted`，不发送通知；HTTP 回执丢失时先查询持久事实，不应再次提交而制造另一份报告。
 
 当前 chief 明确查看原报告时，`notification` 单独显示最近一次记录的通知结果。没有记录时为 `null`；记录损坏时提示结果不确定，仍可查看原报告。提交或人工重发返回的 `diagnostic.recorded=false` 表示本次通知结果未能保存，不影响报告及接收确认。
 
-`GET /api/chief/reports` 返回全部已存报告；`?agentId=<发送方 Agent 身份>` 过滤发送方。`GET /api/chief/reports/{id}` 读取同一稳定报告，包括新 chief 没有原始委派上下文时。原报告发送者通过 `GET /api/tools/chief/reports/{id}` 核实报告，重发仍用 `POST /api/chief/reports/{id}/resend`。原报告只读；没有更新／删除入口。初始化、后端重启、会话恢复和时间流逝均不扫描或补投；本入口没有后台重试。接收确认与用户明确批准的人工重发使用原报告 ID／内容，不应重新提交业务报告。
+`GET /api/chief/reports` 返回已存报告，可用 `?agentId=<发送方 Agent 身份>` 过滤。`GET /api/chief/reports/{id}` 读取原报告。发送者可用 `GET /api/tools/chief/reports/{id}` 核实自己的结果。当前单次交付不允许通过旧的 `POST /api/chief/reports` 提交或通过 `/resend` 重发。旧报告和接收记录仍可查询，原有的发送确认不视为成果批准。
 
 ### 持久接收、人工重发与查看
 
@@ -378,7 +381,7 @@ context 提供 runId、executionId、Dock（节点工作目录）、input（节�
 | --- | --- |
 | `GET /api/chief/reports/{id}/receipt` | 读取 `{received: boolean, receipt: null或记录}`。不存在的报告返回 404；通知 `submitted` 本身不会创建接收记录。 |
 | `POST /api/chief/reports/{id}/receive` | 仅当前 `registered` chief 可可靠接收；返回 `{received:true, process:boolean, receipt, report, guidance}`。只有首次持久提交返回 `process:true`；重复／并发调用、更换 chief、回执丢失或后端重启后均返回 `process:false`，不得据此再次触发模型处理／呈现。 |
-| `POST /api/chief/reports/{id}/resend` | 仅原被委派 Agent 可在用户明确要求并再次确认后发送。返回 `{saved:true, report, received, receipt, notification, diagnostic, guidance}`；不新建报告或接受替换内容。已经可靠接收则 `received:true`、`notification.status:"not-attempted"`，不再次通知。否则只尝试通知当前 chief；无 chief／失败／不确定仍保留原报告，不补投。 |
+| `POST /api/chief/reports/{id}/resend` | 仅历史委派的原发送者可在用户明确要求并再次确认后发送。返回 `{saved:true, report, received, receipt, notification, diagnostic, guidance}`；不新建报告或接受替换内容。已经可靠接收则 `received:true`、`notification.status:"not-attempted"`，不再次通知。否则只尝试通知当前 chief；无 chief／失败／不确定仍保留原报告，不补投。 |
 | `POST /api/chief/reports/{id}/view` | 当前 chief 在用户明确要求查看时读取原报告；返回 `{report, notification, received, receipt, process:false, guidance}`，不会创建／修改接收记录、自动通知或重新派发业务。未接收的报告也可明确查看，但查看本身不是接收授权。 |
 
 接收记录为 `{reportId, agentId, claimId, at}`，其中 `at` 为 Unix 毫秒；保存在原报告 journal 旁的 `*.chief-reports.receipts.jsonl`，原报告内容不变。认领及去重持久提交与 chief 授权／撤销串行化；旧 chief 失权后不能取得新接收授权。提交前再次核实当前 claim 与接收事实；已经授权并进入外部提交的输入不会被 chief 更换物理撤回，返回值保留真实 `submitted`／`failed`／`uncertain`。
@@ -387,7 +390,7 @@ context 提供 runId、executionId、Dock（节点工作目录）、input（节�
 
 可靠接收不是模型已呈现、用户已读或业务验收。接收后、呈现前崩溃仍保留接收事实，不自动重播；重复 `receive` 的 `process:false` 不是新呈现授权，人工恢复须由用户在当前 chief 明确要求 `view`。存储不可确认返回非成功状态，不能把失败解释为已获处理授权或安全地重新提交业务报告。
 
-实际恢复独立执行者或直接 Map manager 沿用原生 Agent 和持久委派／原报告关联；恢复不新增委派、Run 或重放初始输入，同 Task 的其他 Agent 不获得重发资格。只有修订内容经新的明确批准后，才可通过原提交入口建立新报告 ID。以上 HTTP 行为不代替 OMP／Pi 原生确认与真实模型呈现验收。
+恢复不新增委派、Run 或重放初始输入，同 Task 的其他 Agent 不获得原委派的资格。已成功交付后可以继续原对话，但不能重新交付。
 
 ## 页面导航
 
@@ -399,7 +402,7 @@ context 提供 runId、executionId、Dock（节点工作目录）、input（节�
 
 ### chief 委派独立 Task Agent
 
-在 Console 中，chief 提供本次要求、命名材料和预期文件成果。用户在 **发起 Agent** 中核对并修改本次发起选项。chief 提供的材料须位于其指定的 Dock 内，用户可改用服务端的其他绝对路径。确认后以最终清单校验成功报告。详见 [Console 中的 chief 与 Map 编排](../../docs/usage.md#console-中的-chief-与-map-编排)。
+在 Console 中，chief 提供本次要求、命名材料和预期文件成果。用户在 **发起 Agent** 中核对并修改本次发起选项。chief 提供的材料须位于其指定的 Dock 内，用户可改用服务端的其他绝对路径。确认后以最终清单校验成功报告。默认操作在交付时由用户批准，选择「派发并自动完成」则自动批准并在交付成功后关闭该 Agent 全部在线、可核验的受管实例。详见 [Console 中的 chief 与 Map 编排](../../docs/usage.md#console-中的-chief-与-map-编排)。
 
 独立的 Task 委派 HTTP 调用约定如下：
 

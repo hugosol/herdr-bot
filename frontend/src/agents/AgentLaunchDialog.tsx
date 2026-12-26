@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from 'react'
 import { createPortal } from 'react-dom'
 
 import {
@@ -396,13 +396,14 @@ export function AgentLaunchDialog({
     ? !!input.trim() && !issue
     : preview !== null && !previewing)
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!canSubmit || !selection || !selectedTask) return
     if (review) {
+      const autoComplete = event.nativeEvent.submitter?.getAttribute('name') === 'autoComplete'
       review.onApprove({
         kind: 'task', taskId, expectedTask: selectedTask, dock, userInput: input, quickTitle: quickTitle ?? '',
-        ...selection, skillArgs,
+        ...selection, skillArgs, ...(autoComplete && { autoComplete }),
         fileInputs: handoff.files.map(({ id, path }) => ({ id, path })),
         outputRule: handoff.outputs.map(({ id }) => ({ id })),
       })

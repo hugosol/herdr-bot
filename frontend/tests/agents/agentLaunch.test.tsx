@@ -450,6 +450,7 @@ it('Task 候选按关联 Bot 聚合可见性，不按 Bot 名称或顺序判断'
     ? jsonResponse(200, { tasks, options: RERUN_OPTIONS })
     : jsonResponse(200, { docks: [] }), () => jsonResponse(200, { bots }))
   render(<AgentLaunchDialog onClose={() => {}} />)
+  expect(screen.queryByRole('button', { name: '派发并自动完成' })).not.toBeInTheDocument()
   const select = screen.getByRole('combobox', { name: 'Task' })
   await vi.waitFor(() => expect(select).toBeEnabled())
   expect(select).toHaveValue('unbound')

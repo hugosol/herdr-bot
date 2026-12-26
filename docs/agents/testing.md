@@ -363,6 +363,10 @@ python "$TESTER/run.py" --pi-argonauts-worktree "$BOT" accept-paired-chief-run `
 
 ### Chief 委派与报告（S1）
 
+当前 Task 型委派使用 Pi-Babel 的 `approve_and_report`。先按本页说明构建原生工作流模块和浏览器产物，再运行 `npm --prefix frontend run test:browser -- nativeChiefTask.spec.ts nativeApprovalForm.spec.ts` 与 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation native_durable`。分别核实普通确认与自动交付、拒绝、回执丢失、重复交付、通知失败和关闭范围。受控 HTTP 不能替代 Pi、OMP 原生工具及实际关闭的取证。
+
+以下涉及旧 chief 发送确认、失败报告、人工重发和旧 Run 的专项仅供历史对照，不作为[单次交付](../workflow-contract.md#两种固定组合)的验收标准。
+
 先构建本 worktree 的页面，用独占绝对 `CARGO_TARGET_DIR` 运行 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation -- --nocapture`。公开 chief／Agent／历史／报告 HTTP 配合独占 TUI、App/core 记录确认委派授权、发起目标和外部输入；业务输入门闩期间读回已有原生身份的历史与委派关联。更换当前 chief 后保留原 Tab，从真实通知目标及报告读回确认路由。记录型宿主拒绝通知时，保留原报告，并在至少 46 秒窗口核对没有额外输入、重投或复发派；这不代表真实安装宿主业务链路已验收。
 
 结构化交付定向入口为 `cargo test --manifest-path backend/Cargo.toml --test chief_delegation --test chief_authority -- --nocapture`。其中 `task_bot_launches_independent_agent_with_previewed_input_and_durable_sender_identity`、`reports::task_reports_validate_declared_files_separately_from_prose` 和 `map::map_reports_only_the_requested_finished_run_outputs` 核对预览、变化拒绝、实际提交、独立文件字节、报告 journal 与重启后的公开读回；取消时不提交启动，原生确认由跨仓／原生专项另验。`receipts::manual_resend_keeps_original_report_and_stops_notifying_after_receipt` 对照原 chief 不在在线清单时陌生报告和文件的授权读取、原报告手动重发与接收去重。两个故障入口 `reports::p21_real_save_failure_neither_notifies_nor_claims_success` 和 `reports::p21_report_is_public_before_notification_and_failure_survives_restart_without_replay` 分别观察真实保存拒绝与外部拒绝；两者均保留至少 46 秒的实际外部记录和独立 journal 对照。

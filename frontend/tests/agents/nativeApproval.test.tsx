@@ -1,3 +1,4 @@
+/// <reference lib="es2024.promise" />
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -61,10 +62,69 @@ it('approves the original file, omitted default and explicit empty text without 
   const details = within(screen.getByText('查看原始委派').closest('details')!)
   expect(details.getByText('report')).toBeVisible()
   expect(details.getByText('对照文档核实方案。')).toBeVisible()
+  expect(screen.queryByRole('button', { name: '派发并自动完成' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '确认发起' }))
   expect(await screen.findByText('批准已提交，不代表业务已完成。')).toBeVisible()
+  expect(decisions[0].selection).not.toHaveProperty('autoComplete')
   expect(decisions[0].selection).toMatchObject({ kind: 'map', fileInputs: [{ id: 'source', path: original.files[0].path }] })
   expect(decisions[0].selection).toHaveProperty('parameters', { notes: '' })
+})
+
+it('locks both Task actions, checks a lost automatic decision once and keeps Enter manual on the next review', async () => {
+  const user = userEvent.setup()
+  const task = { id: 'audit', name: '审查', taskType: 'normal', harness: 'pi', model: 'default', thinking: 'default', skill: null, prompt: '' }
+  const delegation = {
+    kind: 'task' as const, taskId: task.id, taskName: task.name, botId: 'worker', botName: '审查员',
+    dockId: 'work', dockSource: 'chief' as const, cwd: 'C:/work', userInput: '检查变更',
+    materials: [], files: [], outputRule: [{ id: 'summary' }],
+  }
+  const confirmations = ['first', 'second'].map(confirmationId => ({
+    confirmationId, title: '委派审查', message: '检查变更', delegation, expiresAt: null, replaySafe: true as const,
+  }))
+  const commits: { url: string; selection: object }[] = []
+  const queries: string[] = []
+  const first = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/tasks') return Response.json({ tasks: [task], options: {
+      harnesses: ['pi'], models: ['default'], thinking: { pi: { default: [] } }, skills: [], suites: [],
+    } })
+    if (url === '/api/docks') return Response.json({ docks: [{ id: 'work', path: 'C:/work' }] })
+    const { pathname, searchParams } = new URL(url, window.location.href)
+    if (init?.method === 'POST') {
+      const { selection, confirmationId } = JSON.parse(String(init.body))
+      commits.push({ url, selection })
+      if (confirmationId === 'first') return first.promise
+      return Response.json({ kind: 'delegation', requestId: pathname.split('/').at(-2), confirmationId, approved: true })
+    }
+    queries.push(pathname)
+    return Response.json({ kind: 'delegation', requestId: pathname.split('/').at(-1), confirmationId: searchParams.get('confirmationId'), approved: true })
+  })
+  const { rerender } = render(<NativeConfirmationQueue agent={chief} active confirmations={[confirmations[0]]} />)
+  const automatic = screen.getByRole('button', { name: '派发并自动完成' })
+  const manual = screen.getByRole('button', { name: '确认发起' })
+  expect(automatic).toHaveAccessibleDescription(/自动批准成果.*全部在线受管实例/)
+  const output = await screen.findByLabelText('交付名称 1')
+  await user.clear(output)
+  expect(manual).toBeDisabled()
+  expect(automatic).toBeDisabled()
+  await user.type(output, 'review')
+  await user.dblClick(automatic)
+  expect(manual).toBeDisabled()
+  expect(automatic).toBeDisabled()
+  expect(commits).toHaveLength(1)
+  expect(commits[0].selection).toMatchObject({ kind: 'task', outputRule: [{ id: 'review' }], autoComplete: true })
+  first.reject(new Error('Lost response'))
+  await user.click(await screen.findByRole('button', { name: '核实委派结果' }))
+  expect(queries).toEqual([commits[0].url.replace(/\/commit$/, '')])
+  await screen.findByText('批准已提交，不代表业务已完成。')
+  rerender(<NativeConfirmationQueue agent={chief} active confirmations={[confirmations[1]]} />)
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: '确认发起' })).toBeEnabled())
+  const next = screen.getByLabelText('交付名称 1')
+  expect(next).toHaveValue('summary')
+  await user.type(next, '{Enter}')
+  expect(commits).toHaveLength(2)
+  expect(commits[1].selection).toMatchObject({ kind: 'task', outputRule: [{ id: 'summary' }] })
+  expect(commits[1].selection).not.toHaveProperty('autoComplete')
 })
 
 it('returns from refusal without losing edits, then sends feedback only in the refusal', async () => {
